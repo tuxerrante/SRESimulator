@@ -127,8 +127,9 @@ deployed same-origin proxy path.
 - Product architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Runtime internals: [docs/AI_RUNTIME.md](docs/AI_RUNTIME.md)
 - Content boundary: [docs/CONTENT_BOUNDARY.md](docs/CONTENT_BOUNDARY.md)
-- Setup, production operations, and post-apply checklist:
-  [docs/OPERATIONS.md](docs/OPERATIONS.md)
+- Setup and operations: [docs/OPERATIONS.md](docs/OPERATIONS.md)
+- Azure (AKS/ARO) operations:
+  [docs/operations/azure/README.md](docs/operations/azure/README.md)
 - Infra post-apply checklist:
   [infra/POST_APPLY_CHECKLIST.md](infra/POST_APPLY_CHECKLIST.md)
 - Release and versioning policy:

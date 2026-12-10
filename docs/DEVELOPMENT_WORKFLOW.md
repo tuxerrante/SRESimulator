@@ -74,7 +74,7 @@ of creating per-worktree copies:
 - Container builds: reuse the shared BuildKit builder
   (`AKS_E2E_CACHE_BUILDER`, default `sre-e2e-cache`) and the registry layer
   cache enabled by `AKS_E2E_IMAGE_CACHE`. See
-  [docs/OPERATIONS.md](OPERATIONS.md).
+  [docs/operations/azure/README.md](operations/azure/README.md).
 - Do not install dependencies in a worktree whose change is configuration or
   documentation only.
 - Delete large intermediates (`.next`, `dist`, throwaway images) as soon as a
@@ -226,7 +226,7 @@ the personal end-to-end namespace instead of testing against production.
 
 A merge alone does **not** publish new images: on AKS the target defaults to
 `TAG=latest`, which only moves when a semver release is published, and
-`docs/OPERATIONS.md` warns explicitly that a repository merge does not
+`docs/operations/azure/README.md` warns that a repository merge does not
 guarantee E2E runs the new build. So either verify that a GHCR tag containing
 the merged commit already exists and pass it explicitly, or build and publish
 a dev image from a checkout that is actually on the merged commit:
@@ -246,6 +246,6 @@ redeploys the old `latest` image and proves nothing about the merged commit.
 The Makefile does print a warning when `TAG=latest` on AKS, so the failure mode
 is visible — but the command still succeeds, so read the warning.
 
-See [docs/OPERATIONS.md](OPERATIONS.md) for prerequisites, exposure modes, the
+See [docs/operations/azure/README.md](operations/azure/README.md) for prerequisites, exposure modes, the
 dev-image tag rules, and the safety rails that forbid targeting the production
 namespace.

@@ -9,7 +9,7 @@ For the living implementation view, prefer:
 - `Makefile`
 
 For explicit deploy/operator tasks, also use `docs/OPERATIONS.md`.
-That includes AKS E2E refreshes, shared-edge hostname work, artifact verification, dev-only GHCR fallback tags, and rollback planning.
+Azure-specific work (AKS E2E refreshes, shared-edge hostnames, dev-only GHCR fallback tags, rollback planning) is in `docs/operations/azure/README.md`.
 
 ## 1. Mission & Philosophy
 
