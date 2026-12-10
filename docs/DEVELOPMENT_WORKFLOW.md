@@ -154,20 +154,16 @@ The loop is:
 A pull request is not merge-ready while any Medium-or-higher finding is open
 or any review thread is unresolved and unexplained.
 
-## 7. Mandatory live browser gate
+## 7. Mandatory browser gate
 
 The merge-blocking browser end-to-end gate described in
-[CLAUDE.md](../CLAUDE.md) and [docs/OPERATIONS.md](OPERATIONS.md) still
-applies without exception:
+[CLAUDE.md](../CLAUDE.md) and [docs/OPERATIONS.md](OPERATIONS.md) applies
+without exception:
 
-- Human-authored pull requests must pass the protected `live-e2e` check.
-- Dependabot pull requests use the separate `dependabot-e2e` status.
-- The `live-e2e` GitHub Environment requires an explicit deployment approval
-  before cluster and AI credentials are released to pull request code. Review
-  the workflow, deploy, Helm, Dockerfile, and E2E-script changes in the diff
-  **before** approving.
-- A pull request whose gate is skipped, pending, or failing is not
-  merge-ready.
+- Every pull request, Dependabot and forks included, must pass `free-e2e`
+  (k3d, mock AI, no credentials) as reported by the required `ci-gate` check.
+- A pull request whose gate is pending or failing, or skipped for any reason
+  other than the inert-diff classification, is not merge-ready.
 
 ## 8. Clean up after the merge
 

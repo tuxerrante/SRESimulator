@@ -108,20 +108,8 @@ The game enforces the "Scientific Method of Investigation" as defined in the ARO
   was skipped for any reason other than the inert-diff classification above.
   Read `ci-gate`, not `free-e2e`: it is the only required check, and it is what
   tells a deliberate skip apart from a browser run that never happened.
-- The Azure-backed `live-e2e` job still exists but is **opt-in**: it runs only
-  when the repository variable `LIVE_E2E_ENABLED` is `true`, and `ci-gate`
-  counts its result only under the same condition. Unset, it is skipped and
-  irrelevant to merges. When enabled it deploys the PR head to an isolated
-  temporary namespace, runs isolated AKS, ARO Classic and ARO HCP users in
-  parallel on distinct scenarios, requires explicit approval of the protected
-  `live-e2e` GitHub Environment before cluster and AI credentials are released
-  to PR code, and cannot run on fork PRs.
-- The `dependabot-e2e` status (trusted `workflow_run` deploy into a pooled
-  namespace; see `docs/OPERATIONS.md` and `make dependabot-e2e-pool`) is
-  **opt-in** on the same pattern, via `DEPENDABOT_E2E_ENABLED`. It needs a live
-  AKS cluster, so while that cluster is gone `ci-gate` must not wait on it —
-  unset, bot PRs are gated by `free-e2e` alone. The path is scheduled for
-  removal now that `free-e2e` covers bot PRs too.
+- `free-e2e` gates Dependabot and fork PRs the same way; there is no separate
+  bot or cloud-backed browser gate.
 
 ## 4. Public-Only Safety Boundary
 

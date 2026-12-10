@@ -53,9 +53,11 @@ jobs:
           if [[ "${#semver_tags[@]}" -eq 0 ]]; then
             echo "No semver release tag found for this CI run."
             echo "Skipping image publish."
-            echo "should_publish=false" >> "$GITHUB_OUTPUT"
-            echo "release_tag=" >> "$GITHUB_OUTPUT"
-            echo "is_latest=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "should_publish=false"
+              echo "release_tag="
+              echo "is_latest=false"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -73,9 +75,11 @@ jobs:
           fi
 
           echo "Resolved release tag: ${release_tag} (latest=${is_latest})"
-          echo "should_publish=true" >> "$GITHUB_OUTPUT"
-          echo "release_tag=${release_tag}" >> "$GITHUB_OUTPUT"
-          echo "is_latest=${is_latest}" >> "$GITHUB_OUTPUT"
+          {
+            echo "should_publish=true"
+            echo "release_tag=${release_tag}"
+            echo "is_latest=${is_latest}"
+          } >> "$GITHUB_OUTPUT"
 
       # Resolved once here rather than in each downstream job. The per-arch
       # build and the manifest merge must address byte-identical image names --
@@ -197,11 +201,10 @@ jobs:
       # naming both digests at once.
       #
       # Deliberately no cache-from/cache-to. scripts/aks-deploy.test.sh
-      # asserts their absence in this workflow: live-e2e builds pull-request
-      # code with packages: write, GHCR permissions are not scoped per tag, so
-      # no cache ref a PR run can write is safe to import into a release
-      # publish. Per-architecture cache scopes would have been the natural
-      # thing to add here and are ruled out by that, not by oversight.
+      # asserts their absence in this workflow: GHCR permissions are not
+      # scoped per tag, so no cache ref that a less-trusted run could write is
+      # safe to import into a release publish. Per-architecture cache scopes
+      # are ruled out for the same reason.
       - name: Build and push by digest
         id: build
         # v7.3.0

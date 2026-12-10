@@ -141,23 +141,18 @@ AKS deploys consume GHCR images directly. The current helper behavior is importa
 - If `AKS_E2E_PUSH_DEV_IMAGES=true`, the E2E targets switch to a dev-only GHCR publish path before Helm runs.
 - If `AKS_E2E_IMAGE_CACHE=true`, that publish path reuses the previous build's
   layers through a `:buildcache` registry cache instead of rebuilding from
-  scratch. It stays **opt-in** and defaults to `false` for Make-driven and
-  direct shell runs. Only the `live-e2e` CI job turns it on. The reason is a
-  trust boundary: `live-e2e` builds pull-request head code with
-  `packages: write` and exports `<image_repo>:buildcache`, and GHCR write
-  permission is not scoped per tag, so an operator run that imported that ref
-  would build from pull-request-controlled cache metadata and then deploy the
-  result with real auth, database, and AI secrets. Do not flip this default
-  until cache writes are isolated per trust boundary. The cache needs a BuildKit
+  scratch. It stays **opt-in** and defaults to `false`: GHCR write permission
+  is not scoped per tag, so a cache ref written by less-trusted code would feed
+  a build that then deploys with real auth, database, and AI secrets. The cache needs a BuildKit
   `docker-container` builder, which the script creates on demand, and write
   access to the image repository. If builder creation fails, the helper falls
   back to the original `docker build` plus `docker push`; cache export failures
   are ignored, so a cold or unavailable cache only costs the normal build time.
 - The trusted release publish in `.github/workflows/build-push.yml` deliberately
   uses **no** build cache, for the same reason.
-- `helm-integration` and `dependabot-e2e-build` use `type=gha` instead. The
-  GitHub Actions cache is scoped per branch, so a pull-request run cannot
-  overwrite what those trusted paths read.
+- `helm-integration` uses `type=gha` instead. The GitHub Actions cache is
+  scoped per branch, so a pull-request run cannot overwrite what trusted paths
+  read.
 
 This means a repo merge alone does not guarantee E2E will run the new app build. Always verify the required GHCR tags first.
 
@@ -424,132 +419,6 @@ Chromium probe on both macOS and Linux: `sre-simulator.localtest.me` reports
 
 Production is unaffected — the OCI path is HTTPS, hence a secure context.
 
-### Optional Azure `live-e2e`
-
-The Azure-backed `live-e2e` job is still in `ci.yml` but is opt-in: it only
-runs when the repository variable `LIVE_E2E_ENABLED` is set to `true`, and
-`ci-gate` only counts its result when that same variable is `true`. With the
-variable unset the job is skipped and cannot block a merge. Set it once the
-AKS cluster, the `live-e2e` GitHub Environment and the AI credentials behind it
-are available again; everything the job needs is unchanged.
-
-When enabled, the job is serialized, requires approval through the protected
-`live-e2e` GitHub Environment, creates an isolated
-`sre-pr-<number>-<timestamp>` namespace, publishes non-semver PR images, runs
-one anonymous entry plus three isolated platform users concurrently on four
-distinct scenarios, uploads screenshots/results, and removes the namespace in
-an `always()` cleanup step.
-
-Dependabot PRs additionally take a credential-minimized path because GitHub withholds normal
-Actions secrets and gives their pull-request workflows a read-only token. A
-unprivileged `pull_request` workflow builds the dependency-update images and
-uploads immutable, SHA-bound artifacts. A trusted `workflow_run` validates and
-publishes those artifacts without checking out PR code, claims one dedicated
-namespace from a pre-provisioned pool, deploys only the trusted `main` chart
-into it, and runs mock-AI/JSON browser coverage. Its kubeconfig is stored only
-in the unprotected `dependabot-e2e` Environment and is bound to those
-namespaces; it cannot read the production namespace, create namespaces, or
-delete namespaces. That path needs a live AKS cluster, so `ci-gate` only waits
-for the `dependabot-e2e` commit status when the repository variable
-`DEPENDABOT_E2E_ENABLED` is `true` — the same opt-in pattern as
-`LIVE_E2E_ENABLED`. Unset, bot PRs are gated by `free-e2e` alone. Set it to
-`true` to restore the belt-and-braces behaviour once the cluster is back;
-leaving it unset while the cluster is gone is what stops every Dependabot PR
-from polling for 70 minutes and then failing with
-`dependabot-e2e (missing)`. The path is the next thing to retire outright.
-
-### Dependabot E2E namespace pool
-
-The Dependabot runs used to share one fixed namespace behind a single global
-Actions concurrency group. GitHub keeps only one pending run per concurrency
-group, so simultaneous Dependabot PRs evicted each other and `ci-gate` failed
-with `dependabot-e2e (missing)` or `(pending)` even though every dependency
-update was fine. Runs are now keyed on the PR head SHA and each claims its own
-namespace.
-
-The pool is pre-provisioned rather than created per PR on purpose. Creating a
-namespace is cluster-scoped, and the namespaced verbs the job needs could only
-be granted through a `ClusterRoleBinding`, because Kubernetes RBAC cannot scope
-a `RoleBinding` to a namespace name prefix and the job cannot grant itself
-rights in a namespace it just created. That binding would also expose the
-production namespace. A bounded pool keeps the identity namespace-only and caps
-how much of the shared AKS cluster Dependabot can consume at once.
-
-Provision or resize it with cluster-admin credentials:
-
-```bash
-DEPENDABOT_E2E_POOL_SIZE=4 make dependabot-e2e-pool
-```
-
-The script is idempotent. It creates each namespace with restricted Pod
-Security, the three `dependabot-e2e-*` NetworkPolicies the workflow verifies,
-and a namespace-scoped `RoleBinding` that grants the E2E ServiceAccount the
-built-in `admin` ClusterRole inside that namespace only. Then set the
-repository variable it prints:
-
-```text
-DEPENDABOT_E2E_NAMESPACE_POOL="sre-dependabot-e2e-1 sre-dependabot-e2e-2 ..."
-```
-
-If that variable is unset the workflow fails at the claim step and tells you
-to run the provisioner. There is deliberately no fallback to a single shared
-namespace: that fallback existed during rollout and would silently restore the
-exact configuration described above, where concurrent runs queue behind one
-namespace until `ci-gate` gives up. The failure mode of the fallback is a slow
-gate, which reads like flakiness and does not point at the configuration, so a
-missing pool is treated as the misconfiguration it is.
-
-Each run claims a slot by atomically creating a `dependabot-e2e-claim`
-ConfigMap and releases it in an `always()` step. A claim left behind by a
-cancelled run is reclaimed after `CLAIM_STALE_MINUTES` (45 by default), so a
-lost runner cannot strand a slot permanently. Keep the pool size at or above
-the combined `open-pull-requests-limit` in `.github/dependabot.yml` to avoid
-queueing.
-
-The `dependabot-e2e` Environment accepts protected branches only. The trusted
-workflow re-reads PR metadata and refuses closed PRs, non-`main` bases,
-non-Dependabot authors, non-Dependabot refs, forks, and stale triggering SHAs.
-
-The namespace enforces restricted Pod Security and persistent default-deny
-egress. Pods may resolve cluster DNS, and the frontend may reach only the
-matching backend Pod on port 8080. PR-controlled images are built in a workflow
-with read-only repository permissions and no secrets; only the trusted
-default-branch workflow can publish packages or receive the namespace
-kubeconfig.
-
-### Weekly ephemeral namespace cleanup
-
-Every job that creates a temporary namespace removes it in an `always()` step,
-but a cancelled run, an expired runner token or a cluster hiccup can still
-leave one behind, and a leaked namespace holds its CPU and memory requests
-forever. Eight abandoned `sre-manual-e2e-*` namespaces, the oldest 61 days old,
-once held 1700m CPU and 2176Mi of requests on this cluster.
-
-The `Cleanup E2E Namespaces` workflow reclaims them every Monday. It runs only
-from the default branch, so it never executes pull request code with the Azure
-credentials and therefore needs no approval gate. Run it by hand with
-`workflow_dispatch`, which defaults to reporting only, or locally:
-
-```bash
-make cleanup-e2e-namespaces                 # report what would be removed
-DRY_RUN=false make cleanup-e2e-namespaces   # actually reclaim
-```
-
-The safety model, in the order the script applies it:
-
-1. Only namespaces matching an allow-listed prefix are considered, and every
-   prefix must start with `sre-` and be long enough to be selective.
-2. Protected namespaces are then removed from the candidate list, so
-   production and the `sre-dependabot-e2e*` pool survive a widened prefix.
-3. A candidate must be older than `CLEANUP_MIN_AGE_HOURS` (24 by default),
-   far above the 60 minute timeout of any job that creates one.
-4. A `sre-pr-<number>` namespace is kept while that pull request still has a
-   workflow run in flight.
-5. Nothing is deleted unless `DRY_RUN` is explicitly `false`.
-
-It also uninstalls Helm releases left inside a pool namespace that no run
-currently claims, which is the other way pool capacity leaks.
-
 ### Cluster capacity monitoring
 
 The Terraform baseline keeps the `Standard_B2s` node shape and lets the
@@ -607,27 +476,10 @@ CAPACITY_STRICT=false make cluster-capacity-report # report only
 MIN_FREE_CPU_PERCENT=25 make cluster-capacity-report
 ```
 
-The weekly cleanup workflow runs it after reclaiming namespaces, and a
-scheduled run that fails is mailed to the repository owner. That is the whole
-alerting mechanism, and it is deliberate: an in-cluster Prometheus and Grafana
+Run it by hand before adding load. An in-cluster Prometheus and Grafana
 stack would consume several hundred Mi on nodes that have little to spare,
 making the problem it observes worse, and no third-party monitoring service
 gets access to this cluster.
-
-Observation alone does not bound the damage, so `make dependabot-e2e-pool`
-also applies a `ResourceQuota` and a `LimitRange` to every pool namespace. The
-E2E identity holds the built-in `admin` role inside its namespace, so a quota
-set by the cluster admin is the only ceiling that identity cannot lift. It is
-sized from what the deploy really asks for, including the frontend autoscaler
-that `scripts/aks-deploy.sh` enables up to 3 replicas, with roughly double
-that as headroom. The `LimitRange` supplies default requests and limits, which
-is what stops the quota from rejecting any container that omits them.
-
-For local operator access, keep the base64-encoded namespace kubeconfig in
-gitignored `backend/.env.local` as `DEPENDABOT_E2E_KUBECONFIG_B64`, then run
-`make dependabot-e2e-kubeconfig`. The target validates and writes the decoded
-credential with mode `0600` to
-`~/.config/sresimulator/dependabot-e2e-kubeconfig`.
 
 Local invocation against an existing environment:
 
