@@ -52,7 +52,12 @@ describe("instrument", () => {
       dsn: "https://examplePublicKey@o0.ingest.sentry.io/0",
       environment: "test",
       release: "backend-sha",
-      sendDefaultPii: false,
+      dataCollection: expect.objectContaining({
+        userInfo: false,
+        cookies: false,
+        httpBodies: [],
+        genAI: { inputs: false, outputs: false },
+      }),
     });
   });
 
@@ -90,7 +95,12 @@ describe("instrument", () => {
       dsn: "https://examplePublicKey@o0.ingest.sentry.io/0",
       environment: "development",
       release: undefined,
-      sendDefaultPii: false,
+      dataCollection: expect.objectContaining({
+        userInfo: false,
+        cookies: false,
+        httpBodies: [],
+        genAI: { inputs: false, outputs: false },
+      }),
     });
   });
 });

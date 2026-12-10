@@ -1,5 +1,8 @@
 import * as Sentry from "@sentry/nextjs";
-import { shouldInitSentry } from "./src/lib/telemetry/bootstrap-config";
+import {
+  SENTRY_DATA_COLLECTION,
+  shouldInitSentry,
+} from "./src/lib/telemetry/bootstrap-config";
 
 if (
   shouldInitSentry(
@@ -10,6 +13,6 @@ if (
   Sentry.init({
     dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
     environment: process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT ?? "development",
-    sendDefaultPii: false,
+    dataCollection: SENTRY_DATA_COLLECTION,
   });
 }

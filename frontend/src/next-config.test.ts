@@ -7,7 +7,7 @@ const sentryMocks = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock("@sentry/nextjs", () => ({
+vi.mock("@sentry/nextjs/config", () => ({
   withSentryConfig: sentryMocks.withSentryConfig,
 }));
 

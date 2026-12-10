@@ -49,7 +49,12 @@ describe("instrumentation-client", () => {
     expect(sentry.init).toHaveBeenCalledWith({
       dsn: "https://public@example.ingest.sentry.io/1",
       environment: "production",
-      sendDefaultPii: false,
+      dataCollection: expect.objectContaining({
+        userInfo: false,
+        cookies: false,
+        httpBodies: [],
+        genAI: { inputs: false, outputs: false },
+      }),
       integrations: [
         {
           maskAllText: true,

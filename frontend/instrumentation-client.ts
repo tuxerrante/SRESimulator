@@ -3,6 +3,7 @@ import { getOrCreateActorRef } from "@/lib/telemetry/actor-ref";
 import {
   type FrontendSentryRuntimeConfig,
   readInjectedFrontendSentryRuntimeConfig,
+  SENTRY_DATA_COLLECTION,
 } from "@/lib/telemetry/bootstrap-config";
 
 declare global {
@@ -23,7 +24,7 @@ function initBrowserSentry(config: FrontendSentryRuntimeConfig): void {
   Sentry.init({
     dsn: config.dsn,
     environment: config.environment,
-    sendDefaultPii: false,
+    dataCollection: SENTRY_DATA_COLLECTION,
     integrations: [
       Sentry.replayIntegration({
         maskAllText: true,

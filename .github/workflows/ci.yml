@@ -131,9 +131,11 @@ jobs:
 
           # Fall back to running integration if diff endpoints are unavailable.
           if [[ -z "${base_sha}" ]] || [[ "${base_sha}" =~ ^0+$ ]]; then
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "run_integration=true" >> "$GITHUB_OUTPUT"
-            echo "run_e2e=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "docs_only=false"
+              echo "run_integration=true"
+              echo "run_e2e=true"
+            } >> "$GITHUB_OUTPUT"
             echo "Unable to determine diff base; running integration and E2E." \
               >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -151,9 +153,11 @@ jobs:
           fi
 
           if [[ "${#changed_files[@]}" -eq 0 ]]; then
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "run_integration=true" >> "$GITHUB_OUTPUT"
-            echo "run_e2e=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "docs_only=false"
+              echo "run_integration=true"
+              echo "run_e2e=true"
+            } >> "$GITHUB_OUTPUT"
             echo "No changed files detected; running integration and E2E." \
               >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -1046,8 +1050,8 @@ jobs:
           failed=0
 
           echo "--- no svclb DaemonSet (--disable=servicelb) ---"
-          if kubectl -n kube-system get daemonset -o name \
-            | grep -q 'svclb'; then
+          daemonsets="$(kubectl -n kube-system get daemonset -o name)"
+          if grep -q 'svclb' <<<"${daemonsets}"; then
             echo "::error::A svclb DaemonSet exists. It contends with" \
               "hostNetwork Traefik for ports 80 and 443 and masquerades the" \
               "source address."
@@ -1579,10 +1583,24 @@ jobs:
       - name: Import images into k3d
         run: |
           set -euo pipefail
-          k3d image import \
+          # Save to a finished tarball first. Letting k3d save and import in
+          # one go races on Docker 29 (containerd image store): ctr reads a
+          # half-written tar, fails with "short read", and k3d still exits 0.
+          tarball="${RUNNER_TEMP}/k3d-images.tar"
+          docker save -o "${tarball}" \
             sre-simulator-frontend:pr \
-            sre-simulator-backend:pr \
-            --cluster "${K3D_CLUSTER}"
+            sre-simulator-backend:pr
+          k3d image import "${tarball}" --cluster "${K3D_CLUSTER}"
+          # k3d reports success even when ctr fails, so check the node.
+          node_images="$(
+            docker exec "k3d-${K3D_CLUSTER}-server-0" crictl images
+          )"
+          for image in sre-simulator-frontend sre-simulator-backend; do
+            if ! grep -q "${image}" <<<"${node_images}"; then
+              echo "::error::${image}:pr is missing on the k3d node."
+              exit 1
+            fi
+          done
 
       - name: Wait for bundled Traefik
         run: |
@@ -1808,7 +1826,6 @@ jobs:
         ${{
           vars.AUTH_SECRET_NAME ||
           secrets.AUTH_SECRET_NAME ||
-          vars.GITHUB_AUTH_SECRET_NAME ||
           secrets.GITHUB_AUTH_SECRET_NAME ||
           'sre-auth-secrets'
         }}
@@ -1914,11 +1931,12 @@ jobs:
         if: always()
         run: |
           if [[ -f "$LIVE_E2E_ARTIFACT_DIR/results.json" ]]; then
-            echo "### Live Playwright E2E" >> "$GITHUB_STEP_SUMMARY"
-            echo '```json' >> "$GITHUB_STEP_SUMMARY"
-            cat "$LIVE_E2E_ARTIFACT_DIR/results.json" \
-              >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "### Live Playwright E2E"
+              echo '```json'
+              cat "$LIVE_E2E_ARTIFACT_DIR/results.json"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload live E2E artifacts
