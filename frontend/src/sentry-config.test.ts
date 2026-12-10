@@ -33,7 +33,12 @@ describe("frontend server and edge sentry config", () => {
     expect(sentryMocks.init).toHaveBeenCalledWith({
       dsn: "https://public@example.ingest.sentry.io/1",
       environment: "production",
-      sendDefaultPii: false,
+      dataCollection: expect.objectContaining({
+        userInfo: false,
+        cookies: false,
+        httpBodies: [],
+        genAI: { inputs: false, outputs: false },
+      }),
     });
   });
 
@@ -43,7 +48,12 @@ describe("frontend server and edge sentry config", () => {
     expect(sentryMocks.init).toHaveBeenCalledWith({
       dsn: "https://public@example.ingest.sentry.io/1",
       environment: "production",
-      sendDefaultPii: false,
+      dataCollection: expect.objectContaining({
+        userInfo: false,
+        cookies: false,
+        httpBodies: [],
+        genAI: { inputs: false, outputs: false },
+      }),
     });
   });
 });

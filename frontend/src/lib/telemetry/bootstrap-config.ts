@@ -1,5 +1,22 @@
 const MIN_SAMPLE_RATE = 0;
 const MAX_SAMPLE_RATE = 1;
+
+// Sentry 11 collects user info, cookies, headers, bodies and AI inputs/outputs
+// unless told otherwise. Request bodies and AI payloads carry player chat, so
+// every category is switched off explicitly.
+export const SENTRY_DATA_COLLECTION = {
+  userInfo: false,
+  cookies: false,
+  httpHeaders: false,
+  httpBodies: [],
+  urlQueryParams: false,
+  graphQL: { document: false, variables: false },
+  genAI: { inputs: false, outputs: false },
+  mcp: { inputs: false, outputs: false },
+  databaseQueryData: false,
+  queues: false,
+  stackFrameVariables: false,
+};
 export const FRONTEND_SENTRY_RUNTIME_CONFIG_GLOBAL =
   "__SRESIM_SENTRY_BROWSER_CONFIG__";
 
