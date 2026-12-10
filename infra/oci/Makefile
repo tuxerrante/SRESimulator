@@ -281,6 +281,17 @@ endif
 # beats finding a truncated bucket name in a terraform command.
 override OCI_DOTENV_LINE := ^[[:blank:]]*(export[[:blank:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:blank:]]*=[[:blank:]]*([^[:blank:]\#]*)([[:blank:]]+\#.*)?[[:blank:]]*$$
 
+# GNU make exports command-line and environment variables, and from 4.4 every
+# exported variable is expanded into the environment of each $(shell ...)
+# call. The .oci-backend.env read below is the first such call, so a
+# `OCI_STATE_NAMESPACE='$$(shell ...)'` would run there, before its guard.
+# Recipes read these values through $(...) expansion, never the environment.
+# Only variables that arrived from outside are unexported: `unexport` on an
+# undefined name defines it, which would defeat the `?=` and $(origin) checks.
+$(foreach v,OCI_STATE_KEY OCI_STATE_BUCKET OCI_STATE_NAMESPACE OCI_STATE_REGION \
+  OCI_STATE_COMPARTMENT_OCID OCI_STATE_ENDPOINT,\
+  $(if $(filter command% environment%,$(origin $(v))),$(eval unexport $(v))))
+
 ifneq ($(wildcard $(OCI_BACKEND_ENV_FILE)),)
 override OCI_BACKEND_ENV_TEXT := $(shell tr -d '\r' < $(OCI_BACKEND_ENV_FILE) | \
   sed -n -E -e 's/$(OCI_DOTENV_LINE)/\2=\3/p')
