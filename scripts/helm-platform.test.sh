@@ -566,7 +566,7 @@ while IFS= read -r ref; do
   object_name="${object_name%@kubernetescrd}"
   grep -Eq "^  name: ${object_name}$" "${traefik_mw_render}" || \
     fail "The Ingress references middleware '${object_name}' but no Middleware object of that name is rendered."
-done < <(printf '%s' "${middleware_ref}" | tr ',' '\n')
+done < <(printf '%s\n' "${middleware_ref}" | tr ',' '\n')
 
 # Enabling one must not drag in the other, and the document separator has to
 # follow the same condition or the render grows a stray empty document.
@@ -588,6 +588,19 @@ fi
 
 grep -Fq 'router.middlewares: oci-live-sre-simulator-ratelimit@kubernetescrd' "${traefik_mw_partial_render}" || \
   fail "With one middleware enabled the annotation must reference exactly that one."
+
+# An operator-supplied chain (ForwardAuth, an IP allowlist) must survive
+# enabling a limiter, and run ahead of it.
+helm template sre-simulator "${CHART_DIR}" \
+  --namespace oci-live \
+  --set exposure.mode=ingress \
+  --set exposure.host=ingress.example.com \
+  --set exposure.scheme=https \
+  --set ingress.className=traefik \
+  --set-string 'ingress.annotations.traefik\.ingress\.kubernetes\.io/router\.middlewares=auth-forwardauth@kubernetescrd' \
+  --set ingress.traefik.rateLimit.enabled=true >"${traefik_mw_partial_render}"
+grep -Fq 'router.middlewares: auth-forwardauth@kubernetescrd,oci-live-sre-simulator-ratelimit@kubernetescrd' "${traefik_mw_partial_render}" || \
+  fail "Enabling a limiter must keep a middleware chain supplied through ingress.annotations, ahead of the limiter."
 
 # Route and gateway exposure never see a Traefik Ingress, so the Middlewares
 # would be orphaned CRDs the cluster may not even have registered.
