@@ -868,11 +868,18 @@ function createSlidingWindowRateLimit(options: {
    * where it was, which is what keeps `aiRateLimit` unchanged.
    */
   keyPrefix?: string;
+  /**
+   * One bucket for every caller instead of one per identity. A per-identity
+   * cap bounds nothing in aggregate once callers can vary their identity --
+   * with `TRUST_PROXY_HEADERS` every signed client IP gets its own bucket --
+   * so a limiter that rations a shared resource must not key on the caller.
+   */
+  deploymentWide?: boolean;
 }): RequestHandler {
   return async (req: Request, res: Response, next: NextFunction) => {
     const limit = options.max();
     const windowMs = options.windowMs();
-    const identity = await getRateLimitKey(req);
+    const identity = options.deploymentWide ? "deployment" : await getRateLimitKey(req);
     const key = options.keyPrefix ? `${options.keyPrefix}:${identity}` : identity;
     const nowMs = Date.now();
 
@@ -978,10 +985,10 @@ export const aiBudgetReadRateLimit: RequestHandler = createSlidingWindowRateLimi
  *
  * Sized for a monitor, not a player: this is an operator check, so five a
  * minute is generous and anything above it is a loop. The cap is
- * deployment-wide for the same reason `aiBudgetReadRateLimit` is -- behind
- * the Next.js proxy every anonymous caller resolves to one identity -- and
- * that is the right shape here, because the thing being rationed is the
- * shared account rather than any one caller's allowance.
+ * deployment-wide by key, not by accident of the proxy: one bucket for every
+ * caller, because the thing being rationed is the shared account rather than
+ * any one caller's allowance, and a per-identity bucket would let a caller
+ * fan out across signed client IPs and spend the day five probes at a time.
  *
  * It does not replace the budget. The budget caps the day; this caps the rate
  * at which one unauthenticated endpoint is allowed to eat it.
@@ -990,6 +997,7 @@ export const aiLiveProbeRateLimit: RequestHandler = createSlidingWindowRateLimit
   windowMs: getAiRateLimitWindowMs,
   max: getAiLiveProbeRateLimitMax,
   keyPrefix: "ai-live-probe",
+  deploymentWide: true,
   message: {
     error: "Too many live AI probes. Please slow down and try again in a moment.",
   },

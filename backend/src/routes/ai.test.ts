@@ -2,6 +2,7 @@ import express from "express";
 import { get, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSignedClientIp } from "../../../shared/auth/client-ip";
 
 const TEST_ENV_KEYS = [
   "AI_PROVIDER",
@@ -462,6 +463,31 @@ describe("GET /api/ai/probe", () => {
     } finally {
       await close(server);
     }
+  });
+
+  it("caps live probes for the whole deployment, not per client IP", async () => {
+    // With signed client IPs every caller resolves to its own identity, so a
+    // per-identity bucket would let a fan-out across IPs spend the shared day
+    // five probes at a time.
+    process.env.ANTI_ABUSE_HMAC_SECRET = "probe-test-secret";
+    process.env.AI_LIVE_PROBE_RATE_LIMIT_MAX = "2";
+
+    await withAiServer(async (baseUrl) => {
+      const statuses = [];
+      for (const ip of ["203.0.113.1", "203.0.113.2", "203.0.113.3"]) {
+        statuses.push(
+          (await fetch(`${baseUrl}/probe?live=true`, {
+            headers: {
+              "x-sresim-client-ip": ip,
+              "x-sresim-client-ip-signature": createSignedClientIp(ip, "probe-test-secret"),
+            },
+          })).status,
+        );
+      }
+
+      expect(statuses).toEqual([200, 200, 429]);
+      expect(generateAiText).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("does not let an unauthorized flood spend the operator's probe allowance", async () => {
