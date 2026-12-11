@@ -577,10 +577,26 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
     });
 
     it("handles empty/default gameplay fields", async () => {
-      await stores.metrics.recordGameplay({});
+      // A nickname is the only field set, so teardown can delete the row.
+      const nick = trackNickname(shortId("dflt"));
+      await stores.metrics.recordGameplay({ nickname: nick });
 
-      const history = await stores.metrics.getPlayerHistory("");
-      expect(history.length).toBeGreaterThanOrEqual(0);
+      const history = await stores.metrics.getPlayerHistory(nick);
+      expect(history).toHaveLength(1);
+      expect(history[0]).toMatchObject({
+        nickname: nick,
+        platform: "aro-classic",
+        trafficSource: "player",
+        lifecycleState: "completed",
+        commandCount: 0,
+        commandsExecuted: [],
+        scoringEvents: [],
+        chatMessageCount: 0,
+        completed: true,
+        metadata: {},
+      });
+      expect(history[0].difficulty ?? null).toBeNull();
+      expect(history[0].scoreTotal ?? null).toBeNull();
     });
 
     it("dedupes duplicate lifecycle inserts for the same session token", async () => {
