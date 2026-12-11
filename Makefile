@@ -3,7 +3,7 @@
        lint lint-ts lint-backend lint-unused-exports lint-yaml lint-md \
        typecheck typecheck-backend validate \
        security audit lockfile-lint gitleaks grype require-mssql-sa-password require-mssql-database-url require-postgres-database-url \
-       test test-shell test-integration test-e2e-live playwright-install test-mssql dev-db smoke-backend-mssql smoke-backend-postgres smoke-local-vertex release-prepare verify-release-version env-check cluster-capacity-report aro-login aks-login e2e-azure-route e2e-azure-route-up e2e-azure-route-refresh e2e-azure-route-down \
+       test test-shell test-integration test-e2e-live playwright-install test-mssql test-postgres dev-db dev-db-mssql smoke-backend-mssql smoke-backend-postgres smoke-local-vertex release-prepare verify-release-version env-check cluster-capacity-report aro-login aks-login e2e-azure-route e2e-azure-route-up e2e-azure-route-refresh e2e-azure-route-down \
        prod-up prod-up-tag prod-down prod-status public-exposure-audit db-mode-check db-port-forward-check db-inspect db-inspect-live db-admin-stats db-admin-stats-live geneva-suppression-check prod-up-final \
        build dev start capture-readme-hero \
        docker-build-frontend docker-build-backend docker-build \
@@ -409,7 +409,20 @@ require-postgres-database-url:
 	echo "Use an operator-provided value from your shell or an untracked env file such as $(BACKEND_DIR)/.env.local."; \
 	exit 1
 
-dev-db: require-mssql-sa-password ## Start Azure SQL Edge container for local development
+POSTGRES_LOCAL_URL ?= postgres://sresimulator@localhost:5432/sresimulator
+
+dev-db: ## Start the local Postgres container (the default storage backend)
+	@set -e; \
+	docker compose up -d --wait postgres; \
+	echo "Postgres is ready at $(POSTGRES_LOCAL_URL)"; \
+	echo "backend/.env.local.example sets STORAGE_BACKEND=postgres and this DATABASE_URL."
+
+test-postgres: dev-db ## Run the store contract suite against the local Postgres container
+	cd $(BACKEND_DIR) && STORAGE_BACKEND=postgres \
+		DATABASE_URL="$${POSTGRES_DATABASE_URL:-$(POSTGRES_LOCAL_URL)}" \
+		npx vitest run -c vitest.integration.config.ts
+
+dev-db-mssql: require-mssql-sa-password ## Start Azure SQL Edge container for local MSSQL development
 	@set -e; \
 	LOCAL_SERVER_URL="Server=localhost;User Id=sa;Password=$${MSSQL_SA_PASSWORD};TrustServerCertificate=true"; \
 	docker compose up -d sqlserver; \
@@ -439,7 +452,7 @@ dev-db: require-mssql-sa-password ## Start Azure SQL Edge container for local de
 		  .catch(e => { console.error(e.message); process.exit(1); });"; \
 	echo "SQL Edge ready on localhost:1433 (database: sresimulator)"
 
-test-mssql: dev-db ## Run MSSQL integration tests against local SQL Edge container
+test-mssql: dev-db-mssql ## Run MSSQL integration tests against local SQL Edge container
 	@set -e; \
 	DATABASE_URL="$${MSSQL_DATABASE_URL:-}"; \
 	if [ -z "$$DATABASE_URL" ]; then \
@@ -466,7 +479,7 @@ smoke-backend-mssql: require-mssql-database-url ## Start backend with MSSQL and 
 		  .then(() => process.exit(0)) \
 		  .catch(() => process.exit(1));"; then \
 		echo "MSSQL endpoint is not reachable at DATABASE_URL."; \
-		echo "Run 'make dev-db' locally or provide a reachable MSSQL endpoint."; \
+		echo "Run 'make dev-db-mssql' locally or provide a reachable MSSQL endpoint."; \
 		exit 1; \
 	fi; \
 	echo "Starting backend with STORAGE_BACKEND=mssql on port $$PORT"; \

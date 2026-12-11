@@ -549,7 +549,7 @@ T-SQL queries and migrations locally without an Azure subscription.
 
 ```bash
 # Start SQL Edge and create the sresimulator database
-make dev-db
+make dev-db-mssql
 
 # Run all integration tests against the real SQL engine
 make test-mssql
@@ -558,9 +558,9 @@ make test-mssql
 docker compose down
 ```
 
-`make dev-db` starts the container, polls for TCP readiness, waits for
+`make dev-db-mssql` starts the container, polls for TCP readiness, waits for
 the SQL engine to accept queries, and creates the `sresimulator` database.
-`make test-mssql` depends on `dev-db` and runs the full integration test
+`make test-mssql` depends on `dev-db-mssql` and runs the full integration test
 suite with `STORAGE_BACKEND=mssql`.
 
 CI runs the same tests automatically via an `integration-test-mssql` job
@@ -646,8 +646,17 @@ line-by-line SQL, which is the stronger guarantee of the two.
 
 ### Local Postgres testing
 
+Postgres is the default local backend: `backend/.env.local.example` sets
+`STORAGE_BACKEND=postgres` with the URL `make dev-db` serves.
+
 ```bash
-# Contract suite against a real engine
+# Start Postgres 17 on localhost:5432 (loopback only, no password)
+make dev-db
+
+# Contract suite against it (POSTGRES_DATABASE_URL overrides the URL)
+make test-postgres
+
+# Contract suite against any other engine
 STORAGE_BACKEND=postgres DATABASE_URL=postgres://... make test-integration
 
 # Backend startup + DB-backed route (GET /api/scores)
