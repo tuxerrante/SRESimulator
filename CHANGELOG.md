@@ -7,6 +7,95 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-11
+
+### Added (0.6.0)
+
+- OpenRouter is a third AI provider, enabled with `AI_PROVIDER=openrouter` and
+  configured through the `AI_OPENROUTER_*` variables. Out-of-credit (402) and
+  day-capped 429 responses skip retries and degrade to simulated output labelled
+  `quota_exhausted`; `AI_DEGRADE_ON_QUOTA_EXHAUSTED=false` restores the plain
+  throttle errors. Azure OpenAI and Vertex behaviour is unchanged.
+  ([#405](https://github.com/tuxerrante/SRESimulator/pull/405))
+- A global minute/day AI spend budget protects OpenRouter's account-wide free
+  tier. When the day is spent, chat and commands answer with simulated output
+  and new scenarios come from the curated catalog. `GET /api/ai/budget` reports
+  the remaining budget without consuming it, and a home-page banner warns at 20%
+  remaining and when answers are simulated. The budget fails closed by default
+  (`AI_GLOBAL_BUDGET_FAIL_MODE`) and is active only with `AI_PROVIDER=openrouter`.
+  ([#406](https://github.com/tuxerrante/SRESimulator/pull/406))
+- A Neon-ready Postgres storage backend, selected with
+  `STORAGE_BACKEND=postgres`, alongside MSSQL and JSON. It ships a single
+  migration baseline, runs the same store contract suite as MSSQL, and is the
+  local `make dev-db` default. The `/readyz` database ping is opt-in
+  (`READYZ_DB_CHECK_INTERVAL_MS`) so Neon's free compute can autosuspend.
+  ([#409](https://github.com/tuxerrante/SRESimulator/pull/409))
+- An OCI k3s deploy flavor: `scripts/oci-deploy.sh` and the `oci-up`,
+  `oci-refresh`, `oci-down` and `oci-status` Make targets. It needs only a
+  kubeconfig and refuses an image tag without a `linux/arm64` manifest. The
+  chart gains `ai.openrouter.*` values and optional Traefik `rateLimit` and
+  `inFlightReq` middlewares, all off by default.
+  ([#410](https://github.com/tuxerrante/SRESimulator/pull/410))
+- `infra/oci/`, a Terraform root for a single Oracle Cloud Always Free A1.Flex
+  VM running k3s, with a credential-free `terraform-validate` CI job covering
+  both Terraform roots. `terraform apply` stays a manual operator step.
+  ([#401](https://github.com/tuxerrante/SRESimulator/pull/401))
+- An `oci-shape-e2e` CI job that boots k3s with the instance's Traefik
+  configuration on a free arm64 runner and checks the rollout, the
+  client-IP-preserving `hostNetwork` shape and the HTTP redirect.
+  ([#402](https://github.com/tuxerrante/SRESimulator/pull/402))
+- Container images are published for `linux/amd64` and `linux/arm64`, built on
+  native runners and tagged once as a multi-arch manifest list.
+  ([#403](https://github.com/tuxerrante/SRESimulator/pull/403))
+- `frontend.trustedClientIpHeader` (`TRUSTED_CLIENT_IP_HEADER`) selects the
+  proxy header the frontend trusts for the client IP. The default stays
+  `x-envoy-external-address`, so existing AKS renders are unchanged.
+  ([#404](https://github.com/tuxerrante/SRESimulator/pull/404))
+
+### Changed (0.6.0)
+
+- `values-oci.yaml` is a deployable profile: Postgres from the `neon-db` Secret,
+  OpenRouter from the `openrouter` Secret, mock AI off, and runtime auth from the
+  `sre-simulator-auth` Secret, which the deploy script preflights. Behind
+  Cloudflare the client IP comes from `CF-Connecting-IP` and is forwarded to the
+  backend HMAC-signed, so per-player limits apply.
+  ([#429](https://github.com/tuxerrante/SRESimulator/pull/429))
+- The merge-blocking browser gate is `free-e2e`: a credential-free k3d cluster
+  that deploys the real chart with mock AI and JSON storage and runs the
+  Playwright suite, so fork and Dependabot PRs are gated too.
+  ([#397](https://github.com/tuxerrante/SRESimulator/pull/397))
+- `@sentry/nextjs` and `@sentry/node` move to 11, and both apps turn off every
+  Sentry data-collection category through `SENTRY_DATA_COLLECTION`, because
+  request bodies and AI payloads carry player chat.
+  ([#428](https://github.com/tuxerrante/SRESimulator/pull/428))
+- `make audit` and the pre-commit hook audit both the frontend and backend
+  workspaces at `moderate` severity.
+  ([#408](https://github.com/tuxerrante/SRESimulator/pull/408))
+- `helm-integration.yml` documents why its `localtest.me` host is safe there and
+  must not be copied into a browser-facing job.
+  ([#400](https://github.com/tuxerrante/SRESimulator/pull/400))
+
+### Fixed (0.6.0)
+
+- Clears the December 2026 dependency advisories (including Next.js, Sentry
+  and `proxy-addr`) with in-range lockfile refreshes and the Sentry 11 upgrade,
+  plus five moderate backend advisories (`qs`, `vitest`, `@humanfs/node`).
+  ([#428](https://github.com/tuxerrante/SRESimulator/pull/428),
+  [#408](https://github.com/tuxerrante/SRESimulator/pull/408))
+- Raises the frontend `postcss` override to 8.5.28, so `vite` no longer runs
+  below its declared minimum.
+  ([#396](https://github.com/tuxerrante/SRESimulator/pull/396))
+- `scripts/helm-platform.test.sh` no longer leaks temp files when an assertion
+  fails, and the operations docs name the correct NetworkPolicy.
+  ([#399](https://github.com/tuxerrante/SRESimulator/pull/399))
+
+### Removed (0.6.0)
+
+- The Azure-backed `live-e2e` job, the Dependabot E2E workflows and the weekly
+  E2E namespace cleanup, with their scripts, Make targets and repository
+  variables. `free-e2e` is the single browser gate for every PR.
+  ([#427](https://github.com/tuxerrante/SRESimulator/pull/427))
+
 ## [0.5.1] - 2026-08-25
 
 ### Changed (0.5.1)
