@@ -164,7 +164,7 @@ jobs:
           fi
 
           # docs_only skips the (cheap) integration suites. e2e_exempt also
-          # skips the expensive, manually-approved live-e2e cluster gate. Both
+          # skips the free-e2e browser gate (k3d + Playwright). Both
           # are strict positive allowlists: any file outside the allowlist
           # forces the corresponding suite to run (fail-safe default). The e2e
           # allowlist is a superset of docs (it additionally permits inert
@@ -172,14 +172,12 @@ jobs:
           # runtime, build, or deploy behavior and so cannot change an E2E
           # outcome. Anything that can — source, .github/**, scripts/**,
           # helm/**, infra/**, Dockerfiles, package/lock files, Makefile — is
-          # unlisted and therefore always runs the live gate.
+          # unlisted and therefore always runs the browser gate.
           #
           # knowledge_base/*.md is deliberately NOT e2e-exempt: those markdown
-          # files are loaded into the live AI context, so a change there can
-          # alter real model output. live-e2e (real AI) is the only gate that
-          # exercises that path — the integration suites run on mock AI — so a
-          # knowledge_base edit must always run the live gate even though it is
-          # still docs_only for the mock-AI integration suites.
+          # files are runtime content loaded into the AI context, so a
+          # knowledge_base edit always runs the browser gate even though it is
+          # still docs_only for the integration suites.
           #
           # Note: these are `case` patterns, not filename globs. In a `case`
           # (and `[[ ==` ]]) the `*` wildcard matches `/`, so `docs/*` and
@@ -224,11 +222,11 @@ jobs:
 
           if [[ "${e2e_exempt}" == "true" ]]; then
             echo "run_e2e=false" >> "$GITHUB_OUTPUT"
-            echo "Inert change (docs/repo-meta only); live E2E skipped." \
+            echo "Inert change (docs/repo-meta only); browser E2E skipped." \
               >> "$GITHUB_STEP_SUMMARY"
           else
             echo "run_e2e=true" >> "$GITHUB_OUTPUT"
-            echo "Runtime-relevant change; live E2E enabled." \
+            echo "Runtime-relevant change; browser E2E enabled." \
               >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -1635,10 +1633,9 @@ jobs:
             --dry-run=client -o yaml |
             kubectl apply -f -
 
-          # Three values files, then the mock-AI / JSON-storage overrides that
-          # the Dependabot E2E path already proves the browser suite passes
-          # against. AI and storage stay at chart defaults in values-oci.yaml
-          # itself, so they have to be set here.
+          # Three values files, then the mock-AI / JSON-storage overrides.
+          # AI and storage stay at chart defaults in values-oci.yaml itself,
+          # so they have to be set here.
           helm upgrade --install "${E2E_RELEASE}" ./helm/sre-simulator \
             --namespace "${E2E_NAMESPACE}" \
             --values ./helm/sre-simulator/values.yaml \
@@ -1669,12 +1666,9 @@ jobs:
         run: |
           set -euo pipefail
           # values-oci.yaml sets storage.storageClass: local-path, and this
-          # gate exists to be the regression test for that file. The gate used
-          # to pass --set storage.enabled=false, lifted from dependabot-e2e
-          # where the target is AKS; on k3d the whole point is that the k3s
-          # local-path provisioner is there. With the PVC suppressed the
-          # backend ran on an emptyDir and the profile's storage setting was
-          # never read, so the gate reported coverage it did not have.
+          # gate exists to be the regression test for that file. Keep the PVC
+          # enabled: with storage.enabled=false the backend runs on an
+          # emptyDir and the profile's storage setting is never exercised.
           #
           # helm --wait does not wait on a PVC, and local-path binds
           # WaitForFirstConsumer, so this reads the bound state rather than
@@ -1770,198 +1764,10 @@ jobs:
         if: always()
         run: k3d cluster delete "${K3D_CLUSTER}" || true
 
-  live-e2e:
-    needs:
-      - changes
-      - lint-typecheck
-      - test
-      - integration-test
-      - integration-test-mssql
-      - security
-      - helm-validate
-      - docker-build
-    if: >-
-      always() &&
-      vars.LIVE_E2E_ENABLED == 'true' &&
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.user.login != 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      needs.changes.result == 'success' &&
-      needs.changes.outputs.run_e2e != 'false' &&
-      needs.lint-typecheck.result == 'success' &&
-      needs.test.result == 'success' &&
-      needs.security.result == 'success' &&
-      needs.helm-validate.result == 'success' &&
-      needs.docker-build.result == 'success' &&
-      (
-        needs.changes.outputs.run_integration != 'true' ||
-        (
-          needs.integration-test.result == 'success' &&
-          needs.integration-test-mssql.result == 'success'
-        )
-      )
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    environment:
-      name: live-e2e
-    concurrency:
-      group: sresimulator-live-e2e-pr-${{ github.event.pull_request.number }}
-      cancel-in-progress: false
-    permissions:
-      contents: read
-      packages: write
-    env:
-      CLUSTER_FLAVOR: aks
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      AKS_RG: ${{ secrets.AKS_RG }}
-      AKS_CLUSTER: ${{ secrets.AKS_CLUSTER }}
-      AOAI_RG: ${{ secrets.AOAI_RG }}
-      AOAI_ACCOUNT: ${{ secrets.AOAI_ACCOUNT }}
-      AOAI_DEPLOYMENT: ${{ secrets.AOAI_DEPLOYMENT }}
-      AOAI_DEPLOYMENT_CHAT: ${{ secrets.AOAI_DEPLOYMENT_CHAT }}
-      AOAI_DEPLOYMENT_COMMAND: ${{ secrets.AOAI_DEPLOYMENT_COMMAND }}
-      AOAI_DEPLOYMENT_SCENARIO: ${{ secrets.AOAI_DEPLOYMENT_SCENARIO }}
-      AOAI_DEPLOYMENT_PROBE: ${{ secrets.AOAI_DEPLOYMENT_PROBE }}
-      GITHUB_AUTH_SECRET_NAME: >-
-        ${{
-          vars.AUTH_SECRET_NAME ||
-          secrets.AUTH_SECRET_NAME ||
-          secrets.GITHUB_AUTH_SECRET_NAME ||
-          'sre-auth-secrets'
-        }}
-      AUTH_SECRET_SOURCE_NAMESPACE: ${{ secrets.PROD_NAMESPACE }}
-      DB_SECRET_NAME: ${{ secrets.DB_SECRET_NAME }}
-      DB_SECRET_SOURCE_NAMESPACE: ${{ secrets.PROD_NAMESPACE }}
-      PROD_NAMESPACE: ${{ secrets.PROD_NAMESPACE }}
-      E2E_NAMESPACE_PREFIX: sre-pr-${{ github.event.number }}
-      E2E_METADATA_FILE: data/live-e2e-${{ github.event.number }}.env
-      E2E_RELEASE: sre-simulator
-      AKS_E2E_EXPOSURE_MODE: none
-      AKS_E2E_PUSH_DEV_IMAGES: "true"
-      # Reuse the previous push's image layers instead of reinstalling
-      # node_modules and rebuilding the frontend bundle every time. The deploy
-      # step spent 116 of its 196 seconds rebuilding images that had not
-      # changed.
-      AKS_E2E_IMAGE_CACHE: "true"
-      AKS_E2E_DEV_IMAGE_TAG_SUFFIX: dev
-      GHCR_USERNAME: ${{ github.actor }}
-      GH_TOKEN: ${{ github.token }}
-      TURNSTILE_TEST_MODE: "true"
-      LOCAL_TEST_VERIFICATION_ENABLED: "true"
-      LIVE_E2E_ARTIFACT_DIR: >-
-        data/playwright-live-e2e-${{ github.event.number }}
-      LIVE_E2E_VIEWER_PREFIX: >-
-        pr-${{ github.event.number }}-${{ github.run_id }}
-    steps:
-      - name: Harden runner
-        # v2.21.0
-        uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
-        with:
-          egress-policy: audit
-
-      - name: Checkout
-        # v6.0.2
-        uses: >-
-          actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-
-      - name: Setup Bun toolchain
-        uses: ./.github/actions/setup-bun-toolchain
-
-      - name: Install dependencies
-        run: make install
-
-      - name: Setup Helm
-        # v5.0.0
-        uses: >-
-          azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
-
-      - name: Azure login
-        # v3.0.0
-        uses: >-
-          azure/login@f5d393ae46f8fde4be8b75f32e3fc50e654ad0ca
-        with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
-
-      - name: Validate privileged E2E configuration
-        run: |
-          set -euo pipefail
-          missing=()
-          for name in \
-            AZURE_SUBSCRIPTION_ID AKS_RG AKS_CLUSTER \
-            AOAI_RG AOAI_ACCOUNT AOAI_DEPLOYMENT \
-            GITHUB_AUTH_SECRET_NAME DB_SECRET_NAME PROD_NAMESPACE; do
-            if [[ -z "${!name:-}" ]]; then
-              missing+=("$name")
-            fi
-          done
-          if [[ "${#missing[@]}" -gt 0 ]]; then
-            echo "Missing live E2E configuration: ${missing[*]}"
-            exit 1
-          fi
-
-      - name: Deploy PR head to isolated E2E namespace
-        run: make e2e-azure-route-up
-
-      - name: Install Playwright Chromium
-        run: make playwright-install
-
-      - name: Run live Playwright platform flows
-        run: |
-          set -euo pipefail
-          ns="$(sed -n 's/^NS=//p' "$E2E_METADATA_FILE")"
-          base_url="$(sed -n 's/^URL=//p' "$E2E_METADATA_FILE")"
-          session_secret="$(
-            kubectl -n "$ns" get "secret/$GITHUB_AUTH_SECRET_NAME" \
-              -o jsonpath='{.data.auth-session-secret}' |
-              base64 --decode
-          )"
-          if [[ -z "$ns" || -z "$base_url" || -z "$session_secret" ]]; then
-            echo "E2E metadata or auth session secret is missing."
-            exit 1
-          fi
-          export LIVE_E2E_BASE_URL="$base_url"
-          export LIVE_E2E_AUTH_SESSION_SECRET="$session_secret"
-          make test-e2e-live
-          unset LIVE_E2E_AUTH_SESSION_SECRET session_secret
-
-      - name: Add live E2E result summary
-        if: always()
-        run: |
-          if [[ -f "$LIVE_E2E_ARTIFACT_DIR/results.json" ]]; then
-            {
-              echo "### Live Playwright E2E"
-              echo '```json'
-              cat "$LIVE_E2E_ARTIFACT_DIR/results.json"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Upload live E2E artifacts
-        if: always()
-        # v4.6.2
-        uses: >-
-          actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: live-e2e-pr-${{ github.event.number }}
-          path: ${{ env.LIVE_E2E_ARTIFACT_DIR }}
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Remove temporary E2E namespace
-        if: always()
-        run: |
-          if [[ -f "$E2E_METADATA_FILE" ]]; then
-            make e2e-azure-route-down
-          fi
-
   ci-gate:
     if: always()
     permissions:
       contents: read
-      statuses: read
     needs:
       - tag-mainline-check
       - changes
@@ -1975,7 +1781,6 @@ jobs:
       - oci-shape-e2e
       - docker-build
       - free-e2e
-      - live-e2e
     runs-on: ubuntu-latest
     steps:
       - name: Verify all jobs passed
@@ -1995,33 +1800,7 @@ jobs:
           OCI_SHAPE_RESULT: ${{ needs.oci-shape-e2e.result }}
           DOCKER_RESULT: ${{ needs.docker-build.result }}
           FREE_E2E_RESULT: ${{ needs.free-e2e.result }}
-          LIVE_E2E_RESULT: ${{ needs.live-e2e.result }}
-          # Unset by default, which is what keeps the Azure-backed live-e2e
-          # job skipped and out of the merge decision.
-          LIVE_E2E_ENABLED: ${{ vars.LIVE_E2E_ENABLED }}
-          # Likewise unset by default. dependabot-e2e deploys to the same dead
-          # AKS cluster, so its status can never reach success and polling for
-          # it would freeze every bot PR for 70 minutes. The same variable
-          # gates dependabot-e2e.yml's own entry job, so unset means the run
-          # never starts rather than starting and being ignored here -- the
-          # two have to agree, or ci-gate would wait for a status nothing is
-          # going to publish. The whole path is deleted in a follow-up; the
-          # variable keeps it recoverable until then.
-          DEPENDABOT_E2E_ENABLED: ${{ vars.DEPENDABOT_E2E_ENABLED }}
           EVENT_NAME: ${{ github.event_name }}
-          # live-e2e also skips for fork PRs, because it releases cluster and
-          # AI credentials to PR code. ci-gate has to know that, or enabling
-          # the optional Azure path would fail every fork PR on a job that was
-          # never eligible to run.
-          IS_SAME_REPO_PR: >-
-            ${{ github.event_name == 'pull_request' &&
-                github.event.pull_request.head.repo.full_name ==
-                github.repository }}
-          IS_DEPENDABOT: >-
-            ${{ github.event_name == 'pull_request' &&
-                github.event.pull_request.user.login == 'dependabot[bot]' }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           failed=false
           failed_jobs=()
@@ -2042,9 +1821,6 @@ jobs:
           echo "  docker-build:               ${DOCKER_RESULT}"
           echo "  run browser e2e:            ${RUN_E2E}"
           echo "  free-e2e:                   ${FREE_E2E_RESULT}"
-          echo "  live-e2e enabled:           ${LIVE_E2E_ENABLED:-false}"
-          echo "  dependabot-e2e enabled:     ${DEPENDABOT_E2E_ENABLED:-false}"
-          echo "  live-e2e:                   ${LIVE_E2E_RESULT}"
 
           for name_result in \
             "tag-mainline-check:${TAG_MAINLINE_RESULT}" \
@@ -2065,86 +1841,14 @@ jobs:
           done
 
           if [[ "${EVENT_NAME}" == "pull_request" ]]; then
-            if [[ "${IS_DEPENDABOT}" == "true" &&
-                  "${DEPENDABOT_E2E_ENABLED}" == "true" ]]; then
-              # Dependabot E2E runs claim a namespace from a fixed-size pool
-              # and a single run takes ~20 minutes, so once every slot is busy
-              # the wait has to cover a queue of PRs, not a single run.
-              dependabot_e2e_state=""
-              for _ in $(seq 1 210); do
-                dependabot_e2e_state="$(
-                  gh api \
-                    "repos/${GITHUB_REPOSITORY}/commits/${PR_HEAD_SHA}/status" \
-                    --jq '
-                      [
-                        .statuses[] |
-                        select(.context == "dependabot-e2e")
-                      ] |
-                      sort_by(.created_at) |
-                      last |
-                      .state // ""
-                    '
-                )"
-                case "${dependabot_e2e_state}" in
-                  success)
-                    break
-                    ;;
-                  failure|error)
-                    break
-                    ;;
-                esac
-                sleep 20
-              done
-              if [[ "${dependabot_e2e_state}" != "success" ]]; then
-                failed=true
-                failed_jobs+=(
-                  "dependabot-e2e (${dependabot_e2e_state:-missing})"
-                )
-                case "${dependabot_e2e_state}" in
-                  ""|pending)
-                    echo ""
-                    echo "The dependabot-e2e status never reached a terminal" \
-                      "state within the wait window."
-                    echo "This usually means every namespace in the" \
-                      "Dependabot E2E pool was busy, so the run could not" \
-                      "claim a slot. Check DEPENDABOT_E2E_NAMESPACE_POOL and" \
-                      "whether the pool is large enough for the number of" \
-                      "open Dependabot PRs."
-                    echo "It is not evidence that this dependency update is" \
-                      "broken. Re-run 'Dependabot E2E Build' for this PR once" \
-                      "the pool has capacity."
-                    ;;
-                esac
-              fi
-            fi
-
-            # free-e2e gates Dependabot PRs too, so this is a separate `if`
-            # rather than another arm of the chain above. With
-            # DEPENDABOT_E2E_ENABLED unset the free k3d gate is the only
-            # browser gate a bot PR has to satisfy; set it to 'true' and the
-            # pooled AKS status has to be green as well.
+            # free-e2e (k3d, mock AI) is the browser gate for every PR,
+            # Dependabot and fork PRs included.
             if [[ "${RUN_E2E}" == "false" ]]; then
               echo "Browser E2E intentionally skipped (inert docs/repo-meta" \
                 "change)."
-            else
-              if [[ "${FREE_E2E_RESULT}" != "success" ]]; then
-                failed=true
-                failed_jobs+=("free-e2e (${FREE_E2E_RESULT})")
-              fi
-              # live-e2e is opt-in: without vars.LIVE_E2E_ENABLED the job is
-              # skipped, and a skipped job must not block the merge. The two
-              # extra conditions mirror the job's own `if:` -- it also skips
-              # for Dependabot and for fork PRs, so without them, turning the
-              # variable on would fail every such PR with "live-e2e (skipped)"
-              # for a job that was never eligible. free-e2e above is what
-              # gates those PRs.
-              if [[ "${LIVE_E2E_ENABLED}" == "true" &&
-                    "${IS_DEPENDABOT}" != "true" &&
-                    "${IS_SAME_REPO_PR}" == "true" &&
-                    "${LIVE_E2E_RESULT}" != "success" ]]; then
-                failed=true
-                failed_jobs+=("live-e2e (${LIVE_E2E_RESULT})")
-              fi
+            elif [[ "${FREE_E2E_RESULT}" != "success" ]]; then
+              failed=true
+              failed_jobs+=("free-e2e (${FREE_E2E_RESULT})")
             fi
           else
             echo "Browser E2E is required for pull requests only."

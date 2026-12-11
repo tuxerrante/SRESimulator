@@ -2070,9 +2070,8 @@ run_e2e_image_cache_check() {
     fail "image build should not call docker when BUN_VERSION cannot be resolved"
   fi
 
-  # The registry cache must stay opt-in for Make-driven and operator runs: the
-  # live-e2e job writes that ref from pull-request head code, and an operator
-  # run deploys with real secrets.
+  # The registry cache must stay opt-in for Make-driven and operator runs: an
+  # operator run deploys with real secrets.
   if ! grep -rn "AKS_E2E_IMAGE_CACHE ?= false" "$ROOT_DIR/Makefile" >/dev/null 2>&1; then
     fail "the AKS E2E registry image cache must stay opt-in in the Makefile"
   fi
@@ -2126,23 +2125,20 @@ run_workflow_buildx_cache_order_check() {
 
   buildx_action="docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e"
 
-  assert_contains "$buildx_action" "$ROOT_DIR/.github/workflows/dependabot-e2e-build.yml"
   assert_contains "$buildx_action" "$ROOT_DIR/.github/workflows/helm-integration.yml"
-  assert_contains "# v4.3.0" "$ROOT_DIR/.github/workflows/dependabot-e2e-build.yml"
   assert_contains "# v4.3.0" "$ROOT_DIR/.github/workflows/helm-integration.yml"
   assert_contains "# v7.3.0" "$ROOT_DIR/.github/workflows/build-push.yml"
 
   # The trusted release publish must not consume any mutable cache that a
-  # pull-request run can write. live-e2e builds PR-head code with
-  # packages: write, and GHCR permissions are not scoped per tag, so no
-  # registry cache ref is safe to import there.
+  # pull-request run can write. GHCR permissions are not scoped per tag, so
+  # no registry cache ref is safe to import there.
   if grep -nE '^[[:space:]]*cache-(from|to):' "$ROOT_DIR/.github/workflows/build-push.yml" >/dev/null 2>&1; then
     fail "the release build must not import or export a build cache"
   fi
 
   # Cache export is an optimization; BuildKit defaults ignore-error to false,
   # so a transient cache outage would otherwise fail the whole job.
-  for workflow in helm-integration dependabot-e2e-build; do
+  for workflow in helm-integration; do
     if grep -nE 'type=gha[^"]*mode=max$' \
       "$ROOT_DIR/.github/workflows/${workflow}.yml" >/dev/null 2>&1; then
       fail "${workflow}.yml must export the gha cache with ignore-error=true"

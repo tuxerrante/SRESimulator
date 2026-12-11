@@ -1103,8 +1103,7 @@ assert_not_contains 'terraform apply' "$SHAPE_FILE"
 # extracted fragment under `sudo bash -c`, so a GITHUB_TOKEN left in
 # .git/config is readable by PR-controlled shell. harden-runner is on
 # `egress-policy: audit`, which records egress rather than blocking it, so it
-# is not the control here. dependabot-e2e{,-build}.yml already set this flag
-# for the same reason.
+# is not the control here.
 assert_contains 'persist-credentials: false' "$SHAPE_FILE"
 
 # The k3s install block is lifted out of the *rendered* bootstrap script and
