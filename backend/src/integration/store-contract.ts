@@ -225,38 +225,6 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
       expect(found!.durationMs).toBe(120_000);
     });
 
-    it("stores a score built from fractional points, truncated as SQL Server does", async () => {
-      // calculateScoreFromEvents accepts fractional points. SQL Server converts
-      // the float into INT by truncation; Postgres would reject it outright.
-      const entry = {
-        id: crypto.randomUUID(),
-        nickname: trackNickname(shortId("frac")),
-        platform: "aro-classic" as const,
-        difficulty: "easy" as const,
-        score: {
-          efficiency: 20.5,
-          safety: 22,
-          documentation: 18,
-          accuracy: 25,
-          total: 85.5,
-        },
-        grade: "A",
-        commandCount: 4,
-        durationMs: 120_000,
-        scenarioTitle: "The Sleeping Cluster",
-        ...githubIdentity(shortId("frac1")),
-        timestamp: Date.now(),
-      };
-
-      await stores.leaderboard.addEntry(entry);
-
-      const entries = await stores.leaderboard.getLeaderboard({ difficulty: "easy" });
-      const found = entries.find((e) => sameId(e.id, entry.id));
-      expect(found).toBeDefined();
-      expect(found!.score.efficiency).toBe(20);
-      expect(found!.score.total).toBe(85);
-    });
-
     it("upserts when the same identity posts a higher score", async () => {
       const nick = trackNickname(shortId("u"));
       const identity = githubIdentity(shortId("u1"));

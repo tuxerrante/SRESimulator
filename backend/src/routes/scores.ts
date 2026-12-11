@@ -69,7 +69,11 @@ function calculateScoreFromEvents(rawEvents: unknown): Score | null {
       (type !== "bonus" && type !== "penalty") ||
       !isScoreDimension(dimension) ||
       typeof points !== "number" ||
-      !Number.isFinite(points) ||
+      // Points are whole numbers by design (score markers are parsed with
+      // parseInt, built-in bonuses are integers) and every score column is
+      // INTEGER. A fraction can only come from a hand-built request, so it
+      // is ignored like a negative value rather than stored or rounded.
+      !Number.isInteger(points) ||
       points < 0
     ) {
       continue;

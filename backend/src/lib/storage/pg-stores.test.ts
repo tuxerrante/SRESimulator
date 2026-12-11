@@ -687,15 +687,6 @@ describe("toPgText / toPgJson", () => {
 
     expect(query).toHaveBeenCalledWith("INSERT INTO t VALUES ($1, $2)", ["nick", 7]);
   });
-
-  it("truncates fractional numbers toward zero, as SQL Server does into INT", async () => {
-    const { pgQuery } = await import("./pg-pool");
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
-
-    await pgQuery({ query }, "INSERT INTO t VALUES ($1, $2, $3, $4)", [12.5, -0.5, 7, 1_700_000_000_123]);
-
-    expect(query).toHaveBeenCalledWith("INSERT INTO t VALUES ($1, $2, $3, $4)", [12, -0, 7, 1_700_000_000_123]);
-  });
 });
 
 describe("buildPgPoolConfig", () => {

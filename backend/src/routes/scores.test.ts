@@ -451,6 +451,38 @@ describe("scores routes", () => {
     expect(res.body.nickname).toBe("a".repeat(20));
   });
 
+  it("POST /api/scores ignores scoring events with fractional points", async () => {
+    const token = await getSessionStore().create({
+      platform: "aro-classic",
+      difficulty: "easy",
+      scenarioTitle: "Fractional Scenario",
+      identityKind: "github",
+      githubUserId: "fraction-gh-1",
+      githubLogin: "fraction-gh-1",
+      anonymousClaimKey: null,
+      persistentScoreEligible: true,
+    });
+    await recordCompletedTelemetry(token, {
+      difficulty: "easy",
+      scenarioTitle: "Fractional Scenario",
+      scoringEvents: [
+        { type: "bonus", dimension: "safety", points: 0.5, reason: "crafted", timestamp: Date.now() },
+        { type: "bonus", dimension: "safety", points: 5, reason: "real", timestamp: Date.now() },
+      ],
+    });
+
+    const res = await httpRequest(createApp(), "POST", "/api/scores", {
+      sessionToken: token,
+      nickname: "fraction",
+    });
+
+    // Every stored score is an integer, so both storage engines receive the
+    // same value instead of one truncating and the other rejecting it.
+    expect(res.status).toBe(201);
+    expect((res.body.score as Record<string, unknown>).safety).toBe(5);
+    expect((res.body.score as Record<string, unknown>).total).toBe(5);
+  });
+
   it("POST /api/scores saves a valid GitHub-backed entry and returns 201", async () => {
     const token = await getSessionStore().create({
       platform: "aro-classic",
