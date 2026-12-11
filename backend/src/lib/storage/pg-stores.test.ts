@@ -679,6 +679,30 @@ describe("toPgText / toPgJson", () => {
     expect(toPgJson(["a\u0000b", { note: "x\ud83d" }])).toBe(JSON.stringify(["ab", { note: "x\ufffd" }]));
   });
 
+  it("sanitises jsonb keys too, keeps the first of colliding keys, and logs the rewrite", async () => {
+    const { toPgJson } = await import("./pg-pool");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    warn.mockClear();
+
+    expect(toPgJson({ "no\u0000te": "a", note: "b", nested: { "k\u0000": 1 } })).toBe(
+      JSON.stringify({ note: "a", nested: { k: 1 } }),
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain("input validation should have rejected it");
+    warn.mockRestore();
+  });
+
+  it("does not log when nothing needed rewriting", async () => {
+    const { toPgJson } = await import("./pg-pool");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    warn.mockClear();
+
+    toPgJson({ ok: ["fine", 1, null], when: "2026-12-11" });
+
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it("sanitises string parameters on the way to the database", async () => {
     const { pgQuery } = await import("./pg-pool");
     const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });

@@ -107,26 +107,70 @@ const NUL = "\u0000";
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
 /**
- * Make a string storable in Postgres. Text columns reject NUL outright
- * (22021), and jsonb also rejects an escaped lone surrogate (22P02) -- which
- * a player command truncated mid-emoji produces. MSSQL stores both, so
- * without this the same input succeeds there and fails here. NUL is dropped
- * and a lone surrogate becomes U+FFFD, the character Node would write for it
- * anyway when encoding the string as UTF-8.
+ * Last-line guard for text Postgres cannot store: text columns reject NUL
+ * (22021) and jsonb rejects an escaped lone surrogate (22P02), where MSSQL
+ * stores both. Input validation is where such values should be refused, with
+ * an error the caller can see; this guard only stops one that slipped through
+ * from turning into a 500, and it logs every time it has to act so the gap in
+ * validation is visible. NUL is dropped and a lone surrogate becomes U+FFFD,
+ * the character Node writes for it anyway when encoding UTF-8.
  */
 export function toPgText(value: string): string {
   return value.split(NUL).join("").replace(LONE_SURROGATE, "\uFFFD");
 }
 
-/** JSON for a jsonb column, with every string value passed through toPgText. */
-export function toPgJson(value: unknown): string {
-  return JSON.stringify(value, (_key, inner: unknown) =>
-    typeof inner === "string" ? toPgText(inner) : inner,
+function reportRewrite(where: string): void {
+  console.warn(
+    `[storage] rewrote text Postgres cannot store (${where}); ` +
+      "input validation should have rejected it",
   );
 }
 
+function toPgJsonValue(value: unknown, state: { rewritten: boolean }): unknown {
+  if (typeof value === "string") {
+    const clean = toPgText(value);
+    if (clean !== value) state.rewritten = true;
+    return clean;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => toPgJsonValue(item, state));
+  }
+  if (value && typeof value === "object" && !(value instanceof Date)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, inner] of Object.entries(value)) {
+      const cleanKey = toPgText(key);
+      if (cleanKey !== key) state.rewritten = true;
+      // Two keys that differ only by stripped characters: the first wins,
+      // and the drop is part of the logged rewrite.
+      if (Object.prototype.hasOwnProperty.call(out, cleanKey)) {
+        state.rewritten = true;
+        continue;
+      }
+      out[cleanKey] = toPgJsonValue(inner, state);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** JSON for a jsonb column, with every key and string value made storable. */
+export function toPgJson(value: unknown): string {
+  const state = { rewritten: false };
+  const json = JSON.stringify(toPgJsonValue(value, state));
+  if (state.rewritten) reportRewrite("jsonb value");
+  return json;
+}
+
 function toPgValues(values: unknown[] | undefined): unknown[] | undefined {
-  return values?.map((value) => (typeof value === "string" ? toPgText(value) : value));
+  let rewritten = false;
+  const out = values?.map((value) => {
+    if (typeof value !== "string") return value;
+    const clean = toPgText(value);
+    if (clean !== value) rewritten = true;
+    return clean;
+  });
+  if (rewritten) reportRewrite("query parameter");
+  return out;
 }
 
 export interface PgQueryResult<R extends QueryResultRow> {
