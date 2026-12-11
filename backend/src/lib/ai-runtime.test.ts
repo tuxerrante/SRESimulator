@@ -325,6 +325,27 @@ describe("ai-runtime reasoning_effort compatibility", () => {
     expect(body.reasoning_effort).toBe("high");
   });
 
+  it("keeps the Azure body byte-for-byte: top-level reasoning_effort, no temperature, no reasoning object", async () => {
+    process.env.AI_AZURE_OPENAI_DEPLOYMENT_CHAT = "gpt-4o-mini-fast";
+    const fetchMock = vi.fn().mockImplementation(() => okResponse("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+    const request = {
+      system: "s",
+      messages: [{ role: "user" as const, content: "u" }],
+      maxTokens: 64,
+    };
+
+    await generateAiText({ ...request, route: "command" });
+    await generateAiText({ ...request, route: "chat" });
+
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(
+      '{"messages":[{"role":"system","content":"s"},{"role":"user","content":"u"}],"reasoning_effort":"low","max_completion_tokens":64}',
+    );
+    expect(fetchMock.mock.calls[1]?.[1]?.body).toBe(
+      '{"messages":[{"role":"system","content":"s"},{"role":"user","content":"u"}],"temperature":0,"max_completion_tokens":64}',
+    );
+  });
+
   it("lets AI_REASONING_EFFORT_CHAT override a conflicting global for the chat route", async () => {
     process.env.AI_REASONING_EFFORT = "high";
     process.env.AI_REASONING_EFFORT_CHAT = "low";

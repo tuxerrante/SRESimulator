@@ -44,10 +44,12 @@ The runtime supports three providers behind a single interface
 Azure OpenAI and OpenRouter share one transport
 (`ai-providers/openai-compatible.ts`). Each contributes only a per-request
 descriptor naming its URL, auth header, model field, token-budget field, and
-which optional parameters it accepts: OpenRouter sends `model` and
-`max_tokens` and neither `reasoning_effort` nor `prompt_cache_key`, while
-Azure keeps the deployment in the URL, `max_completion_tokens`, and its
-deployment-not-found fallback. The Azure request shape is unchanged by the
+which optional parameters it accepts: OpenRouter sends `model`,
+`max_tokens`, `temperature: 0` and the effort as `reasoning: { effort }`, and
+no `prompt_cache_key`, while Azure keeps the deployment in the URL,
+`max_completion_tokens`, the top-level `reasoning_effort`, and its
+deployment-not-found fallback. The descriptor's `reasoningEffortField` picks
+between the two effort shapes. The Azure request shape is unchanged by the
 extraction.
 
 `ai-config.ts` resolves the active provider from `AI_PROVIDER` (`openrouter`,
@@ -129,6 +131,20 @@ If the model exhausts its completion budget on reasoning
 (`finish_reason: "length"` with reasoning tokens but no output), the
 runtime retries once with `reasoning_effort: "low"`. During this retry
 the frontend displays a "thinking deeper..." indicator.
+
+**OpenRouter.** The same chain and the same retry apply, but the effort is
+sent as `"reasoning": { "effort": "<low|medium|high>" }`, OpenRouter's
+[reasoning tokens](https://openrouter.ai/docs/use-cases/reasoning-tokens)
+shape, instead of `reasoning_effort`. Most usable free models are reasoning
+models: with no effort, one can spend all of `max_tokens` reasoning and return
+empty content, and a low effort is what makes the `command` route answer in
+time. OpenRouter drops the field for a model without reasoning ("If the chosen
+model doesn't support a request parameter [...] then the parameter is
+ignored.", [API overview](https://openrouter.ai/docs/api-reference/overview)),
+so it is sent for every slug and `temperature: 0` stays in the body. If an
+upstream rejects `reasoning` anyway, the request is retried once without it
+and the slug is remembered for the life of the process, as Azure does for a
+deployment that rejects `reasoning_effort`.
 
 ### max_tokens vs max_completion_tokens
 
@@ -816,7 +832,7 @@ prevention, rate-limit enforcement, and token-metrics recording.
 | Per-route models | `AI_OPENROUTER_MODEL_CHAT`, `_COMMAND`, `_SCENARIO`, `_PROBE` |
 | Quota degradation | `AI_DEGRADE_ON_QUOTA_EXHAUSTED` (default `true`) |
 | Global AI budget | `AI_GLOBAL_BUDGET_ENABLED` (default on for OpenRouter), `AI_GLOBAL_DAILY_MAX` (default `1000`; `50` on OpenRouter until observed), `AI_GLOBAL_MINUTE_MAX` (default `20`), `AI_GLOBAL_DAILY_EXHAUSTED_MODE` (default `degrade`), `AI_GLOBAL_BUDGET_FAIL_MODE` (default `closed`), `AI_OPENROUTER_QUOTA_TTL_MS` (default `60000`) |
-| Reasoning | `AI_REASONING_EFFORT` (`low` / `medium` / `high`) global default; per-route `AI_REASONING_EFFORT_<ROUTE>` (e.g. `_CHAT`, `_COMMAND`, `_SCENARIO`) overrides it. The `command` route defaults to `low`. |
+| Reasoning | `AI_REASONING_EFFORT` (`low` / `medium` / `high`) global default; per-route `AI_REASONING_EFFORT_<ROUTE>` (e.g. `_CHAT`, `_COMMAND`, `_SCENARIO`) overrides it. The `command` route defaults to `low`. Applies to Azure (`reasoning_effort`) and OpenRouter (`reasoning.effort`). |
 | Token budgets | `AI_MAX_CHAT_TOKENS` (default `16384`), `AI_MAX_COMMAND_TOKENS` (default `8192`) |
 | Compaction tuning | `COMPACTION_TOKEN_BUDGET`, `COMPACTION_TAIL_MESSAGES` |
 | Rate limiting | `AI_RATE_LIMIT_WINDOW_MS`, `AI_RATE_LIMIT_MAX`, `AI_BUDGET_READ_RATE_LIMIT_MAX`, `AI_LIVE_PROBE_RATE_LIMIT_MAX`, `AI_RATE_LIMIT_REDIS_URL` |
