@@ -577,9 +577,10 @@ image).
 
 The free-tier deployment path. Selected with `STORAGE_BACKEND=postgres` and a
 `postgres://` `DATABASE_URL`; Helm sets both when `database.enabled=true` and
-`database.driver=postgres`. The tables, the store interfaces and the route
-behaviour are the same as Azure SQL mode — what differs is the dialect and the
-constraints the hosting imposes.
+`database.driver=postgres`, which `values-oci.yaml` does (Secret `neon-db`).
+The tables, the store interfaces and the route behaviour are the same as Azure
+SQL mode — what differs is the dialect and the constraints the hosting
+imposes.
 
 ```bash
 STORAGE_BACKEND=postgres

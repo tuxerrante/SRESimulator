@@ -58,6 +58,39 @@ assert_contains "E2E_HOST: sre-simulator.localhost" "$WORKFLOW"
 assert_contains 'LIVE_E2E_BASE_URL: http://${{ env.E2E_HOST }}' "$WORKFLOW"
 assert_contains "host: sre-simulator.localhost" "$CI_K3D_VALUES"
 
+# values-oci.yaml is a live Neon + OpenRouter profile. The gate holds neither
+# credential, so the overlay has to carry the test-only JSON + mock-AI pair
+# and clear both Secret names; helm-validate checks the rendered result.
+# The database switch is checked inside its own block: other keys in the
+# overlay may also say "enabled: false".
+awk '/^database:/{in_db=1; next} /^[^ #]/{in_db=0} in_db && /^  enabled: false$/{found=1} END{exit !found}' \
+  "$CI_K3D_VALUES" || fail "expected database.enabled: false in $CI_K3D_VALUES"
+for required in \
+  "mockMode: true" \
+  "allowDeployedJsonStorageForTests: true"; do
+  assert_contains "$required" "$CI_K3D_VALUES"
+done
+[[ "$(grep -Ec '^ +existingSecretName: ""$' "$CI_K3D_VALUES")" -eq 2 ]] || \
+  fail "values-ci-k3d.yaml must clear both the database and OpenRouter Secret names"
+
+# The profile's runtime-auth Secret is swapped for the one the gate generates
+# each run, in both components, and the overlay is the only place that says
+# so: a second copy as --set flags in the workflow would drift from it.
+[[ "$(grep -Ec '^ +existingSecretName: free-e2e-runtime$' "$CI_K3D_VALUES")" -eq 2 ]] || \
+  fail "values-ci-k3d.yaml must point both auth blocks at free-e2e-runtime"
+assert_contains "free-e2e-runtime \\" "$WORKFLOW"
+assert_not_contains "auth.existingSecretName=" "$WORKFLOW"
+# k3d has no Cloudflare in front, so nothing sets CF-Connecting-IP: with
+# proxy trust left on, every AI call 400s and anonymous Easy 503s.
+[[ "$(grep -Ec '^  trustProxyHeaders: false$' "$CI_K3D_VALUES")" -eq 2 ]] || \
+  fail "values-ci-k3d.yaml must turn proxy trust off in both components"
+for required in \
+  "requireAnonymousClientIp: false" \
+  "turnstileTestMode: true" \
+  "localTestVerificationEnabled: true"; do
+  assert_contains "$required" "$CI_K3D_VALUES"
+done
+
 # The whole point of free-e2e is that it needs nothing privileged: no GitHub
 # Environment, no cloud login, no repository secret. Assert that block-scoped,
 # because a `secrets.` reference anywhere else in ci.yml is legitimate.

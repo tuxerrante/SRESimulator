@@ -214,6 +214,14 @@ helm_deploy_sre() {
 
   require_prod_db_secret_name postgres || return 1
   require_db_secret_exists_in_namespace "$ns" || return 1
+  # The release reads DATABASE_URL from this key (pinned below with
+  # database.secretConnectionStringKey). A Secret without it fails
+  # the pod with CreateContainerConfigError, which helm --wait reports only as
+  # a timeout.
+  if ! secret_has_key "$ns" "$DB_SECRET_NAME" connection-string; then
+    echo "DB secret '${DB_SECRET_NAME}' has no 'connection-string' key (a postgres:// URL)." >&2
+    return 1
+  fi
 
   # The backend's readiness refuses OpenRouter without a base model even when
   # every route has an override, and a missing key Secret fails the pod with
@@ -237,6 +245,51 @@ helm_deploy_sre() {
   if ! secret_has_key "$ns" "$OCI_OPENROUTER_SECRET_NAME" "$openrouter_key"; then
     echo "OpenRouter secret '${OCI_OPENROUTER_SECRET_NAME}' has no '${openrouter_key}' key." >&2
     return 1
+  fi
+
+  # Runtime auth: one Secret for both components. The profile reads these four
+  # keys without `optional`, so a missing one is a CreateContainerConfigError,
+  # and the app needs all of them for anonymous Easy: the HMAC secret (503
+  # without it) and both Turnstile halves (verification cannot pass).
+  local auth_secret="${OCI_AUTH_SECRET_NAME:-sre-simulator-auth}" auth_key
+  if ! secret_exists_in_namespace "$ns" "$auth_secret"; then
+    echo "Auth secret '${auth_secret}' was not found in namespace '${ns}'." >&2
+    echo "Create it as docs/operations/oci/README.md shows, then rerun." >&2
+    return 1
+  fi
+  for auth_key in auth-session-secret anti-abuse-hmac-secret turnstile-site-key turnstile-secret-key; do
+    if ! secret_has_key "$ns" "$auth_secret" "$auth_key"; then
+      echo "Auth secret '${auth_secret}' has no '${auth_key}' key." >&2
+      return 1
+    fi
+  done
+  local auth_flags=(
+    --set-string "frontend.auth.existingSecretName=$auth_secret"
+    --set-string "backend.auth.existingSecretName=$auth_secret"
+  )
+  # GitHub login is optional, and off in the profile. Both OAuth keys turn it
+  # on; one alone is a half-finished setup, so say so instead of guessing.
+  local github_keys=0
+  secret_has_key "$ns" "$auth_secret" github-client-id && github_keys=$((github_keys + 1))
+  secret_has_key "$ns" "$auth_secret" github-client-secret && github_keys=$((github_keys + 1))
+  case "$github_keys" in
+    2)
+      auth_flags+=(--set frontend.auth.githubOAuthEnabled=true)
+      if secret_has_key "$ns" "$auth_secret" github-callback-url; then
+        auth_flags+=(--set-string frontend.auth.githubCallbackUrlKey=github-callback-url)
+      fi
+      echo "GitHub login on: the OAuth app callback must be https://${DEPLOY_HOST}/api/auth/github/callback"
+      ;;
+    1)
+      echo "Auth secret '${auth_secret}' holds only one of github-client-id / github-client-secret; add both or neither." >&2
+      return 1
+      ;;
+    *)
+      echo "GitHub login off: '${auth_secret}' has no OAuth keys, so only anonymous Easy is playable."
+      ;;
+  esac
+  if secret_has_key "$ns" "$auth_secret" turnstile-expected-hostname; then
+    auth_flags+=(--set-string backend.auth.turnstileExpectedHostnameKey=turnstile-expected-hostname)
   fi
 
   local ai_flags=(
@@ -263,7 +316,9 @@ helm_deploy_sre() {
       --values "$values_file" \
       --set-string ai.liveProbeToken="$probe_token" \
       --set "database.existingSecretName=$DB_SECRET_NAME" \
+      --set-string database.secretConnectionStringKey=connection-string \
       "${ai_flags[@]}" \
+      "${auth_flags[@]}" \
       --wait --timeout 15m >/dev/null; then
     rc=0
   else

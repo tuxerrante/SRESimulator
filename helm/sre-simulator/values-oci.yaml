@@ -12,27 +12,27 @@
 #
 # This file is inert for AKS/ARO because it is only ever passed explicitly.
 #
-# NOT A COMPLETE DEPLOY PROFILE YET -- it is the chart-side shape of the OCI
-# box (ingress, Traefik ACME annotations, replica pins, storage class), and
-# free-e2e deploys it for real to regression-test that shape. What it does not
-# carry is a storage backend a real deployment can use, so `helm upgrade` with
-# this profile alone leaves the backend crashlooping: database.enabled stays
-# false, backend-deployment.yaml therefore renders no STORAGE_BACKEND, the
-# backend defaults to json, and initStorage() refuses json whenever
-# KUBERNETES_SERVICE_HOST is set unless ALLOW_DEPLOYED_JSON_STORAGE_FOR_TESTS
-# and AI_MOCK_MODE are both true. That pair is the free-e2e path and is
-# test-only on purpose, so it is not set here.
+# Storage is Neon Postgres and AI is OpenRouter. Both read their credentials
+# from Secrets that must exist in the release namespace before a deploy:
 #
-# AI is at chart defaults for a quieter reason: the backend falls back to
-# "vertex" for an unknown AI_PROVIDER without complaining, so naming
-# "openrouter" before the provider exists would misconfigure silently rather
-# than fail.
+#   neon-db      key connection-string: postgres:// URL (Neon, sslmode=require)
+#   openrouter   key api-key:           OpenRouter API key
+#   sre-simulator-auth: runtime auth, shared by frontend and backend:
+#     auth-session-secret     signs viewer session cookies (random, 32 bytes)
+#     anti-abuse-hmac-secret  signs the anonymous proof cookie and the client
+#                             IP the frontend forwards (random, 32 bytes)
+#     turnstile-site-key      Cloudflare Turnstile widget site key
+#     turnstile-secret-key    Cloudflare Turnstile secret, for siteverify
+#   All four auth keys are required: without the HMAC secret anonymous Easy
+#   returns 503, and without Turnstile it cannot pass verification. GitHub
+#   login is optional (github-client-id + github-client-secret in the same
+#   Secret); `make oci-up` turns it on only when both keys are present.
 #
-# Both are flipped in the last step of the OCI rollout, once the Postgres
-# adapter and the OpenRouter provider are in the tree. Until then the
-# helm-validate job holds this notice and the rendered backend in step, in
-# both directions -- see "Helm template (OCI free-tier profile)" in
-# .github/workflows/ci.yml.
+# ai.openrouter.model is left empty on purpose: free slugs churn, so the model
+# is a deploy-time input. Without one the backend exits at startup (strict
+# startup is the chart default), so `make oci-up` (scripts/oci-deploy.sh)
+# requires OCI_OPENROUTER_MODEL and passes it as ai.openrouter.model, together
+# with the Secret names it has checked.
 
 exposure:
   mode: ingress
@@ -76,14 +76,62 @@ frontend:
   # One node, no cloud load balancer: a second frontend replica buys no
   # availability and doubles the memory footprint on a 12 GB box.
   replicas: 1
+  # Cloudflare -> Traefik -> Next.js proxy -> backend. Every TCP peer is
+  # shared (a Cloudflare edge, then Traefik, then the frontend pod), so
+  # without this every anonymous visitor is one rate-limit and anonymous-claim
+  # identity. The proxy reads exactly this header, signs it with the HMAC
+  # secret and forwards only the signed copy; the backend never reads a
+  # forwarded header itself. CF-Connecting-IP is safe to trust only because
+  # the NSG admits nothing but Cloudflare, which overwrites it.
+  trustProxyHeaders: true
+  trustedClientIpHeader: cf-connecting-ip
+  auth:
+    existingSecretName: sre-simulator-auth
+    githubOAuthEnabled: false
+    antiAbuseHmacSecretKey: anti-abuse-hmac-secret
+    turnstileSiteKeyKey: turnstile-site-key
 
 backend:
   # Must stay 1. The AI budget limiter defaults to the in-memory rate-limit
   # store, which is per-process: N replicas would each allow the full daily
   # OpenRouter quota. Set backend.rateLimit.redisUrl before raising this.
   replicas: 1
+  # Pinned off rather than left to the chart default: with database.enabled
+  # true, turning autoscaling on renders an HPA and drops the replicas pin
+  # above.
+  autoscaling:
+    enabled: false
+  # Fails startup without ANTI_ABUSE_HMAC_SECRET, and keys the limiter on the
+  # signed client IP rather than the frontend pod's address.
+  trustProxyHeaders: true
+  auth:
+    existingSecretName: sre-simulator-auth
+    antiAbuseHmacSecretKey: anti-abuse-hmac-secret
+    turnstileSecretKey: turnstile-secret-key
+    # Anonymous Easy answers 503 instead of running without a client IP.
+    requireAnonymousClientIp: true
 
 storage:
   # Provided by the k3s bundled local-path provisioner, which is why
-  # local-storage is deliberately NOT disabled at k3s install time.
+  # local-storage is deliberately NOT disabled at k3s install time. The chart
+  # renders the data PVC only while database.enabled is false, so on this
+  # profile it applies to the JSON-storage overlay free-e2e deploys, not to a
+  # Postgres release.
   storageClass: local-path
+
+database:
+  enabled: true
+  driver: postgres
+  existingSecretName: neon-db
+  # Chart default, stated so the Secret contract above is readable here.
+  secretConnectionStringKey: connection-string
+
+ai:
+  provider: openrouter
+  mockMode: false
+  openrouter:
+    # Required at deploy time; see the header.
+    model: ""
+    credentials:
+      existingSecretName: openrouter
+      key: api-key

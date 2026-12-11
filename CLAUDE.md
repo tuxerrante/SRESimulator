@@ -97,14 +97,20 @@ The game enforces the "Scientific Method of Investigation" as defined in the ARO
   `hostNetwork: true` and `service.enabled: false`. That combination, and the
   client-IP integrity that depends on it, stays unverified until a real VM
   exists.
-- `values-oci.yaml` is the chart-side shape only, **not yet a deployable
-  profile**: with `database.enabled: false` the backend renders no
-  `STORAGE_BACKEND` and `initStorage()` refuses the JSON default in a pod
-  unless the test-only `ALLOW_DEPLOYED_JSON_STORAGE_FOR_TESTS` + `AI_MOCK_MODE`
-  pair is set, which is what `free-e2e` does and a real deploy must not.
-  Storage and AI are flipped once the Postgres adapter and the OpenRouter
-  provider land; `helm-validate` keeps the file's notice and its render in
-  step until then.
+- `values-oci.yaml` is the production profile: Neon Postgres
+  (`database.driver: postgres`, Secret `neon-db`), live OpenRouter
+  (Secret `openrouter`, base model supplied at deploy time by `make oci-up`),
+  runtime auth from Secret `sre-simulator-auth` (HMAC, session and Turnstile
+  keys required, GitHub OAuth optional) and proxy trust keyed on
+  `CF-Connecting-IP`. `values-ci-k3d.yaml` swaps storage and AI for the
+  test-only JSON + mock-AI pair (`ALLOW_DEPLOYED_JSON_STORAGE_FOR_TESTS` +
+  `AI_MOCK_MODE`), clears those Secret names, points auth at the per-run
+  `free-e2e-runtime` Secret with Turnstile test mode, and turns proxy trust
+  off because k3d has no Cloudflare; a real deploy must never carry those
+  test settings. `helm-validate` asserts the profile renders
+  `STORAGE_BACKEND=postgres`, `AI_PROVIDER=openrouter` without mock mode and
+  the auth env from `sre-simulator-auth`, and that the overlay references
+  none of the profile's Secrets.
 - Do not call a PR merge-ready when the gate is pending or failed, or when it
   was skipped for any reason other than the inert-diff classification above.
   Read `ci-gate`, not `free-e2e`: it is the only required check, and it is what

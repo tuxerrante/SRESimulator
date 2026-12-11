@@ -9,8 +9,9 @@
 #
 # k3d runs the same k3s distribution as the OCI box (bundled Traefik,
 # local-path, kube-router NetworkPolicy), so the gate doubles as the
-# regression test for values-oci.yaml. The only things CI cannot have are a
-# public DNS name and a real ACME certificate.
+# regression test for values-oci.yaml. What CI cannot have is a public DNS
+# name, a real ACME certificate, the profile's two external credentials and
+# Cloudflare in front of Traefik.
 
 exposure:
   # k3d publishes the Traefik loadbalancer on host :80, and Chromium maps
@@ -30,3 +31,50 @@ ingress:
     # unsatisfiable HTTP-01 challenge would leave the router without a
     # certificate and fail every request.
     certResolver: ""
+
+# The gate has no Neon database and no OpenRouter key, and holds no credential
+# by design, so it swaps the profile's storage and AI for the test-only JSON +
+# mock-AI pair. initStorage() accepts JSON in a pod only when
+# ALLOW_DEPLOYED_JSON_STORAGE_FOR_TESTS and AI_MOCK_MODE are both true.
+#
+# Both secret names are cleared as well. AI_OPENROUTER_API_KEY renders from
+# ai.openrouter.credentials.existingSecretName whatever the mock flag says, so
+# leaving "openrouter" in place would fail the pod with
+# CreateContainerConfigError on a Secret the gate never creates. The provider
+# stays openrouter: mock mode skips every provider check, so the gate still
+# boots the profile's provider string.
+database:
+  enabled: false
+  existingSecretName: ""
+
+ai:
+  mockMode: true
+  strictStartup: false
+  openrouter:
+    credentials:
+      existingSecretName: ""
+
+# The runtime-auth Secret is the one free-e2e generates per run, with the
+# profile's key names. It has no Turnstile site key: Turnstile runs in local
+# test mode, which the frontend serves with Cloudflare's public test key.
+#
+# Proxy trust is off because k3d has no Cloudflare in front, so no request
+# carries CF-Connecting-IP: the frontend would 400 every AI call and the
+# backend would 503 anonymous Easy. It would also be wrong to point it at a
+# header k3d does set -- every browser in the suite shares one source address,
+# and an IP-keyed anonymous claim would stop the parallel users at one run.
+frontend:
+  trustProxyHeaders: false
+  trustedClientIpHeader: ""
+  auth:
+    existingSecretName: free-e2e-runtime
+    turnstileSiteKeyKey: ""
+
+backend:
+  allowDeployedJsonStorageForTests: true
+  trustProxyHeaders: false
+  auth:
+    existingSecretName: free-e2e-runtime
+    turnstileTestMode: true
+    localTestVerificationEnabled: true
+    requireAnonymousClientIp: false

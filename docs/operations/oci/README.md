@@ -5,15 +5,40 @@ instance. The box itself is built by the Terraform root in `infra/oci/`; this
 page covers deploying the app onto it. The cloud-neutral runbook is
 [docs/OPERATIONS.md](../../OPERATIONS.md).
 
-## Current limit: the profile is not deployable yet
+## Profile
 
-`helm/sre-simulator/values-oci.yaml` is the chart-side shape of the box only.
-It keeps `database.enabled: false` and the chart's default AI provider, so a
-release built from it alone has a backend that refuses JSON storage in a pod
-and crashloops. `make oci-up` therefore cannot finish today: Helm's `--wait`
-fails after 15 minutes. Storage and AI are switched on in the last step of the
-OCI rollout. Until then, use these targets only to rehearse the path, and
-expect that failure.
+`helm/sre-simulator/values-oci.yaml` deploys the backend on Neon Postgres
+(`database.driver: postgres`, connection string in Secret `neon-db`, key
+`connection-string`) and live OpenRouter (key in Secret `openrouter`, key
+`api-key`). It leaves `ai.openrouter.model` empty: the base model is a deploy
+input, and `make oci-up` passes it from `OCI_OPENROUTER_MODEL` together with
+the Secret names below, which override the profile's defaults.
+
+Both components read runtime auth from one Secret, `sre-simulator-auth`:
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `auth-session-secret` | yes | Signs viewer session cookies and the OAuth state; random |
+| `anti-abuse-hmac-secret` | yes | Signs the anonymous proof cookie and the client IP the frontend forwards to the backend; random. Without it anonymous Easy answers 503 |
+| `turnstile-site-key` | yes | Cloudflare Turnstile widget site key (public) |
+| `turnstile-secret-key` | yes | Cloudflare Turnstile secret, checked by the backend. Without the pair anonymous Easy cannot pass verification |
+| `turnstile-expected-hostname` | no | Rejects Turnstile tokens minted for another hostname |
+| `github-client-id`, `github-client-secret` | no | GitHub OAuth app; both or neither |
+| `github-callback-url` | no | The OAuth app's callback; login is disabled if it differs from the deployed one |
+
+GitHub login is off in the profile. `make oci-up` turns it on only when the
+Secret holds both OAuth keys. Without them the home page shows **Sign in with
+GitHub** as a disabled grey button, `/api/auth/github/login` answers 503, and
+only the anonymous Easy run (one a day) is playable; Medium and Hard answer
+403 `github_required`.
+
+Client IP: the NSG admits only Cloudflare, which overwrites
+`CF-Connecting-IP`. The frontend trusts exactly that header
+(`frontend.trustedClientIpHeader`), signs it with `anti-abuse-hmac-secret`
+and forwards only the signed copy, so rate limits and the daily anonymous run
+are per visitor rather than shared by everyone behind one Cloudflare edge. The
+DNS record must stay proxied: a request without the header gets 400 on chat,
+command and scenario, and anonymous Easy gets 503.
 
 ## Prerequisites
 
@@ -36,20 +61,25 @@ server it found.
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `OCI_INGRESS_HOST` | yes | Public hostname Traefik serves and requests an ACME certificate for |
-| `DB_SECRET_NAME` | yes | Secret in the namespace holding the Postgres connection string (key `connection-string`) |
+| `DB_SECRET_NAME` | yes | Secret in the namespace holding the Postgres connection string (key `connection-string`, a `postgres://` URL) |
 | `OCI_OPENROUTER_SECRET_NAME` | yes | Secret in the namespace holding the OpenRouter key |
 | `OCI_OPENROUTER_SECRET_KEY` | no | Key inside that Secret, default `api-key` |
 | `OCI_OPENROUTER_MODEL` | yes | Base model every route falls back to; backend readiness requires it |
+| `OCI_AUTH_SECRET_NAME` | no | Runtime-auth Secret, default `sre-simulator-auth` |
 | `OCI_OPENROUTER_MODEL_{CHAT,COMMAND,SCENARIO,PROBE}` | no | Per-route overrides |
 | `OCI_NAMESPACE` | no | Default `sre-simulator` |
 | `TAG` / `OCI_IMAGE_TAG` | no | Released image tag; default `latest` |
 | `OCI_KUBE_API_SERVER` | no | Expected API server, default `https://127.0.0.1:6443` |
 
-Set them in the environment or in the `E2E_ENV_FILE`. Both Secrets must exist
-in the namespace before a deploy; the targets check them before Helm runs and
-name the missing one.
+Set them in the environment or in the `E2E_ENV_FILE`. All three Secrets must
+exist in the namespace before a deploy; the targets check them and every
+required key before Helm runs and name the missing one.
 
-Read each value from stdin so it never lands in shell history or `ps`:
+Create a Turnstile widget first (Cloudflare dashboard, Turnstile, Add widget,
+hostname `OCI_INGRESS_HOST`); it gives the site key and the secret key.
+
+Read each value from stdin, or generate it, so it never lands in shell history
+or `ps`:
 
 ```bash
 kubectl create namespace sre-simulator
@@ -58,13 +88,41 @@ read -rs DB_URL && printf '%s' "$DB_URL" | kubectl -n sre-simulator \
 read -rs OR_KEY && printf '%s' "$OR_KEY" | kubectl -n sre-simulator \
   create secret generic openrouter --from-file=api-key=/dev/stdin
 unset DB_URL OR_KEY
+
+read -rs TS_SITE && read -rs TS_SECRET && kubectl -n sre-simulator \
+  create secret generic sre-simulator-auth \
+  --from-file=auth-session-secret=<(openssl rand -hex 32 | tr -d '\n') \
+  --from-file=anti-abuse-hmac-secret=<(openssl rand -hex 32 | tr -d '\n') \
+  --from-file=turnstile-site-key=<(printf '%s' "$TS_SITE") \
+  --from-file=turnstile-secret-key=<(printf '%s' "$TS_SECRET")
+unset TS_SITE TS_SECRET
 ```
+
+### Optional: GitHub login
+
+Create an OAuth app (GitHub, Settings, Developer settings, OAuth Apps, New
+OAuth App) with homepage `https://<OCI_INGRESS_HOST>` and authorization
+callback URL `https://<OCI_INGRESS_HOST>/api/auth/github/callback`. The app
+asks for `read:user user:email`. Add its client ID and a new client secret to
+the existing Secret, then rerun `make oci-up`:
+
+```bash
+read -rs GH_ID && read -rs GH_SECRET && \
+  printf '{"stringData":{"github-client-id":"%s","github-client-secret":"%s"}}' \
+    "$GH_ID" "$GH_SECRET" |
+  kubectl -n sre-simulator patch secret sre-simulator-auth \
+    --type merge --patch-file /dev/stdin
+unset GH_ID GH_SECRET
+```
+
+Rotating `auth-session-secret` signs every player out; rotating
+`anti-abuse-hmac-secret` resets the anonymous daily runs.
 
 ## Targets
 
 | Target | What it does |
 | --- | --- |
-| `make oci-up` | Checks the context, the arm64 manifests of both images at `TAG`, both Secrets and the base model; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml`; waits for rollout and the readiness probe; records the deployment in `data/oci-route.env` |
+| `make oci-up` | Checks the context, the arm64 manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml`; waits for rollout and the readiness probe; records the deployment in `data/oci-route.env` |
 | `make oci-refresh TAG=...` | Same, defaulting `TAG` to the recorded one |
 | `make oci-status` | Logs in, then lists pods, the Ingress, Traefik middlewares and the recorded deployment |
 | `make oci-down` | Logs in and prints the target, then asks for the namespace name before deleting it. Neon and OpenRouter are external and untouched |
@@ -80,7 +138,10 @@ before Helm, because it would otherwise schedule and crashloop with
 - **Cannot reach the k3s API**: the tunnel is down; reopen it.
 - **Secret not found / key missing**: create it as above and rerun.
 - **Helm `--wait` timeout**: `make oci-status`, then
-  `kubectl -n sre-simulator describe pod -l app.kubernetes.io/component=backend`.
-  Until the profile flip this is the expected failure described at the top.
+  `kubectl -n sre-simulator describe pod -l app.kubernetes.io/component=backend`,
+  then the backend log: a bad `connection-string` fails `initStorage()`, and
+  an empty model or API key value fails AI strict startup, both before
+  readiness. A missing Secret or key fails the pod earlier, with
+  `CreateContainerConfigError`; `make oci-up` checks for both before Helm.
 - **Roll back**: `helm -n sre-simulator rollback sre-simulator`, or
   `make oci-refresh TAG=<previous-tag>`.
