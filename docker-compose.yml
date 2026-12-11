@@ -11,13 +11,30 @@ services:
       timeout: 5s
       retries: 5
 
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: sresimulator
+      POSTGRES_DB: sresimulator
+      # Local development only, published on loopback only, so there is no
+      # password to keep out of the repo.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "sresimulator", "-d", "sresimulator"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
   sqlserver:
     image: mcr.microsoft.com/azure-sql-edge:latest
     environment:
       ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: >-
-        ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in your shell or untracked
-        local env before starting SQL Edge}
+      # Not a `:?` guard: compose interpolates every service, so it would
+      # block `docker compose up postgres` too. `make dev-db-mssql` refuses
+      # to start without it (require-mssql-sa-password).
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-}
     ports:
       - "1433:1433"
     healthcheck:

@@ -23,8 +23,8 @@ assert_not_contains() {
 }
 
 run_missing_secret_guards() {
-  if MSSQL_SA_PASSWORD= MSSQL_DATABASE_URL= make -C "$ROOT_DIR" dev-db >"$TMP_DIR/dev-db-missing.txt" 2>&1; then
-    fail "dev-db should fail without MSSQL_SA_PASSWORD"
+  if MSSQL_SA_PASSWORD= MSSQL_DATABASE_URL= make -C "$ROOT_DIR" dev-db-mssql >"$TMP_DIR/dev-db-missing.txt" 2>&1; then
+    fail "dev-db-mssql should fail without MSSQL_SA_PASSWORD"
   fi
   assert_contains "MSSQL_SA_PASSWORD is required for local SQL Edge flows." "$TMP_DIR/dev-db-missing.txt"
   assert_contains "backend/.env.local" "$TMP_DIR/dev-db-missing.txt"
@@ -39,23 +39,24 @@ run_missing_secret_guards() {
 run_static_wiring_checks() {
   assert_not_contains "DevPass@123!" "$ROOT_DIR/Makefile"
   assert_not_contains "DevPass@123!" "$ROOT_DIR/docker-compose.yml"
-  assert_contains 'MSSQL_SA_PASSWORD: >-' "$ROOT_DIR/docker-compose.yml"
-  assert_contains '${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in your shell or untracked' "$ROOT_DIR/docker-compose.yml"
-  assert_contains 'local env before starting SQL Edge}' "$ROOT_DIR/docker-compose.yml"
+  # The compose file only forwards the variable; a `:?` guard there would
+  # block `docker compose up postgres`, so the make target enforces it.
+  assert_contains 'MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-}' "$ROOT_DIR/docker-compose.yml"
+  assert_contains 'dev-db-mssql: require-mssql-sa-password' "$ROOT_DIR/Makefile"
   assert_contains "export MSSQL_SA_PASSWORD MSSQL_DATABASE_URL" "$ROOT_DIR/Makefile"
   assert_contains 'sql.connect(process.env.DATABASE_URL)' "$ROOT_DIR/Makefile"
-  assert_contains "Optional local SQL Edge secret for \`make dev-db\` / \`make test-mssql\`." "$ROOT_DIR/backend/.env.local.example"
+  assert_contains "Optional local SQL Edge secret for \`make dev-db-mssql\` / \`make test-mssql\`." "$ROOT_DIR/backend/.env.local.example"
 }
 
 run_dry_run_escaping_checks() {
-  MSSQL_SA_PASSWORD='Abc$Def' make -C "$ROOT_DIR" -n dev-db >"$TMP_DIR/dev-db-dollar.txt" 2>&1
+  MSSQL_SA_PASSWORD='Abc$Def' make -C "$ROOT_DIR" -n dev-db-mssql >"$TMP_DIR/dev-db-dollar.txt" 2>&1
   assert_contains 'Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=true' "$TMP_DIR/dev-db-dollar.txt"
   assert_contains 'DATABASE_URL="$LOCAL_SERVER_URL"' "$TMP_DIR/dev-db-dollar.txt"
   assert_contains 'sql.connect(process.env.DATABASE_URL)' "$TMP_DIR/dev-db-dollar.txt"
   assert_not_contains "Abcef" "$TMP_DIR/dev-db-dollar.txt"
   assert_not_contains 'Password=Abc$Def;TrustServerCertificate=true' "$TMP_DIR/dev-db-dollar.txt"
 
-  MSSQL_SA_PASSWORD="Abc'Def" make -C "$ROOT_DIR" -n dev-db >"$TMP_DIR/dev-db-quote.txt" 2>&1
+  MSSQL_SA_PASSWORD="Abc'Def" make -C "$ROOT_DIR" -n dev-db-mssql >"$TMP_DIR/dev-db-quote.txt" 2>&1
   assert_contains 'sql.connect(process.env.DATABASE_URL)' "$TMP_DIR/dev-db-quote.txt"
   assert_contains 'DATABASE_URL="$LOCAL_SERVER_URL"' "$TMP_DIR/dev-db-quote.txt"
   assert_not_contains "sql.connect('Server=localhost;User Id=sa;Password=Abc'Def;TrustServerCertificate=true')" "$TMP_DIR/dev-db-quote.txt"

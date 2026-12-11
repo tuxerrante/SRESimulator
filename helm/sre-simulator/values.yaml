@@ -241,8 +241,13 @@ gateway:
 
 database:
   enabled: false
-  # Full ADO.NET-style connection string stored in a K8s Secret.
-  # Format: Server=<fqdn>;Database=sresimulator;User Id=sresimadmin;Password=<pwd>;Encrypt=true
+  # Which storage adapter the backend loads: "mssql" (Azure SQL) or
+  # "postgres" (Neon). The connection string in the secret below has to match
+  # the driver - an ADO.NET string for mssql, a postgres:// URL for postgres.
+  driver: mssql
+  # Full connection string stored in a K8s Secret. For mssql, an ADO.NET
+  # string: Server=<fqdn>;Database=sresimulator;User Id=sresimadmin;
+  # Password=<pwd>;Encrypt=true (one line, split here for width).
   existingSecretName: ""
   secretConnectionStringKey: "connection-string"
 

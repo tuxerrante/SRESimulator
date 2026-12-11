@@ -184,6 +184,32 @@ grep -Fq -- "make test-e2e-live" <<<"$free_e2e_block" || \
 grep -Fq -- "persist-credentials: false" <<<"$free_e2e_block" || \
   fail "free-e2e's checkout must set persist-credentials: false"
 
+# The Postgres phase. After the browser suite passes on JSON storage the job
+# redeploys the same release onto a real database, which is the only place
+# anything proves that database.driver reaches STORAGE_BACKEND and that
+# initStorage() runs its migrations from inside a pod --
+# integration-test-postgres drives the stores directly and never boots the
+# chart.
+#
+# Each assertion below guards a way the phase could report success while
+# proving nothing:
+#
+#   - without --set-string database.driver=postgres the redeploy is a no-op
+#     and the backend stays exactly where it was;
+#   - with allowDeployedJsonStorageForTests still true the backend is allowed
+#     to fall back to the JSON stores, and every later assertion passes
+#     against a database nothing ever touched;
+#   - reading the Deployment spec instead of the pod log would confirm only
+#     that helm rendered the value, not that the process acted on it.
+for required in \
+  "--set-string database.driver=postgres" \
+  "--set backend.allowDeployedJsonStorageForTests=false" \
+  "[storage] backend=postgres ready" \
+  "SELECT name FROM _migrations ORDER BY name"; do
+  grep -Fq -- "$required" <<<"$free_e2e_block" || \
+    fail "free-e2e's Postgres phase must assert on '$required'"
+done
+
 assert_contains "playwright-install:" "$MAKEFILE"
 assert_contains "test-e2e-live:" "$MAKEFILE"
 assert_contains "LIVE_E2E_AUTH_SESSION_SECRET is required." "$MAKEFILE"
