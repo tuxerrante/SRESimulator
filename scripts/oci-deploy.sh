@@ -21,6 +21,9 @@ source "${SCRIPT_DIR}/kube-deploy-common.sh"
 OCI_IMAGE_REGISTRY="${OCI_IMAGE_REGISTRY:-ghcr.io}"
 OCI_IMAGE_OWNER="${OCI_IMAGE_OWNER:-tuxerrante}"
 OCI_REQUIRED_PLATFORM="${OCI_REQUIRED_PLATFORM:-linux/arm64}"
+# `make -C infra/oci tf-oci-kubeconfig` rewrites the k3s kubeconfig to this
+# address, which only the SSH tunnel serves.
+OCI_KUBE_API_SERVER="${OCI_KUBE_API_SERVER:-https://127.0.0.1:6443}"
 
 # Usage: oci_image_repository <component>
 oci_image_repository() {
@@ -38,6 +41,20 @@ cluster_login() {
     return 1
   fi
 
+  # Every OCI target acts on the current context, and oci-down deletes a
+  # namespace whose default name is common to every flavor. Refuse a context
+  # that does not point at the tunnelled k3s API, so a stale AKS or k3d
+  # context is never the one deployed to or deleted from.
+  local server
+  server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || true)
+  if [ "$server" != "$OCI_KUBE_API_SERVER" ]; then
+    echo "The current kubeconfig context does not target the OCI box." >&2
+    echo "  context:  $(kubectl config current-context 2>/dev/null || printf '(none)')" >&2
+    echo "  server:   ${server:-(none)}" >&2
+    echo "  expected: $OCI_KUBE_API_SERVER (set OCI_KUBE_API_SERVER to override)" >&2
+    return 1
+  fi
+
   # The kubeconfig points at 127.0.0.1:6443 through an SSH tunnel, because the
   # k3s API is deliberately closed at the NSG. A refused connection here almost
   # always means the tunnel is down rather than the cluster being unhealthy, so
@@ -52,14 +69,17 @@ cluster_login() {
 }
 
 print_cluster_login_summary() {
-  local context server node_count
+  local context server nodes total ready
   context=$(kubectl config current-context 2>/dev/null || printf '(none)')
   server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || printf '(unknown)')
-  node_count=$(kubectl get nodes --no-headers 2>/dev/null | wc -l | tr -d ' ')
+  # STATUS can read "Ready,SchedulingDisabled", so compare its first field.
+  nodes=$(kubectl get nodes --no-headers 2>/dev/null || true)
+  total=$(printf '%s\n' "$nodes" | awk 'NF { n++ } END { print n + 0 }')
+  ready=$(printf '%s\n' "$nodes" | awk '{ split($2, s, ","); if (s[1] == "Ready") n++ } END { print n + 0 }')
 
   echo "Kubeconfig context: $context"
   echo "Kubernetes API: $server"
-  echo "Nodes ready: $node_count"
+  echo "Nodes ready: $ready/$total"
 }
 
 # Usage: require_arm64_image <repository> <tag>
@@ -156,10 +176,34 @@ helm_deploy_sre() {
   require_prod_db_secret_name postgres || return 1
   require_db_secret_exists_in_namespace "$ns" || return 1
 
-  local ai_flags=()
-  if [ -n "${OCI_OPENROUTER_SECRET_NAME:-}" ]; then
-    ai_flags+=(--set "ai.openrouter.credentials.existingSecretName=$OCI_OPENROUTER_SECRET_NAME")
+  # The backend's readiness refuses OpenRouter without a base model even when
+  # every route has an override, and a missing key Secret fails the pod with
+  # CreateContainerConfigError -- which helm --wait reports only after its
+  # 15-minute timeout. Check both here, where the cause is still nameable.
+  if [ -z "${OCI_OPENROUTER_MODEL:-}" ]; then
+    echo "OCI_OPENROUTER_MODEL is required (the base model every route falls back to)." >&2
+    return 1
   fi
+  if [ -z "${OCI_OPENROUTER_SECRET_NAME:-}" ]; then
+    echo "OCI_OPENROUTER_SECRET_NAME is required (the Secret holding the OpenRouter key)." >&2
+    return 1
+  fi
+  local openrouter_key="${OCI_OPENROUTER_SECRET_KEY:-api-key}"
+  if ! secret_exists_in_namespace "$ns" "$OCI_OPENROUTER_SECRET_NAME"; then
+    echo "OpenRouter secret '${OCI_OPENROUTER_SECRET_NAME}' was not found in namespace '${ns}'." >&2
+    echo "Create it first: kubectl -n ${ns} create secret generic ${OCI_OPENROUTER_SECRET_NAME} --from-literal=${openrouter_key}=<key>" >&2
+    return 1
+  fi
+  if ! secret_has_key "$ns" "$OCI_OPENROUTER_SECRET_NAME" "$openrouter_key"; then
+    echo "OpenRouter secret '${OCI_OPENROUTER_SECRET_NAME}' has no '${openrouter_key}' key." >&2
+    return 1
+  fi
+
+  local ai_flags=(
+    --set "ai.openrouter.credentials.existingSecretName=$OCI_OPENROUTER_SECRET_NAME"
+    --set-string "ai.openrouter.credentials.key=$openrouter_key"
+    --set-string "ai.openrouter.model=$OCI_OPENROUTER_MODEL"
+  )
   local route_key var_name
   for route_key in chat command scenario probe; do
     var_name="OCI_OPENROUTER_MODEL_$(printf '%s' "$route_key" | tr '[:lower:]' '[:upper:]')"
@@ -170,15 +214,20 @@ helm_deploy_sre() {
 
   values_file="$(write_oci_exposure_values)" || return 1
 
-  helm upgrade --install "$E2E_RELEASE" ./helm/sre-simulator -n "$ns" \
-    --values ./helm/sre-simulator/values.yaml \
-    --values ./helm/sre-simulator/values-oci.yaml \
-    --values "$values_file" \
-    --set-string ai.liveProbeToken="$probe_token" \
-    --set "database.existingSecretName=$DB_SECRET_NAME" \
-    "${ai_flags[@]}" \
-    --wait --timeout 15m >/dev/null
-  rc=$?
+  # Status captured in an `if` so a failed upgrade under the caller's `set -e`
+  # still reaches the cleanup below.
+  if helm upgrade --install "$E2E_RELEASE" ./helm/sre-simulator -n "$ns" \
+      --values ./helm/sre-simulator/values.yaml \
+      --values ./helm/sre-simulator/values-oci.yaml \
+      --values "$values_file" \
+      --set-string ai.liveProbeToken="$probe_token" \
+      --set "database.existingSecretName=$DB_SECRET_NAME" \
+      "${ai_flags[@]}" \
+      --wait --timeout 15m >/dev/null; then
+    rc=0
+  else
+    rc=$?
+  fi
 
   rm -f "$values_file"
   return "$rc"

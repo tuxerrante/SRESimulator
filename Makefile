@@ -106,15 +106,19 @@ OCI_IMAGE_REGISTRY ?= ghcr.io
 OCI_IMAGE_OWNER ?= tuxerrante
 OCI_REQUIRED_PLATFORM ?= linux/arm64
 OCI_OPENROUTER_SECRET_NAME ?=
+OCI_OPENROUTER_SECRET_KEY ?= api-key
+OCI_OPENROUTER_MODEL ?=
+OCI_KUBE_API_SERVER ?= https://127.0.0.1:6443
 OCI_OPENROUTER_MODEL_CHAT ?=
 OCI_OPENROUTER_MODEL_COMMAND ?=
 OCI_OPENROUTER_MODEL_SCENARIO ?=
 OCI_OPENROUTER_MODEL_PROBE ?=
-OCI_REQUIRED_VARS := OCI_INGRESS_HOST DB_SECRET_NAME OCI_OPENROUTER_SECRET_NAME
+OCI_REQUIRED_VARS := OCI_INGRESS_HOST DB_SECRET_NAME OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_MODEL
 OCI_MISSING_VARS := $(strip \
   $(if $(strip $(OCI_INGRESS_HOST)),,OCI_INGRESS_HOST) \
   $(if $(strip $(DB_SECRET_NAME)),,DB_SECRET_NAME) \
-  $(if $(strip $(OCI_OPENROUTER_SECRET_NAME)),,OCI_OPENROUTER_SECRET_NAME))
+  $(if $(strip $(OCI_OPENROUTER_SECRET_NAME)),,OCI_OPENROUTER_SECRET_NAME) \
+  $(if $(strip $(OCI_OPENROUTER_MODEL)),,OCI_OPENROUTER_MODEL))
 # Treat command-line and environment-provided values as explicit operator overrides.
 AKS_EXPOSURE_MODE_EXPLICIT := $(filter-out default file undefined automatic,$(origin AKS_EXPOSURE_MODE))
 # Optional: when set with DB_SECRET_NAME, copy the DB secret from this namespace into the E2E namespace before Helm.
@@ -133,8 +137,8 @@ export AOAI_RG AOAI_ACCOUNT AOAI_DEPLOYMENT
 export AOAI_DEPLOYMENT_CHAT AOAI_DEPLOYMENT_COMMAND AOAI_DEPLOYMENT_SCENARIO AOAI_DEPLOYMENT_PROBE
 export E2E_RELEASE BUN_VERSION
 export PROD_NAMESPACE DB_SECRET_NAME DB_SECRET_SOURCE_NAMESPACE
-export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQUIRED_PLATFORM
-export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_MODEL_CHAT OCI_OPENROUTER_MODEL_COMMAND OCI_OPENROUTER_MODEL_SCENARIO OCI_OPENROUTER_MODEL_PROBE
+export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQUIRED_PLATFORM OCI_KUBE_API_SERVER
+export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_SECRET_KEY OCI_OPENROUTER_MODEL OCI_OPENROUTER_MODEL_CHAT OCI_OPENROUTER_MODEL_COMMAND OCI_OPENROUTER_MODEL_SCENARIO OCI_OPENROUTER_MODEL_PROBE
 
 E2E_ENV_FILE_KEYS := $(strip $(shell if [ -f "$(E2E_ENV_FILE)" ]; then awk -F '=' '/^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=/{ sub(/^[[:space:]]*/, "", $$1); print $$1 }' "$(E2E_ENV_FILE)"; fi))
 
@@ -1018,6 +1022,10 @@ oci-refresh: ## Redeploy the OCI namespace at TAG=... (defaults to the recorded 
 oci-down: ## Delete the OCI namespace (REQUIRES CONFIRMATION – type namespace name)
 	@set -e; \
 	NS="$(OCI_NAMESPACE)"; \
+	export CLUSTER_FLAVOR=oci; \
+	. scripts/select-deploy.sh; \
+	cluster_login; \
+	print_cluster_login_summary; \
 	echo ""; \
 	echo "╔═══════════════════════════════════════════════════════╗"; \
 	echo "║  WARNING: this namespace is the live deployment on    ║"; \
@@ -1033,8 +1041,6 @@ oci-down: ## Delete the OCI namespace (REQUIRES CONFIRMATION – type namespace 
 		echo "Confirmation failed. Expected '$$NS', got '$$CONFIRM'."; \
 		exit 1; \
 	fi; \
-	export CLUSTER_FLAVOR=oci; \
-	. scripts/select-deploy.sh; \
 	echo "Deleting namespace $$NS"; \
 	"$$KUBE_CLI" delete namespace "$$NS" --wait=false >/dev/null; \
 	"$$KUBE_CLI" wait --for=delete "namespace/$$NS" --timeout=10m >/dev/null || true; \
@@ -1046,6 +1052,7 @@ oci-status: ## Show OCI namespace status (pods, ingress, Traefik middlewares)
 	export CLUSTER_FLAVOR=oci; \
 	. scripts/select-deploy.sh; \
 	NS="$(OCI_NAMESPACE)"; \
+	cluster_login; \
 	if ! "$$KUBE_CLI" get namespace "$$NS" >/dev/null 2>&1; then \
 		echo "OCI namespace '$$NS' does not exist. Run 'make oci-up' to create it."; \
 		exit 0; \
