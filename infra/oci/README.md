@@ -52,8 +52,8 @@ make tf-oci-apply OWNER_ALIAS=jdoe CONFIRM_APPLY=jdoe
 
 `tf-oci-apply` prints a post-apply checklist covering the steps Terraform
 deliberately does not perform: the Cloudflare record, the origin-reachability
-check, and the client-IP verification that must happen before
-`requireAnonymousClientIp` is ever enabled.
+check, and the client-IP verification that `requireAnonymousClientIp` (on in
+`values-oci.yaml`) depends on.
 
 The same targets exist at the repository root (`make tf-oci-plan`, …) and
 simply delegate here.

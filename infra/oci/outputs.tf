@@ -68,9 +68,9 @@ output "post_apply_checklist" {
         the HelmChartConfig did not apply -- read
         /var/log/cloud-init-output.log before doing anything else.
 
-     4. Verify the client IP survives before enabling
-        backend.auth.requireAnonymousClientIp. A wrong answer fails closed and
-        takes anonymous Easy mode down.
+     4. Verify the client IP survives. values-oci.yaml enables
+        backend.auth.requireAnonymousClientIp, so a wrong answer fails closed
+        and takes anonymous Easy mode down.
 
         Not from Traefik's own log: the chart leaves the access log disabled
         and traefik-config.yaml does not turn it on, so
@@ -101,9 +101,11 @@ output "post_apply_checklist" {
         only Cloudflare's ranges by default -- which leaves a pod as the
         closest thing to an external client available before DNS exists.
 
-        Also note that the frontend proxy reads x-envoy-external-address, which
-        Traefik never sets. Until TRUSTED_CLIENT_IP_HEADER ships, leave
-        requireAnonymousClientIp at its default of false.
+        The app itself trusts only CF-Connecting-IP
+        (frontend.trustedClientIpHeader in values-oci.yaml), which the pod
+        probe cannot produce. Once DNS resolves, give the whoami Ingress a
+        proxied hostname, request it from your own machine, and check that
+        the echoed Cf-Connecting-Ip equals your public address.
 
      5. Only once DNS resolves: let Traefik order a certificate, and watch it.
           kubectl -n kube-system logs deploy/traefik -f | grep -i acme
