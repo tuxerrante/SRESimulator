@@ -35,7 +35,7 @@ case "$*" in
   "config view --minify -o jsonpath={.clusters[0].cluster.server}")
     printf '%s' "${FAKE_SERVER:-}" ;;
   "config current-context")
-    printf '%s\n' "${FAKE_CONTEXT:-default}" ;;
+    printf '%s\n' "${FAKE_CONTEXT:-sre-simulator-oci}" ;;
   "get nodes")
     [ "${FAKE_API_UP:-true}" = true ] || exit 1 ;;
   "get nodes --no-headers")
@@ -49,22 +49,20 @@ case "$*" in
       *" $name "*) ;;
       *) echo "Error from server (NotFound): secrets \"$name\" not found" >&2; exit 1 ;;
     esac ;;
-  "get namespace "*|"create namespace "*|*"apply"*) ;;
+  "wait --for=delete "*)
+    [ "${FAKE_WAIT_OK:-true}" = true ] || exit 1 ;;
+  "get namespace "*|"create namespace "*|"delete namespace "*|*"apply"*) ;;
 esac
 EOF
 
-# docker: only `buildx imagetools inspect`. The digest query prints
-# FAKE_DIGEST_<component>; the platform query prints FAKE_PLATFORMS.
+# docker: only `buildx imagetools inspect --format {{json .Manifest}}`, which
+# prints FAKE_MANIFEST_<component>.
 cat >"$BIN/docker" <<'EOF'
 #!/usr/bin/env bash
 [ "${FAKE_INSPECT_OK:-true}" = true ] || exit 1
 case "$*" in
-  *"{{.Manifest.Digest}}"*)
-    case "$*" in
-      *frontend*) printf '%s\n' "${FAKE_DIGEST_frontend:-}" ;;
-      *backend*) printf '%s\n' "${FAKE_DIGEST_backend:-}" ;;
-    esac ;;
-  *) printf '%b' "${FAKE_PLATFORMS:-}" ;;
+  *frontend*) printf '%s\n' "${FAKE_MANIFEST_frontend:-}" ;;
+  *backend*) printf '%s\n' "${FAKE_MANIFEST_backend:-}" ;;
 esac
 EOF
 
@@ -117,6 +115,13 @@ assert_contains "does not target the OCI box" "$TMP_DIR/out"
 assert_contains "aks-prod" "$TMP_DIR/out"
 assert_not_contains "get nodes" "$FAKE_LOG"
 
+# The tunnel address alone is not unique: Rancher Desktop serves the same one.
+FAKE_SERVER="https://127.0.0.1:6443" FAKE_CONTEXT="rancher-desktop" \
+  run_case "$TMP_DIR/out" 'cluster_login'
+[ "$CASE_RC" -ne 0 ] || fail "cluster_login must refuse another context on the same address"
+assert_contains "rancher-desktop (expected sre-simulator-oci)" "$TMP_DIR/out"
+assert_not_contains "get nodes" "$FAKE_LOG"
+
 FAKE_SERVER="https://127.0.0.1:6443" FAKE_API_UP=false run_case "$TMP_DIR/out" 'cluster_login'
 [ "$CASE_RC" -ne 0 ] || fail "cluster_login must fail when the API is unreachable"
 assert_contains "open the tunnel first" "$TMP_DIR/out"
@@ -125,8 +130,8 @@ FAKE_SERVER="https://127.0.0.1:6443" run_case "$TMP_DIR/out" 'cluster_login'
 [ "$CASE_RC" -eq 0 ] || fail "cluster_login must accept the tunnelled API: $(cat "$TMP_DIR/out")"
 
 FAKE_SERVER="https://10.0.0.5:6443" OCI_KUBE_API_SERVER="https://10.0.0.5:6443" \
-  run_case "$TMP_DIR/out" 'cluster_login'
-[ "$CASE_RC" -eq 0 ] || fail "OCI_KUBE_API_SERVER must override the expected endpoint"
+  FAKE_CONTEXT="box" OCI_KUBE_CONTEXT="box" run_case "$TMP_DIR/out" 'cluster_login'
+[ "$CASE_RC" -eq 0 ] || fail "OCI_KUBE_API_SERVER and OCI_KUBE_CONTEXT must override the expectation"
 
 # --- print_cluster_login_summary ---------------------------------------------
 
@@ -138,34 +143,50 @@ assert_contains "Nodes ready: 2/3" "$TMP_DIR/out"
 FAKE_NODES='' run_case "$TMP_DIR/out" 'print_cluster_login_summary'
 assert_contains "Nodes ready: 0/0" "$TMP_DIR/out"
 
-# --- require_arm64_image ----------------------------------------------------
-
-FAKE_PLATFORMS='linux/amd64\nunknown/unknown\n' \
-  run_case "$TMP_DIR/out" 'require_arm64_image ghcr.io/o/sre-simulator-backend v1'
-[ "$CASE_RC" -ne 0 ] || fail "an amd64-only image must be refused"
-assert_contains "advertises no linux/arm64 manifest" "$TMP_DIR/out"
-assert_contains "linux/amd64" "$TMP_DIR/out"
-
-FAKE_PLATFORMS='linux/amd64\nlinux/arm64\n' \
-  run_case "$TMP_DIR/out" 'require_arm64_image ghcr.io/o/sre-simulator-backend v1'
-[ "$CASE_RC" -eq 0 ] || fail "a multi-arch image must pass: $(cat "$TMP_DIR/out")"
-
-FAKE_INSPECT_OK=false run_case "$TMP_DIR/out" 'require_arm64_image ghcr.io/o/sre-simulator-backend v1'
-[ "$CASE_RC" -ne 0 ] || fail "an unreadable manifest must fail"
-assert_contains "Cannot read the image manifest" "$TMP_DIR/out"
-
-# --- prepare_release_images: digest pinning -------------------------------
+# --- inspect_release_image / prepare_release_images --------------------------
 
 FE=sha256:1111111111111111111111111111111111111111111111111111111111111111
 BE=sha256:2222222222222222222222222222222222222222222222222222222222222222
 
+index_json() { # <digest> <platform>...
+  local digest=$1; shift
+  local entries="" platform
+  for platform in "$@"; do
+    entries+="${entries:+,}{\"platform\":{\"os\":\"${platform%%/*}\",\"architecture\":\"${platform#*/}\"}}"
+  done
+  printf '{"mediaType":"application/vnd.oci.image.index.v1+json","digest":"%s","manifests":[%s]}' "$digest" "$entries"
+}
+SINGLE_JSON='{"mediaType":"application/vnd.docker.distribution.manifest.v2+json","digest":"sha256:3c06"}'
+
+FAKE_MANIFEST_backend="$(index_json "$BE" linux/amd64 unknown/unknown)" \
+  run_case "$TMP_DIR/out" 'inspect_release_image ghcr.io/o/sre-simulator-backend v1'
+[ "$CASE_RC" -ne 0 ] || fail "an amd64-only index must be refused"
+assert_contains "advertises no linux/arm64 manifest" "$TMP_DIR/out"
+assert_contains "linux/amd64" "$TMP_DIR/out"
+
+# A single-platform image is what v0.5.x published; say that, not "log in".
+FAKE_MANIFEST_backend="$SINGLE_JSON" \
+  run_case "$TMP_DIR/out" 'inspect_release_image ghcr.io/o/sre-simulator-backend latest'
+[ "$CASE_RC" -ne 0 ] || fail "a single-platform image must be refused"
+assert_contains "is a single-platform image" "$TMP_DIR/out"
+assert_not_contains "logged in" "$TMP_DIR/out"
+
+FAKE_MANIFEST_backend="$(index_json "$BE" linux/amd64 linux/arm64)" \
+  run_case "$TMP_DIR/out" 'inspect_release_image ghcr.io/o/sre-simulator-backend v1'
+[ "$CASE_RC" -eq 0 ] || fail "a multi-arch index must pass: $(cat "$TMP_DIR/out")"
+assert_contains "$BE" "$TMP_DIR/out"
+
+FAKE_INSPECT_OK=false run_case "$TMP_DIR/out" 'inspect_release_image ghcr.io/o/sre-simulator-backend v1'
+[ "$CASE_RC" -ne 0 ] || fail "an unreadable manifest must fail"
+assert_contains "Cannot read the image manifest" "$TMP_DIR/out"
+
 # shellcheck disable=SC2016 # expanded inside the case's subshell, after sourcing
-FAKE_PLATFORMS='linux/arm64\n' FAKE_DIGEST_frontend="$FE" FAKE_DIGEST_backend="$BE" \
+FAKE_MANIFEST_frontend="$(index_json "$FE" linux/arm64)" FAKE_MANIFEST_backend="$(index_json "$BE" linux/arm64)" \
   run_case "$TMP_DIR/out" 'prepare_release_images sre-simulator latest && echo "FE=$OCI_FRONTEND_DIGEST BE=$OCI_BACKEND_DIGEST"'
 [ "$CASE_RC" -eq 0 ] || fail "prepare_release_images must succeed: $(cat "$TMP_DIR/out")"
 assert_contains "FE=$FE BE=$BE" "$TMP_DIR/out"
 
-FAKE_PLATFORMS='linux/arm64\n' FAKE_DIGEST_frontend="$FE" FAKE_DIGEST_backend="" \
+FAKE_MANIFEST_frontend="$(index_json "$FE" linux/arm64)" FAKE_MANIFEST_backend="$(index_json "" linux/arm64)" \
   run_case "$TMP_DIR/out" 'prepare_release_images sre-simulator latest'
 [ "$CASE_RC" -ne 0 ] || fail "an unresolvable digest must stop the deploy"
 assert_contains "Cannot resolve a digest" "$TMP_DIR/out"
@@ -206,6 +227,7 @@ for arg in \
   "ai.openrouter.credentials.key=api-key" \
   "ai.openrouter.routeModels.chat=vendor/chat:free" \
   "database.existingSecretName=neon-db" \
+  "sre-simulator-oci" \
   "ai.liveProbeToken=probe-token"; do
   assert_contains "$arg" "$FAKE_HELM_ARGS"
 done
@@ -235,5 +257,37 @@ FAKE_HELM_RC=1 FAKE_SECRETS="neon-db openrouter" TMPDIR="$values_dir" \
 [ "$CASE_RC" -ne 0 ] || fail "a failed helm upgrade must fail the deploy"
 leftover="$(find "$values_dir" -name 'sre-oci-exposure.*' | wc -l | tr -d ' ')"
 [ "$leftover" -eq 0 ] || fail "a failed helm upgrade leaked $leftover values file(s)"
+
+# --- recipes ----------------------------------------------------------------
+# The helpers above are only safe if the recipes call them in the right order.
+# Drive oci-down itself through make with the fake CLIs.
+
+run_make() { # <output-file> <stdin> <make args...>
+  local out=$1 input=$2; shift 2
+  : >"$FAKE_LOG"
+  set +e
+  printf '%s\n' "$input" | make -s -C "$ROOT_DIR" "$@" OCI_METADATA_FILE="$TMP_DIR/oci-route.env" >"$out" 2>&1
+  CASE_RC=$?
+  set -e
+}
+
+: >"$TMP_DIR/oci-route.env"
+FAKE_SERVER="https://127.0.0.1:6443" FAKE_CONTEXT="rancher-desktop" \
+  run_make "$TMP_DIR/out" sre-simulator oci-down
+[ "$CASE_RC" -ne 0 ] || fail "oci-down must refuse a non-OCI context"
+assert_not_contains "delete namespace" "$FAKE_LOG"
+assert_not_contains "Type the namespace name" "$TMP_DIR/out"
+
+FAKE_SERVER="https://127.0.0.1:6443" FAKE_WAIT_OK=false \
+  run_make "$TMP_DIR/out" sre-simulator oci-down
+[ "$CASE_RC" -ne 0 ] || fail "oci-down must fail while the namespace is still terminating"
+assert_contains "delete namespace sre-simulator" "$FAKE_LOG"
+assert_contains "still terminating" "$TMP_DIR/out"
+[ -f "$TMP_DIR/oci-route.env" ] || fail "oci-down must keep the metadata while the namespace remains"
+
+FAKE_SERVER="https://127.0.0.1:6443" run_make "$TMP_DIR/out" sre-simulator oci-down
+[ "$CASE_RC" -eq 0 ] || fail "oci-down must succeed on the OCI context: $(cat "$TMP_DIR/out")"
+assert_contains "OCI namespace removed" "$TMP_DIR/out"
+[ ! -f "$TMP_DIR/oci-route.env" ] || fail "oci-down must remove the metadata after deletion"
 
 echo "oci deploy checks passed."
