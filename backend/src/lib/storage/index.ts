@@ -199,7 +199,10 @@ export async function pingDatabase(): Promise<boolean> {
     return true;
   }
   if (pgPool) {
-    await pgPool.query("SELECT 1");
+    // The read path, so a connection a Neon suspend dropped is retried once
+    // rather than reported as the database being down.
+    const { pgReadQuery } = await import("./pg-pool");
+    await pgReadQuery(pgPool, "SELECT 1");
     return true;
   }
   return false;

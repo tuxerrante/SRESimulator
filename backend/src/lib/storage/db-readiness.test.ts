@@ -124,7 +124,7 @@ describe("db-readiness", () => {
     });
   });
 
-  it("does not retry a failure until the interval has elapsed", async () => {
+  it("checks again on the next probe after a failure", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-21T00:00:00Z"));
     process.env.READYZ_DB_CHECK_INTERVAL_MS = "30000";
@@ -135,7 +135,13 @@ describe("db-readiness", () => {
     vi.setSystemTime(new Date("2026-09-21T00:00:10Z"));
     const second = await getDbReadiness();
 
-    expect(second).toMatchObject({ state: "failed", cached: true });
-    expect(ping).toHaveBeenCalledTimes(1);
+    // A failure is not replayed for the interval: one blip must not hold the
+    // pod unready after the database has recovered.
+    expect(second).toMatchObject({ state: "failed", cached: false });
+    expect(ping).toHaveBeenCalledTimes(2);
+
+    ping.mockResolvedValue(true);
+    vi.setSystemTime(new Date("2026-09-21T00:00:12Z"));
+    await expect(getDbReadiness()).resolves.toMatchObject({ state: "ok", cached: false });
   });
 });

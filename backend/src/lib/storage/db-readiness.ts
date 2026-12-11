@@ -10,9 +10,14 @@ import { pingDatabase } from "./index";
  * the whole monthly CU allowance on liveness.
  *
  * `READYZ_DB_CHECK_INTERVAL_MS` is therefore a *minimum spacing* rather than a
- * poll interval: within the window the last verdict is replayed with no
+ * poll interval: within the window a healthy verdict is replayed with no
  * traffic at all, so the probe's own frequency stops deciding how often the
  * database is touched. `0` (the default) switches the check off entirely.
+ *
+ * A failure is not replayed. With a long interval, one blip (a cold start
+ * past the connect timeout) would otherwise hold the pod unready for the whole
+ * window after the database recovered -- and with one backend replica, take
+ * the API down with it. The next probe checks again instead.
  */
 
 export type DbReadiness =
@@ -67,7 +72,7 @@ export async function getDbReadiness(): Promise<DbReadiness> {
   // up behind the same query.
   if (!inFlight) {
     inFlight = runCheck(nowMs).then((result) => {
-      cached = { result, atMs: Date.now() };
+      cached = result.state === "failed" ? undefined : { result, atMs: Date.now() };
       inFlight = undefined;
       return result;
     });
