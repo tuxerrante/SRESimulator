@@ -727,6 +727,77 @@ jobs:
             exit 1
           fi
 
+          # Runtime auth. Anonymous Easy answers 503 without the HMAC secret
+          # and cannot pass verification without Turnstile, so each variable
+          # must come from the profile's auth Secret: a template condition
+          # that drops one renders cleanly and fails only in the browser.
+          # Prints "<secret>/<key>" for the secretKeyRef of env var $2.
+          secret_ref() {
+            awk -v env="$2" '
+              $0 ~ ("^ +- name: " env "$") { want = 1; next }
+              want && /^ +- name: / { exit }
+              want && /^ +name: / { gsub(/"/, ""); secret = $2 }
+              want && /^ +key: / { gsub(/"/, ""); print secret "/" $2; exit }
+            ' <<<"$1"
+          }
+          for pair in \
+            frontend:AUTH_SESSION_SECRET:auth-session-secret \
+            frontend:ANTI_ABUSE_HMAC_SECRET:anti-abuse-hmac-secret \
+            frontend:TURNSTILE_SITE_KEY:turnstile-site-key \
+            backend:AUTH_SESSION_SECRET:auth-session-secret \
+            backend:ANTI_ABUSE_HMAC_SECRET:anti-abuse-hmac-secret \
+            backend:TURNSTILE_SECRET_KEY:turnstile-secret-key
+          do
+            IFS=: read -r component env key <<<"${pair}"
+            component_rendered="$(
+              helm template sre-simulator ./helm/sre-simulator \
+                --values ./helm/sre-simulator/values.yaml \
+                --values ./helm/sre-simulator/values-oci.yaml \
+                --set "exposure.host=${oci_host}" \
+                --show-only "templates/${component}-deployment.yaml"
+            )"
+            ref="$(secret_ref "${component_rendered}" "${env}")"
+            if [[ "${ref}" != "sre-simulator-auth/${key}" ]]; then
+              echo "::error::OCI ${component} must read ${env} from" \
+                "sre-simulator-auth/${key}, got '${ref:-none}'"
+              exit 1
+            fi
+          done
+          # GitHub login is optional: the profile must not require OAuth keys
+          # that make oci-up only adds when the Secret holds them.
+          github_envs='GITHUB_CLIENT_ID|GITHUB_CLIENT_SECRET'
+          if grep -Eq "^ +- name: (${github_envs})$" <<<"${rendered}"; then
+            echo "::error::OCI profile must not require GitHub OAuth keys"
+            exit 1
+          fi
+          # Per-visitor identity behind Cloudflare: the frontend signs
+          # CF-Connecting-IP and the backend refuses to run anonymous Easy
+          # without it.
+          for expected in \
+            '^  TRUST_PROXY_HEADERS: "true"$' \
+            '^  REQUIRE_ANONYMOUS_CLIENT_IP: "true"$'
+          do
+            if ! grep -Eq -- "${expected}" <<<"${rendered}"; then
+              echo "::error::OCI profile must render ${expected}"
+              exit 1
+            fi
+          done
+          # Prints the literal value of env var $2 in render $1.
+          env_value() {
+            awk -v env="$2" '
+              $0 ~ ("^ +- name: " env "$") {
+                getline; sub(/^ +value: /, ""); gsub(/"/, ""); print; exit
+              }
+            ' <<<"$1"
+          }
+          trusted_header="$(env_value "${rendered}" TRUSTED_CLIENT_IP_HEADER)"
+          if [[ "$(env_value "${rendered}" TRUST_PROXY_HEADERS)" != "true" ]] ||
+            [[ "${trusted_header}" != "cf-connecting-ip" ]]
+          then
+            echo "::error::OCI frontend must trust only CF-Connecting-IP"
+            exit 1
+          fi
+
           # The guard that makes the placeholder host safe to ship. Without
           # this, the profile could quietly go back to requesting an ACME
           # certificate for a domain the deployment does not own.
@@ -776,6 +847,31 @@ jobs:
           if grep -Eq "^ +- name: (${secret_envs})$" <<<"${rendered}"; then
             echo "::error::CI k3d overlay must not wire the profile's" \
               "database or OpenRouter Secrets"
+            exit 1
+          fi
+          # The auth Secret has to be the one free-e2e creates, and proxy
+          # trust has to be off: k3d has no Cloudflare to set the header.
+          if grep -Fq -- 'sre-simulator-auth' <<<"${rendered}"; then
+            echo "::error::CI k3d overlay must not reference the profile's" \
+              "auth Secret"
+            exit 1
+          fi
+          hmac_refs="$(grep -A3 -E '^ +- name: ANTI_ABUSE_HMAC_SECRET$' \
+            <<<"${rendered}" | grep -c 'name: "free-e2e-runtime"' || true)"
+          if [[ "${hmac_refs}" -ne 2 ]]; then
+            echo "::error::CI k3d overlay must read ANTI_ABUSE_HMAC_SECRET" \
+              "from free-e2e-runtime in both components"
+            exit 1
+          fi
+          frontend_trust="$(
+            awk '/^ +- name: TRUST_PROXY_HEADERS$/ {
+              getline; sub(/^ +value: /, ""); gsub(/"/, ""); print; exit
+            }' <<<"${rendered}"
+          )"
+          if grep -Eq '^  TRUST_PROXY_HEADERS: "true"$' <<<"${rendered}" ||
+            [[ "${frontend_trust}" != "false" ]]
+          then
+            echo "::error::CI k3d overlay must turn proxy trust off"
             exit 1
           fi
 
@@ -1724,8 +1820,9 @@ jobs:
             kubectl apply -f -
 
           # values-ci-k3d.yaml swaps the profile's Neon + OpenRouter for the
-          # test-only JSON + mock-AI pair, so only the per-run images and
-          # auth wiring are set here.
+          # test-only JSON + mock-AI pair and points both auth blocks at the
+          # free-e2e-runtime Secret above, so only the per-run images are set
+          # here.
           helm upgrade --install "${E2E_RELEASE}" ./helm/sre-simulator \
             --namespace "${E2E_NAMESPACE}" \
             --values ./helm/sre-simulator/values.yaml \
@@ -1738,14 +1835,6 @@ jobs:
             --set-string "backend.image.repository=sre-simulator-backend" \
             --set-string "backend.image.tag=pr" \
             --set backend.image.pullPolicy=Never \
-            --set frontend.auth.githubOAuthEnabled=false \
-            --set frontend.auth.existingSecretName=free-e2e-runtime \
-            --set frontend.auth.antiAbuseHmacSecretKey=anti-abuse-hmac-secret \
-            --set backend.auth.existingSecretName=free-e2e-runtime \
-            --set backend.auth.antiAbuseHmacSecretKey=anti-abuse-hmac-secret \
-            --set backend.auth.turnstileSecretKey=turnstile-secret-key \
-            --set backend.auth.turnstileTestMode=true \
-            --set backend.auth.localTestVerificationEnabled=true \
             --wait --timeout 10m
 
       - name: Assert the OCI profile's storage actually bound

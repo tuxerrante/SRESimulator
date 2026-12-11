@@ -17,6 +17,16 @@
 #
 #   neon-db      key connection-string: postgres:// URL (Neon, sslmode=require)
 #   openrouter   key api-key:           OpenRouter API key
+#   sre-simulator-auth: runtime auth, shared by frontend and backend:
+#     auth-session-secret     signs viewer session cookies (random, 32 bytes)
+#     anti-abuse-hmac-secret  signs the anonymous proof cookie and the client
+#                             IP the frontend forwards (random, 32 bytes)
+#     turnstile-site-key      Cloudflare Turnstile widget site key
+#     turnstile-secret-key    Cloudflare Turnstile secret, for siteverify
+#   All four auth keys are required: without the HMAC secret anonymous Easy
+#   returns 503, and without Turnstile it cannot pass verification. GitHub
+#   login is optional (github-client-id + github-client-secret in the same
+#   Secret); `make oci-up` turns it on only when both keys are present.
 #
 # ai.openrouter.model is left empty on purpose: free slugs churn, so the model
 # is a deploy-time input. Without one the backend exits at startup (strict
@@ -66,6 +76,20 @@ frontend:
   # One node, no cloud load balancer: a second frontend replica buys no
   # availability and doubles the memory footprint on a 12 GB box.
   replicas: 1
+  # Cloudflare -> Traefik -> Next.js proxy -> backend. Every TCP peer is
+  # shared (a Cloudflare edge, then Traefik, then the frontend pod), so
+  # without this every anonymous visitor is one rate-limit and anonymous-claim
+  # identity. The proxy reads exactly this header, signs it with the HMAC
+  # secret and forwards only the signed copy; the backend never reads a
+  # forwarded header itself. CF-Connecting-IP is safe to trust only because
+  # the NSG admits nothing but Cloudflare, which overwrites it.
+  trustProxyHeaders: true
+  trustedClientIpHeader: cf-connecting-ip
+  auth:
+    existingSecretName: sre-simulator-auth
+    githubOAuthEnabled: false
+    antiAbuseHmacSecretKey: anti-abuse-hmac-secret
+    turnstileSiteKeyKey: turnstile-site-key
 
 backend:
   # Must stay 1. The AI budget limiter defaults to the in-memory rate-limit
@@ -77,6 +101,15 @@ backend:
   # above.
   autoscaling:
     enabled: false
+  # Fails startup without ANTI_ABUSE_HMAC_SECRET, and keys the limiter on the
+  # signed client IP rather than the frontend pod's address.
+  trustProxyHeaders: true
+  auth:
+    existingSecretName: sre-simulator-auth
+    antiAbuseHmacSecretKey: anti-abuse-hmac-secret
+    turnstileSecretKey: turnstile-secret-key
+    # Anonymous Easy answers 503 instead of running without a client IP.
+    requireAnonymousClientIp: true
 
 storage:
   # Provided by the k3s bundled local-path provisioner, which is why

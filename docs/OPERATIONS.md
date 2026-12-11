@@ -78,7 +78,10 @@ remains unverified until a real VM exists.
 `values-oci.yaml` is the production profile: Neon Postgres and live
 OpenRouter, each read from a Secret (`neon-db`, `openrouter`) that the gate
 does not have. `values-ci-k3d.yaml` therefore switches it back to JSON storage
-and mock AI and clears both Secret names. `initStorage()` accepts JSON in a pod
+and mock AI and clears both Secret names. It also replaces the profile's
+`sre-simulator-auth` Secret with the `free-e2e-runtime` one the job generates,
+runs Turnstile in local test mode, and turns proxy trust off: k3d has no
+Cloudflare to set `CF-Connecting-IP`. `initStorage()` accepts JSON in a pod
 only when `ALLOW_DEPLOYED_JSON_STORAGE_FOR_TESTS` and `AI_MOCK_MODE` are both
 true — the test-only pair the overlay sets and a real deploy must not.
 `helm-validate` asserts both directions on the rendered manifests: the profile

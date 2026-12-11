@@ -40,6 +40,13 @@ case "$*" in
     [ "${FAKE_API_UP:-true}" = true ] || exit 1 ;;
   "get nodes --no-headers")
     printf '%b' "${FAKE_NODES:-}" ;;
+  *" get secret/sre-simulator-auth -o go-template="*)
+    all="$*"
+    key="${all#*index .data \"}"
+    key="${key%%\"*}"
+    case " ${FAKE_AUTH_KEYS-auth-session-secret anti-abuse-hmac-secret turnstile-site-key turnstile-secret-key} " in
+      *" $key "*) printf 'present' ;;
+    esac ;;
   *" get secret/neon-db -o go-template="*)
     [ "${FAKE_DB_KEY_PRESENT:-true}" = true ] && printf 'present' ;;
   *" get secret/"*"-o go-template="*)
@@ -224,7 +231,50 @@ FAKE_SECRETS="neon-db openrouter" FAKE_DB_KEY_PRESENT=false run_case "$TMP_DIR/o
 assert_contains "has no 'connection-string' key" "$TMP_DIR/out"
 [ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run without the DB connection string"
 
-OCI_OPENROUTER_MODEL_CHAT=vendor/chat:free FAKE_SECRETS="neon-db openrouter" \
+ALL_SECRETS="neon-db openrouter sre-simulator-auth"
+
+FAKE_SECRETS="neon-db openrouter" run_case "$TMP_DIR/out" "$DEPLOY"
+[ "$CASE_RC" -ne 0 ] || fail "a missing auth secret must stop the deploy"
+assert_contains "Auth secret 'sre-simulator-auth' was not found" "$TMP_DIR/out"
+[ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run without the auth secret"
+
+# Each required key on its own: the profile reads all four without `optional`.
+for missing in auth-session-secret anti-abuse-hmac-secret turnstile-site-key turnstile-secret-key; do
+  keys=" auth-session-secret anti-abuse-hmac-secret turnstile-site-key turnstile-secret-key "
+  FAKE_AUTH_KEYS="${keys/ $missing / }" FAKE_SECRETS="$ALL_SECRETS" run_case "$TMP_DIR/out" "$DEPLOY"
+  [ "$CASE_RC" -ne 0 ] || fail "an auth secret without '$missing' must stop the deploy"
+  assert_contains "has no '$missing' key" "$TMP_DIR/out"
+  [ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run without '$missing'"
+done
+
+# A custom name reaches both components.
+OCI_AUTH_SECRET_NAME=custom-auth FAKE_SECRETS="neon-db openrouter custom-auth" \
+  run_case "$TMP_DIR/out" "$DEPLOY"
+[ "$CASE_RC" -eq 0 ] || fail "OCI_AUTH_SECRET_NAME must be honoured: $(cat "$TMP_DIR/out")"
+assert_contains "frontend.auth.existingSecretName=custom-auth" "$FAKE_HELM_ARGS"
+assert_contains "backend.auth.existingSecretName=custom-auth" "$FAKE_HELM_ARGS"
+
+# One OAuth key without the other is a half-finished setup.
+FAKE_AUTH_KEYS="auth-session-secret anti-abuse-hmac-secret turnstile-site-key turnstile-secret-key github-client-id" \
+  FAKE_SECRETS="$ALL_SECRETS" run_case "$TMP_DIR/out" "$DEPLOY"
+[ "$CASE_RC" -ne 0 ] || fail "a lone github-client-id must stop the deploy"
+assert_contains "only one of github-client-id / github-client-secret" "$TMP_DIR/out"
+[ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run with half the OAuth keys"
+
+# Both OAuth keys, plus the optional callback and Turnstile hostname, turn
+# GitHub login on and wire the optional keys.
+FAKE_AUTH_KEYS="auth-session-secret anti-abuse-hmac-secret turnstile-site-key turnstile-secret-key github-client-id github-client-secret github-callback-url turnstile-expected-hostname" \
+  FAKE_SECRETS="$ALL_SECRETS" run_case "$TMP_DIR/out" "$DEPLOY"
+[ "$CASE_RC" -eq 0 ] || fail "a deploy with GitHub login must succeed: $(cat "$TMP_DIR/out")"
+for arg in \
+  "frontend.auth.githubOAuthEnabled=true" \
+  "frontend.auth.githubCallbackUrlKey=github-callback-url" \
+  "backend.auth.turnstileExpectedHostnameKey=turnstile-expected-hostname"; do
+  assert_contains "$arg" "$FAKE_HELM_ARGS"
+done
+assert_contains "https://sre.example.org/api/auth/github/callback" "$TMP_DIR/out"
+
+OCI_OPENROUTER_MODEL_CHAT=vendor/chat:free FAKE_SECRETS="$ALL_SECRETS" \
   run_case "$TMP_DIR/out" "$DEPLOY"
 [ "$CASE_RC" -eq 0 ] || fail "the happy path must deploy: $(cat "$TMP_DIR/out")"
 for arg in \
@@ -235,8 +285,16 @@ for arg in \
   "ai.openrouter.routeModels.chat=vendor/chat:free" \
   "database.existingSecretName=neon-db" \
   "sre-simulator-oci" \
-  "ai.liveProbeToken=probe-token"; do
+  "ai.liveProbeToken=probe-token" \
+  "frontend.auth.existingSecretName=sre-simulator-auth" \
+  "backend.auth.existingSecretName=sre-simulator-auth"; do
   assert_contains "$arg" "$FAKE_HELM_ARGS"
+done
+# Without OAuth keys GitHub login stays at the profile's off, and the optional
+# keys are not wired: a secretKeyRef to an absent key fails the pod.
+assert_contains "GitHub login off" "$TMP_DIR/out"
+for arg in githubOAuthEnabled githubCallbackUrlKey turnstileExpectedHostnameKey; do
+  assert_not_contains "$arg" "$FAKE_HELM_ARGS"
 done
 # An unset route model must not override the backend's fallback chain.
 assert_not_contains "routeModels.command" "$FAKE_HELM_ARGS"
@@ -251,7 +309,7 @@ done
 
 # Without resolved digests the deploy refuses rather than fall back to a
 # mutable tag.
-OCI_BACKEND_DIGEST='' FAKE_SECRETS="neon-db openrouter" run_case "$TMP_DIR/out" "$DEPLOY"
+OCI_BACKEND_DIGEST='' FAKE_SECRETS="$ALL_SECRETS" run_case "$TMP_DIR/out" "$DEPLOY"
 [ "$CASE_RC" -ne 0 ] || fail "a deploy without resolved digests must fail"
 assert_contains "Image digests are not resolved" "$TMP_DIR/out"
 [ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run without resolved digests"
@@ -259,7 +317,7 @@ assert_contains "Image digests are not resolved" "$TMP_DIR/out"
 # A failed upgrade under the recipe's `set -e` must still remove the values file.
 values_dir="$TMP_DIR/values-tmp"
 mkdir -p "$values_dir"
-FAKE_HELM_RC=1 FAKE_SECRETS="neon-db openrouter" TMPDIR="$values_dir" \
+FAKE_HELM_RC=1 FAKE_SECRETS="$ALL_SECRETS" TMPDIR="$values_dir" \
   run_case "$TMP_DIR/out" "set -e; $DEPLOY"
 [ "$CASE_RC" -ne 0 ] || fail "a failed helm upgrade must fail the deploy"
 leftover="$(find "$values_dir" -name 'sre-oci-exposure.*' | wc -l | tr -d ' ')"
