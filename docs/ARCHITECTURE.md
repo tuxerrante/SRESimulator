@@ -590,11 +590,15 @@ Use the **pooled** (`-pooler`) hostname. That endpoint is PgBouncer in
 transaction mode, which shapes three decisions that are easy to undo by
 accident:
 
-- **`statement_timeout` travels in the connection string**
-  (`?options=-c statement_timeout=...`), not a runtime `SET`. Transaction
-  pooling does not preserve session state, so a `SET` would apply to whichever
-  backend served that one statement. `PG_STATEMENT_TIMEOUT_MS` (default `15000`)
-  controls it.
+- **The query timeout is enforced by the client** (pg `query_timeout`,
+  `PG_STATEMENT_TIMEOUT_MS`, default `15000`). It cannot travel as a startup
+  option: PgBouncer refuses `?options=-c statement_timeout=...` with
+  "unsupported startup parameter in options", and a runtime `SET` would leak
+  to whichever client is served next. A timed-out client is destroyed, not
+  returned to the pool. The client timeout does not cancel the statement on
+  the server; for that, set a role default once:
+  `ALTER ROLE <app_role> SET statement_timeout = '15s'`. It applies to new
+  server connections only.
 - **Migrations take `pg_advisory_xact_lock`**, the transaction-scoped lock.
   A session-scoped `pg_advisory_lock` would be released onto a connection
   PgBouncer has already handed to another client. See the note at the top of

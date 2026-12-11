@@ -28,33 +28,6 @@ function readPositiveInt(name: string, fallback: number): number {
   return Math.floor(parsed);
 }
 
-/**
- * Append `statement_timeout` to the connection string rather than issuing a
- * runtime `SET`. Neon's pooled endpoint is PgBouncer in transaction mode, which
- * does not preserve session state between transactions, so a `SET` would apply
- * to whichever backend happened to serve that one statement. The `options`
- * startup parameter is sent at connection time and therefore survives.
- *
- * An operator-supplied `options` is left alone: they have been explicit.
- */
-export function withStatementTimeout(databaseUrl: string, timeoutMs: number): string {
-  let url: URL;
-  try {
-    url = new URL(databaseUrl);
-  } catch {
-    // Not a URL we can rewrite (libpq keyword/value form). Leave it untouched;
-    // the operator keeps whatever they configured.
-    return databaseUrl;
-  }
-
-  if (url.searchParams.has("options")) {
-    return databaseUrl;
-  }
-
-  url.searchParams.set("options", `-c statement_timeout=${timeoutMs}`);
-  return url.toString();
-}
-
 export function buildPgPoolConfig(databaseUrl: string): PoolConfig {
   const statementTimeoutMs = readPositiveInt(
     "PG_STATEMENT_TIMEOUT_MS",
@@ -62,7 +35,15 @@ export function buildPgPoolConfig(databaseUrl: string): PoolConfig {
   );
 
   return {
-    connectionString: withStatementTimeout(databaseUrl, statementTimeoutMs),
+    connectionString: databaseUrl,
+    // Enforced by the client, not sent as a `statement_timeout` startup
+    // option: Neon's pooled endpoint is PgBouncer, which refuses the
+    // connection with "unsupported startup parameter in options", and a
+    // runtime SET would leak to whichever client PgBouncer serves next. A
+    // timed-out query errors its pool client, which pg-pool then discards
+    // instead of reusing. A server-side cap, which also cancels the
+    // statement, is a role default: ALTER ROLE ... SET statement_timeout.
+    query_timeout: statementTimeoutMs,
     max: readPositiveInt("PG_POOL_MAX", DEFAULT_MAX_CLIENTS),
     idleTimeoutMillis: readPositiveInt("PG_POOL_IDLE_TIMEOUT_MS", DEFAULT_IDLE_TIMEOUT_MS),
     connectionTimeoutMillis: readPositiveInt(

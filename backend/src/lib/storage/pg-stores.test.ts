@@ -321,6 +321,8 @@ describe("PgAnonymousTrialStore", () => {
     // Without the rollback, "a" would stay claimed by a caller that was told no.
     expect(queries[queries.length - 1].text).toBe("ROLLBACK");
     expect(release).toHaveBeenCalledTimes(1);
+    // A clean "no" leaves the connection reusable.
+    expect(release).toHaveBeenCalledWith(undefined);
   });
 
   it("reserveClaimKeys() releases the client when the statement throws", async () => {
@@ -339,6 +341,9 @@ describe("PgAnonymousTrialStore", () => {
     await expect(store.reserveClaimKeys(["a"], claim)).rejects.toThrow("57P01");
     expect(query).toHaveBeenLastCalledWith("ROLLBACK");
     expect(release).toHaveBeenCalledTimes(1);
+    // With the error, so pg-pool destroys a client that may still be inside
+    // the transaction instead of handing it to the next caller.
+    expect(release).toHaveBeenCalledWith(expect.objectContaining({ message: "57P01" }));
   });
 
   it("reserveClaimKeys() short-circuits an empty key list", async () => {
@@ -625,6 +630,20 @@ describe("pgQuery never retries", () => {
       "terminating connection",
     );
     expect(query).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("buildPgPoolConfig", () => {
+  it("bounds queries on the client and sends no startup options", async () => {
+    const { buildPgPoolConfig } = await import("./pg-pool");
+    const url = "postgres://u:p@ep-x-pooler.eu-central-1.aws.neon.tech/db?sslmode=require";
+
+    const config = buildPgPoolConfig(url);
+
+    // PgBouncer refuses `options=-c statement_timeout=...` at connect time,
+    // so the URL must reach pg exactly as configured.
+    expect(config.connectionString).toBe(url);
+    expect(config.query_timeout).toBe(15_000);
   });
 });
 
