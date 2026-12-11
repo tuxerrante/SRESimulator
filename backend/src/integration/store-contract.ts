@@ -576,6 +576,21 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
       expect(record.metadata).toEqual({ version: "test" });
     });
 
+    it("stores text Postgres would reject: NUL and a command cut mid-emoji", async () => {
+      const nick = trackNickname(shortId("enc"));
+      // sanitizeCommands cuts at 200 UTF-16 units, which can split a
+      // surrogate pair; NUL is valid JSON and valid in NVARCHAR(MAX).
+      await stores.metrics.recordGameplay({
+        nickname: nick,
+        commandsExecuted: ["oc get pods \ud83d", "a\u0000b"],
+        metadata: { note: "x\u0000\ud83d" },
+      });
+
+      const history = await stores.metrics.getPlayerHistory(nick);
+      expect(history).toHaveLength(1);
+      expect(history[0].commandsExecuted).toHaveLength(2);
+    });
+
     it("handles empty/default gameplay fields", async () => {
       // A nickname is the only field set, so teardown can delete the row.
       const nick = trackNickname(shortId("dflt"));

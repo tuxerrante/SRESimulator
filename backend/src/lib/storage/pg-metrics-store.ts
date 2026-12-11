@@ -6,7 +6,7 @@ import type {
   GameplayScenarioAnalytics,
   RecentGameplaySession,
 } from "../../../../shared/types/gameplay";
-import { pgQuery, pgReadQuery, type PgQueryable } from "./pg-pool";
+import { pgQuery, pgReadQuery, toPgJson, type PgQueryable } from "./pg-pool";
 import type { GameplayAnalyticsFilters, IMetricsStore, GameplayRecord } from "./types";
 
 const DUPLICATE_LIFECYCLE_INDEX = "ux_gameplay_metrics_session_lifecycle";
@@ -203,8 +203,8 @@ export class PgMetricsStore implements IMetricsStore {
         data.scenarioTitle ?? null,
         lifecycleState,
         data.commandCount ?? data.commandsExecuted?.length ?? 0,
-        JSON.stringify(data.commandsExecuted ?? []),
-        JSON.stringify(data.scoringEvents ?? []),
+        toPgJson(data.commandsExecuted ?? []),
+        toPgJson(data.scoringEvents ?? []),
         data.chatMessageCount ?? 0,
         data.aiPromptTokens ?? 0,
         data.aiCompletionTokens ?? 0,
@@ -212,7 +212,7 @@ export class PgMetricsStore implements IMetricsStore {
         data.scoreTotal ?? null,
         data.grade ?? null,
         data.completed ?? lifecycleState === "completed",
-        JSON.stringify(data.metadata ?? {}),
+        toPgJson(data.metadata ?? {}),
       ]);
     } catch (error) {
       if (isDuplicateLifecycleEventError(error)) {

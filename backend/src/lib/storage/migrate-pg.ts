@@ -1,6 +1,7 @@
 import { readFile, readdir } from "fs/promises";
 import path from "path";
 import type { Pool } from "pg";
+import { isClientUnusable } from "./pg-pool";
 
 const MIGRATIONS_DIR = path.join(__dirname, "migrations-pg");
 
@@ -79,7 +80,9 @@ export async function runPgMigrations(pool: Pool): Promise<void> {
 
     await client.query("COMMIT");
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => { /* the transaction is already lost */ });
+    if (!isClientUnusable(error)) {
+      await client.query("ROLLBACK").catch(() => { /* the transaction is already lost */ });
+    }
     // Released with the error so pg-pool destroys the client: after a
     // client-side query timeout the connection may still be inside this
     // transaction, and must not be handed to the next caller.

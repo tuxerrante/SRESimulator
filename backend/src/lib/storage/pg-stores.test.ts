@@ -346,6 +346,25 @@ describe("PgAnonymousTrialStore", () => {
     expect(release).toHaveBeenCalledWith(expect.objectContaining({ message: "57P01" }));
   });
 
+  it("reserveClaimKeys() skips ROLLBACK on a client a query timeout left busy", async () => {
+    const release = vi.fn();
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // BEGIN
+      .mockRejectedValueOnce(new Error("Query read timeout"));
+    const pool = {
+      query,
+      connect: vi.fn(async () => ({ query, release })),
+    } as unknown as PgTransactional;
+    const store = new PgAnonymousTrialStore(pool);
+
+    await expect(store.reserveClaimKeys(["a"], claim)).rejects.toThrow("Query read timeout");
+    // A ROLLBACK would queue behind the still-running statement and wait out
+    // its own timeout; destroying the client aborts the transaction instead.
+    expect(query).not.toHaveBeenCalledWith("ROLLBACK");
+    expect(release).toHaveBeenCalledWith(expect.objectContaining({ message: "Query read timeout" }));
+  });
+
   it("reserveClaimKeys() short-circuits an empty key list", async () => {
     const { pool, connect } = createFakePool();
     const store = new PgAnonymousTrialStore(pool);
@@ -585,6 +604,17 @@ describe("pgReadQuery retry", () => {
     expect(query).toHaveBeenCalledTimes(2);
   });
 
+  it("retries pg's code-less error for a socket closed mid-query", async () => {
+    const { pgReadQuery } = await import("./pg-pool");
+    const query = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Connection terminated unexpectedly"))
+      .mockResolvedValue({ rows: [], rowCount: 0 });
+
+    await expect(pgReadQuery({ query }, "SELECT 1")).resolves.toEqual({ rows: [], rowCount: 0 });
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
   it("does not retry a statement that failed on its own merits", async () => {
     const { pgReadQuery } = await import("./pg-pool");
     const badSyntax = Object.assign(new Error("syntax error"), { code: "42601" });
@@ -630,6 +660,32 @@ describe("pgQuery never retries", () => {
       "terminating connection",
     );
     expect(query).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("toPgText / toPgJson", () => {
+  it("drops NUL and replaces lone surrogates, leaving valid text alone", async () => {
+    const { toPgText } = await import("./pg-pool");
+
+    expect(toPgText("oc get\u0000 pods")).toBe("oc get pods");
+    expect(toPgText("cut \ud83d")).toBe("cut \ufffd");
+    expect(toPgText("\ude00 tail")).toBe("\ufffd tail");
+    expect(toPgText("ok \ud83d\ude00")).toBe("ok \ud83d\ude00");
+  });
+
+  it("sanitises every string inside a jsonb value", async () => {
+    const { toPgJson } = await import("./pg-pool");
+
+    expect(toPgJson(["a\u0000b", { note: "x\ud83d" }])).toBe(JSON.stringify(["ab", { note: "x\ufffd" }]));
+  });
+
+  it("sanitises string parameters on the way to the database", async () => {
+    const { pgQuery } = await import("./pg-pool");
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+
+    await pgQuery({ query }, "INSERT INTO t VALUES ($1, $2)", ["n\u0000ick", 7]);
+
+    expect(query).toHaveBeenCalledWith("INSERT INTO t VALUES ($1, $2)", ["nick", 7]);
   });
 });
 

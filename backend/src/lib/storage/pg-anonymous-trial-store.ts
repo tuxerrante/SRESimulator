@@ -1,4 +1,4 @@
-import { pgQuery, pgReadQuery, type PgQueryable } from "./pg-pool";
+import { isClientUnusable, pgQuery, pgReadQuery, type PgQueryable } from "./pg-pool";
 import type { AnonymousTrialClaim, IAnonymousTrialStore } from "./types";
 
 /**
@@ -90,7 +90,9 @@ export class PgAnonymousTrialStore implements IAnonymousTrialStore {
       await client.query("COMMIT");
       return true;
     } catch (error) {
-      await client.query("ROLLBACK").catch(() => { /* the transaction is already lost */ });
+      if (!isClientUnusable(error)) {
+        await client.query("ROLLBACK").catch(() => { /* the transaction is already lost */ });
+      }
       // Released with the error so pg-pool destroys the client: after a
       // client-side query timeout the connection may still be inside this
       // transaction, and must not be handed to the next caller.

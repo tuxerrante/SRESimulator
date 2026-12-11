@@ -69,6 +69,12 @@ export function attachPoolErrorHandler(pool: Pool): void {
   });
 }
 
+/**
+ * pg reports a socket the server or proxy closed mid-query as a bare Error with
+ * no code (pg/lib/client.js), which is exactly what a Neon suspend produces.
+ */
+const CONNECTION_TERMINATED_MESSAGE = "Connection terminated unexpectedly";
+
 function isRetryableConnectionError(error: unknown): boolean {
   if (!error || typeof error !== "object") {
     return false;
@@ -76,10 +82,51 @@ function isRetryableConnectionError(error: unknown): boolean {
 
   const code = (error as { code?: unknown }).code;
   if (typeof code !== "string") {
-    return false;
+    return (error as { message?: unknown }).message === CONNECTION_TERMINATED_MESSAGE;
   }
 
   return RETRYABLE_SQLSTATES.has(code) || RETRYABLE_SYSCALL_CODES.has(code);
+}
+
+/**
+ * Whether a checked-out client can still carry a ROLLBACK. After a client-side
+ * query timeout the statement is still running on that connection, so a
+ * ROLLBACK queues behind it and then waits out its own timeout; after a dropped
+ * socket it cannot be sent at all. Either way the right move is to release the
+ * client with the error, which destroys it -- and closing the connection
+ * aborts the transaction on the server, through PgBouncer too.
+ */
+export function isClientUnusable(error: unknown): boolean {
+  return (
+    isRetryableConnectionError(error) ||
+    (error instanceof Error && error.message === "Query read timeout")
+  );
+}
+
+const NUL = "\u0000";
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * Make a string storable in Postgres. Text columns reject NUL outright
+ * (22021), and jsonb also rejects an escaped lone surrogate (22P02) -- which
+ * a player command truncated mid-emoji produces. MSSQL stores both, so
+ * without this the same input succeeds there and fails here. NUL is dropped
+ * and a lone surrogate becomes U+FFFD, the character Node would write for it
+ * anyway when encoding the string as UTF-8.
+ */
+export function toPgText(value: string): string {
+  return value.split(NUL).join("").replace(LONE_SURROGATE, "\uFFFD");
+}
+
+/** JSON for a jsonb column, with every string value passed through toPgText. */
+export function toPgJson(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) =>
+    typeof inner === "string" ? toPgText(inner) : inner,
+  );
+}
+
+function toPgValues(values: unknown[] | undefined): unknown[] | undefined {
+  return values?.map((value) => (typeof value === "string" ? toPgText(value) : value));
 }
 
 export interface PgQueryResult<R extends QueryResultRow> {
@@ -110,7 +157,7 @@ export async function pgQuery<R extends QueryResultRow>(
   text: string,
   values?: unknown[],
 ): Promise<PgQueryResult<R>> {
-  return pool.query<R>(text, values);
+  return pool.query<R>(text, toPgValues(values));
 }
 
 /**
@@ -179,12 +226,12 @@ export async function pgReadQuery<R extends QueryResultRow>(
   }
 
   try {
-    return await pool.query<R>(text, values);
+    return await pool.query<R>(text, toPgValues(values));
   } catch (error) {
     if (!isRetryableConnectionError(error)) {
       throw error;
     }
     console.warn("[storage] retrying Postgres read after a dropped connection");
-    return pool.query<R>(text, values);
+    return pool.query<R>(text, toPgValues(values));
   }
 }
