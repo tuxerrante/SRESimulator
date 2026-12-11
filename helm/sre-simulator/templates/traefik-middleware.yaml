@@ -9,6 +9,28 @@
   annotation on any existing profile. The CRDs only exist where Traefik is
   installed, which is why this is opt-in rather than gated on ingress.enabled.
 */ -}}
+{{- /*
+  Which client a Middleware bucket belongs to.
+
+  Default: ipStrategy depth 0, the TCP remote address. Any other depth reads a
+  position in a caller-supplied X-Forwarded-For and lets one client pick which
+  bucket to spend.
+
+  clientIpHeader: when the origin is reachable only through a proxy -- on the
+  OCI box, Cloudflare (proxied DNS or a Tunnel) -- the TCP peer is that proxy,
+  so depth 0 puts every visitor behind one edge address in the same bucket.
+  Key on the header the proxy sets instead. This is only sound while nothing
+  but that proxy can reach Traefik, because the proxy overwrites the header and
+  a direct caller could otherwise choose it.
+*/ -}}
+{{- define "sre-simulator.traefikSourceCriterion" -}}
+{{- if .clientIpHeader -}}
+requestHeaderName: {{ .clientIpHeader | quote }}
+{{- else -}}
+ipStrategy:
+  depth: 0
+{{- end -}}
+{{- end -}}
 {{- if eq (include "sre-simulator.exposureMode" .) "ingress" }}
 {{- with .Values.ingress.traefik }}
 {{- if .rateLimit.enabled }}
@@ -24,12 +46,7 @@ spec:
     burst: {{ .rateLimit.burst }}
     period: {{ .rateLimit.period }}
     sourceCriterion:
-      # depth 0 keys on the TCP remote address. On the OCI box Traefik runs
-      # hostNetwork, so that address is the real client; any other depth reads
-      # a caller-supplied X-Forwarded-For position and lets one client pick
-      # which bucket to spend.
-      ipStrategy:
-        depth: 0
+      {{- include "sre-simulator.traefikSourceCriterion" . | nindent 6 }}
 {{- end }}
 {{- if .inFlightReq.enabled }}
 {{- if .rateLimit.enabled }}
@@ -48,8 +65,7 @@ spec:
     # hold every worker open.
     amount: {{ .inFlightReq.amount }}
     sourceCriterion:
-      ipStrategy:
-        depth: 0
+      {{- include "sre-simulator.traefikSourceCriterion" . | nindent 6 }}
 {{- end }}
 {{- end }}
 {{- end }}

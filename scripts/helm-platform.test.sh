@@ -26,8 +26,9 @@ trusted_ip_padded_render="$(mktemp)"
 traefik_mw_render="$(mktemp)"
 traefik_mw_partial_render="$(mktemp)"
 traefik_mw_route_render="$(mktemp)"
+traefik_mw_oci_render="$(mktemp)"
 openrouter_render="$(mktemp)"
-trap 'rm -f "${route_render}" "${auth_render}" "${auth_guard_render}" "${auth_disabled_render}" "${lb_render}" "${lb_no_db_render}" "${ingress_render}" "${gw_render}" "${hostless_render}" "${legacy_kv_render}" "${gw_bad_scheme_err}" "${gw_missing_host_err}" "${gw_route_host_bypass_err}" "${gw_ingress_host_bypass_err}" "${gw_whitespace_host_err}" "${test_pod_render}" "${gw_xff_render}" "${trusted_ip_blank_render}" "${trusted_ip_padded_render}" "${traefik_mw_render}" "${traefik_mw_partial_render}" "${traefik_mw_route_render}" "${openrouter_render}"' EXIT
+trap 'rm -f "${route_render}" "${auth_render}" "${auth_guard_render}" "${auth_disabled_render}" "${lb_render}" "${lb_no_db_render}" "${ingress_render}" "${gw_render}" "${hostless_render}" "${legacy_kv_render}" "${gw_bad_scheme_err}" "${gw_missing_host_err}" "${gw_route_host_bypass_err}" "${gw_ingress_host_bypass_err}" "${gw_whitespace_host_err}" "${test_pod_render}" "${gw_xff_render}" "${trusted_ip_blank_render}" "${trusted_ip_padded_render}" "${traefik_mw_render}" "${traefik_mw_partial_render}" "${traefik_mw_route_render}" "${traefik_mw_oci_render}" "${openrouter_render}"' EXIT
 
 fail() {
   echo "FAIL: $*" >&2
@@ -528,6 +529,23 @@ depth_zero_count="$(grep -Ec '^        depth: 0$' "${traefik_mw_render}" || true
 [ "${depth_zero_count}" -eq 2 ] || \
   fail "Both Middlewares must key on the TCP remote address (ipStrategy.depth: 0), got ${depth_zero_count}."
 
+# Behind Cloudflare the TCP peer is a shared edge address, so the OCI profile
+# keys both middlewares on the header Cloudflare overwrites instead. A profile
+# that lost the setting would put every visitor behind one edge in one bucket.
+helm template sre-simulator "${CHART_DIR}" \
+  --namespace oci-live \
+  -f "${CHART_DIR}/values-oci.yaml" \
+  --set exposure.host=ingress.example.org \
+  --set-string ingress.traefik.certResolver= \
+  --set ingress.traefik.rateLimit.enabled=true \
+  --set ingress.traefik.inFlightReq.enabled=true >"${traefik_mw_oci_render}"
+header_count="$(grep -Ec '^      requestHeaderName: "CF-Connecting-IP"$' "${traefik_mw_oci_render}" || true)"
+[ "${header_count}" -eq 2 ] || \
+  fail "The OCI profile must key both Middlewares on CF-Connecting-IP, got ${header_count}."
+if grep -Fq 'ipStrategy' "${traefik_mw_oci_render}"; then
+  fail "A Middleware keyed on a header must not also carry an ipStrategy."
+fi
+
 middleware_ref="$(grep -Eo 'traefik\.ingress\.kubernetes\.io/router\.middlewares: .*' "${traefik_mw_render}" | sed 's/^[^ ]* //' || true)"
 [ -n "${middleware_ref}" ] || \
   fail "Enabling a Traefik middleware must annotate the Ingress with router.middlewares."
@@ -600,7 +618,7 @@ helm template sre-simulator "${CHART_DIR}" \
   --set-string ai.openrouter.routeModels.chat=vendor/chat:free \
   --set-string ai.openrouter.routeModels.command=vendor/command:free \
   --set-string ai.openrouter.siteUrl=https://sre.example \
-  --set-string ai.openrouter.appTitle="SRE Simulator" \
+  --set-string ai.openrouter.appTitle='SRE "Free" Simulator' \
   --set ai.openrouter.credentials.existingSecretName=openrouter-api \
   --set-string ai.openrouter.credentials.key=token >"${openrouter_render}"
 
@@ -610,7 +628,7 @@ for entry in \
   'AI_OPENROUTER_MODEL_CHAT: "vendor/chat:free"' \
   'AI_OPENROUTER_MODEL_COMMAND: "vendor/command:free"' \
   'AI_OPENROUTER_SITE_URL: "https://sre.example"' \
-  'AI_OPENROUTER_APP_TITLE: "SRE Simulator"'; do
+  'AI_OPENROUTER_APP_TITLE: "SRE \"Free\" Simulator"'; do
   grep -Fq "${entry}" "${openrouter_render}" || \
     fail "The ConfigMap should carry ${entry%%:*}."
 done

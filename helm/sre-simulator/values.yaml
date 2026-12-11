@@ -251,6 +251,10 @@ ingress:
     inFlightReq:
       enabled: false
       amount: 20
+    # Empty keys both middlewares on the TCP remote address. Set it to the
+    # header a fronting proxy writes (CF-Connecting-IP behind Cloudflare) when
+    # Traefik is reachable only through that proxy.
+    clientIpHeader: ""
   tls:
     enabled: false
     secretName: ""
