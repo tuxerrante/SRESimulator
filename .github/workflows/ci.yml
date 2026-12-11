@@ -20,7 +20,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -38,7 +38,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -53,7 +53,7 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         # v6.3.0
         uses: >-
-          actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+          actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
 
@@ -99,7 +99,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -236,7 +236,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -251,7 +251,7 @@ jobs:
       - name: Ensure SHA-pinned actions
         # v5.0.3
         uses: >-
-          zgosalvez/github-actions-ensure-sha-pinned-actions@c5fc58bd0be7a4b94b73ce40250322d5b838a108
+          zgosalvez/github-actions-ensure-sha-pinned-actions@b1c29001515a670b71d489c8165e7ce1c27fd27a
 
       - name: Install dependencies
         run: make install
@@ -269,7 +269,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -326,7 +326,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -356,7 +356,7 @@ jobs:
       - name: Setup Helm
         # v5.0.0
         uses: >-
-          azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
+          azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e
 
       - name: Run integration tests (mock mode)
         run: make test-integration
@@ -387,7 +387,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -417,7 +417,7 @@ jobs:
       - name: Setup Helm
         # v5.0.0
         uses: >-
-          azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
+          azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e
 
       - name: Create sresimulator database
         working-directory: backend
@@ -491,7 +491,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -521,7 +521,7 @@ jobs:
       - name: Setup Helm
         # v5.0.0
         uses: >-
-          azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
+          azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e
 
       - name: Run Postgres integration tests
         env:
@@ -549,7 +549,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -589,7 +589,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -601,7 +601,7 @@ jobs:
       - name: Setup Helm
         # v5.0.0
         uses: >-
-          azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
+          azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e
 
       - name: Helm lint
         run: helm lint ./helm/sre-simulator
@@ -921,7 +921,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -1070,7 +1070,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -1572,7 +1572,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -1655,7 +1655,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
@@ -1690,7 +1690,7 @@ jobs:
       - name: Setup Helm
         # v5.0.0
         uses: >-
-          azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
+          azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e
 
       # Both images are rebuilt here rather than reused from docker-build.
       # That job runs a plain `docker build` with no cache export, no artifact
@@ -1702,14 +1702,14 @@ jobs:
       - name: Set up Docker Buildx
         # v4.3.0
         uses: >-
-          docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
+          docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
         with:
           driver: docker-container
 
       - name: Build frontend image
         # v7.3.0
         uses: >-
-          docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
+          docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
           file: frontend/Dockerfile
@@ -1723,7 +1723,7 @@ jobs:
       - name: Build backend image
         # v7.3.0
         uses: >-
-          docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
+          docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
           file: backend/Dockerfile
@@ -2109,7 +2109,7 @@ jobs:
         if: always()
         # v4.6.2
         uses: >-
-          actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+          actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: free-e2e-artifacts
           path: data/playwright-live-e2e*
@@ -2258,7 +2258,7 @@ jobs:
       - name: Harden runner
         # v2.21.0
         uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
 
