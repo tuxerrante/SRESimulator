@@ -283,10 +283,19 @@ write_files:
             --tls-san "$(hostname -I | awk '{print $1}')"
       fi
 
+      # `kubectl get nodes` exits 0 with "No resources found" as soon as the
+      # API answers, before the kubelet registers the node, and `kubectl wait
+      # --all` on an empty list fails with "no matching resources found".
+      # Require a node name instead of a successful exit.
       log "waiting for the node object to exist"
       for attempt in $(seq 1 60); do
-        if k3s kubectl get nodes >/dev/null 2>&1; then
+        if [ -n "$(k3s kubectl get nodes -o name 2>/dev/null)" ]; then
+          log "node registered after $${attempt} attempt(s)"
           break
+        fi
+        if [ "$${attempt}" -eq 60 ]; then
+          log "no node registered after 5 minutes; check journalctl -u k3s"
+          exit 1
         fi
         sleep 5
       done

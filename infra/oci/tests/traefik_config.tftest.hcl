@@ -428,6 +428,23 @@ run "cloud_init_pins_the_k3s_version" {
   }
 }
 
+run "cloud_init_waits_for_a_registered_node_before_kubectl_wait" {
+  command = plan
+
+  # `kubectl get nodes` succeeds with an empty list once the API answers, and
+  # `kubectl wait --all` on an empty list fails under set -e, skipping the
+  # operator kubeconfig copy.
+  assert {
+    condition     = strcontains(local.cloud_init, "[ -n \"$(k3s kubectl get nodes -o name 2>/dev/null)\" ]")
+    error_message = "The node-wait loop must require a non-empty node name, not just a successful `kubectl get nodes`."
+  }
+
+  assert {
+    condition     = can(regex("(?s)waiting for the node object to exist.*no node registered after 5 minutes.*exit 1.*kubectl wait --for=condition=Ready node --all", local.cloud_init))
+    error_message = "The node-wait loop must fail explicitly after its last attempt, before kubectl wait runs."
+  }
+}
+
 # ---------------------------------------------------------------------------
 # Structural validation.
 #
