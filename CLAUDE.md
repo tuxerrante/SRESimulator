@@ -10,6 +10,7 @@ For the living implementation view, prefer:
 
 For explicit deploy/operator tasks, also use `docs/OPERATIONS.md`.
 Azure-specific work (AKS E2E refreshes, shared-edge hostnames, dev-only GHCR fallback tags, rollback planning) is in `docs/operations/azure/README.md`.
+OCI k3s deploys (`make oci-up` and siblings, their inputs and recovery) are in `docs/operations/oci/README.md`.
 
 ## 1. Mission & Philosophy
 

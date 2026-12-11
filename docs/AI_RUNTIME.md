@@ -59,15 +59,21 @@ so `/api/ai/token-metrics` never names a model nothing called. When `AI_STRICT_S
 validation fails, the process exits immediately. `AI_MOCK_MODE=true` bypasses
 all live-provider requirements and returns deterministic fixtures.
 
-**The Helm chart cannot select this provider yet.** `backend-deployment.yaml`
-maps the generic `AI_PROVIDER` / `AI_MODEL` pair plus the Vertex and Azure
-settings, and nothing else: there is no `AI_OPENROUTER_API_KEY` secret key and
-no `AI_OPENROUTER_MODEL_*` configmap entry. Setting `ai.provider=openrouter` in
-a deployed release therefore produces a backend whose readiness is false with
-both required variables absent — a slow way to find out. Until the chart wiring
-lands alongside `values-oci.yaml`, OpenRouter is configured through the process
-environment: `make dev`, a local `.env.local`, or an explicitly patched
-deployment.
+**Helm wiring.** The chart carries OpenRouter under `ai.openrouter`:
+
+- `model`, `routeModels.{chat,command,scenario,probe}`, `baseUrl`, `siteUrl`
+  and `appTitle` render into the ConfigMap as `AI_OPENROUTER_*`. An empty
+  route model renders no variable, so the backend's fallback chain below
+  applies.
+- `credentials.existingSecretName` plus `credentials.key` (default `api-key`)
+  wire `AI_OPENROUTER_API_KEY` by `secretKeyRef`; the key never enters the
+  ConfigMap.
+
+Readiness needs both the key and `model` even when every route has an
+override. On the OCI box `make oci-up` takes them from
+`OCI_OPENROUTER_SECRET_NAME` and `OCI_OPENROUTER_MODEL` and checks the Secret
+before Helm runs; see
+[docs/operations/oci/README.md](operations/oci/README.md).
 
 ### Azure streaming
 
@@ -596,7 +602,7 @@ prevention, rate-limit enforcement, and token-metrics recording.
 | Vertex | `CLOUD_ML_REGION`, `ANTHROPIC_VERTEX_PROJECT_ID`, `GOOGLE_APPLICATION_CREDENTIALS` |
 | Azure OpenAI | `AI_AZURE_OPENAI_ENDPOINT`, `AI_AZURE_OPENAI_API_KEY`, `AI_AZURE_OPENAI_DEPLOYMENT`, `AI_AZURE_OPENAI_API_VERSION` |
 | Per-route deployments | `AI_AZURE_OPENAI_DEPLOYMENT_CHAT`, `_COMMAND`, `_SCENARIO`, `_PROBE` |
-| OpenRouter | `AI_OPENROUTER_API_KEY`, `AI_OPENROUTER_MODEL`, `AI_OPENROUTER_BASE_URL` (default `https://openrouter.ai/api/v1`), `AI_OPENROUTER_SITE_URL`, `AI_OPENROUTER_APP_TITLE`. **Process environment only** — the Helm chart has no OpenRouter secret key or configmap entry yet; see "The Helm chart cannot select this provider yet" above |
+| OpenRouter | `AI_OPENROUTER_API_KEY`, `AI_OPENROUTER_MODEL`, `AI_OPENROUTER_BASE_URL` (default `https://openrouter.ai/api/v1`), `AI_OPENROUTER_SITE_URL`, `AI_OPENROUTER_APP_TITLE`. Chart: `ai.openrouter.*`, key by Secret; see "Helm wiring" above |
 | Per-route models | `AI_OPENROUTER_MODEL_CHAT`, `_COMMAND`, `_SCENARIO`, `_PROBE` |
 | Quota degradation | `AI_DEGRADE_ON_QUOTA_EXHAUSTED` (default `true`) |
 | Reasoning | `AI_REASONING_EFFORT` (`low` / `medium` / `high`) global default; per-route `AI_REASONING_EFFORT_<ROUTE>` (e.g. `_CHAT`, `_COMMAND`, `_SCENARIO`) overrides it. The `command` route defaults to `low`. |

@@ -64,6 +64,10 @@ ingress:
     # annotations.
     certResolver: letsencrypt
     entryPoint: websecure
+    # The NSG admits only Cloudflare, so Traefik's TCP peer is a Cloudflare
+    # edge address shared by many visitors. Cloudflare overwrites this header
+    # with the real client, which keeps the middlewares per-visitor.
+    clientIpHeader: CF-Connecting-IP
   tls:
     enabled: false
     secretName: ""
