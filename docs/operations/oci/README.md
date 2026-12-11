@@ -1,0 +1,83 @@
+# OCI (k3s) Operations
+
+Operator runbook for the single-node k3s box on an OCI Always Free A1.Flex
+instance. The box itself is built by the Terraform root in `infra/oci/`; this
+page covers deploying the app onto it. The cloud-neutral runbook is
+[docs/OPERATIONS.md](../../OPERATIONS.md).
+
+## Current limit: the profile is not deployable yet
+
+`helm/sre-simulator/values-oci.yaml` is the chart-side shape of the box only.
+It keeps `database.enabled: false` and the chart's default AI provider, so a
+release built from it alone has a backend that refuses JSON storage in a pod
+and crashloops. `make oci-up` therefore cannot finish today: Helm's `--wait`
+fails after 15 minutes. Storage and AI are switched on in the last step of the
+OCI rollout. Until then, use these targets only to rehearse the path, and
+expect that failure.
+
+## Prerequisites
+
+1. The box exists: `make tf-oci-apply` (see `infra/oci/`).
+2. A kubeconfig for it: `make tf-oci-kubeconfig` writes
+   `~/.kube/sre-simulator-free` with the API server rewritten to
+   `https://127.0.0.1:6443`.
+3. The SSH tunnel is open, because port 6443 is closed at the NSG:
+   `ssh -N -L 6443:127.0.0.1:6443 <user>@<public-ip>` (the kubeconfig target
+   prints the exact command).
+4. `export KUBECONFIG=~/.kube/sre-simulator-free`.
+
+Every OCI target refuses a kubeconfig context whose API server is not
+`OCI_KUBE_API_SERVER` (default `https://127.0.0.1:6443`), so a stale AKS or
+k3d context is never deployed to or deleted from. It prints the context and
+server it found.
+
+## Inputs
+
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `OCI_INGRESS_HOST` | yes | Public hostname Traefik serves and requests an ACME certificate for |
+| `DB_SECRET_NAME` | yes | Secret in the namespace holding the Postgres connection string (key `connection-string`) |
+| `OCI_OPENROUTER_SECRET_NAME` | yes | Secret in the namespace holding the OpenRouter key |
+| `OCI_OPENROUTER_SECRET_KEY` | no | Key inside that Secret, default `api-key` |
+| `OCI_OPENROUTER_MODEL` | yes | Base model every route falls back to; backend readiness requires it |
+| `OCI_OPENROUTER_MODEL_{CHAT,COMMAND,SCENARIO,PROBE}` | no | Per-route overrides |
+| `OCI_NAMESPACE` | no | Default `sre-simulator` |
+| `TAG` / `OCI_IMAGE_TAG` | no | Released image tag; default `latest` |
+| `OCI_KUBE_API_SERVER` | no | Expected API server, default `https://127.0.0.1:6443` |
+
+Set them in the environment or in the `E2E_ENV_FILE`. Both Secrets must exist
+in the namespace before a deploy; the targets check them before Helm runs and
+name the missing one.
+
+```bash
+kubectl create namespace sre-simulator
+kubectl -n sre-simulator create secret generic neon-db \
+  --from-literal=connection-string='<postgres-url>'
+kubectl -n sre-simulator create secret generic openrouter \
+  --from-literal=api-key='<openrouter-key>'
+```
+
+## Targets
+
+| Target | What it does |
+| --- | --- |
+| `make oci-up` | Checks the context, the arm64 manifests of both images at `TAG`, both Secrets and the base model; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml`; waits for rollout and the readiness probe; records the deployment in `data/oci-route.env` |
+| `make oci-refresh TAG=...` | Same, defaulting `TAG` to the recorded one |
+| `make oci-status` | Logs in, then lists pods, the Ingress, Traefik middlewares and the recorded deployment |
+| `make oci-down` | Logs in and prints the target, then asks for the namespace name before deleting it. Neon and OpenRouter are external and untouched |
+
+The box is aarch64. A tag whose manifest has no `linux/arm64` entry is refused
+before Helm, because it would otherwise schedule and crashloop with
+`exec format error`.
+
+## Recovery
+
+- **Context refused**: export the right `KUBECONFIG`, or set
+  `OCI_KUBE_API_SERVER` if the tunnel uses another local port.
+- **Cannot reach the k3s API**: the tunnel is down; reopen it.
+- **Secret not found / key missing**: create it as above and rerun.
+- **Helm `--wait` timeout**: `make oci-status`, then
+  `kubectl -n sre-simulator describe pod -l app.kubernetes.io/component=backend`.
+  Until the profile flip this is the expected failure described at the top.
+- **Roll back**: `helm -n sre-simulator rollback sre-simulator`, or
+  `make oci-refresh TAG=<previous-tag>`.
