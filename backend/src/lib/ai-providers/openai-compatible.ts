@@ -64,7 +64,7 @@ function validReasoningEffort(raw: string | undefined): "low" | "medium" | "high
 }
 
 /**
- * Resolve the reasoning_effort for a request, most specific first:
+ * Resolve the reasoning effort for a request, most specific first:
  * 1. internal retry override (e.g. reasoning-exhausted fallback, warmup)
  * 2. route-specific env `AI_REASONING_EFFORT_<ROUTE>`
  * 3. code default of "low" for the command route — command simulation is a
@@ -84,9 +84,14 @@ function resolveReasoningEffortSetting(request: AiTextRequest): string | undefin
   return process.env.AI_REASONING_EFFORT;
 }
 
-function isUnsupportedReasoningEffortError(errorText: string): boolean {
+function isUnsupportedReasoningEffortError(
+  errorText: string,
+  field: "reasoning_effort" | "reasoning.effort",
+): boolean {
   const normalized = errorText.toLowerCase();
-  return normalized.includes("reasoning_effort") && (
+  // A rejection of the object may name `reasoning` rather than its key.
+  const fieldName = field === "reasoning_effort" ? "reasoning_effort" : "reasoning";
+  return normalized.includes(fieldName) && (
     normalized.includes("unrecognized request argument") ||
     normalized.includes("unknown parameter") ||
     normalized.includes("unsupported")
@@ -116,6 +121,18 @@ async function runOpenAiCompatibleRequest(
   const reasoningEffort = includeReasoningEffort
     ? validReasoningEffort(resolveReasoningEffortSetting(request))
     : undefined;
+  const effortField = target.reasoningEffortField ?? "reasoning_effort";
+  // OpenAI reasoning models reject a non-default temperature, so the top-level
+  // field travels without one. OpenRouter drops any parameter the routed model
+  // does not support, so it keeps temperature 0 for the non-reasoning models a
+  // slug may point at.
+  const omitTemperature = includeReasoningEffort && effortField === "reasoning_effort";
+  let effortBody: Record<string, unknown> = {};
+  if (reasoningEffort) {
+    effortBody = effortField === "reasoning.effort"
+      ? { reasoning: { effort: reasoningEffort } }
+      : { reasoning_effort: reasoningEffort };
+  }
 
   const body: Record<string, unknown> = {
     ...(target.modelField ? { [target.modelField]: target.modelValue } : {}),
@@ -126,8 +143,8 @@ async function runOpenAiCompatibleRequest(
         content: message.content,
       })),
     ],
-    ...(includeReasoningEffort ? {} : { temperature: 0 }),
-    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+    ...(omitTemperature ? {} : { temperature: 0 }),
+    ...effortBody,
     ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
     [maxTokensField]: request.maxTokens,
   };
@@ -185,7 +202,10 @@ async function executeOpenAiCompatibleRequest(
 
     const details = await response.text();
 
-    if (includeReasoningEffort && isUnsupportedReasoningEffortError(details)) {
+    if (
+      includeReasoningEffort &&
+      isUnsupportedReasoningEffortError(details, target.reasoningEffortField ?? "reasoning_effort")
+    ) {
       target.onReasoningEffortRejected?.();
       includeReasoningEffort = false;
       continue;

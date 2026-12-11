@@ -9,6 +9,7 @@ const TEST_ENV_KEYS = [
   "AI_PROVIDER",
   "AI_MODEL",
   "AI_REASONING_EFFORT",
+  "AI_REASONING_EFFORT_CHAT",
   "AI_OPENROUTER_API_KEY",
   "AI_OPENROUTER_BASE_URL",
   "AI_OPENROUTER_MODEL",
@@ -119,9 +120,11 @@ describe("openrouter provider", () => {
     expect(body.model).toBe("vendor/global:free");
     expect(body.max_tokens).toBe(64);
     expect(body.max_completion_tokens).toBeUndefined();
-    // reasoning_effort is not in OpenRouter's request schema, and a prompt cache
-    // key is an Azure-only field; sending either risks a 400 on some upstreams.
+    // The effort travels in OpenRouter's `reasoning` object, never as the
+    // OpenAI top-level field; a prompt cache key is an Azure-only field.
+    expect(body.reasoning).toEqual({ effort: "low" });
     expect(body.reasoning_effort).toBeUndefined();
+    expect(body.temperature).toBe(0);
     expect(body.prompt_cache_key).toBeUndefined();
     const headers = init.headers as Record<string, string>;
     expect(headers.authorization).toBe("Bearer test-key");
@@ -365,6 +368,94 @@ describe("openrouter provider", () => {
 
     expect(chunks.join("")).toBe("partial");
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("OpenRouter"));
+  });
+
+  it("resolves the effort from AI_REASONING_EFFORT_<ROUTE> before the global", async () => {
+    process.env.AI_REASONING_EFFORT = "high";
+    const fetchMock = vi.fn().mockImplementation(() => okResponse("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await generateAiText({ ...BASIC_REQUEST, route: "chat" });
+    process.env.AI_REASONING_EFFORT_CHAT = "low";
+    await generateAiText({ ...BASIC_REQUEST, route: "chat" });
+
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "high" }, { effort: "low" }]);
+  });
+
+  it("lowers the effort on the reasoning-exhausted retry", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: "length", message: { content: "" } }],
+            usage: {
+              prompt_tokens: 10,
+              completion_tokens: 64,
+              total_tokens: 74,
+              completion_tokens_details: { reasoning_tokens: 64 },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(okResponse("recovered"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await generateAiText({ ...BASIC_REQUEST, route: "chat" });
+
+    expect(result).toBe("recovered");
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "medium" }, { effort: "low" }]);
+  });
+
+  it("lowers the effort on the reasoning-exhausted retry of a stream", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        streamResponse([
+          {
+            choices: [{ delta: {}, finish_reason: "length" }],
+            usage: {
+              prompt_tokens: 10,
+              completion_tokens: 64,
+              total_tokens: 74,
+              completion_tokens_details: { reasoning_tokens: 64 },
+            },
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        streamResponse([{ choices: [{ delta: { content: "recovered" }, finish_reason: "stop" }] }]),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const chunks: string[] = [];
+    for await (const chunk of streamAiText({ ...BASIC_REQUEST, route: "chat" })) {
+      if (typeof chunk === "string") chunks.push(chunk);
+    }
+
+    expect(chunks.join("")).toBe("recovered");
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "medium" }, { effort: "low" }]);
+  });
+
+  it("drops `reasoning` for a slug whose upstream rejects it, and remembers that", async () => {
+    // A slug of its own: the rejection is cached per process, per slug.
+    process.env.AI_OPENROUTER_MODEL = "vendor/strict-upstream:free";
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        errorResponse(400, { error: { message: "Unsupported parameter: reasoning" } }),
+      )
+      .mockImplementation(() => okResponse("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await generateAiText({ ...BASIC_REQUEST, route: "chat" })).toBe("ok");
+    expect(await generateAiText({ ...BASIC_REQUEST, route: "chat" })).toBe("ok");
+
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "medium" }, undefined, undefined]);
   });
 });
 
