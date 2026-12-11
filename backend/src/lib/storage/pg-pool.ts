@@ -125,8 +125,23 @@ export function toPgJson(value: unknown): string {
   );
 }
 
+/**
+ * Every numeric column in migrations-pg is INTEGER or BIGINT, and Postgres
+ * rejects `0.5` for them (22P02) where SQL Server converts the float the mssql
+ * driver infers by truncating toward zero. A score built from fractional
+ * points would otherwise fail on a request whose session token is already
+ * spent. migrate-pg.test.ts fails if the schema gains a fractional column.
+ */
+function toPgNumber(value: number): number {
+  return Number.isFinite(value) && !Number.isInteger(value) ? Math.trunc(value) : value;
+}
+
 function toPgValues(values: unknown[] | undefined): unknown[] | undefined {
-  return values?.map((value) => (typeof value === "string" ? toPgText(value) : value));
+  return values?.map((value) => {
+    if (typeof value === "string") return toPgText(value);
+    if (typeof value === "number") return toPgNumber(value);
+    return value;
+  });
 }
 
 export interface PgQueryResult<R extends QueryResultRow> {

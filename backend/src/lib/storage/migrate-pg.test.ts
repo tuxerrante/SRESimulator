@@ -198,6 +198,13 @@ describe("migrations-pg/001_init.sql", () => {
     }
   });
 
+  it("has no fractional numeric column, which pg-pool's integer truncation assumes", async () => {
+    const sql = await baseline();
+    const code = sql.replace(/--[^\n]*/g, "");
+
+    expect(code).not.toMatch(/\b(REAL|NUMERIC|DECIMAL|DOUBLE PRECISION|FLOAT\d*)\b/i);
+  });
+
   it("uses jsonb for the three columns the store serialises as JSON", async () => {
     const sql = await baseline();
 
