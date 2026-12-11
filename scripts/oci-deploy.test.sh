@@ -40,6 +40,8 @@ case "$*" in
     [ "${FAKE_API_UP:-true}" = true ] || exit 1 ;;
   "get nodes --no-headers")
     printf '%b' "${FAKE_NODES:-}" ;;
+  *" get secret/neon-db -o go-template="*)
+    [ "${FAKE_DB_KEY_PRESENT:-true}" = true ] && printf 'present' ;;
   *" get secret/"*"-o go-template="*)
     [ "${FAKE_OPENROUTER_KEY_PRESENT:-true}" = true ] && printf 'present' ;;
   *" get secret/"*)
@@ -216,6 +218,11 @@ assert_contains "has no 'api-key' key" "$TMP_DIR/out"
 FAKE_SECRETS="openrouter" run_case "$TMP_DIR/out" "$DEPLOY"
 [ "$CASE_RC" -ne 0 ] || fail "a missing DB secret must stop the deploy"
 assert_contains "DB secret 'neon-db' was not found" "$TMP_DIR/out"
+
+FAKE_SECRETS="neon-db openrouter" FAKE_DB_KEY_PRESENT=false run_case "$TMP_DIR/out" "$DEPLOY"
+[ "$CASE_RC" -ne 0 ] || fail "a DB secret without its connection-string key must stop the deploy"
+assert_contains "has no 'connection-string' key" "$TMP_DIR/out"
+[ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run without the DB connection string"
 
 OCI_OPENROUTER_MODEL_CHAT=vendor/chat:free FAKE_SECRETS="neon-db openrouter" \
   run_case "$TMP_DIR/out" "$DEPLOY"

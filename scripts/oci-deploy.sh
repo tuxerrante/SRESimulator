@@ -214,6 +214,14 @@ helm_deploy_sre() {
 
   require_prod_db_secret_name postgres || return 1
   require_db_secret_exists_in_namespace "$ns" || return 1
+  # The release reads DATABASE_URL from this key (pinned below with
+  # database.secretConnectionStringKey). A Secret without it fails
+  # the pod with CreateContainerConfigError, which helm --wait reports only as
+  # a timeout.
+  if ! secret_has_key "$ns" "$DB_SECRET_NAME" connection-string; then
+    echo "DB secret '${DB_SECRET_NAME}' has no 'connection-string' key (a postgres:// URL)." >&2
+    return 1
+  fi
 
   # The backend's readiness refuses OpenRouter without a base model even when
   # every route has an override, and a missing key Secret fails the pod with
@@ -263,6 +271,7 @@ helm_deploy_sre() {
       --values "$values_file" \
       --set-string ai.liveProbeToken="$probe_token" \
       --set "database.existingSecretName=$DB_SECRET_NAME" \
+      --set-string database.secretConnectionStringKey=connection-string \
       "${ai_flags[@]}" \
       --wait --timeout 15m >/dev/null; then
     rc=0
