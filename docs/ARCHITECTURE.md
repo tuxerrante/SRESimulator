@@ -648,7 +648,7 @@ line-by-line SQL, which is the stronger guarantee of the two.
 
 ```bash
 # Contract suite against a real engine
-STORAGE_BACKEND=postgres POSTGRES_DATABASE_URL=postgres://... make test-integration
+STORAGE_BACKEND=postgres DATABASE_URL=postgres://... make test-integration
 
 # Backend startup + DB-backed route (GET /api/scores)
 POSTGRES_DATABASE_URL=postgres://... make smoke-backend-postgres
