@@ -70,9 +70,10 @@ all live-provider requirements and returns deterministic fixtures.
   ConfigMap.
 
 Readiness needs both the key and `model` even when every route has an
-override. On the OCI box `make oci-up` takes them from
-`OCI_OPENROUTER_SECRET_NAME` and `OCI_OPENROUTER_MODEL` and checks the Secret
-before Helm runs; see
+override. `values-oci.yaml` selects `provider: openrouter` with the key in
+Secret `openrouter` and `model` left empty; on the OCI box `make oci-up` takes
+them from `OCI_OPENROUTER_SECRET_NAME` and `OCI_OPENROUTER_MODEL` and checks
+the Secret before Helm runs; see
 [docs/operations/oci/README.md](operations/oci/README.md).
 
 ### Azure streaming

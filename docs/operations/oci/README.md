@@ -5,15 +5,14 @@ instance. The box itself is built by the Terraform root in `infra/oci/`; this
 page covers deploying the app onto it. The cloud-neutral runbook is
 [docs/OPERATIONS.md](../../OPERATIONS.md).
 
-## Current limit: the profile is not deployable yet
+## Profile
 
-`helm/sre-simulator/values-oci.yaml` is the chart-side shape of the box only.
-It keeps `database.enabled: false` and the chart's default AI provider, so a
-release built from it alone has a backend that refuses JSON storage in a pod
-and crashloops. `make oci-up` therefore cannot finish today: Helm's `--wait`
-fails after 15 minutes. Storage and AI are switched on in the last step of the
-OCI rollout. Until then, use these targets only to rehearse the path, and
-expect that failure.
+`helm/sre-simulator/values-oci.yaml` deploys the backend on Neon Postgres
+(`database.driver: postgres`, connection string in Secret `neon-db`, key
+`connection-string`) and live OpenRouter (key in Secret `openrouter`, key
+`api-key`). It leaves `ai.openrouter.model` empty: the base model is a deploy
+input, and `make oci-up` passes it from `OCI_OPENROUTER_MODEL` together with
+the Secret names below, which override the profile's defaults.
 
 ## Prerequisites
 
@@ -36,7 +35,7 @@ server it found.
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `OCI_INGRESS_HOST` | yes | Public hostname Traefik serves and requests an ACME certificate for |
-| `DB_SECRET_NAME` | yes | Secret in the namespace holding the Postgres connection string (key `connection-string`) |
+| `DB_SECRET_NAME` | yes | Secret in the namespace holding the Postgres connection string (key `connection-string`, a `postgres://` URL) |
 | `OCI_OPENROUTER_SECRET_NAME` | yes | Secret in the namespace holding the OpenRouter key |
 | `OCI_OPENROUTER_SECRET_KEY` | no | Key inside that Secret, default `api-key` |
 | `OCI_OPENROUTER_MODEL` | yes | Base model every route falls back to; backend readiness requires it |
@@ -80,7 +79,10 @@ before Helm, because it would otherwise schedule and crashloop with
 - **Cannot reach the k3s API**: the tunnel is down; reopen it.
 - **Secret not found / key missing**: create it as above and rerun.
 - **Helm `--wait` timeout**: `make oci-status`, then
-  `kubectl -n sre-simulator describe pod -l app.kubernetes.io/component=backend`.
-  Until the profile flip this is the expected failure described at the top.
+  `kubectl -n sre-simulator describe pod -l app.kubernetes.io/component=backend`,
+  then the backend log: a bad `connection-string` fails `initStorage()`, and
+  an empty model or API key value fails AI strict startup, both before
+  readiness. A missing Secret or key fails the pod earlier, with
+  `CreateContainerConfigError`; `make oci-up` checks for both before Helm.
 - **Roll back**: `helm -n sre-simulator rollback sre-simulator`, or
   `make oci-refresh TAG=<previous-tag>`.
