@@ -649,4 +649,22 @@ describe("isReadOnlyStatement", () => {
     expect(isReadOnlyStatement("UPDATE sessions SET end_time = $1")).toBe(false);
     expect(isReadOnlyStatement("DELETE FROM sessions WHERE start_time < $1")).toBe(false);
   });
+
+  it("skips leading comments and rejects unterminated ones", async () => {
+    const { isReadOnlyStatement } = await import("./pg-pool");
+
+    expect(isReadOnlyStatement("-- leaderboard\n/* top 10 */ SELECT 1")).toBe(true);
+    expect(isReadOnlyStatement("/* a *//* b */\n-- c\nWITH x AS (SELECT 1) SELECT * FROM x")).toBe(true);
+    expect(isReadOnlyStatement("-- no newline SELECT 1")).toBe(false);
+    expect(isReadOnlyStatement("/* never closed SELECT 1")).toBe(false);
+    expect(isReadOnlyStatement("/* x */ DELETE FROM players")).toBe(false);
+  });
+
+  it("stays linear on the input CodeQL flagged", async () => {
+    const { isReadOnlyStatement } = await import("./pg-pool");
+
+    const started = performance.now();
+    expect(isReadOnlyStatement("/*" + "*//*".repeat(50_000))).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
 });

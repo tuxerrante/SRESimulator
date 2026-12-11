@@ -141,13 +141,36 @@ export async function pgQuery<R extends QueryResultRow>(
  * Word boundaries keep the column names this schema actually uses — and
  * `created_at`, `updated_at`, `is_deleted` — from reading as write keywords,
  * because each continues into another word character.
+ *
+ * Leading whitespace and comments are skipped by a linear scan rather than a
+ * regex: a repeated comment-or-whitespace group backtracks exponentially on a
+ * long run of adjacent block comments that never closes. An unterminated
+ * comment consumes the rest of the text, so it is never read-only.
  */
-const READ_STATEMENT_START = /^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/|\s)*(select|with)\b/i;
+const READ_KEYWORD = /^(select|with)\b/i;
 const WRITE_KEYWORD =
   /\b(insert|update|delete|merge|truncate|create|drop|alter|grant|revoke|call)\b/i;
 
+function skipLeadingTrivia(text: string): number {
+  let i = 0;
+  for (;;) {
+    while (i < text.length && /\s/.test(text[i])) i++;
+    if (text.startsWith("--", i)) {
+      const end = text.indexOf("\n", i + 2);
+      if (end === -1) return text.length;
+      i = end + 1;
+    } else if (text.startsWith("/*", i)) {
+      const end = text.indexOf("*/", i + 2);
+      if (end === -1) return text.length;
+      i = end + 2;
+    } else {
+      return i;
+    }
+  }
+}
+
 export function isReadOnlyStatement(text: string): boolean {
-  return READ_STATEMENT_START.test(text) && !WRITE_KEYWORD.test(text);
+  return READ_KEYWORD.test(text.slice(skipLeadingTrivia(text))) && !WRITE_KEYWORD.test(text);
 }
 
 /**
