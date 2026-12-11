@@ -976,7 +976,7 @@ oci-up: ## Deploy released GHCR images to the OCI k3s box and print the public U
 	. scripts/select-deploy.sh; \
 	NS="$(OCI_NAMESPACE)"; \
 	TAG="$${TAG:-$(OCI_IMAGE_TAG)}"; \
-	PROBE_TOKEN="probe-$$(date +%Y%m%d-%H%M%S)"; \
+	PROBE_TOKEN="$$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"; \
 	echo "Using namespace: $$NS"; \
 	cluster_login; \
 	print_cluster_login_summary; \
@@ -1006,7 +1006,7 @@ oci-refresh: ## Redeploy the OCI namespace at TAG=... (defaults to the recorded 
 		RECORDED_TAG="$$(sed -n 's/^TAG=//p' "$(OCI_METADATA_FILE)")"; \
 	fi; \
 	TAG="$${TAG:-$${RECORDED_TAG:-$(OCI_IMAGE_TAG)}}"; \
-	PROBE_TOKEN="probe-$$(date +%Y%m%d-%H%M%S)"; \
+	PROBE_TOKEN="$$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"; \
 	echo "Refreshing namespace $$NS at tag $$TAG"; \
 	cluster_login; \
 	prepare_release_images "$$NS" "$$TAG"; \
