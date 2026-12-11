@@ -49,12 +49,15 @@ Set them in the environment or in the `E2E_ENV_FILE`. Both Secrets must exist
 in the namespace before a deploy; the targets check them before Helm runs and
 name the missing one.
 
+Read each value from stdin so it never lands in shell history or `ps`:
+
 ```bash
 kubectl create namespace sre-simulator
-kubectl -n sre-simulator create secret generic neon-db \
-  --from-literal=connection-string='<postgres-url>'
-kubectl -n sre-simulator create secret generic openrouter \
-  --from-literal=api-key='<openrouter-key>'
+read -rs DB_URL && printf '%s' "$DB_URL" | kubectl -n sre-simulator \
+  create secret generic neon-db --from-file=connection-string=/dev/stdin
+read -rs OR_KEY && printf '%s' "$OR_KEY" | kubectl -n sre-simulator \
+  create secret generic openrouter --from-file=api-key=/dev/stdin
+unset DB_URL OR_KEY
 ```
 
 ## Targets

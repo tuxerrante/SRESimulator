@@ -109,6 +109,7 @@ OCI_OPENROUTER_SECRET_NAME ?=
 OCI_OPENROUTER_SECRET_KEY ?= api-key
 OCI_OPENROUTER_MODEL ?=
 OCI_KUBE_API_SERVER ?= https://127.0.0.1:6443
+OCI_KUBE_CONTEXT ?= sre-simulator-oci
 OCI_OPENROUTER_MODEL_CHAT ?=
 OCI_OPENROUTER_MODEL_COMMAND ?=
 OCI_OPENROUTER_MODEL_SCENARIO ?=
@@ -137,7 +138,7 @@ export AOAI_RG AOAI_ACCOUNT AOAI_DEPLOYMENT
 export AOAI_DEPLOYMENT_CHAT AOAI_DEPLOYMENT_COMMAND AOAI_DEPLOYMENT_SCENARIO AOAI_DEPLOYMENT_PROBE
 export E2E_RELEASE BUN_VERSION
 export PROD_NAMESPACE DB_SECRET_NAME DB_SECRET_SOURCE_NAMESPACE
-export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQUIRED_PLATFORM OCI_KUBE_API_SERVER
+export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQUIRED_PLATFORM OCI_KUBE_API_SERVER OCI_KUBE_CONTEXT
 export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_SECRET_KEY OCI_OPENROUTER_MODEL OCI_OPENROUTER_MODEL_CHAT OCI_OPENROUTER_MODEL_COMMAND OCI_OPENROUTER_MODEL_SCENARIO OCI_OPENROUTER_MODEL_PROBE
 
 E2E_ENV_FILE_KEYS := $(strip $(shell if [ -f "$(E2E_ENV_FILE)" ]; then awk -F '=' '/^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=/{ sub(/^[[:space:]]*/, "", $$1); print $$1 }' "$(E2E_ENV_FILE)"; fi))
@@ -1044,7 +1045,11 @@ oci-down: ## Delete the OCI namespace (REQUIRES CONFIRMATION – type namespace 
 	fi; \
 	echo "Deleting namespace $$NS"; \
 	"$$KUBE_CLI" delete namespace "$$NS" --wait=false >/dev/null; \
-	"$$KUBE_CLI" wait --for=delete "namespace/$$NS" --timeout=10m >/dev/null || true; \
+	if ! "$$KUBE_CLI" wait --for=delete "namespace/$$NS" --timeout=10m >/dev/null; then \
+		echo "Namespace $$NS is still terminating after 10 minutes (a finalizer, often a PVC)."; \
+		echo "Check: kubectl get namespace $$NS -o yaml. Metadata kept at $(OCI_METADATA_FILE)."; \
+		exit 1; \
+	fi; \
 	if [ -f "$(OCI_METADATA_FILE)" ]; then rm -f "$(OCI_METADATA_FILE)"; fi; \
 	echo "OCI namespace removed. Neon and OpenRouter resources remain intact."
 

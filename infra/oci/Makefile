@@ -606,6 +606,8 @@ tf-oci-kubeconfig: ## Fetch a kubeconfig that reaches the API through an SSH tun
 	scp -o StrictHostKeyChecking=accept-new "$$USER@$$IP:/home/$$USER/.kube/config" "$$DEST"; \
 	sed -i.bak 's#server: https://.*#server: https://127.0.0.1:6443#' "$$DEST"; \
 	rm -f "$$DEST.bak"; \
+	kubectl --kubeconfig "$$DEST" config rename-context \
+		"$$(kubectl --kubeconfig "$$DEST" config current-context)" sre-simulator-oci >/dev/null; \
 	chmod 600 "$$DEST"; \
 	echo "Kubeconfig written to $$DEST"; \
 	echo ""; \
