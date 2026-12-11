@@ -61,7 +61,7 @@ kubectl -n sre-simulator create secret generic openrouter \
 
 | Target | What it does |
 | --- | --- |
-| `make oci-up` | Checks the context, the arm64 manifests of both images at `TAG`, both Secrets and the base model; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml`; waits for rollout and the readiness probe; records the deployment in `data/oci-route.env` |
+| `make oci-up` | Checks the context, the arm64 manifests of both images at `TAG`, both Secrets and the base model; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml`; waits for rollout and the readiness probe; records the deployment in `data/oci-route.env` |
 | `make oci-refresh TAG=...` | Same, defaulting `TAG` to the recorded one |
 | `make oci-status` | Logs in, then lists pods, the Ingress, Traefik middlewares and the recorded deployment |
 | `make oci-down` | Logs in and prints the target, then asks for the namespace name before deleting it. Neon and OpenRouter are external and untouched |

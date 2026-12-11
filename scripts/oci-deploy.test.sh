@@ -53,11 +53,19 @@ case "$*" in
 esac
 EOF
 
-# docker: only `buildx imagetools inspect`, which prints FAKE_PLATFORMS.
+# docker: only `buildx imagetools inspect`. The digest query prints
+# FAKE_DIGEST_<component>; the platform query prints FAKE_PLATFORMS.
 cat >"$BIN/docker" <<'EOF'
 #!/usr/bin/env bash
 [ "${FAKE_INSPECT_OK:-true}" = true ] || exit 1
-printf '%b' "${FAKE_PLATFORMS:-}"
+case "$*" in
+  *"{{.Manifest.Digest}}"*)
+    case "$*" in
+      *frontend*) printf '%s\n' "${FAKE_DIGEST_frontend:-}" ;;
+      *backend*) printf '%s\n' "${FAKE_DIGEST_backend:-}" ;;
+    esac ;;
+  *) printf '%b' "${FAKE_PLATFORMS:-}" ;;
+esac
 EOF
 
 # helm: records its arguments, copies every --values file, then exits FAKE_HELM_RC.
@@ -146,10 +154,27 @@ FAKE_INSPECT_OK=false run_case "$TMP_DIR/out" 'require_arm64_image ghcr.io/o/sre
 [ "$CASE_RC" -ne 0 ] || fail "an unreadable manifest must fail"
 assert_contains "Cannot read the image manifest" "$TMP_DIR/out"
 
+# --- prepare_release_images: digest pinning -------------------------------
+
+FE=sha256:1111111111111111111111111111111111111111111111111111111111111111
+BE=sha256:2222222222222222222222222222222222222222222222222222222222222222
+
+# shellcheck disable=SC2016 # expanded inside the case's subshell, after sourcing
+FAKE_PLATFORMS='linux/arm64\n' FAKE_DIGEST_frontend="$FE" FAKE_DIGEST_backend="$BE" \
+  run_case "$TMP_DIR/out" 'prepare_release_images sre-simulator latest && echo "FE=$OCI_FRONTEND_DIGEST BE=$OCI_BACKEND_DIGEST"'
+[ "$CASE_RC" -eq 0 ] || fail "prepare_release_images must succeed: $(cat "$TMP_DIR/out")"
+assert_contains "FE=$FE BE=$BE" "$TMP_DIR/out"
+
+FAKE_PLATFORMS='linux/arm64\n' FAKE_DIGEST_frontend="$FE" FAKE_DIGEST_backend="" \
+  run_case "$TMP_DIR/out" 'prepare_release_images sre-simulator latest'
+[ "$CASE_RC" -ne 0 ] || fail "an unresolvable digest must stop the deploy"
+assert_contains "Cannot resolve a digest" "$TMP_DIR/out"
+
 # --- helm_deploy_sre --------------------------------------------------------
 
 export E2E_RELEASE=sre-simulator OCI_INGRESS_HOST=sre.example.org DB_SECRET_NAME=neon-db
 export OCI_OPENROUTER_SECRET_NAME=openrouter OCI_OPENROUTER_MODEL=vendor/base:free
+export OCI_FRONTEND_DIGEST="$FE" OCI_BACKEND_DIGEST="$BE"
 DEPLOY='helm_deploy_sre sre-simulator v0.6.0 probe-token'
 
 OCI_OPENROUTER_MODEL='' FAKE_SECRETS="neon-db openrouter" run_case "$TMP_DIR/out" "$DEPLOY"
@@ -190,9 +215,17 @@ for line in \
   'host: "sre.example.org"' \
   'repository: "ghcr.io/tuxerrante/sre-simulator-frontend"' \
   'repository: "ghcr.io/tuxerrante/sre-simulator-backend"' \
-  'tag: "v0.6.0"'; do
+  "tag: \"v0.6.0@$FE\"" \
+  "tag: \"v0.6.0@$BE\""; do
   assert_contains "$line" "$FAKE_HELM_VALUES"
 done
+
+# Without resolved digests the deploy refuses rather than fall back to a
+# mutable tag.
+OCI_BACKEND_DIGEST='' FAKE_SECRETS="neon-db openrouter" run_case "$TMP_DIR/out" "$DEPLOY"
+[ "$CASE_RC" -ne 0 ] || fail "a deploy without resolved digests must fail"
+assert_contains "Image digests are not resolved" "$TMP_DIR/out"
+[ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run without resolved digests"
 
 # A failed upgrade under the recipe's `set -e` must still remove the values file.
 values_dir="$TMP_DIR/values-tmp"

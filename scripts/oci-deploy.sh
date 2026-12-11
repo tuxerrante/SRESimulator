@@ -110,18 +110,41 @@ require_arm64_image() {
   fi
 }
 
+# Usage: resolve_image_digest <repository> <tag>
+# Prints the manifest-list digest the tag points at right now.
+resolve_image_digest() {
+  local repo=$1 tag=$2 digest
+  digest=$(docker buildx imagetools inspect "${repo}:${tag}" --format '{{.Manifest.Digest}}' 2>/dev/null) || digest=""
+  case "$digest" in
+    sha256:*) printf '%s\n' "$digest" ;;
+    *)
+      echo "Cannot resolve a digest for ${repo}:${tag}." >&2
+      return 1
+      ;;
+  esac
+}
+
 # Usage: prepare_release_images <namespace> <tag>
 # Nothing is built: the box pulls released multi-arch images from GHCR. The
 # namespace is still ensured so later steps can create secrets in it.
+#
+# Each image is pinned to the digest its tag resolves to now. With a mutable
+# tag such as `latest` and pullPolicy IfNotPresent, an unchanged pod template
+# would keep the cached image and a refresh would report success while still
+# running the previous release; a new digest changes the template and rolls.
 prepare_release_images() {
   local ns=$1 tag=$2
   ensure_namespace "$ns"
 
-  local component
+  local component repo
   for component in frontend backend; do
-    require_arm64_image "$(oci_image_repository "$component")" "$tag" || return 1
+    repo="$(oci_image_repository "$component")"
+    require_arm64_image "$repo" "$tag" || return 1
   done
+  OCI_FRONTEND_DIGEST="$(resolve_image_digest "$(oci_image_repository frontend)" "$tag")" || return 1
+  OCI_BACKEND_DIGEST="$(resolve_image_digest "$(oci_image_repository backend)" "$tag")" || return 1
   echo "Verified ${OCI_REQUIRED_PLATFORM} manifests for frontend and backend at tag $tag."
+  echo "Pinned frontend@${OCI_FRONTEND_DIGEST} backend@${OCI_BACKEND_DIGEST}"
 }
 
 # Usage: write_oci_exposure_values
@@ -129,6 +152,10 @@ prepare_release_images() {
 # the caller owns the file and removes it.
 write_oci_exposure_values() {
   local values_file
+  if [ -z "${OCI_FRONTEND_DIGEST:-}" ] || [ -z "${OCI_BACKEND_DIGEST:-}" ]; then
+    echo "Image digests are not resolved; run prepare_release_images first." >&2
+    return 1
+  fi
   values_file="$(mktemp "${TMPDIR:-/tmp}/sre-oci-exposure.XXXXXX")"
   if ! cat >"$values_file" <<EOF
 exposure:
@@ -138,12 +165,12 @@ exposure:
 frontend:
   image:
     repository: "$(oci_image_repository frontend)"
-    tag: "${OCI_IMAGE_TAG}"
+    tag: "${OCI_IMAGE_TAG}@${OCI_FRONTEND_DIGEST}"
     pullPolicy: "IfNotPresent"
 backend:
   image:
     repository: "$(oci_image_repository backend)"
-    tag: "${OCI_IMAGE_TAG}"
+    tag: "${OCI_IMAGE_TAG}@${OCI_BACKEND_DIGEST}"
     pullPolicy: "IfNotPresent"
 EOF
   then
