@@ -1,5 +1,18 @@
 locals {
-  # The one documented substitution into the shared Traefik config. See the
+  # versions.env at the repository root is the single source of the platform
+  # pins. Parsed here rather than passed in by Make, so a bare `terraform plan`
+  # reads the same values CI does. Strictly KEY=value lines; comments and
+  # blank lines never match.
+  platform_versions = {
+    for kv in regexall("(?m)^([A-Z][A-Z0-9_]*)=([^\\s]+)$", file("${path.module}/../../versions.env")) :
+    kv[0] => kv[1]
+  }
+
+  # The variables are explicit overrides and default to null.
+  k3s_version               = coalesce(var.k3s_version, local.platform_versions["K3S_VERSION"])
+  k3s_install_script_sha256 = coalesce(var.k3s_install_script_sha256, local.platform_versions["K3S_INSTALL_SCRIPT_SHA256"])
+
+  # The two documented substitutions into the shared Traefik config. See the
   # header of traefik-config.yaml: CI performs the same replace with a dummy
   # address, and nothing else about the file may differ between the two.
   #
@@ -17,10 +30,17 @@ locals {
   # YAML is a superset of JSON, so the emitted double-quoted scalar is inert
   # whatever the value contains. acme_email's own validation is the first of
   # the two barriers.
+  #
+  # The image tag needs no quoting: it is the pin from versions.env, which
+  # scripts/platform-versions.test.sh holds to <x.y.z>@sha256:<64 hex>.
   traefik_config_rendered = replace(
-    file("${path.module}/traefik-config.yaml"),
-    "ACME_EMAIL_PLACEHOLDER",
-    jsonencode(var.acme_email),
+    replace(
+      file("${path.module}/traefik-config.yaml"),
+      "ACME_EMAIL_PLACEHOLDER",
+      jsonencode(var.acme_email),
+    ),
+    "TRAEFIK_IMAGE_TAG_PLACEHOLDER",
+    local.platform_versions["TRAEFIK_IMAGE_TAG"],
   )
 
   # indent() pads blank lines too, which leaves trailing whitespace that
@@ -38,7 +58,7 @@ locals {
   # percent-encoded here; raw.githubusercontent.com rejects the bare form.
   k3s_install_url = format(
     "https://raw.githubusercontent.com/k3s-io/k3s/%s/install.sh",
-    replace(var.k3s_version, "+", "%2B"),
+    replace(local.k3s_version, "+", "%2B"),
   )
 
   # k3s's default cluster CIDR. A local and not a variable on purpose:
@@ -49,9 +69,9 @@ locals {
   k3s_pod_cidr = "10.42.0.0/16"
 
   cloud_init = templatefile("${path.module}/cloud-init.yaml.tftpl", {
-    k3s_version        = var.k3s_version
+    k3s_version        = local.k3s_version
     k3s_install_url    = local.k3s_install_url
-    k3s_install_sha256 = var.k3s_install_script_sha256
+    k3s_install_sha256 = local.k3s_install_script_sha256
     k3s_pod_cidr       = local.k3s_pod_cidr
     operator_username  = var.operator_username
     ssh_public_key     = trimspace(var.ssh_public_key)

@@ -186,7 +186,7 @@ run "traefik_can_actually_bind_the_privileged_ports" {
 run "the_traefik_image_is_pinned_away_from_the_chart_default" {
   command = plan
 
-  # The chart default that k3s v1.33.4+k3s1 ships is
+  # The chart default that k3s 1.33.4 ships is
   # rancher/mirrored-library-traefik:3.3.6, which carried 4 critical and 68
   # high CVEs when scanned on 2026-09-18 -- including an OpenSSL X.509 heap
   # overflow and a Go crypto/tls session-resumption validation bug, both in
@@ -235,6 +235,19 @@ run "the_traefik_image_is_pinned_away_from_the_chart_default" {
   assert {
     condition     = yamldecode(yamldecode(local.traefik_config_rendered).spec.valuesContent).image.repository == "docker.io/library/traefik"
     error_message = "The image repository must stay docker.io/library/traefik. The rancher mirror still carries an openssl QUIC DoS at the same tag; bump the tag, do not swap the repository."
+  }
+
+  # The tag is TRAEFIK_IMAGE_TAG from versions.env, which oci-shape-e2e
+  # substitutes too. A tag typed into traefik-config.yaml would leave the
+  # placeholder unused and the two callers free to drift.
+  assert {
+    condition     = yamldecode(yamldecode(local.traefik_config_rendered).spec.valuesContent).image.tag == local.platform_versions["TRAEFIK_IMAGE_TAG"]
+    error_message = "The Traefik image tag must be TRAEFIK_IMAGE_TAG from versions.env, substituted for TRAEFIK_IMAGE_TAG_PLACEHOLDER."
+  }
+
+  assert {
+    condition     = !strcontains(local.traefik_config_rendered, "TRAEFIK_IMAGE_TAG_PLACEHOLDER")
+    error_message = "No placeholder may survive into the rendered manifest."
   }
 
   # The Traefik image is not the only thing this manifest runs as uid 0 in the
@@ -423,8 +436,18 @@ run "cloud_init_pins_the_k3s_version" {
   command = plan
 
   assert {
-    condition     = strcontains(local.cloud_init, "INSTALL_K3S_VERSION=\"v1.33.4+k3s1\"")
-    error_message = "k3s must be pinned so a rebuild reproduces the Traefik chart version this config was verified against."
+    condition     = strcontains(local.cloud_init, "INSTALL_K3S_VERSION=\"${local.platform_versions["K3S_VERSION"]}\"")
+    error_message = "k3s must be pinned to K3S_VERSION from versions.env so a rebuild reproduces the Traefik chart version this config was verified against."
+  }
+
+  assert {
+    condition     = can(regex("^v1\\.[0-9]+\\.[0-9]+\\+k3s[0-9]+$", local.platform_versions["K3S_VERSION"]))
+    error_message = "K3S_VERSION in versions.env must be a full k3s release tag, vMAJOR.MINOR.PATCH+k3sN."
+  }
+
+  assert {
+    condition     = strcontains(local.cloud_init, local.platform_versions["K3S_INSTALL_SCRIPT_SHA256"])
+    error_message = "cloud-init must verify the installer against K3S_INSTALL_SCRIPT_SHA256 from versions.env."
   }
 }
 
@@ -567,7 +590,7 @@ run "the_k3s_installer_is_pinned_and_verified_not_piped_from_the_internet" {
   # form, which would fail the download rather than install the wrong thing --
   # loud, but still a broken bootstrap.
   assert {
-    condition     = strcontains(local.cloud_init, "https://raw.githubusercontent.com/k3s-io/k3s/v1.33.4%2Bk3s1/install.sh")
+    condition     = strcontains(local.cloud_init, "https://raw.githubusercontent.com/k3s-io/k3s/${replace(local.platform_versions["K3S_VERSION"], "+", "%2B")}/install.sh")
     error_message = "The installer URL must be the install.sh tagged for exactly k3s_version, with the + percent-encoded, so the script and the binary come from one release."
   }
 

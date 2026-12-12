@@ -216,7 +216,9 @@ denies the pod range port 6443 breaks the cluster whichever chain it lands in.
 ## `traefik-config.yaml` is shared with CI
 
 `traefik-config.yaml` is consumed by exactly two callers, which must stay
-byte-identical apart from substituting `ACME_EMAIL_PLACEHOLDER`:
+byte-identical apart from substituting `ACME_EMAIL_PLACEHOLDER` and
+`TRAEFIK_IMAGE_TAG_PLACEHOLDER` (the latter from `TRAEFIK_IMAGE_TAG` in the
+root `versions.env`, identical in both):
 
 1. `cloud-init.yaml.tftpl`, which writes it to
    `/var/lib/rancher/k3s/server/manifests/` on the box;
@@ -235,8 +237,8 @@ out of the `oci-shape-e2e` job, and are documented further down. Each is silent
 in a different way, so each is locked by an assertion in
 `tests/traefik_config.tftest.hcl` *and* by the CI job:
 
-1. **`redirectTo` was removed in Traefik chart v34** (k3s v1.33.4 ships
-   v34.2.1) and is a hard install failure. Because cloud-init writes the
+1. **`redirectTo` was removed in Traefik chart v34** and is a hard install
+   failure. Because cloud-init writes the
    manifest before k3s first starts, that failure leaves Traefik at chart
    defaults — `service.enabled: true`, `hostNetwork: false` — with servicelb
    already disabled, i.e. no ingress at all.
@@ -322,23 +324,26 @@ above shows egress works with the OCI default chain in place.
 
 cloud-init does **not** pipe `https://get.k3s.io` into a root shell. That
 endpoint serves whatever is on the k3s master branch at the moment of the
-request, so pinning `k3s_version` pinned the *binary* and said nothing about
+request, so pinning the k3s version pinned the *binary* and said nothing about
 the ~36 KB of shell that selects and installs it — two different files, 38693
 vs 36501 bytes when measured.
 
 Instead the bootstrap script downloads the `install.sh` tagged for exactly
-`k3s_version` (the `+` percent-encoded, which `raw.githubusercontent.com`
-requires), checks it against `k3s_install_script_sha256`, and refuses to
+`K3S_VERSION` (the `+` percent-encoded, which `raw.githubusercontent.com`
+requires), checks it against `K3S_INSTALL_SCRIPT_SHA256`, and refuses to
 execute it on a mismatch — printing both digests.
 
-**Bumping k3s means bumping both variables in the same commit.** That friction
-is deliberate: forgetting fails the bootstrap loudly at boot rather than
-installing an unreviewed script. Recompute with:
+Both values live in the root `versions.env`, which is also where the free-e2e
+k3d image (`rancher/k3s`) and the Traefik image pin come from; see that file
+for the current versions. The `k3s_version` and `k3s_install_script_sha256`
+Terraform variables are optional overrides and default to the file.
 
-```sh
-curl -sfL "https://raw.githubusercontent.com/k3s-io/k3s/$(
-  printf %s "$K3S_VERSION" | sed 's/+/%2B/')/install.sh" | sha256sum
-```
+**Bumping k3s means bumping both values in `versions.env` in the same
+commit.** That friction is deliberate. `scripts/check-k3s-installer-digest.sh`
+runs in the `terraform-validate` CI job, downloads the installer for the
+current `K3S_VERSION` and, on a mismatch, prints the digest to paste; if that
+check were bypassed, the bootstrap would still fail loudly at boot rather than
+install an unreviewed script.
 
 ## Why these k3s flags
 

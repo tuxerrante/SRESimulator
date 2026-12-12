@@ -8,8 +8,11 @@
 #   2. The oci-shape-e2e job in .github/workflows/ci.yml copies it into the
 #      same path on a real k3s installed on a GitHub-hosted arm64 runner.
 #
-# The substitution is ACME_EMAIL_PLACEHOLDER -> a real address. Terraform uses
-# var.acme_email; CI uses a dummy, because it cannot complete an ACME order.
+# The substitutions are:
+#   * ACME_EMAIL_PLACEHOLDER -> a real address. Terraform uses var.acme_email;
+#     CI uses a dummy, because it cannot complete an ACME order.
+#   * TRAEFIK_IMAGE_TAG_PLACEHOLDER -> TRAEFIK_IMAGE_TAG from versions.env,
+#     identical in both callers.
 #
 # Do not fork this file. A private copy in CI would green-light a configuration
 # the box never runs, which is the entire failure mode this file exists to
@@ -46,7 +49,7 @@ spec:
     # The old pod keeps serving the OLD config while helm reports "deployed
     # successfully" and `kubectl get deploy` shows the NEW args, so every
     # Traefik change after the first silently no-ops. Verified on k3s
-    # v1.33.4+k3s1.
+    # 1.33.4.
     #
     # The key is `updateStrategy`, NOT `deployment.strategy`:
     # templates/deployment.yaml reads .Values.updateStrategy, and the chart
@@ -83,7 +86,7 @@ spec:
     # k3d hides it for the same reason one level up, which is why the
     # free-e2e gate can never catch this: a k3d "node" is itself a Docker
     # container, so the host network namespace a hostNetwork pod joins there
-    # already has the sysctl at 0. Measured on k3d v1.35.5+k3s1 -- inside the
+    # already has the sysctl at 0. Measured on k3d with k3s 1.35.5 -- inside the
     # node container /proc/sys/net/ipv4/ip_unprivileged_port_start reads 0
     # while the real host reads 1024, and uid 65532 with hostNetwork bound :80
     # without complaint. Only k3s on a real VM reproduces it, which is the
@@ -136,7 +139,7 @@ spec:
     # Pinned because the chart's default is not acceptable for an
     # internet-facing ingress that, per the block above, runs as uid 0.
     #
-    # k3s v1.33.4+k3s1's own manifests/traefik.yaml sets
+    # k3s 1.33.4's own manifests/traefik.yaml sets
     # image.repository: rancher/mirrored-library-traefik, image.tag: "3.3.6".
     # Scanned 2026-09-18 with trivy (linux/arm64, vuln scanner):
     #
@@ -164,7 +167,7 @@ spec:
     # (.Values.image.tag | default .Chart.AppVersion)` and its values schema
     # sets `additionalProperties: false` on `image`, so a `digest` key is
     # rejected outright. Verified by rendering
-    # traefik-34.2.1+up34.2.0 (the chart k3s v1.33.4+k3s1 ships) with this
+    # traefik-34.2.1+up34.2.0 (the chart k3s 1.33.4 ships) with this
     # exact block: it emits
     # docker.io/library/traefik:v3.7.13@sha256:1c32e7c3..., a reference whose
     # digest is authoritative and whose tag is left in place only so a human
@@ -175,15 +178,16 @@ spec:
     # linux/arm64 among others).
     #
     # The cost of pinning: the image no longer tracks the chart's appVersion,
-    # so tag *and* digest have to be bumped together by hand. It is
-    # deliberately in this file rather than a Terraform variable, because
-    # oci-shape-e2e installs this same file on real k3s and is therefore what
-    # proves a bumped pin still boots.
+    # so tag *and* digest have to be bumped together by hand. The pin is
+    # TRAEFIK_IMAGE_TAG in versions.env, substituted for the placeholder
+    # below by both callers, so oci-shape-e2e installs exactly the reference
+    # the box runs and is therefore what proves a bumped pin still boots.
     #
-    # The value sits on its own line because `tag: <tag>@sha256:<64 hex>` is 90
-    # characters and `make lint-yaml` runs `yamllint --strict`, whose 80-column
-    # rule exempts a line that holds a single unbreakable word but not a
-    # `key: value` pair that happens to be long. Splitting the digest itself
+    # The value sits on its own line because the substituted
+    # `tag: <tag>@sha256:<64 hex>` is 90 characters, and `yamllint --strict`
+    # (`make lint-yaml`) has an 80-column rule that exempts a line holding a
+    # single unbreakable word but not a `key: value` pair that happens to be
+    # long; the rendered manifest keeps that shape. Splitting the digest itself
     # was the alternative and is worse: a YAML line-continuation inside the
     # reference is a silent corruption risk for the one string whose whole
     # purpose is to be exact. A plain scalar on the next line parses to the
@@ -192,7 +196,7 @@ spec:
     image:
       repository: docker.io/library/traefik
       tag:
-        v3.7.13@sha256:1c32e7c368204fd72812152ebdd2ac0425993df6fd982317deb02e48f2d5423c
+        TRAEFIK_IMAGE_TAG_PLACEHOLDER
 
     ports:
       web:
@@ -206,7 +210,7 @@ spec:
         # On a fresh box cloud-init writes this manifest before k3s first
         # starts, so that failure leaves Traefik at chart defaults
         # (service.enabled: true, hostNetwork: false) with servicelb already
-        # disabled -- i.e. no ingress at all. k3s v1.33.4 ships chart v34.2.1.
+        # disabled -- i.e. no ingress at all. k3s 1.33.4 ships chart v34.2.1.
         redirections:
           entryPoint:
             to: websecure
