@@ -65,9 +65,18 @@ run "redirect_uses_v34_syntax" {
     error_message = "redirectTo was removed in Traefik chart v34 and is a hard install failure. Because cloud-init writes this manifest before k3s first starts, the failure leaves Traefik at chart defaults with servicelb already disabled -- that is, no ingress at all."
   }
 
+  # Read by path, not by substring: chart v39 moved entrypoint HTTP options
+  # under `http:`, and the chart k3s ships has no values schema, so the old
+  # `ports.web.redirections` still contains "redirections:" while the chart
+  # ignores it and :80 serves plain HTTP.
   assert {
-    condition     = strcontains(local.traefik_config_rendered, "redirections:")
-    error_message = "The HTTP entrypoint should redirect to websecure using the v34 redirections syntax."
+    condition     = yamldecode(yamldecode(local.traefik_config_rendered).spec.valuesContent).ports.web.http.redirections.entryPoint.to == "websecure"
+    error_message = "The HTTP entrypoint must redirect to websecure via ports.web.http.redirections (chart v39+); the pre-v39 ports.web.redirections is silently ignored."
+  }
+
+  assert {
+    condition     = yamldecode(yamldecode(local.traefik_config_rendered).spec.valuesContent).ports.websecure.http.tls.enabled == true
+    error_message = "TLS on websecure must be set via ports.websecure.http.tls (chart v39+)."
   }
 }
 
@@ -186,7 +195,7 @@ run "traefik_can_actually_bind_the_privileged_ports" {
 run "the_traefik_image_is_pinned_away_from_the_chart_default" {
   command = plan
 
-  # The chart default that k3s v1.33.4+k3s1 ships is
+  # The chart default that k3s 1.33.4 ships is
   # rancher/mirrored-library-traefik:3.3.6, which carried 4 critical and 68
   # high CVEs when scanned on 2026-09-18 -- including an OpenSSL X.509 heap
   # overflow and a Go crypto/tls session-resumption validation bug, both in
@@ -209,11 +218,10 @@ run "the_traefik_image_is_pinned_away_from_the_chart_default" {
   # `docker.io/library/traefik:v3.7.13` can be re-pushed at any time and this
   # pod is a root-owned host-network TLS terminator. The reference therefore
   # carries the digest as well, in the `x.y.z@sha256:<64 hex>` form, which the
-  # k3s-packaged chart accepts because its `traefik.image-name` helper is a
-  # plain `printf "%s:%s" repository tag` -- verified by rendering
-  # traefik-34.2.1+up34.2.0 with this exact value. The digest cannot live under
-  # an `image.digest` key instead: the chart's values.schema.json sets
-  # `additionalProperties: false` on `image`.
+  # k3s-packaged chart documents as accepted and renders as
+  # `<repository>:<tag>` -- verified by rendering traefik-42.4.101+up42.4.1
+  # with this exact value. `image.digest` is not used because older packaged
+  # charts' values schema rejected it.
   #
   # Two assertions rather than one so the failure names which half regressed:
   # dropping the digest and floating the tag are different mistakes.
@@ -235,6 +243,19 @@ run "the_traefik_image_is_pinned_away_from_the_chart_default" {
   assert {
     condition     = yamldecode(yamldecode(local.traefik_config_rendered).spec.valuesContent).image.repository == "docker.io/library/traefik"
     error_message = "The image repository must stay docker.io/library/traefik. The rancher mirror still carries an openssl QUIC DoS at the same tag; bump the tag, do not swap the repository."
+  }
+
+  # The tag is TRAEFIK_IMAGE_TAG from versions.env, which oci-shape-e2e
+  # substitutes too. A tag typed into traefik-config.yaml would leave the
+  # placeholder unused and the two callers free to drift.
+  assert {
+    condition     = yamldecode(yamldecode(local.traefik_config_rendered).spec.valuesContent).image.tag == local.platform_versions["TRAEFIK_IMAGE_TAG"]
+    error_message = "The Traefik image tag must be TRAEFIK_IMAGE_TAG from versions.env, substituted for TRAEFIK_IMAGE_TAG_PLACEHOLDER."
+  }
+
+  assert {
+    condition     = !strcontains(local.traefik_config_rendered, "TRAEFIK_IMAGE_TAG_PLACEHOLDER")
+    error_message = "No placeholder may survive into the rendered manifest."
   }
 
   # The Traefik image is not the only thing this manifest runs as uid 0 in the
@@ -342,6 +363,13 @@ run "cloud_init_disables_servicelb_and_keeps_local_storage" {
     condition     = !can(regex("(?m)^[[:space:]]*--node-external-ip", local.cloud_init))
     error_message = "OCI's public IP is 1:1 NAT and the OS never sees it; setting --node-external-ip breaks externalTrafficPolicy: Local."
   }
+
+  # Only cheap at first start: turning it on later needs a server restart
+  # and a re-encrypt of every existing Secret.
+  assert {
+    condition     = can(regex("(?m)^[[:space:]]*--secrets-encryption \\\\$", local.cloud_init))
+    error_message = "k3s must be installed with --secrets-encryption so Secrets are encrypted at rest from the first start."
+  }
 }
 
 run "cloud_init_writes_the_manifest_under_a_name_k3s_does_not_own" {
@@ -423,8 +451,18 @@ run "cloud_init_pins_the_k3s_version" {
   command = plan
 
   assert {
-    condition     = strcontains(local.cloud_init, "INSTALL_K3S_VERSION=\"v1.33.4+k3s1\"")
-    error_message = "k3s must be pinned so a rebuild reproduces the Traefik chart version this config was verified against."
+    condition     = strcontains(local.cloud_init, "INSTALL_K3S_VERSION=\"${local.platform_versions["K3S_VERSION"]}\"")
+    error_message = "k3s must be pinned to K3S_VERSION from versions.env so a rebuild reproduces the Traefik chart version this config was verified against."
+  }
+
+  assert {
+    condition     = can(regex("^v1\\.[0-9]+\\.[0-9]+\\+k3s[0-9]+$", local.platform_versions["K3S_VERSION"]))
+    error_message = "K3S_VERSION in versions.env must be a full k3s release tag, vMAJOR.MINOR.PATCH+k3sN."
+  }
+
+  assert {
+    condition     = strcontains(local.cloud_init, local.platform_versions["K3S_INSTALL_SCRIPT_SHA256"])
+    error_message = "cloud-init must verify the installer against K3S_INSTALL_SCRIPT_SHA256 from versions.env."
   }
 }
 
@@ -567,7 +605,7 @@ run "the_k3s_installer_is_pinned_and_verified_not_piped_from_the_internet" {
   # form, which would fail the download rather than install the wrong thing --
   # loud, but still a broken bootstrap.
   assert {
-    condition     = strcontains(local.cloud_init, "https://raw.githubusercontent.com/k3s-io/k3s/v1.33.4%2Bk3s1/install.sh")
+    condition     = strcontains(local.cloud_init, "https://raw.githubusercontent.com/k3s-io/k3s/${replace(local.platform_versions["K3S_VERSION"], "+", "%2B")}/install.sh")
     error_message = "The installer URL must be the install.sh tagged for exactly k3s_version, with the + percent-encoded, so the script and the binary come from one release."
   }
 

@@ -657,38 +657,36 @@ variable "operator_username" {
 }
 
 variable "k3s_version" {
-  description = "k3s release to install. Pinned so a rebuild reproduces the verified Traefik chart version."
+  description = "Override for K3S_VERSION in versions.env, the k3s release to install. Leave null to use the file. Overriding it needs k3s_install_script_sha256 overridden to match."
   type        = string
-  default     = "v1.33.4+k3s1"
+  default     = null
 
   validation {
-    condition     = can(regex("^v1\\.[0-9]+\\.[0-9]+\\+k3s[0-9]+$", var.k3s_version))
-    error_message = "k3s_version must look like v1.33.4+k3s1."
+    condition     = var.k3s_version == null || can(regex("^v1\\.[0-9]+\\.[0-9]+\\+k3s[0-9]+$", var.k3s_version))
+    error_message = "k3s_version must be a full k3s release tag, vMAJOR.MINOR.PATCH+k3sN."
   }
 }
 
 variable "k3s_install_script_sha256" {
-  description = "sha256 of the k3s install.sh tagged for k3s_version. cloud-init refuses to execute the script unless it matches."
+  description = "Override for K3S_INSTALL_SCRIPT_SHA256 in versions.env, the sha256 of the install.sh tagged for the k3s version. cloud-init refuses to execute the script unless it matches. Leave null to use the file."
   type        = string
-  default     = "9ca7930c31179d83bc13de20078fd8ad3e1ee00875b31f39a7e524ca4ef7d9de"
+  default     = null
 
-  # Measured, not copied from a changelog:
-  #   curl -sfL https://raw.githubusercontent.com/k3s-io/k3s/v1.33.4%2Bk3s1/install.sh \
-  #     | shasum -a 256
-  # 36501 bytes for v1.33.4+k3s1.
-  #
-  # This pairs with k3s_version and has to be bumped in the same commit. The
-  # failure if it is not is loud and early -- the bootstrap script refuses to
-  # run the installer and prints both digests -- which is the whole point of
-  # pinning it rather than piping https://get.k3s.io into a root shell.
-  #
   # Lowercase hex is required rather than merely conventional: cloud-init
   # feeds this straight into `sha256sum -c`, which compares the digest column
   # as a string and reports a mismatch for an uppercase copy of the right
   # value.
   validation {
-    condition     = can(regex("^[0-9a-f]{64}$", var.k3s_install_script_sha256))
+    condition     = var.k3s_install_script_sha256 == null || can(regex("^[0-9a-f]{64}$", var.k3s_install_script_sha256))
     error_message = "k3s_install_script_sha256 must be 64 lowercase hex characters."
+  }
+
+  # The digest belongs to one installer release, so overriding one value
+  # without the other plans cleanly and then fails at boot, when cloud-init
+  # refuses the installer.
+  validation {
+    condition     = (var.k3s_version == null) == (var.k3s_install_script_sha256 == null)
+    error_message = "Override k3s_version and k3s_install_script_sha256 together or not at all; the digest must be the one of the install.sh tagged for that k3s version."
   }
 }
 

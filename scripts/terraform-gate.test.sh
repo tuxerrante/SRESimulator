@@ -177,6 +177,11 @@ assert_contains 'ACME_EMAIL_PLACEHOLDER' "$TRAEFIK_CONFIG"
 assert_contains 'updateStrategy:' "$TRAEFIK_CONFIG"
 assert_contains 'type: Recreate' "$TRAEFIK_CONFIG"
 assert_contains 'redirections:' "$TRAEFIK_CONFIG"
+# Chart v39+ nests entrypoint HTTP options under `http:`; the pre-v39
+# `ports.web.redirections` is silently ignored by the schema-less k3s chart.
+if grep -Eq '^ {8}redirections:' "$TRAEFIK_CONFIG"; then
+  fail "redirections must sit under ports.web.http (chart v39+), not ports.web"
+fi
 assert_contains 'hostNetwork: true' "$TRAEFIK_CONFIG"
 # Anchored, because the file's own comments name both forbidden keys.
 if grep -Eq '^[[:space:]]*redirectTo:' "$TRAEFIK_CONFIG"; then
@@ -1141,6 +1146,8 @@ assert_contains \
 # k3s must be installed with the flags cloud-init renders, not retyped ones.
 assert_contains 'local.cloud_init' "$SHAPE_FILE"
 assert_contains '--disable=servicelb' "$SHAPE_FILE"
+assert_contains '--secrets-encryption' "$SHAPE_FILE"
+assert_contains 'k3s secrets-encrypt status' "$SHAPE_FILE"
 
 # The four things only a running cluster can show.
 assert_contains 'hostNetwork' "$SHAPE_FILE"

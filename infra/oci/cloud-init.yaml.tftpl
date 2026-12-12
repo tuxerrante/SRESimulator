@@ -243,6 +243,10 @@ write_files:
       #   with hostNetwork: true, and the svclb DaemonSet would contend for
       #   ports 80 and 443.
       # --disable=metrics-server because HPA is off on a single node.
+      # --secrets-encryption encrypts Secrets at rest in the datastore
+      #   (aescbc, k3s's default provider). Set at first start because
+      #   enabling it later means a server restart plus re-encrypting every
+      #   existing Secret; `k3s secrets-encrypt status` verifies it.
       # local-storage is deliberately KEPT: it provides the local-path
       #   StorageClass that values-oci.yaml and Traefik's ACME volume need.
       # --node-external-ip is deliberately NOT set: OCI's public IP is 1:1
@@ -262,10 +266,11 @@ write_files:
       #     the script and the binary it installs come from one release;
       #   * its sha256 is pinned in a variable, so a rewritten tag is caught.
       #
-      # Bumping k3s therefore means bumping both k3s_version and
-      # k3s_install_script_sha256. That is deliberate friction: the failure
-      # if you forget is this script refusing to run, at boot, with the
-      # expected and actual digests printed.
+      # Bumping k3s therefore means bumping both K3S_VERSION and
+      # K3S_INSTALL_SCRIPT_SHA256 in versions.env. That is deliberate
+      # friction: CI's installer-digest check fails first, and if it is
+      # bypassed this script refuses to run, at boot, with the expected and
+      # actual digests printed.
       if ! command -v k3s >/dev/null 2>&1; then
         log "fetching the k3s ${k3s_version} installer"
         curl -sfL -o /opt/k3s-install.sh "${k3s_install_url}"
@@ -279,6 +284,7 @@ write_files:
         INSTALL_K3S_VERSION="${k3s_version}" sh /opt/k3s-install.sh server \
             --disable=metrics-server \
             --disable=servicelb \
+            --secrets-encryption \
             --write-kubeconfig-mode 600 \
             --tls-san "$(hostname -I | awk '{print $1}')"
       fi

@@ -1,15 +1,18 @@
 # Traefik configuration for the single-node OCI k3s box.
 #
 # THIS FILE IS SHARED. It is consumed by exactly two callers, and they must
-# stay byte-identical apart from one documented substitution:
+# stay byte-identical apart from two documented substitutions:
 #
 #   1. infra/oci/cloud-init.yaml.tftpl embeds it via file() and writes it to
 #      /var/lib/rancher/k3s/server/manifests/traefik-config.yaml on the box.
 #   2. The oci-shape-e2e job in .github/workflows/ci.yml copies it into the
 #      same path on a real k3s installed on a GitHub-hosted arm64 runner.
 #
-# The substitution is ACME_EMAIL_PLACEHOLDER -> a real address. Terraform uses
-# var.acme_email; CI uses a dummy, because it cannot complete an ACME order.
+# The substitutions are:
+#   * ACME_EMAIL_PLACEHOLDER -> a real address. Terraform uses var.acme_email;
+#     CI uses a dummy, because it cannot complete an ACME order.
+#   * TRAEFIK_IMAGE_TAG_PLACEHOLDER -> TRAEFIK_IMAGE_TAG from versions.env,
+#     identical in both callers.
 #
 # Do not fork this file. A private copy in CI would green-light a configuration
 # the box never runs, which is the entire failure mode this file exists to
@@ -46,7 +49,7 @@ spec:
     # The old pod keeps serving the OLD config while helm reports "deployed
     # successfully" and `kubectl get deploy` shows the NEW args, so every
     # Traefik change after the first silently no-ops. Verified on k3s
-    # v1.33.4+k3s1.
+    # 1.33.4.
     #
     # The key is `updateStrategy`, NOT `deployment.strategy`:
     # templates/deployment.yaml reads .Values.updateStrategy, and the chart
@@ -83,7 +86,7 @@ spec:
     # k3d hides it for the same reason one level up, which is why the
     # free-e2e gate can never catch this: a k3d "node" is itself a Docker
     # container, so the host network namespace a hostNetwork pod joins there
-    # already has the sysctl at 0. Measured on k3d v1.35.5+k3s1 -- inside the
+    # already has the sysctl at 0. Measured on k3d with k3s 1.35.5 -- inside the
     # node container /proc/sys/net/ipv4/ip_unprivileged_port_start reads 0
     # while the real host reads 1024, and uid 65532 with hostNetwork bound :80
     # without complaint. Only k3s on a real VM reproduces it, which is the
@@ -136,22 +139,20 @@ spec:
     # Pinned because the chart's default is not acceptable for an
     # internet-facing ingress that, per the block above, runs as uid 0.
     #
-    # k3s v1.33.4+k3s1's own manifests/traefik.yaml sets
-    # image.repository: rancher/mirrored-library-traefik, image.tag: "3.3.6".
-    # Scanned 2026-09-18 with trivy (linux/arm64, vuln scanner):
+    # The chart default is whatever image k3s bundles, and it lags upstream:
+    # k3s 1.33.4 shipped rancher/mirrored-library-traefik:3.3.6 (4 CRITICAL,
+    # 68 HIGH, including an OpenSSL X.509 heap overflow and a Go crypto/tls
+    # session-resumption bug in the TLS path this pod terminates). Scanned
+    # with trivy (linux/arm64, vuln scanner) when the pin moved to v3.7.22:
     #
-    #   rancher/mirrored-library-traefik:3.3.6   4 CRITICAL, 68 HIGH
-    #   rancher/mirrored-library-traefik:3.7.13  0 CRITICAL,  2 HIGH
-    #   library/traefik:v3.7.13                  0 CRITICAL,  0 HIGH
+    #   rancher/mirrored-library-traefik:3.7.19  0 CRITICAL,  7 HIGH
+    #   library/traefik:v3.7.13                  0 CRITICAL, 20 HIGH
+    #   library/traefik:v3.7.22                  0 CRITICAL,  0 HIGH
     #
-    # 3.3.6's criticals are CVE-2026-31789 (OpenSSL X.509 heap overflow),
-    # CVE-2026-33186 (grpc-go authz bypass) and CVE-2025-68121 (Go crypto/tls
-    # cert validation on session resumption) -- all fixed upstream, all in the
-    # TLS path this pod terminates. The two the rancher mirror still carries at
-    # 3.7.13 are one openssl QUIC DoS on alpine 3.24.1; upstream is already on
-    # 3.24.2, so upstream is the one pinned here.
+    # The mirror k3s 1.37.3 bundles still carries openssl and busybox HIGHs
+    # that upstream has fixed, so upstream is the one pinned here.
     #
-    # Pinned by *digest*, not by tag alone. A tag is mutable: `v3.7.13` can be
+    # Pinned by *digest*, not by tag alone. A tag is mutable: `v3.7.22` can be
     # repointed at different bytes in the registry, and nothing in this
     # repository would diff -- while the pod it selects is the root-owned,
     # host-network process that terminates TLS for the whole box, and the
@@ -159,14 +160,13 @@ spec:
     # was read. The digest is what makes the scanned bytes and the running
     # bytes the same claim.
     #
-    # `tag: <tag>@sha256:<digest>` rather than an `image.digest` key: the k3s
-    # chart's helper is `printf "%s:%s" .Values.image.repository
-    # (.Values.image.tag | default .Chart.AppVersion)` and its values schema
-    # sets `additionalProperties: false` on `image`, so a `digest` key is
-    # rejected outright. Verified by rendering
-    # traefik-34.2.1+up34.2.0 (the chart k3s v1.33.4+k3s1 ships) with this
-    # exact block: it emits
-    # docker.io/library/traefik:v3.7.13@sha256:1c32e7c3..., a reference whose
+    # `tag: <tag>@sha256:<digest>` rather than an `image.digest` key: the
+    # chart documents the combined form as accepted, and it renders on every
+    # chart k3s has shipped here, whereas `image.digest` did not exist in the
+    # older ones (their values schema rejected it outright). Verified by
+    # rendering traefik-42.4.101+up42.4.1, the chart k3s 1.37.3 ships, with
+    # this exact block: it emits
+    # docker.io/library/traefik:<tag>@sha256:<digest>, a reference whose
     # digest is authoritative and whose tag is left in place only so a human
     # reading `kubectl get pod -o wide` still sees the version.
     #
@@ -175,15 +175,16 @@ spec:
     # linux/arm64 among others).
     #
     # The cost of pinning: the image no longer tracks the chart's appVersion,
-    # so tag *and* digest have to be bumped together by hand. It is
-    # deliberately in this file rather than a Terraform variable, because
-    # oci-shape-e2e installs this same file on real k3s and is therefore what
-    # proves a bumped pin still boots.
+    # so tag *and* digest have to be bumped together by hand. The pin is
+    # TRAEFIK_IMAGE_TAG in versions.env, substituted for the placeholder
+    # below by both callers, so oci-shape-e2e installs exactly the reference
+    # the box runs and is therefore what proves a bumped pin still boots.
     #
-    # The value sits on its own line because `tag: <tag>@sha256:<64 hex>` is 90
-    # characters and `make lint-yaml` runs `yamllint --strict`, whose 80-column
-    # rule exempts a line that holds a single unbreakable word but not a
-    # `key: value` pair that happens to be long. Splitting the digest itself
+    # The value sits on its own line because the substituted
+    # `tag: <tag>@sha256:<64 hex>` is 90 characters, and `yamllint --strict`
+    # (`make lint-yaml`) has an 80-column rule that exempts a line holding a
+    # single unbreakable word but not a `key: value` pair that happens to be
+    # long; the rendered manifest keeps that shape. Splitting the digest itself
     # was the alternative and is worse: a YAML line-continuation inside the
     # reference is a silent corruption risk for the one string whose whole
     # purpose is to be exact. A plain scalar on the next line parses to the
@@ -192,31 +193,36 @@ spec:
     image:
       repository: docker.io/library/traefik
       tag:
-        v3.7.13@sha256:1c32e7c368204fd72812152ebdd2ac0425993df6fd982317deb02e48f2d5423c
+        TRAEFIK_IMAGE_TAG_PLACEHOLDER
 
     ports:
       web:
         port: 80
         exposedPort: 80
-        # v34 syntax. `redirectTo` was REMOVED in Traefik chart v34 and is a
-        # hard install failure, not a warning:
+        # Chart v39+ syntax: entrypoint HTTP options sit under `http:`
+        # (traefik-helm-chart PR 1603, "Ports Configuration" in the v39.0.0
+        # upgrade notes). The chart k3s ships has no values schema, so the
+        # pre-v39 `ports.web.redirections` is not an error but silently
+        # ignored: :80 serves plain HTTP with no redirect at all. The
+        # decoded-path assertion in tests/traefik_config.tftest.hcl and the
+        # 301 check in oci-shape-e2e are what catch that.
         #
-        #   ERROR: redirectTo syntax has been removed in v34 of this Chart.
-        #
-        # On a fresh box cloud-init writes this manifest before k3s first
-        # starts, so that failure leaves Traefik at chart defaults
-        # (service.enabled: true, hostNetwork: false) with servicelb already
-        # disabled -- i.e. no ingress at all. k3s v1.33.4 ships chart v34.2.1.
-        redirections:
-          entryPoint:
-            to: websecure
-            scheme: https
-            permanent: true
+        # `redirectTo`, older still, was removed in chart v34 and is a hard
+        # install failure; on a fresh box that leaves Traefik at chart
+        # defaults (service.enabled: true, hostNetwork: false) with servicelb
+        # already disabled -- no ingress at all.
+        http:
+          redirections:
+            entryPoint:
+              to: websecure
+              scheme: https
+              permanent: true
       websecure:
         port: 443
         exposedPort: 443
-        tls:
-          enabled: true
+        http:
+          tls:
+            enabled: true
 
     # ACME storage. The chart's own NOTES warn that enabling persistence can
     # lose the 0600 permissions on acme.json across restarts; the

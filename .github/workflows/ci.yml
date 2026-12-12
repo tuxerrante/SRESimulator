@@ -1025,6 +1025,13 @@ jobs:
         # -recursive from infra/ covers the nested infra/oci/ root too.
         run: terraform -chdir=infra fmt -check -recursive
 
+      # K3S_INSTALL_SCRIPT_SHA256 cannot be bumped by Renovate (no
+      # post-upgrade tasks), so a K3S_VERSION bump is caught here, with the
+      # new digest in the error, instead of by cloud-init refusing the
+      # installer on a fresh box. Network only, no credentials.
+      - name: Verify the k3s installer digest pinned in versions.env
+        run: bash scripts/check-k3s-installer-digest.sh
+
       # Both roots are validated and unit-tested with no cloud credentials:
       # -backend=false skips remote state entirely and every tftest.hcl uses
       # mock_provider. Applying either root stays a manual, operator-run
@@ -1154,6 +1161,11 @@ jobs:
           # egress, it does not block it. The job needs no git credentials.
           persist-credentials: false
 
+      - name: Load platform versions
+        # TRAEFIK_IMAGE_TAG for the config substitution below. k3s itself is
+        # pinned through the rendered cloud-init, which reads versions.env.
+        run: bash scripts/platform-versions.sh >> "$GITHUB_ENV"
+
       - name: Setup Terraform
         # v4.0.1
         uses: >-
@@ -1166,16 +1178,25 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Copied, not forked. The only permitted difference from the file in
-          # the repository is the ACME address, and the round-trip diff below
-          # proves that is the only one -- so a CI-only tweak to make this job
-          # pass cannot survive review.
+          # Copied, not forked. The only permitted differences from the file
+          # in the repository are the ACME address and the Traefik image tag
+          # from versions.env (the same one Terraform substitutes), and the
+          # round-trip diff below proves those are the only ones -- so a
+          # CI-only tweak to make this job pass cannot survive review.
+          if [[ -z "${TRAEFIK_IMAGE_TAG:-}" ]]; then
+            echo "::error::TRAEFIK_IMAGE_TAG is not set; versions.env was" \
+              "not loaded."
+            exit 1
+          fi
           sudo mkdir -p "${MANIFEST_DIR}"
-          sed "s/ACME_EMAIL_PLACEHOLDER/${CI_ACME_EMAIL}/" "${SHARED_CONFIG}" \
+          sed -e "s/ACME_EMAIL_PLACEHOLDER/${CI_ACME_EMAIL}/" \
+            -e "s/TRAEFIK_IMAGE_TAG_PLACEHOLDER/${TRAEFIK_IMAGE_TAG}/" \
+            "${SHARED_CONFIG}" \
             | sudo tee "${MANIFEST}" >/dev/null
 
           diff -u "${SHARED_CONFIG}" \
-            <(sudo sed "s/${CI_ACME_EMAIL}/ACME_EMAIL_PLACEHOLDER/" \
+            <(sudo sed -e "s/${CI_ACME_EMAIL}/ACME_EMAIL_PLACEHOLDER/" \
+                -e "s/${TRAEFIK_IMAGE_TAG}/TRAEFIK_IMAGE_TAG_PLACEHOLDER/" \
                 "${MANIFEST}")
           echo "Manifest matches ${SHARED_CONFIG} byte for byte."
 
@@ -1231,6 +1252,7 @@ jobs:
             'sh /opt/k3s-install.sh server' \
             '--disable=metrics-server' \
             '--disable=servicelb' \
+            '--secrets-encryption' \
             '--write-kubeconfig-mode 600' \
             '--tls-san'
           do
@@ -1293,6 +1315,19 @@ jobs:
           # Bug 1's signature, for the case where the job never even starts.
           kubectl -n kube-system rollout status deploy/traefik --timeout=300s
 
+      - name: Assert secrets encryption at rest
+        run: |
+          set -euo pipefail
+          # The flag is only cheap at first start, so prove the box's install
+          # line actually turns it on rather than trusting its presence.
+          status="$(sudo k3s secrets-encrypt status)"
+          echo "${status}"
+          if ! grep -qx 'Encryption Status: Enabled' <<<"${status}"; then
+            echo "::error::k3s secrets encryption is not enabled; the" \
+              "install command must pass --secrets-encryption."
+            exit 1
+          fi
+
       - name: Assert the deployment shape
         run: |
           set -euo pipefail
@@ -1349,11 +1384,11 @@ jobs:
           # rancher/mirrored-library-traefik:3.3.6 -- 4 CRITICAL CVEs in the
           # TLS path this pod terminates -- and the gate would stay green.
           #
-          # The expectation is read out of the shared file rather than
-          # hardcoded here, because that file's own comment says the tag no
-          # longer tracks the chart appVersion and has to be bumped by hand.
-          # A hardcoded copy would turn every bump into a two-file edit and
-          # would eventually be the stale one.
+          # The expectation is read out of the installed manifest rather than
+          # hardcoded here: the repository comes from the shared file and the
+          # tag from versions.env, substituted above. A hardcoded copy would
+          # turn every bump into a two-file edit and would eventually be the
+          # stale one.
           # The value may sit beside its key or on the next line -- the tag
           # carries a digest and the pair is 90 characters, which
           # `yamllint --strict` refuses, so the shared file puts it on its
@@ -1370,20 +1405,20 @@ jobs:
                 print
                 exit
               }
-            ' "${SHARED_CONFIG}"
+            ' <(sudo cat "${MANIFEST}")
           }
           pinned_repo="$(read_pin repository)"
           pinned_tag="$(read_pin tag)"
           pinned_digest="${pinned_tag##*@}"
           if [[ -z "${pinned_repo}" || -z "${pinned_tag}" ]]; then
             echo "::error::Could not read image.repository/image.tag out of" \
-              "${SHARED_CONFIG}. The pin is what keeps an internet-facing" \
+              "${MANIFEST}. The pin is what keeps an internet-facing" \
               "ingress off a 4-critical-CVE base image; a gate that cannot" \
               "find it must fail, not skip."
             failed=1
           fi
           if [[ "${pinned_digest}" == "${pinned_tag}" ]]; then
-            echo "::error::${SHARED_CONFIG} pins '${pinned_tag}', which" \
+            echo "::error::${MANIFEST} pins '${pinned_tag}', which" \
               "carries no digest. A tag is mutable, so the scanned bytes and" \
               "the running bytes stop being the same claim -- and the check" \
               "below reads a digest, so it would compare against nothing."
@@ -1428,7 +1463,7 @@ jobs:
           if [[ "${running_image_id}" != "${pinned_repo}@${pinned_digest}" ]]
           then
             echo "::error::Traefik is running '${running_image_id}' but" \
-              "${SHARED_CONFIG} pins" \
+              "${MANIFEST} pins" \
               "'${pinned_repo}@${pinned_digest}'. The image override did" \
               "not take effect."
             failed=1
@@ -1710,7 +1745,6 @@ jobs:
       K3D_VERSION: v5.9.0
       K3D_SHA256: >-
         06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
-      K3S_IMAGE: docker.io/rancher/k3s:v1.37.0-k3s1
       # *.localhost, not *.localtest.me: both resolve to loopback, but only
       # *.localhost is a browser "secure context". Off a secure context
       # Chromium hides crypto.randomUUID and crypto.subtle, which the chat
@@ -1743,6 +1777,11 @@ jobs:
           # harden-runner is on `egress-policy: audit`, which records egress
           # rather than blocking it.
           persist-credentials: false
+
+      - name: Load platform versions
+        # K3S_IMAGE (rancher/k3s for K3S_VERSION) for the k3d cluster below,
+        # so the browser gate runs the k3s release the OCI box installs.
+        run: bash scripts/platform-versions.sh >> "$GITHUB_ENV"
 
       - name: Setup Bun toolchain
         uses: ./.github/actions/setup-bun-toolchain
@@ -1814,6 +1853,10 @@ jobs:
       - name: Create k3d cluster
         run: |
           set -euo pipefail
+          if [[ -z "${K3S_IMAGE:-}" ]]; then
+            echo "::error::K3S_IMAGE is not set; versions.env was not loaded."
+            exit 1
+          fi
           # --port 80:80@loadbalancer publishes Traefik on the runner's port
           # 80, and Chromium maps *.localhost to loopback internally, so the
           # browser reaches the ingress with no /etc/hosts edit and no
