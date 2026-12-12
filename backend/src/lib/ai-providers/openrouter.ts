@@ -88,6 +88,9 @@ function classifyOpenRouterFailure(status: number, body: string): Error | null {
   return null;
 }
 
+/** Slugs whose upstream rejected `reasoning`; see buildOpenRouterTarget. */
+const modelsRejectingReasoning = new Set<string>();
+
 export function buildOpenRouterTarget(request: AiTextRequest): OpenAiCompatibleTarget {
   const key = process.env.AI_OPENROUTER_API_KEY!;
   const model = getOpenRouterModelForRoute(request.route);
@@ -112,9 +115,19 @@ export function buildOpenRouterTarget(request: AiTextRequest): OpenAiCompatibleT
     // the field into a second request against a metered budget.
     maxTokensField: "max_tokens",
     allowMaxTokensFieldFallback: false,
-    // reasoning_effort is not part of the OpenRouter request schema; it exposes
-    // a `reasoning` object instead, which the free models here do not use.
-    supportsReasoningEffort: false,
+    // Most usable free models are reasoning models, and without an effort they
+    // can spend all of max_tokens reasoning and return empty content.
+    // OpenRouter takes the effort as `reasoning: { effort }`
+    // (https://openrouter.ai/docs/use-cases/reasoning-tokens) and drops it for
+    // a model without reasoning: "If the chosen model doesn't support a request
+    // parameter [...] then the parameter is ignored."
+    // (https://openrouter.ai/docs/api-reference/overview). A slug whose
+    // upstream rejects it anyway is remembered and sent without it.
+    supportsReasoningEffort: !modelsRejectingReasoning.has(model),
+    reasoningEffortField: "reasoning.effort",
+    onReasoningEffortRejected: () => {
+      modelsRejectingReasoning.add(model);
+    },
     supportsPromptCacheKey: false,
     classifyFailure: classifyOpenRouterFailure,
     inspectThrottleBody: true,

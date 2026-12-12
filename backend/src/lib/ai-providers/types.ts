@@ -18,7 +18,7 @@ export interface AiTextRequest {
   compactionMeta?: AiCompactionMeta;
   cacheKey?: string;
   signal?: AbortSignal;
-  /** @internal Override reasoning_effort on retry. */
+  /** @internal Override the reasoning effort on retry. */
   _reasoningEffortOverride?: string;
   /**
    * @internal How many provider HTTP requests this logical call has issued.
@@ -104,8 +104,14 @@ export interface OpenAiCompatibleTarget {
    */
   allowMaxTokensFieldFallback: boolean;
   supportsReasoningEffort: boolean;
+  /**
+   * Where the effort goes in the body. `reasoning_effort` (the default) is the
+   * OpenAI top-level field Azure takes; `reasoning.effort` is OpenRouter's
+   * `reasoning: { effort }` object.
+   */
+  reasoningEffortField?: "reasoning_effort" | "reasoning.effort";
   supportsPromptCacheKey: boolean;
-  /** Called when the provider rejects reasoning_effort, so the caller can cache it. */
+  /** Called when the provider rejects the effort field, so the caller can cache it. */
   onReasoningEffortRejected?: () => void;
   /**
    * Map a failing response to a specific error. Returning null falls through to
