@@ -7,7 +7,7 @@
       "description": "Pins in versions.env, each annotated with a '# renovate:' comment on the line above",
       "managerFilePatterns": ["/^versions\\.env$/"],
       "matchStrings": [
-        "#\\s*renovate:\\s+datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+versioning=(?<versioning>\\S+))?[ \\t]*\\r?\\n[A-Za-z_][A-Za-z0-9_]*=(?<currentValue>\\S+)"
+        "#\\s*renovate:\\s+datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+versioning=(?<versioning>\\S+))?[ \\t]*\\r?\\n[A-Za-z_][A-Za-z0-9_]*=(?<currentValue>[^@\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
       ],
       "versioningTemplate": "{{#if versioning}}{{{versioning}}}{{else}}semver-coerced{{/if}}"
     }
