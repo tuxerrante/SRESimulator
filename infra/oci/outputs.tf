@@ -70,7 +70,7 @@ output "post_apply_checklist" {
         At your DNS provider, point a plain A record for the app hostname at
         ${oci_core_public_ip.k3s.ip_address}, and confirm the record from the
         repository root:
-          make oci-dns-check OCI_INGRESS_HOST=<hostname>
+          make oci-dns-check OCI_EDGE=direct OCI_INGRESS_HOST=<hostname>
         There is no DDoS shield in front of the box and this IP is public.
 
      2. Port 80 stays open only for the HTTPS redirect and Let's Encrypt

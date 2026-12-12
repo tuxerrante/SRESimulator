@@ -56,9 +56,15 @@ with no release yet, the order of steps 2 and 3 does not matter.
    `make tf-oci-output` → `public_ip`. Any provider works; nothing in the
    deploy calls its API.
 
-2. Deploy with `OCI_EDGE=direct` (`make oci-up OCI_EDGE=direct`, or
-   `make oci-refresh OCI_EDGE=direct`), then confirm the running frontend
-   trusts the Traefik header; this must print `x-real-ip`:
+2. Deploy with `OCI_EDGE=direct OCI_SKIP_PUBLIC_PROBE=1` (`make oci-up` or
+   `make oci-refresh`). Once step 1 points DNS at the box, the
+   Cloudflare-only NSG drops this machine's requests to it, so the public
+   readiness probe that ends both targets cannot pass yet. With the flag the
+   target ends after the rollout wait, which has confirmed both Deployments
+   Ready in-cluster, and prints `Public probe skipped`. Without it, a probe
+   that fails here (`Probe failed with status 000` after the rollout
+   succeeded) is this NSG, not the release. Then confirm the running
+   frontend trusts the Traefik header; this must print `x-real-ip`:
 
    ```bash
    kubectl -n sre-simulator get deploy sre-simulator-frontend -o \
@@ -71,12 +77,16 @@ with no release yet, the order of steps 2 and 3 does not matter.
    `restrict_ingress_to_cloudflare = false` in `infra/oci/terraform.tfvars`,
    then `make tf-oci-plan` and `make tf-oci-apply`. Port 80 stays open only
    for the permanent redirect to HTTPS and for the Let's Encrypt HTTP-01
-   challenge.
+   challenge. Then run `make oci-refresh` without the flag: it redeploys the
+   same tag and edge and runs the public probe, which must print
+   `Probe status: 200`.
 
-4. Run `make oci-dns-check OCI_INGRESS_HOST=<host>` after every
+4. Run `make oci-dns-check OCI_EDGE=direct OCI_INGRESS_HOST=<host>` after every
    `make tf-oci-apply`. The reserved public IP survives instance replacement,
    so the A record changes only if the public IP resource itself is destroyed;
-   the check says so when it no longer matches.
+   the check says so when it no longer matches. The check is for the direct
+   edge only: a proxied Cloudflare record answers with Cloudflare's addresses,
+   so on the Cloudflare edge (recorded, or the default) it skips.
 
 The two client-IP headers, and why each mode trusts only its own:
 `CF-Connecting-IP` is written by Cloudflare's edge, `X-Real-Ip` by Traefik on
@@ -131,6 +141,7 @@ server it found.
 | `OCI_KUBE_API_SERVER` | no | Expected API server, default `https://127.0.0.1:6443` |
 | `OCI_EDGE` | no | `cloudflare` (default) or `direct`; see [Direct edge](#direct-edge-no-cloudflare) |
 | `OCI_PUBLIC_IP` | no | Box address for `oci-dns-check`; default `public_ip` from the `infra/oci` Terraform state |
+| `OCI_SKIP_PUBLIC_PROBE` | no | `1` ends `oci-up` / `oci-refresh` after the in-cluster rollout wait, without the public probe; for the direct-edge switch while the NSG still admits only Cloudflare |
 
 Set them in the environment or in the `E2E_ENV_FILE`. All three Secrets must
 exist in the namespace before a deploy; the targets check them and every
@@ -185,7 +196,7 @@ Rotating `auth-session-secret` signs every player out; rotating
 | --- | --- |
 | `make oci-up` | Checks the context, the arm64 manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml` (+ `values-oci-direct.yaml` when `OCI_EDGE=direct`); waits for rollout and the readiness probe; records the deployment in `data/oci-route.env` |
 | `make oci-refresh TAG=...` | Same, defaulting `TAG` and `OCI_EDGE` to the recorded ones |
-| `make oci-dns-check` | Resolves the A record of `OCI_INGRESS_HOST` (`dig`, else `host`, `nslookup` or `getent`) and fails unless it is exactly the box's public IP, naming the address to set at the DNS provider |
+| `make oci-dns-check` | Direct edge only (skips on the Cloudflare edge, recorded or default). Resolves the A record of `OCI_INGRESS_HOST` (`dig`, else `host`, `nslookup` or `getent`) and fails unless it is exactly the box's public IP, naming the address to set at the DNS provider |
 | `make oci-status` | Logs in, then lists pods, the Ingress, Traefik middlewares and the recorded deployment |
 | `make oci-down` | Logs in and prints the target, then asks for the namespace name before deleting it. Neon and OpenRouter are external and untouched |
 

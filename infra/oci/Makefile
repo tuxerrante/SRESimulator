@@ -593,8 +593,8 @@ tf-oci-destroy: ## Destroy the free-tier box and its network
 		echo "Re-run with CONFIRM_DESTROY=$(OWNER_ALIAS_RAW)-free"; \
 		exit 1; \
 	fi
-	@echo "NOTE: the reserved public IP is destroyed too. Update the DNS A record"
-	@echo "after any rebuild, then run make oci-dns-check from the repo root."
+	@echo "NOTE: the reserved public IP is destroyed too. Point the DNS A record at"
+	@echo "the new one after any rebuild (direct edge: then make oci-dns-check)."
 	terraform destroy $(TF_VAR_FLAGS)
 
 tf-oci-kubeconfig: ## Fetch a kubeconfig that reaches the API through an SSH tunnel

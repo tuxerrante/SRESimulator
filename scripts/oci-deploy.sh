@@ -353,6 +353,34 @@ helm_deploy_sre() {
   return "$rc"
 }
 
+# Usage: oci_public_probe <scheme> <host> <probe-token>
+# The readiness probe through the public hostname. OCI_SKIP_PUBLIC_PROBE=1
+# skips it for a deploy this machine cannot reach yet: a release switched to
+# the direct edge while the NSG still admits only Cloudflare. The rollout wait
+# before it has already confirmed both Deployments Ready in-cluster.
+oci_public_probe() {
+  require_oci_skip_public_probe || return 1
+  if [ "${OCI_SKIP_PUBLIC_PROBE:-}" = 1 ]; then
+    echo "Public probe skipped (OCI_SKIP_PUBLIC_PROBE=1); both Deployments are Ready in-cluster."
+    echo "Once https://$2 is reachable from here, rerun make oci-refresh to probe it."
+    return 0
+  fi
+  probe_readiness "$@" || return 1
+  echo "Probe status: 200"
+}
+
+# Checked at the start of the deploy targets too, so a typo stops them before
+# anything is deployed rather than after.
+require_oci_skip_public_probe() {
+  case "${OCI_SKIP_PUBLIC_PROBE:-}" in
+    ''|0|1) ;;
+    *)
+      echo "OCI_SKIP_PUBLIC_PROBE must be 1 or empty, got '${OCI_SKIP_PUBLIC_PROBE}'." >&2
+      return 1
+      ;;
+  esac
+}
+
 # Usage: oci_resolve_a <host>
 # Prints the host's IPv4 A records, one per line, following any CNAME. Uses
 # dig when present and falls back to host, nslookup, then getent. Returns 2
@@ -380,12 +408,21 @@ oci_resolve_a() {
 }
 
 # Usage: oci_dns_check [host] [expected-ip]
-# Compares the host's A records with the box's reserved public IP. Defaults:
-# OCI_INGRESS_HOST, and OCI_PUBLIC_IP or `terraform output -raw public_ip` in
-# infra/oci. Passes only when that one address is the whole answer.
+# Direct edge only. Compares the host's A records with the box's reserved
+# public IP. Defaults: OCI_INGRESS_HOST, and OCI_PUBLIC_IP or the infra/oci
+# public_ip output. Passes only when that one address is the whole answer.
 oci_dns_check() {
   local host="${1:-${OCI_INGRESS_HOST:-}}" expected="${2:-${OCI_PUBLIC_IP:-}}"
   local resolved rc=0
+
+  require_oci_edge || return 1
+  if [ "$OCI_EDGE" != direct ]; then
+    echo "DNS check skipped: the edge is cloudflare. A proxied record answers"
+    echo "with Cloudflare's edge addresses, never the origin IP; check the"
+    echo "record's origin in the Cloudflare dashboard. Pass OCI_EDGE=direct to"
+    echo "check a direct-edge A record."
+    return 0
+  fi
 
   if [ -z "$host" ]; then
     echo "OCI_INGRESS_HOST is required (the public hostname to check)." >&2
