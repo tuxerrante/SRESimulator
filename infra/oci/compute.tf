@@ -75,12 +75,20 @@ locals {
   # variables.tf refuses to collide with the same range.
   k3s_pod_cidr = "10.42.0.0/16"
 
+  # The non-root account cloud-init creates with passwordless sudo, and the one
+  # the SSH outputs and tf-oci-ssh/tf-oci-kubeconfig log in as. A constant and
+  # not a variable: metadata is ignored on the running instance, so a variable
+  # could change the outputs without changing the box. Renaming it is a code
+  # change that reaches a box only through the -replace rebuild, like any other
+  # cloud-init edit.
+  operator_username = "sre"
+
   cloud_init = templatefile("${path.module}/cloud-init.yaml.tftpl", {
     k3s_version        = local.k3s_version
     k3s_install_url    = local.k3s_install_url
     k3s_install_sha256 = local.k3s_install_script_sha256
     k3s_pod_cidr       = local.k3s_pod_cidr
-    operator_username  = var.operator_username
+    operator_username  = local.operator_username
     ssh_public_key     = trimspace(var.ssh_public_key)
     swap_size_mb       = var.swap_size_mb
     traefik_config     = local.traefik_config_indented
@@ -156,7 +164,19 @@ resource "oci_core_instance" "k3s" {
   lifecycle {
     # A newer Ubuntu image published upstream must not silently destroy and
     # recreate the box on an unrelated apply.
-    ignore_changes = [source_details[0].source_id]
+    #
+    # metadata for the same reason. OCI cannot update user_data or
+    # ssh_authorized_keys in place, so any edit to cloud-init.yaml.tftpl or
+    # traefik-config.yaml plans a replacement, and a replacement wipes the
+    # whole k3s cluster: workloads, Secrets and Traefik's ACME state. It would
+    # buy nothing either, because cloud-init runs only at first boot and a
+    # running box never reads a changed template. A template change reaches a
+    # box only through a deliberate rebuild, `-replace=oci_core_instance.k3s`
+    # (`make tf-oci-plan-replace`, then tf-oci-apply). The SSH key is covered
+    # by the same rule: it is both ssh_authorized_keys and part of user_data,
+    # which is why the whole map is ignored rather than metadata["user_data"]
+    # alone.
+    ignore_changes = [source_details[0].source_id, metadata]
 
     # The limit is the API's, and it is only enforced at launch -- which is
     # after `terraform apply` has already created the VCN, the subnet, the

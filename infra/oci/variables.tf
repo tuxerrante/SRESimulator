@@ -634,28 +634,6 @@ variable "ssh_public_key" {
 # ---------------------------------------------------------------------------
 # Host configuration
 # ---------------------------------------------------------------------------
-variable "operator_username" {
-  description = "Non-root user created on the box and granted passwordless sudo."
-  type        = string
-  default     = "sre"
-
-  validation {
-    condition     = can(regex("^[a-z_][a-z0-9_-]{2,31}$", var.operator_username))
-    error_message = "operator_username must be a valid lowercase Linux username."
-  }
-
-  # "root" satisfies the pattern above, and the description's promise of a
-  # non-root operator is the whole reason this variable exists. cloud-init
-  # would add the authorized key to the root account directly, and the
-  # bootstrap would install the kubeconfig into /home/root -- a directory that
-  # is not root's home on Ubuntu, so the file would also land somewhere the
-  # operator never looks.
-  validation {
-    condition     = var.operator_username != "root"
-    error_message = "operator_username must not be root. The operator account is created with passwordless sudo precisely so that the key does not authorise the root account directly."
-  }
-}
-
 variable "k3s_version" {
   description = "Override for K3S_VERSION in versions.env, the k3s release to install. Leave null to use the file. Overriding it needs k3s_install_script_sha256 overridden to match."
   type        = string

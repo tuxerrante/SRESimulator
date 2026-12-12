@@ -10,7 +10,7 @@
        docker-build-frontend docker-build-backend docker-build \
        pre-commit all \
        tf-bootstrap tf-pull-secret tf-preflight tf-init tf-init-local tf-init-isolated tf-validate tf-fmt tf-test tf-plan tf-apply tf-destroy tf-kubeconfig tf-output \
-       tf-oci-bootstrap tf-oci-init tf-oci-init-local tf-oci-validate tf-oci-fmt tf-oci-test tf-oci-plan tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output
+       tf-oci-bootstrap tf-oci-init tf-oci-init-local tf-oci-validate tf-oci-fmt tf-oci-test tf-oci-plan tf-oci-plan-replace tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output
 
 SHELL := /bin/bash
 
@@ -1582,6 +1582,19 @@ tf-oci-test: ## Run OCI Terraform unit tests (no credentials needed)
 
 tf-oci-plan: ## Terraform plan for the OCI free-tier box
 	$(MAKE) -C infra/oci tf-oci-plan
+
+tf-oci-plan-replace: ## Terraform plan that rebuilds the OCI box (wipes the cluster)
+	$(MAKE) -C infra/oci tf-oci-plan-replace
+
+# infra/oci/Makefile refuses these two goals together, but each wrapper above
+# starts its own sub-make with one goal, so the refusal has to be repeated
+# here: otherwise the second plan overwrites the first one's tfplan (or, under
+# -j, both write it at once).
+ifneq ($(filter tf-oci-plan,$(MAKECMDGOALS)),)
+ifneq ($(filter tf-oci-plan-replace,$(MAKECMDGOALS)),)
+$(error tf-oci-plan and tf-oci-plan-replace each write tfplan; run one of them)
+endif
+endif
 
 tf-oci-apply: ## Terraform apply for the OCI free-tier box
 	$(MAKE) -C infra/oci tf-oci-apply

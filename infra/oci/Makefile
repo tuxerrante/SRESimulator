@@ -1,4 +1,4 @@
-.PHONY: help tf-oci-bootstrap tf-oci-init tf-oci-init-local tf-oci-validate tf-oci-fmt tf-oci-test tf-oci-plan tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output tf-oci-output-public-ip
+.PHONY: help tf-oci-bootstrap tf-oci-init tf-oci-init-local tf-oci-validate tf-oci-fmt tf-oci-test tf-oci-plan tf-oci-plan-replace tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output tf-oci-output-public-ip
 
 OWNER_ALIAS ?=
 CONFIRM_APPLY ?=
@@ -547,7 +547,26 @@ tf-oci-plan: ## Generate and show an execution plan
 		exit 1; \
 	fi
 	$(assert_state_key_matches)
-	terraform plan $(TF_VAR_FLAGS) -out=tfplan
+	terraform plan $(TF_VAR_FLAGS) $(TF_PLAN_REPLACE) -out=tfplan
+
+# The instance ignores metadata changes (compute.tf), so a cloud-init template
+# edit reaches the box only through a deliberate rebuild. This is that rebuild:
+# tf-oci-plan with one -replace, so it inherits the alias guard, the state-key
+# check and the backend credentials and checksum setting exported above, and
+# tf-oci-apply applies the saved plan as usual. `override` on both sides keeps
+# TF_PLAN_REPLACE out of reach of the command line, where it would land
+# unquoted in terraform's argv.
+override TF_PLAN_REPLACE :=
+tf-oci-plan-replace: override TF_PLAN_REPLACE := -replace=oci_core_instance.k3s
+tf-oci-plan-replace: tf-oci-plan ## Plan a rebuild of the instance (cluster is wiped); then tf-oci-apply
+
+# Named together, tf-oci-plan would be made once, for whichever goal make
+# reached first, and the rebuild could silently come out as a plain plan.
+ifneq ($(filter tf-oci-plan,$(MAKECMDGOALS)),)
+ifneq ($(filter tf-oci-plan-replace,$(MAKECMDGOALS)),)
+$(error tf-oci-plan and tf-oci-plan-replace each write tfplan; run one of them)
+endif
+endif
 
 tf-oci-apply: ## Apply the saved plan (run tf-oci-plan first)
 	@if [ -z "$(OWNER_ALIAS_RAW)" ]; then \

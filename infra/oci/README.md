@@ -292,6 +292,36 @@ same `backend_override.tf` selecting the local backend that the CI render step
 drops in — `.gitignore` covers `infra/oci/*_override.tf`, so it cannot be
 committed by accident.
 
+### Template changes need a deliberate rebuild
+
+The instance ignores changes to `metadata`, the same way it ignores a newer
+Ubuntu image. OCI cannot update `user_data` or `ssh_authorized_keys` in place,
+so without that rule any edit to `cloud-init.yaml.tftpl` or
+`traefik-config.yaml` plans `oci_core_instance.k3s must be replaced`, and a
+replacement wipes the whole k3s cluster: workloads, Secrets and Traefik's ACME
+state. It would not even apply the edit to a running box, because cloud-init
+runs only at first boot. Rotating the SSH key falls under the same rule, since
+the key is in `ssh_authorized_keys` and in `user_data`. The operator account
+is fixed to `sre` (`local.operator_username` in `compute.tf`).
+
+A merged template change therefore reaches the box only when you rebuild it on
+purpose. `tf-oci-plan-replace` is `tf-oci-plan` with
+`-replace=oci_core_instance.k3s`, so it loads the same backend credentials and
+checksum setting from `.oci-backend.env` and passes the same guards; read the
+plan, then apply it with the usual target:
+
+```sh
+make tf-oci-plan-replace OWNER_ALIAS=jdoe
+make tf-oci-apply        OWNER_ALIAS=jdoe CONFIRM_APPLY=jdoe
+```
+
+The plan should replace only the instance and update `oci_core_public_ip.k3s`
+in place, which keeps the reserved address and the DNS A record valid. If it
+replaces the public IP too, update the A record after the apply as
+[Idle reclamation](#idle-reclamation) describes for each edge. The new instance
+boots the current template into an empty cluster, so redeploy the workloads and
+their Secrets afterwards.
+
 ## Why apt runs from the bootstrap script
 
 There is no `package_update` / `package_upgrade` / `packages:` block in
@@ -554,7 +584,7 @@ requests.
 | --- | --- |
 | `terraform fmt -check -recursive` from `infra/` | both roots, including this nested one |
 | `init -backend=false`, `validate`, `test` in `infra/` | the Azure root, which no workflow ran before |
-| `init -backend=false`, `validate`, `test` here | 126 test cases, all on `mock_provider` |
+| `init -backend=false`, `validate`, `test` here | 127 test cases, all on `mock_provider` |
 | render `local.cloud_init`, then `bash -n` + `shellcheck` | the bootstrap script the instance actually boots |
 
 The last step is worth explaining. It renders through `terraform console`

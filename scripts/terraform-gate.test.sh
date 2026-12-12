@@ -401,6 +401,59 @@ fi
 if ! grep -Fq -- '-out=tfplan' "$TERRAFORM_ARGV_FILE"; then
   fail "tf-oci-plan did not reach terraform with a well-formed OWNER_ALIAS"
 fi
+if grep -Fq -- '-replace=' "$TERRAFORM_ARGV_FILE"; then
+  fail "tf-oci-plan planned a replacement: $(cat "$TERRAFORM_ARGV_FILE")"
+fi
+
+# tf-oci-plan-replace is the only way the instance is rebuilt, since compute.tf
+# ignores metadata drift. It is tf-oci-plan plus one -replace, so it must
+# refuse a missing alias the same way, and reach terraform with the alias and
+# the saved plan tf-oci-apply expects.
+if oci_make_run tf-oci-plan-replace; then
+  fail "tf-oci-plan-replace succeeded with no OWNER_ALIAS"
+fi
+if [ -s "$TERRAFORM_ARGV_FILE" ]; then
+  fail "tf-oci-plan-replace reached terraform with no OWNER_ALIAS: $(cat "$TERRAFORM_ARGV_FILE")"
+fi
+if ! oci_make_run tf-oci-plan-replace OWNER_ALIAS=jdoe; then
+  fail "tf-oci-plan-replace refused a well-formed OWNER_ALIAS"
+fi
+case "$(cat "$TERRAFORM_ARGV_FILE")" in
+"plan -var owner_alias=jdoe -replace=oci_core_instance.k3s -out=tfplan") ;;
+*) fail "tf-oci-plan-replace passed [$(cat "$TERRAFORM_ARGV_FILE")]; expected the instance -replace and -out=tfplan" ;;
+esac
+
+# TF_PLAN_REPLACE lands unquoted in terraform's argv, so the command line must
+# not be able to set it on either target.
+if ! oci_make_run tf-oci-plan OWNER_ALIAS=jdoe TF_PLAN_REPLACE=-destroy; then
+  fail "tf-oci-plan refused a command-line TF_PLAN_REPLACE instead of ignoring it"
+fi
+if grep -Fq -- '-destroy' "$TERRAFORM_ARGV_FILE"; then
+  fail "a command-line TF_PLAN_REPLACE reached terraform: $(cat "$TERRAFORM_ARGV_FILE")"
+fi
+
+# Named together, tf-oci-plan would be made once and the rebuild could come out
+# as a plain plan, so make must refuse before reaching terraform.
+if oci_make_run tf-oci-plan tf-oci-plan-replace OWNER_ALIAS=jdoe; then
+  fail "tf-oci-plan and tf-oci-plan-replace ran together"
+fi
+if [ -s "$TERRAFORM_ARGV_FILE" ]; then
+  fail "tf-oci-plan with tf-oci-plan-replace reached terraform: $(cat "$TERRAFORM_ARGV_FILE")"
+fi
+
+# The root wrappers start one sub-make per goal, so each sub-make sees a single
+# goal and the refusal above never fires; the root Makefile has to refuse too.
+# `-n` keeps this free of terraform: the refusal is a parse-time $(error), and
+# without it the dry run exits 0, so the exit status and the message both
+# decide.
+root_both_out="$(
+  make -n -C "$ROOT_DIR" tf-oci-plan-replace tf-oci-plan OWNER_ALIAS=jdoe \
+    OCI_BACKEND_ENV_FILE=/dev/null 2>&1
+)" && fail "the root Makefile ran tf-oci-plan-replace and tf-oci-plan together"
+case "$root_both_out" in
+*"each write tfplan"*) ;;
+*) fail "the root Makefile refused both plan goals for another reason: $root_both_out" ;;
+esac
 
 # tf-oci-init-local is the documented way to validate and run `terraform test`
 # with no state at all, so it must stay reachable without an alias -- that is
@@ -450,7 +503,7 @@ RECORDED
 # the guard the only thing left standing in front of `terraform apply`.
 : > "$OCI_MAKE_DIR/tfplan"
 
-for target in tf-oci-plan tf-oci-apply tf-oci-destroy; do
+for target in tf-oci-plan tf-oci-plan-replace tf-oci-apply tf-oci-destroy; do
   if oci_make_run "$target" OWNER_ALIAS=alice CONFIRM_APPLY=alice \
       CONFIRM_DESTROY=alice-free; then
     fail "$target ran with an alias that does not own the initialized state"

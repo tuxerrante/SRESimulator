@@ -672,20 +672,6 @@ run "ssh_public_key_rejects_non_base64_material" {
   ]
 }
 
-run "operator_username_may_not_be_root" {
-  command = plan
-
-  variables {
-    # Matches the username pattern, and defeats the non-root boundary the
-    # variable exists to create.
-    operator_username = "root"
-  }
-
-  expect_failures = [
-    var.operator_username,
-  ]
-}
-
 # ---------------------------------------------------------------------------
 # IPv4-only deployment
 # ---------------------------------------------------------------------------
