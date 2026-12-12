@@ -165,6 +165,14 @@ without exception:
 - A pull request whose gate is pending or failing, or skipped for any reason
   other than the inert-diff classification, is not merge-ready.
 
+Dependency update pull requests come from two bots with disjoint scopes.
+Dependabot ([`.github/dependabot.yml`](../.github/dependabot.yml)) covers the
+Bun lockfiles and GitHub Actions. Renovate ([`renovate.json`](../renovate.json))
+covers only the pins in the root `versions.env`, each annotated with a
+`# renovate:` comment on the line above; its `enabledManagers` is limited to
+that custom manager so it never opens a pull request Dependabot already owns.
+Both kinds of pull request go through the same gate and review as any other.
+
 ## 8. Clean up after the merge
 
 Cleanup is part of the change, not an optional follow-up. The repository merges
