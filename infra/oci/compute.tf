@@ -156,7 +156,19 @@ resource "oci_core_instance" "k3s" {
   lifecycle {
     # A newer Ubuntu image published upstream must not silently destroy and
     # recreate the box on an unrelated apply.
-    ignore_changes = [source_details[0].source_id]
+    #
+    # metadata for the same reason. OCI cannot update user_data or
+    # ssh_authorized_keys in place, so any edit to cloud-init.yaml.tftpl or
+    # traefik-config.yaml plans a replacement, and a replacement wipes the
+    # whole k3s cluster: workloads, Secrets and Traefik's ACME state. It would
+    # buy nothing either, because cloud-init runs only at first boot and a
+    # running box never reads a changed template. A template change reaches a
+    # box only through a deliberate rebuild,
+    # `terraform apply -replace=oci_core_instance.k3s`. The SSH key is covered
+    # by the same rule: it is both ssh_authorized_keys and part of user_data,
+    # which is why the whole map is ignored rather than metadata["user_data"]
+    # alone.
+    ignore_changes = [source_details[0].source_id, metadata]
 
     # The limit is the API's, and it is only enforced at launch -- which is
     # after `terraform apply` has already created the VCN, the subnet, the

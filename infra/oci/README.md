@@ -292,6 +292,36 @@ same `backend_override.tf` selecting the local backend that the CI render step
 drops in — `.gitignore` covers `infra/oci/*_override.tf`, so it cannot be
 committed by accident.
 
+### Template changes need a deliberate rebuild
+
+The instance ignores changes to `metadata`, the same way it ignores a newer
+Ubuntu image. OCI cannot update `user_data` or `ssh_authorized_keys` in place,
+so without that rule any edit to `cloud-init.yaml.tftpl` or
+`traefik-config.yaml` plans `oci_core_instance.k3s must be replaced`, and a
+replacement wipes the whole k3s cluster: workloads, Secrets and Traefik's ACME
+state. It would not even apply the edit to a running box, because cloud-init
+runs only at first boot. Rotating the SSH key falls under the same rule, since
+the key is in `ssh_authorized_keys` and in `user_data`.
+
+A merged template change therefore reaches the box only when you rebuild it on
+purpose, with `terraform apply -replace=oci_core_instance.k3s`. The make
+targets have no knob for `-replace`, so run the plan by hand with the same
+`owner_alias` they pass, read it, then apply the saved plan:
+
+```sh
+cd infra/oci
+terraform state pull > backup-$(date +%F).tfstate
+terraform plan -var owner_alias=<alias> -replace=oci_core_instance.k3s -out=tfplan
+terraform apply tfplan
+```
+
+The plan should replace only the instance and update `oci_core_public_ip.k3s`
+in place, which keeps the reserved address and the DNS A record valid. If it
+replaces the public IP too, update the A record after the apply as
+[Idle reclamation](#idle-reclamation) describes for each edge. The new instance
+boots the current template into an empty cluster, so redeploy the workloads and
+their Secrets afterwards.
+
 ## Why apt runs from the bootstrap script
 
 There is no `package_update` / `package_upgrade` / `packages:` block in
