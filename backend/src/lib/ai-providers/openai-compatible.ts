@@ -84,16 +84,32 @@ function resolveReasoningEffortSetting(request: AiTextRequest): string | undefin
   return process.env.AI_REASONING_EFFORT;
 }
 
-function isReasoningEffortRejection(target: OpenAiCompatibleTarget, errorText: string): boolean {
-  const normalized = errorText.toLowerCase();
-  // A rejection of the object may name `reasoning` rather than its key.
-  const fieldName = (target.reasoningEffortField ?? "reasoning_effort") === "reasoning_effort"
-    ? "reasoning_effort"
-    : "reasoning";
-  return normalized.includes(fieldName) && (
+function hasRejectionPhrase(normalized: string): boolean {
+  return (
     normalized.includes("unrecognized request argument") ||
     normalized.includes("unknown parameter") ||
     normalized.includes("unsupported")
+  );
+}
+
+// `reasoning` named as the rejected parameter: straight after the rejection
+// phrase, or as the error's `param`. Quotes may be JSON-escaped, at any depth,
+// when the upstream error is nested in `metadata.raw`.
+const REASONING_NAMED_AFTER_PHRASE =
+  /(?:unrecognized request argument(?: supplied)?|unknown parameter|unsupported parameter)s?[\s:'"`\\]*reasoning(?:\.effort)?(?![\w-])/;
+const REASONING_AS_PARAM = /[\\]*"param[\\]*"\s*:\s*[\\]*"reasoning(?:\.effort)?[\\]*"/;
+
+function isReasoningEffortRejection(target: OpenAiCompatibleTarget, errorText: string): boolean {
+  const normalized = errorText.toLowerCase();
+  if ((target.reasoningEffortField ?? "reasoning_effort") === "reasoning_effort") {
+    return normalized.includes("reasoning_effort") && hasRejectionPhrase(normalized);
+  }
+  // `reasoning` on its own also turns up in unrelated rejections, such as
+  // "Unsupported parameter: temperature for reasoning models", so it has to be
+  // the parameter the error names.
+  return (
+    REASONING_NAMED_AFTER_PHRASE.test(normalized) ||
+    (REASONING_AS_PARAM.test(normalized) && hasRejectionPhrase(normalized))
   );
 }
 

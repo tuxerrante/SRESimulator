@@ -537,6 +537,67 @@ describe("openrouter provider", () => {
     expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "medium" }, undefined]);
   });
 
+  it("does not mistake a rejection that only mentions reasoning for a rejection of it", async () => {
+    process.env.AI_OPENROUTER_MODEL = "vendor/rejects-temperature:free";
+    const fetchMock = vi.fn().mockImplementation(() =>
+      errorResponse(400, {
+        error: { message: "Unsupported parameter: temperature for reasoning models" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(generateAiText({ ...BASIC_REQUEST, route: "chat" })).rejects.toThrow(
+      /OpenRouter request failed \(400\)/,
+    );
+    await expect(generateAiText({ ...BASIC_REQUEST, route: "chat" })).rejects.toThrow();
+
+    // No retry without `reasoning`, and nothing cached against the slug.
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "medium" }, { effort: "medium" }]);
+  });
+
+  it("does not mistake a wrapped in-band rejection that only mentions reasoning", async () => {
+    process.env.AI_OPENROUTER_MODEL = "vendor/rejects-temperature-stream:free";
+    const fetchMock = vi.fn().mockImplementation(() =>
+      streamResponse([
+        {
+          error: {
+            code: 400,
+            message: "Provider returned error",
+            metadata: {
+              raw: JSON.stringify({
+                error: { message: "Unsupported parameter: temperature for reasoning models" },
+              }),
+            },
+          },
+        },
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const drain = async () => {
+      for await (const chunk of streamAiText({ ...BASIC_REQUEST, route: "chat" })) void chunk;
+    };
+    await expect(drain()).rejects.toThrow(/Provider returned error/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("recognises a rejection that names reasoning as the error's param", async () => {
+    process.env.AI_OPENROUTER_MODEL = "vendor/rejects-by-param:free";
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        errorResponse(400, {
+          error: { message: "Unsupported parameter", param: "reasoning", code: "unsupported_parameter" },
+        }),
+      )
+      .mockImplementation(() => okResponse("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await generateAiText({ ...BASIC_REQUEST, route: "chat" })).toBe("ok");
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "medium" }, undefined]);
+  });
+
   it("keeps the partial answer when an in-band reasoning rejection follows streamed text", async () => {
     process.env.AI_OPENROUTER_MODEL = "vendor/late-reject:free";
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
