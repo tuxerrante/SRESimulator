@@ -139,22 +139,20 @@ spec:
     # Pinned because the chart's default is not acceptable for an
     # internet-facing ingress that, per the block above, runs as uid 0.
     #
-    # k3s 1.33.4's own manifests/traefik.yaml sets
-    # image.repository: rancher/mirrored-library-traefik, image.tag: "3.3.6".
-    # Scanned 2026-09-18 with trivy (linux/arm64, vuln scanner):
+    # The chart default is whatever image k3s bundles, and it lags upstream:
+    # k3s 1.33.4 shipped rancher/mirrored-library-traefik:3.3.6 (4 CRITICAL,
+    # 68 HIGH, including an OpenSSL X.509 heap overflow and a Go crypto/tls
+    # session-resumption bug in the TLS path this pod terminates). Scanned
+    # with trivy (linux/arm64, vuln scanner) when the pin moved to v3.7.22:
     #
-    #   rancher/mirrored-library-traefik:3.3.6   4 CRITICAL, 68 HIGH
-    #   rancher/mirrored-library-traefik:3.7.13  0 CRITICAL,  2 HIGH
-    #   library/traefik:v3.7.13                  0 CRITICAL,  0 HIGH
+    #   rancher/mirrored-library-traefik:3.7.19  0 CRITICAL,  7 HIGH
+    #   library/traefik:v3.7.13                  0 CRITICAL, 20 HIGH
+    #   library/traefik:v3.7.22                  0 CRITICAL,  0 HIGH
     #
-    # 3.3.6's criticals are CVE-2026-31789 (OpenSSL X.509 heap overflow),
-    # CVE-2026-33186 (grpc-go authz bypass) and CVE-2025-68121 (Go crypto/tls
-    # cert validation on session resumption) -- all fixed upstream, all in the
-    # TLS path this pod terminates. The two the rancher mirror still carries at
-    # 3.7.13 are one openssl QUIC DoS on alpine 3.24.1; upstream is already on
-    # 3.24.2, so upstream is the one pinned here.
+    # The mirror k3s 1.37.3 bundles still carries openssl and busybox HIGHs
+    # that upstream has fixed, so upstream is the one pinned here.
     #
-    # Pinned by *digest*, not by tag alone. A tag is mutable: `v3.7.13` can be
+    # Pinned by *digest*, not by tag alone. A tag is mutable: `v3.7.22` can be
     # repointed at different bytes in the registry, and nothing in this
     # repository would diff -- while the pod it selects is the root-owned,
     # host-network process that terminates TLS for the whole box, and the
@@ -168,7 +166,7 @@ spec:
     # older ones (their values schema rejected it outright). Verified by
     # rendering traefik-42.4.101+up42.4.1, the chart k3s 1.37.3 ships, with
     # this exact block: it emits
-    # docker.io/library/traefik:v3.7.13@sha256:1c32e7c3..., a reference whose
+    # docker.io/library/traefik:<tag>@sha256:<digest>, a reference whose
     # digest is authoritative and whose tag is left in place only so a human
     # reading `kubectl get pod -o wide` still sees the version.
     #
