@@ -363,6 +363,13 @@ run "cloud_init_disables_servicelb_and_keeps_local_storage" {
     condition     = !can(regex("(?m)^[[:space:]]*--node-external-ip", local.cloud_init))
     error_message = "OCI's public IP is 1:1 NAT and the OS never sees it; setting --node-external-ip breaks externalTrafficPolicy: Local."
   }
+
+  # Only cheap at first start: turning it on later needs a server restart
+  # and a re-encrypt of every existing Secret.
+  assert {
+    condition     = can(regex("(?m)^[[:space:]]*--secrets-encryption \\\\$", local.cloud_init))
+    error_message = "k3s must be installed with --secrets-encryption so Secrets are encrypted at rest from the first start."
+  }
 }
 
 run "cloud_init_writes_the_manifest_under_a_name_k3s_does_not_own" {

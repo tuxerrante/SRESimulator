@@ -243,6 +243,10 @@ write_files:
       #   with hostNetwork: true, and the svclb DaemonSet would contend for
       #   ports 80 and 443.
       # --disable=metrics-server because HPA is off on a single node.
+      # --secrets-encryption encrypts Secrets at rest in the datastore
+      #   (aescbc, k3s's default provider). Set at first start because
+      #   enabling it later means a server restart plus re-encrypting every
+      #   existing Secret; `k3s secrets-encrypt status` verifies it.
       # local-storage is deliberately KEPT: it provides the local-path
       #   StorageClass that values-oci.yaml and Traefik's ACME volume need.
       # --node-external-ip is deliberately NOT set: OCI's public IP is 1:1
@@ -280,6 +284,7 @@ write_files:
         INSTALL_K3S_VERSION="${k3s_version}" sh /opt/k3s-install.sh server \
             --disable=metrics-server \
             --disable=servicelb \
+            --secrets-encryption \
             --write-kubeconfig-mode 600 \
             --tls-san "$(hostname -I | awk '{print $1}')"
       fi

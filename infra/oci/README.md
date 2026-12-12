@@ -352,6 +352,14 @@ install an unreviewed script.
 - `local-storage` is deliberately **kept** — it provides the `local-path`
   StorageClass that `values-oci.yaml` and Traefik's ACME volume both need.
 - `--disable=metrics-server` because HPA is off on a single node.
+- `--secrets-encryption` encrypts Secrets at rest with k3s's default
+  `aescbc` provider. It is set at first start because enabling it later needs
+  a server restart and a re-encrypt of every Secret. Check it on the box with
+  `sudo k3s secrets-encrypt status` (`Encryption Status: Enabled`);
+  `oci-shape-e2e` asserts the same.
+- The Gateway API CRDs (`gateway-api-crd`, bundled by k3s) are deliberately
+  **kept**: they are inert without a controller and leave room to move off
+  Ingress later.
 - `--node-external-ip` is deliberately **not** set. OCI's public IP is 1:1 NAT,
   the OS only ever sees the private address, and k3s documents that setting it
   breaks `externalTrafficPolicy: Local`.

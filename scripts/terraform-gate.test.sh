@@ -1146,6 +1146,8 @@ assert_contains \
 # k3s must be installed with the flags cloud-init renders, not retyped ones.
 assert_contains 'local.cloud_init' "$SHAPE_FILE"
 assert_contains '--disable=servicelb' "$SHAPE_FILE"
+assert_contains '--secrets-encryption' "$SHAPE_FILE"
+assert_contains 'k3s secrets-encrypt status' "$SHAPE_FILE"
 
 # The four things only a running cluster can show.
 assert_contains 'hostNetwork' "$SHAPE_FILE"

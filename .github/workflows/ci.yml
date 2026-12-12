@@ -1252,6 +1252,7 @@ jobs:
             'sh /opt/k3s-install.sh server' \
             '--disable=metrics-server' \
             '--disable=servicelb' \
+            '--secrets-encryption' \
             '--write-kubeconfig-mode 600' \
             '--tls-san'
           do
@@ -1313,6 +1314,19 @@ jobs:
           done
           # Bug 1's signature, for the case where the job never even starts.
           kubectl -n kube-system rollout status deploy/traefik --timeout=300s
+
+      - name: Assert secrets encryption at rest
+        run: |
+          set -euo pipefail
+          # The flag is only cheap at first start, so prove the box's install
+          # line actually turns it on rather than trusting its presence.
+          status="$(sudo k3s secrets-encrypt status)"
+          echo "${status}"
+          if ! grep -qx 'Encryption Status: Enabled' <<<"${status}"; then
+            echo "::error::k3s secrets encryption is not enabled; the" \
+              "install command must pass --secrets-encryption."
+            exit 1
+          fi
 
       - name: Assert the deployment shape
         run: |
