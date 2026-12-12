@@ -177,6 +177,11 @@ assert_contains 'ACME_EMAIL_PLACEHOLDER' "$TRAEFIK_CONFIG"
 assert_contains 'updateStrategy:' "$TRAEFIK_CONFIG"
 assert_contains 'type: Recreate' "$TRAEFIK_CONFIG"
 assert_contains 'redirections:' "$TRAEFIK_CONFIG"
+# Chart v39+ nests entrypoint HTTP options under `http:`; the pre-v39
+# `ports.web.redirections` is silently ignored by the schema-less k3s chart.
+if grep -Eq '^ {8}redirections:' "$TRAEFIK_CONFIG"; then
+  fail "redirections must sit under ports.web.http (chart v39+), not ports.web"
+fi
 assert_contains 'hostNetwork: true' "$TRAEFIK_CONFIG"
 # Anchored, because the file's own comments name both forbidden keys.
 if grep -Eq '^[[:space:]]*redirectTo:' "$TRAEFIK_CONFIG"; then

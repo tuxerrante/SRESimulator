@@ -162,13 +162,12 @@ spec:
     # was read. The digest is what makes the scanned bytes and the running
     # bytes the same claim.
     #
-    # `tag: <tag>@sha256:<digest>` rather than an `image.digest` key: the k3s
-    # chart's helper is `printf "%s:%s" .Values.image.repository
-    # (.Values.image.tag | default .Chart.AppVersion)` and its values schema
-    # sets `additionalProperties: false` on `image`, so a `digest` key is
-    # rejected outright. Verified by rendering
-    # traefik-34.2.1+up34.2.0 (the chart k3s 1.33.4 ships) with this
-    # exact block: it emits
+    # `tag: <tag>@sha256:<digest>` rather than an `image.digest` key: the
+    # chart documents the combined form as accepted, and it renders on every
+    # chart k3s has shipped here, whereas `image.digest` did not exist in the
+    # older ones (their values schema rejected it outright). Verified by
+    # rendering traefik-42.4.101+up42.4.1, the chart k3s 1.37.3 ships, with
+    # this exact block: it emits
     # docker.io/library/traefik:v3.7.13@sha256:1c32e7c3..., a reference whose
     # digest is authoritative and whose tag is left in place only so a human
     # reading `kubectl get pod -o wide` still sees the version.
@@ -202,25 +201,30 @@ spec:
       web:
         port: 80
         exposedPort: 80
-        # v34 syntax. `redirectTo` was REMOVED in Traefik chart v34 and is a
-        # hard install failure, not a warning:
+        # Chart v39+ syntax: entrypoint HTTP options sit under `http:`
+        # (traefik-helm-chart PR 1603, "Ports Configuration" in the v39.0.0
+        # upgrade notes). The chart k3s ships has no values schema, so the
+        # pre-v39 `ports.web.redirections` is not an error but silently
+        # ignored: :80 serves plain HTTP with no redirect at all. The
+        # decoded-path assertion in tests/traefik_config.tftest.hcl and the
+        # 301 check in oci-shape-e2e are what catch that.
         #
-        #   ERROR: redirectTo syntax has been removed in v34 of this Chart.
-        #
-        # On a fresh box cloud-init writes this manifest before k3s first
-        # starts, so that failure leaves Traefik at chart defaults
-        # (service.enabled: true, hostNetwork: false) with servicelb already
-        # disabled -- i.e. no ingress at all. k3s 1.33.4 ships chart v34.2.1.
-        redirections:
-          entryPoint:
-            to: websecure
-            scheme: https
-            permanent: true
+        # `redirectTo`, older still, was removed in chart v34 and is a hard
+        # install failure; on a fresh box that leaves Traefik at chart
+        # defaults (service.enabled: true, hostNetwork: false) with servicelb
+        # already disabled -- no ingress at all.
+        http:
+          redirections:
+            entryPoint:
+              to: websecure
+              scheme: https
+              permanent: true
       websecure:
         port: 443
         exposedPort: 443
-        tls:
-          enabled: true
+        http:
+          tls:
+            enabled: true
 
     # ACME storage. The chart's own NOTES warn that enabling persistence can
     # lose the 0600 permissions on acme.json across restarts; the

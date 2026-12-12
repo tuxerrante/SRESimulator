@@ -65,9 +65,18 @@ run "redirect_uses_v34_syntax" {
     error_message = "redirectTo was removed in Traefik chart v34 and is a hard install failure. Because cloud-init writes this manifest before k3s first starts, the failure leaves Traefik at chart defaults with servicelb already disabled -- that is, no ingress at all."
   }
 
+  # Read by path, not by substring: chart v39 moved entrypoint HTTP options
+  # under `http:`, and the chart k3s ships has no values schema, so the old
+  # `ports.web.redirections` still contains "redirections:" while the chart
+  # ignores it and :80 serves plain HTTP.
   assert {
-    condition     = strcontains(local.traefik_config_rendered, "redirections:")
-    error_message = "The HTTP entrypoint should redirect to websecure using the v34 redirections syntax."
+    condition     = yamldecode(yamldecode(local.traefik_config_rendered).spec.valuesContent).ports.web.http.redirections.entryPoint.to == "websecure"
+    error_message = "The HTTP entrypoint must redirect to websecure via ports.web.http.redirections (chart v39+); the pre-v39 ports.web.redirections is silently ignored."
+  }
+
+  assert {
+    condition     = yamldecode(yamldecode(local.traefik_config_rendered).spec.valuesContent).ports.websecure.http.tls.enabled == true
+    error_message = "TLS on websecure must be set via ports.websecure.http.tls (chart v39+)."
   }
 }
 
@@ -209,11 +218,10 @@ run "the_traefik_image_is_pinned_away_from_the_chart_default" {
   # `docker.io/library/traefik:v3.7.13` can be re-pushed at any time and this
   # pod is a root-owned host-network TLS terminator. The reference therefore
   # carries the digest as well, in the `x.y.z@sha256:<64 hex>` form, which the
-  # k3s-packaged chart accepts because its `traefik.image-name` helper is a
-  # plain `printf "%s:%s" repository tag` -- verified by rendering
-  # traefik-34.2.1+up34.2.0 with this exact value. The digest cannot live under
-  # an `image.digest` key instead: the chart's values.schema.json sets
-  # `additionalProperties: false` on `image`.
+  # k3s-packaged chart documents as accepted and renders as
+  # `<repository>:<tag>` -- verified by rendering traefik-42.4.101+up42.4.1
+  # with this exact value. `image.digest` is not used because older packaged
+  # charts' values schema rejected it.
   #
   # Two assertions rather than one so the failure names which half regressed:
   # dropping the digest and floating the tag are different mistakes.
