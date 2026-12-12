@@ -301,7 +301,8 @@ so without that rule any edit to `cloud-init.yaml.tftpl` or
 replacement wipes the whole k3s cluster: workloads, Secrets and Traefik's ACME
 state. It would not even apply the edit to a running box, because cloud-init
 runs only at first boot. Rotating the SSH key falls under the same rule, since
-the key is in `ssh_authorized_keys` and in `user_data`.
+the key is in `ssh_authorized_keys` and in `user_data`. The operator account
+is fixed to `sre` (`local.operator_username` in `compute.tf`).
 
 A merged template change therefore reaches the box only when you rebuild it on
 purpose. `tf-oci-plan-replace` is `tf-oci-plan` with

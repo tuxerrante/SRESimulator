@@ -25,7 +25,7 @@ output "network_security_group_id" {
 
 output "ssh_command" {
   description = "SSH into the box. Requires ssh_allowed_cidrs to include your address."
-  value       = "ssh ${var.operator_username}@${oci_core_public_ip.k3s.ip_address}"
+  value       = "ssh ${local.operator_username}@${oci_core_public_ip.k3s.ip_address}"
 }
 
 output "kubeconfig_command" {
@@ -39,7 +39,7 @@ output "kubeconfig_command" {
 
 output "api_tunnel_command" {
   description = "Open the SSH tunnel the kubeconfig expects. Port 6443 is closed at the NSG by design."
-  value       = "ssh -N -L 6443:127.0.0.1:6443 ${var.operator_username}@${oci_core_public_ip.k3s.ip_address}"
+  value       = "ssh -N -L 6443:127.0.0.1:6443 ${local.operator_username}@${oci_core_public_ip.k3s.ip_address}"
 }
 
 output "post_apply_checklist" {
@@ -78,7 +78,7 @@ output "post_apply_checklist" {
 %{endif~}
 
      3. Wait for cloud-init, then check k3s came up with the intended Traefik:
-          ssh ${var.operator_username}@${oci_core_public_ip.k3s.ip_address}
+          ssh ${local.operator_username}@${oci_core_public_ip.k3s.ip_address}
           sudo cloud-init status --wait
           kubectl -n kube-system get ds,deploy
         Expect NO svclb DaemonSet and NO "traefik" Service. If you see either,
