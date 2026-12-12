@@ -304,15 +304,14 @@ runs only at first boot. Rotating the SSH key falls under the same rule, since
 the key is in `ssh_authorized_keys` and in `user_data`.
 
 A merged template change therefore reaches the box only when you rebuild it on
-purpose, with `terraform apply -replace=oci_core_instance.k3s`. The make
-targets have no knob for `-replace`, so run the plan by hand with the same
-`owner_alias` they pass, read it, then apply the saved plan:
+purpose. `tf-oci-plan-replace` is `tf-oci-plan` with
+`-replace=oci_core_instance.k3s`, so it loads the same backend credentials and
+checksum setting from `.oci-backend.env` and passes the same guards; read the
+plan, then apply it with the usual target:
 
 ```sh
-cd infra/oci
-terraform state pull > backup-$(date +%F).tfstate
-terraform plan -var owner_alias=<alias> -replace=oci_core_instance.k3s -out=tfplan
-terraform apply tfplan
+make tf-oci-plan-replace OWNER_ALIAS=jdoe
+make tf-oci-apply        OWNER_ALIAS=jdoe CONFIRM_APPLY=jdoe
 ```
 
 The plan should replace only the instance and update `oci_core_public_ip.k3s`

@@ -10,7 +10,7 @@
        docker-build-frontend docker-build-backend docker-build \
        pre-commit all \
        tf-bootstrap tf-pull-secret tf-preflight tf-init tf-init-local tf-init-isolated tf-validate tf-fmt tf-test tf-plan tf-apply tf-destroy tf-kubeconfig tf-output \
-       tf-oci-bootstrap tf-oci-init tf-oci-init-local tf-oci-validate tf-oci-fmt tf-oci-test tf-oci-plan tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output
+       tf-oci-bootstrap tf-oci-init tf-oci-init-local tf-oci-validate tf-oci-fmt tf-oci-test tf-oci-plan tf-oci-plan-replace tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output
 
 SHELL := /bin/bash
 
@@ -1582,6 +1582,9 @@ tf-oci-test: ## Run OCI Terraform unit tests (no credentials needed)
 
 tf-oci-plan: ## Terraform plan for the OCI free-tier box
 	$(MAKE) -C infra/oci tf-oci-plan
+
+tf-oci-plan-replace: ## Terraform plan that rebuilds the OCI box (wipes the cluster)
+	$(MAKE) -C infra/oci tf-oci-plan-replace
 
 tf-oci-apply: ## Terraform apply for the OCI free-tier box
 	$(MAKE) -C infra/oci tf-oci-apply
