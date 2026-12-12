@@ -142,7 +142,8 @@ time. OpenRouter drops the field for a model without reasoning ("If the chosen
 model doesn't support a request parameter [...] then the parameter is
 ignored.", [API overview](https://openrouter.ai/docs/api-reference/overview)),
 so it is sent for every slug and `temperature: 0` stays in the body. If an
-upstream rejects `reasoning` anyway, the request is retried once without it
+upstream rejects `reasoning` anyway, as an HTTP error or in-band in a stream
+before any text, the request is retried once without it
 and the slug is remembered for the life of the process, as Azure does for a
 deployment that rejects `reasoning_effort`.
 

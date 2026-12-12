@@ -457,6 +457,54 @@ describe("openrouter provider", () => {
     const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
     expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "medium" }, undefined, undefined]);
   });
+
+  it("drops `reasoning` once when a stream rejects it in-band before any text", async () => {
+    process.env.AI_OPENROUTER_MODEL = "vendor/strict-stream:free";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        streamResponse([{ error: { code: 400, message: "Unsupported parameter: reasoning" } }]),
+      )
+      .mockImplementation(() =>
+        streamResponse([{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }]),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const collect = async () => {
+      const chunks: string[] = [];
+      for await (const chunk of streamAiText({ ...BASIC_REQUEST, route: "chat" })) {
+        if (typeof chunk === "string") chunks.push(chunk);
+      }
+      return chunks.join("");
+    };
+
+    expect(await collect()).toBe("ok");
+    expect(await collect()).toBe("ok");
+
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "medium" }, undefined, undefined]);
+  });
+
+  it("keeps the partial answer when an in-band reasoning rejection follows streamed text", async () => {
+    process.env.AI_OPENROUTER_MODEL = "vendor/late-reject:free";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fetchMock = vi.fn().mockImplementation(() =>
+      streamResponse([
+        { choices: [{ delta: { content: "partial" } }] },
+        { error: { code: 400, message: "Unsupported parameter: reasoning" } },
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const chunks: string[] = [];
+    for await (const chunk of streamAiText({ ...BASIC_REQUEST, route: "chat" })) {
+      if (typeof chunk === "string") chunks.push(chunk);
+    }
+
+    expect(chunks.join("")).toBe("partial");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("stream ended early"));
+  });
 });
 
 describe("azure openai is unaffected by the openrouter throttle classifier", () => {

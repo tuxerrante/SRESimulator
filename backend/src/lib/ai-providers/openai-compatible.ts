@@ -84,13 +84,12 @@ function resolveReasoningEffortSetting(request: AiTextRequest): string | undefin
   return process.env.AI_REASONING_EFFORT;
 }
 
-function isUnsupportedReasoningEffortError(
-  errorText: string,
-  field: "reasoning_effort" | "reasoning.effort",
-): boolean {
+function isReasoningEffortRejection(target: OpenAiCompatibleTarget, errorText: string): boolean {
   const normalized = errorText.toLowerCase();
   // A rejection of the object may name `reasoning` rather than its key.
-  const fieldName = field === "reasoning_effort" ? "reasoning_effort" : "reasoning";
+  const fieldName = (target.reasoningEffortField ?? "reasoning_effort") === "reasoning_effort"
+    ? "reasoning_effort"
+    : "reasoning";
   return normalized.includes(fieldName) && (
     normalized.includes("unrecognized request argument") ||
     normalized.includes("unknown parameter") ||
@@ -181,7 +180,7 @@ async function executeOpenAiCompatibleRequest(
   target: OpenAiCompatibleTarget,
   request: AiTextRequest,
   stream: boolean,
-): Promise<Response> {
+): Promise<{ response: Response; sentReasoningEffort: boolean }> {
   throwIfAborted(request.signal);
   let maxTokensField = target.maxTokensField;
   let includeReasoningEffort = target.supportsReasoningEffort;
@@ -197,15 +196,12 @@ async function executeOpenAiCompatibleRequest(
     );
 
     if (response.ok || response.status === 429) {
-      return response;
+      return { response, sentReasoningEffort: includeReasoningEffort };
     }
 
     const details = await response.text();
 
-    if (
-      includeReasoningEffort &&
-      isUnsupportedReasoningEffortError(details, target.reasoningEffortField ?? "reasoning_effort")
-    ) {
+    if (includeReasoningEffort && isReasoningEffortRejection(target, details)) {
       target.onReasoningEffortRejected?.();
       includeReasoningEffort = false;
       continue;
@@ -236,18 +232,25 @@ async function requestOpenAiCompatibleResponse(
   initialTarget: OpenAiCompatibleTarget,
   request: AiTextRequest,
   stream = false,
-): Promise<{ response: Response; target: OpenAiCompatibleTarget; latencyStartMs: number }> {
+): Promise<{
+  response: Response;
+  target: OpenAiCompatibleTarget;
+  latencyStartMs: number;
+  sentReasoningEffort: boolean;
+}> {
   throwIfAborted(request.signal);
   const latencyStartMs = Date.now();
   let target = initialTarget;
   let consumedFallback = false;
 
   let response: Response | undefined;
+  let sentReasoningEffort = false;
 
   outer: while (true) {
     for (let attempt = 0; attempt < RETRY_MAX_ATTEMPTS; attempt++) {
       try {
-        response = await executeOpenAiCompatibleRequest(target, request, stream);
+        ({ response, sentReasoningEffort } =
+          await executeOpenAiCompatibleRequest(target, request, stream));
       } catch (error) {
         if (
           !consumedFallback &&
@@ -307,7 +310,7 @@ async function requestOpenAiCompatibleResponse(
     throw new Error(`${target.providerLabel} request failed (${response!.status}): ${details}`);
   }
 
-  return { response: response!, target, latencyStartMs };
+  return { response: response!, target, latencyStartMs, sentReasoningEffort };
 }
 
 async function* parseOpenAiCompatibleStream(
@@ -455,7 +458,7 @@ export async function* streamOpenAiCompatible(
   initialTarget: OpenAiCompatibleTarget,
   request: AiTextRequest,
 ): AsyncGenerator<string, void, void> {
-  const { response, target, latencyStartMs } =
+  const { response, target, latencyStartMs, sentReasoningEffort } =
     await requestOpenAiCompatibleResponse(initialTarget, request, true);
   let finishReason: string | null | undefined;
   let usage: ChatResponse["usage"];
@@ -521,6 +524,18 @@ export async function* streamOpenAiCompatible(
       JSON.stringify({ error: midStreamError ?? { message: detail } }),
     );
     if (!sawText) {
+      // A rejected effort can also arrive in-band, after HTTP 200. With nothing
+      // streamed yet it gets the same one-shot removal as the HTTP 400 path in
+      // executeOpenAiCompatibleRequest; the retry target sends no effort, so
+      // it cannot loop.
+      if (!classified && sentReasoningEffort && isReasoningEffortRejection(target, detail)) {
+        target.onReasoningEffortRejected?.();
+        console.warn(
+          `[ai-runtime] ${target.providerLabel} rejected the reasoning effort mid-stream on route=${request.route ?? "none"}; retrying once without it`,
+        );
+        yield* streamOpenAiCompatible({ ...target, supportsReasoningEffort: false }, request);
+        return;
+      }
       if (request.route) logTokenError(request.route, detail);
       throw classified ?? new Error(`${target.providerLabel} stream failed: ${detail}`);
     }
