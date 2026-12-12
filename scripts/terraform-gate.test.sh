@@ -441,6 +441,20 @@ if [ -s "$TERRAFORM_ARGV_FILE" ]; then
   fail "tf-oci-plan with tf-oci-plan-replace reached terraform: $(cat "$TERRAFORM_ARGV_FILE")"
 fi
 
+# The root wrappers start one sub-make per goal, so each sub-make sees a single
+# goal and the refusal above never fires; the root Makefile has to refuse too.
+# `-n` keeps this free of terraform: the refusal is a parse-time $(error), and
+# without it the dry run exits 0, so the exit status and the message both
+# decide.
+root_both_out="$(
+  make -n -C "$ROOT_DIR" tf-oci-plan-replace tf-oci-plan OWNER_ALIAS=jdoe \
+    OCI_BACKEND_ENV_FILE=/dev/null 2>&1
+)" && fail "the root Makefile ran tf-oci-plan-replace and tf-oci-plan together"
+case "$root_both_out" in
+*"each write tfplan"*) ;;
+*) fail "the root Makefile refused both plan goals for another reason: $root_both_out" ;;
+esac
+
 # tf-oci-init-local is the documented way to validate and run `terraform test`
 # with no state at all, so it must stay reachable without an alias -- that is
 # what makes the two refusals above a redirection rather than a dead end.

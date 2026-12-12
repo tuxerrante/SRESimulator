@@ -1586,6 +1586,16 @@ tf-oci-plan: ## Terraform plan for the OCI free-tier box
 tf-oci-plan-replace: ## Terraform plan that rebuilds the OCI box (wipes the cluster)
 	$(MAKE) -C infra/oci tf-oci-plan-replace
 
+# infra/oci/Makefile refuses these two goals together, but each wrapper above
+# starts its own sub-make with one goal, so the refusal has to be repeated
+# here: otherwise the second plan overwrites the first one's tfplan (or, under
+# -j, both write it at once).
+ifneq ($(filter tf-oci-plan,$(MAKECMDGOALS)),)
+ifneq ($(filter tf-oci-plan-replace,$(MAKECMDGOALS)),)
+$(error tf-oci-plan and tf-oci-plan-replace each write tfplan; run one of them)
+endif
+endif
+
 tf-oci-apply: ## Terraform apply for the OCI free-tier box
 	$(MAKE) -C infra/oci tf-oci-apply
 
