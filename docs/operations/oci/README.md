@@ -47,15 +47,32 @@ For a DNS provider without a Cloudflare proxy in front, the A record points
 straight at the box and `values-oci-direct.yaml` is layered on top of the
 profile.
 
+Switch the release before opening the NSG. A Cloudflare-mode release still
+trusts `CF-Connecting-IP`, so with 80/443 open a direct caller could set that
+header and bypass per-IP limits and the anonymous daily run. On a fresh box
+with no release yet, the order of steps 2 and 3 does not matter.
+
 1. At the DNS provider, create an A record for `OCI_INGRESS_HOST` pointing at
    `make tf-oci-output` → `public_ip`. Any provider works; nothing in the
    deploy calls its API.
-2. Open 80/443 to the internet: set `restrict_ingress_to_cloudflare = false`
-   in `infra/oci/terraform.tfvars`, then `make tf-oci-plan` and
-   `make tf-oci-apply`. Port 80 stays open only for the permanent redirect to
-   HTTPS and for the Let's Encrypt HTTP-01 challenge.
-3. Deploy with `OCI_EDGE=direct`: `make oci-up OCI_EDGE=direct`. `oci-refresh`
-   reuses the recorded edge unless `OCI_EDGE` is set.
+
+2. Deploy with `OCI_EDGE=direct` (`make oci-up OCI_EDGE=direct`, or
+   `make oci-refresh OCI_EDGE=direct`), then confirm the running frontend
+   trusts the Traefik header; this must print `x-real-ip`:
+
+   ```bash
+   kubectl -n sre-simulator get deploy sre-simulator-frontend -o \
+     jsonpath='{.spec.template.spec.containers[?(@.name=="frontend")].env[?(@.name=="TRUSTED_CLIENT_IP_HEADER")].value}'
+   ```
+
+   `oci-refresh` reuses the recorded edge unless `OCI_EDGE` is set.
+
+3. Only then open 80/443 to the internet: set
+   `restrict_ingress_to_cloudflare = false` in `infra/oci/terraform.tfvars`,
+   then `make tf-oci-plan` and `make tf-oci-apply`. Port 80 stays open only
+   for the permanent redirect to HTTPS and for the Let's Encrypt HTTP-01
+   challenge.
+
 4. Run `make oci-dns-check OCI_INGRESS_HOST=<host>` after every
    `make tf-oci-apply`. The reserved public IP survives instance replacement,
    so the A record changes only if the public IP resource itself is destroyed;

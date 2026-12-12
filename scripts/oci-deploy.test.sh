@@ -93,9 +93,11 @@ printf '%b' "${FAKE_DIG:-}"
 exit "${FAKE_DIG_RC:-0}"
 EOF
 
-# terraform: only `output -raw public_ip`, answered from FAKE_TF_IP.
+# terraform: only `output -raw public_ip`, answered from FAKE_TF_IP. Logs the
+# directory it ran in and the backend credential it was handed.
 cat >"$BIN/terraform" <<'EOF'
 #!/usr/bin/env bash
+printf 'dir=%s args=%s key=%s\n' "$PWD" "$*" "${AWS_ACCESS_KEY_ID:-}" >>"${FAKE_TF_LOG:?}"
 [ -n "${FAKE_TF_IP:-}" ] || exit 1
 printf '%s' "$FAKE_TF_IP"
 EOF
@@ -107,6 +109,7 @@ export KUBECONFIG="$TMP_DIR/kubeconfig"
 export FAKE_LOG="$TMP_DIR/kubectl.log"
 export FAKE_HELM_ARGS="$TMP_DIR/helm-args.txt"
 export FAKE_HELM_VALUES="$TMP_DIR/helm-values.yaml"
+export FAKE_TF_LOG="$TMP_DIR/terraform.log"
 
 # Each case runs in a fresh subshell that sources the helpers, as the Make
 # recipes do.
@@ -404,9 +407,21 @@ run_case "$TMP_DIR/out" "oci_dns_check 'bad host;id' $BOX_IP"
 [ "$CASE_RC" -ne 0 ] || fail "a malformed host must be refused"
 assert_contains "is not a DNS hostname" "$TMP_DIR/out"
 
-# Without an explicit address the box's comes from Terraform state.
-FAKE_DIG="$BOX_IP\n" FAKE_TF_IP="$BOX_IP" run_case "$TMP_DIR/out" 'oci_dns_check sre.example.org'
+# Without an explicit address the box's comes from Terraform state, read
+# through infra/oci's Makefile so the Object Storage credentials it loads from
+# the backend env file reach terraform.
+printf 'AWS_ACCESS_KEY_ID=test-key-id\nAWS_SECRET_ACCESS_KEY=test-secret\n' >"$TMP_DIR/backend.env"
+: >"$FAKE_TF_LOG"
+FAKE_DIG="$BOX_IP\n" FAKE_TF_IP="$BOX_IP" OCI_BACKEND_ENV_FILE="$TMP_DIR/backend.env" \
+  run_case "$TMP_DIR/out" 'oci_dns_check sre.example.org'
 [ "$CASE_RC" -eq 0 ] || fail "the Terraform public_ip must be the default: $(cat "$TMP_DIR/out")"
+assert_contains "dir=$ROOT_DIR/infra/oci args=output -raw public_ip key=test-key-id" "$FAKE_TF_LOG"
+
+# OCI_PUBLIC_IP skips Terraform entirely.
+: >"$FAKE_TF_LOG"
+FAKE_DIG="$BOX_IP\n" OCI_PUBLIC_IP="$BOX_IP" run_case "$TMP_DIR/out" 'oci_dns_check sre.example.org'
+[ "$CASE_RC" -eq 0 ] || fail "OCI_PUBLIC_IP must be honoured: $(cat "$TMP_DIR/out")"
+[ ! -s "$FAKE_TF_LOG" ] || fail "OCI_PUBLIC_IP must not read Terraform state"
 FAKE_DIG="$BOX_IP\n" FAKE_TF_IP="" run_case "$TMP_DIR/out" 'oci_dns_check sre.example.org'
 [ "$CASE_RC" -ne 0 ] || fail "unreadable Terraform state must fail"
 assert_contains "Cannot read public_ip" "$TMP_DIR/out"
@@ -474,6 +489,15 @@ FAKE_DIG="" run_make "$TMP_DIR/out" "" oci-dns-check \
   OCI_INGRESS_HOST=sre.example.org OCI_PUBLIC_IP="$BOX_IP"
 [ "$CASE_RC" -ne 0 ] || fail "oci-dns-check must fail without an A record"
 assert_contains "has no A record" "$TMP_DIR/out"
+
+# The nested infra/oci make must print only the address, even under the root
+# make's MAKEFLAGS.
+: >"$FAKE_TF_LOG"
+FAKE_DIG="$BOX_IP\n" FAKE_TF_IP="$BOX_IP" OCI_BACKEND_ENV_FILE="$TMP_DIR/backend.env" \
+  run_make "$TMP_DIR/out" "" oci-dns-check OCI_INGRESS_HOST=sre.example.org
+[ "$CASE_RC" -eq 0 ] || fail "oci-dns-check must read the box address through infra/oci: $(cat "$TMP_DIR/out")"
+assert_contains "DNS OK: sre.example.org -> $BOX_IP" "$TMP_DIR/out"
+assert_contains "key=test-key-id" "$FAKE_TF_LOG"
 
 FAKE_DIG="$BOX_IP\n" run_make "$TMP_DIR/out" "" oci-dns-check \
   OCI_INGRESS_HOST=sre.example.org OCI_PUBLIC_IP="$BOX_IP"

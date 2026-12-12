@@ -61,10 +61,15 @@ output "post_apply_checklist" {
           curl -sS --max-time 10 http://${oci_core_public_ip.k3s.ip_address}/
         should hang or refuse from a non-Cloudflare address.
 %{else~}
-     1. Direct edge: 80/443 are open to the internet. At your DNS provider,
-        point a plain A record for the app hostname at
-        ${oci_core_public_ip.k3s.ip_address}, deploy with OCI_EDGE=direct, and
-        confirm the record from the repository root:
+     1. Direct edge: 80/443 are open to the internet. A release deployed in
+        Cloudflare mode still trusts client-supplied CF-Connecting-IP, so it
+        must already run with OCI_EDGE=direct and TRUSTED_CLIENT_IP_HEADER
+        x-real-ip (docs/operations/oci/README.md, "Direct edge"); switch it
+        before this apply, or now with make oci-refresh OCI_EDGE=direct. A
+        fresh box with no release can deploy in either order.
+        At your DNS provider, point a plain A record for the app hostname at
+        ${oci_core_public_ip.k3s.ip_address}, and confirm the record from the
+        repository root:
           make oci-dns-check OCI_INGRESS_HOST=<hostname>
         There is no DDoS shield in front of the box and this IP is public.
 

@@ -396,8 +396,12 @@ oci_dns_check() {
     return 1
   fi
   if [ -z "$expected" ]; then
+    # Through infra/oci's Makefile, not a bare `terraform output`: that
+    # Makefile is what loads the Object Storage backend credentials from
+    # .oci-backend.env, and without them the remote state cannot be read.
     require_cli terraform || return 1
-    if ! expected=$(terraform -chdir="${SCRIPT_DIR}/../infra/oci" output -raw public_ip 2>/dev/null) \
+    if ! expected=$("${MAKE:-make}" -s --no-print-directory -C "${SCRIPT_DIR}/../infra/oci" \
+          tf-oci-output-public-ip 2>/dev/null) \
         || [ -z "$expected" ]; then
       echo "Cannot read public_ip from the infra/oci Terraform state." >&2
       echo "Run make tf-oci-init first, or pass OCI_PUBLIC_IP=<address>." >&2

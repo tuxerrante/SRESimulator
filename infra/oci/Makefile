@@ -1,4 +1,4 @@
-.PHONY: help tf-oci-bootstrap tf-oci-init tf-oci-init-local tf-oci-validate tf-oci-fmt tf-oci-test tf-oci-plan tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output
+.PHONY: help tf-oci-bootstrap tf-oci-init tf-oci-init-local tf-oci-validate tf-oci-fmt tf-oci-test tf-oci-plan tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output tf-oci-output-public-ip
 
 OWNER_ALIAS ?=
 CONFIRM_APPLY ?=
@@ -623,3 +623,6 @@ tf-oci-ssh: ## SSH into the box
 
 tf-oci-output: ## Show all Terraform outputs
 	terraform output
+
+tf-oci-output-public-ip: ## Print only the reserved public IP (read by make oci-dns-check)
+	@terraform output -raw public_ip

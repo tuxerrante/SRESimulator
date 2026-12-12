@@ -474,7 +474,8 @@ variable "restrict_ingress_to_cloudflare" {
     false (direct edge): 80/443 are open to the internet and a plain A record
     at any DNS provider points at the box. Deploy with OCI_EDGE=direct so the
     app keys clients on the address Traefik sees (values-oci-direct.yaml)
-    instead of cf-connecting-ip, which any caller could then send. There is
+    instead of cf-connecting-ip, which any caller could then send; on a box
+    with a running release, do that before applying false. There is
     no DDoS shield and the origin IP is public. Also the setting for a
     bring-up before DNS is in place.
   EOT
