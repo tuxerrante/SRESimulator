@@ -86,7 +86,28 @@ for arg in "$@"; do
 done
 exit "${FAKE_HELM_RC:-0}"
 EOF
-chmod +x "$BIN/kubectl" "$BIN/docker" "$BIN/helm"
+# dig: prints FAKE_DIG (CNAME targets and A records, as `dig +short` does).
+cat >"$BIN/dig" <<'EOF'
+#!/usr/bin/env bash
+printf '%b' "${FAKE_DIG:-}"
+exit "${FAKE_DIG_RC:-0}"
+EOF
+
+# terraform: only `output -raw public_ip`, answered from FAKE_TF_IP. Logs the
+# directory it ran in and the backend credential it was handed.
+cat >"$BIN/terraform" <<'EOF'
+#!/usr/bin/env bash
+printf 'dir=%s args=%s key=%s\n' "$PWD" "$*" "${AWS_ACCESS_KEY_ID:-}" >>"${FAKE_TF_LOG:?}"
+[ -n "${FAKE_TF_IP:-}" ] || exit 1
+printf '%s' "$FAKE_TF_IP"
+EOF
+# curl: only the readiness probe. Logs its arguments and answers 200.
+cat >"$BIN/curl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${FAKE_CURL_LOG:?}"
+printf '200'
+EOF
+chmod +x "$BIN/kubectl" "$BIN/docker" "$BIN/helm" "$BIN/dig" "$BIN/terraform" "$BIN/curl"
 
 export PATH="$BIN:$PATH"
 export KUBECONFIG="$TMP_DIR/kubeconfig"
@@ -94,6 +115,8 @@ export KUBECONFIG="$TMP_DIR/kubeconfig"
 export FAKE_LOG="$TMP_DIR/kubectl.log"
 export FAKE_HELM_ARGS="$TMP_DIR/helm-args.txt"
 export FAKE_HELM_VALUES="$TMP_DIR/helm-values.yaml"
+export FAKE_TF_LOG="$TMP_DIR/terraform.log"
+export FAKE_CURL_LOG="$TMP_DIR/curl.log"
 
 # Each case runs in a fresh subshell that sources the helpers, as the Make
 # recipes do.
@@ -298,6 +321,9 @@ for arg in githubOAuthEnabled githubCallbackUrlKey turnstileExpectedHostnameKey;
 done
 # An unset route model must not override the backend's fallback chain.
 assert_not_contains "routeModels.command" "$FAKE_HELM_ARGS"
+# The default edge is Cloudflare: the direct overlay must not be layered.
+assert_not_contains "values-oci-direct.yaml" "$FAKE_HELM_ARGS"
+assert_contains "Edge: cloudflare" "$TMP_DIR/out"
 for line in \
   'host: "sre.example.org"' \
   'repository: "ghcr.io/tuxerrante/sre-simulator-frontend"' \
@@ -305,6 +331,33 @@ for line in \
   "tag: \"v0.6.0@$FE\"" \
   "tag: \"v0.6.0@$BE\""; do
   assert_contains "$line" "$FAKE_HELM_VALUES"
+done
+
+# --- OCI_EDGE ---------------------------------------------------------------
+
+# direct layers the overlay after the profile and before the per-deploy values
+# file, so the overlay overrides the profile and the digests still win.
+OCI_EDGE=direct FAKE_SECRETS="$ALL_SECRETS" run_case "$TMP_DIR/out" "$DEPLOY"
+[ "$CASE_RC" -eq 0 ] || fail "OCI_EDGE=direct must deploy: $(cat "$TMP_DIR/out")"
+assert_contains "Edge: direct" "$TMP_DIR/out"
+values_order="$(awk 'prev == "--values" { print } { prev = $0 }' "$FAKE_HELM_ARGS" | sed -n '1,3p' | tr '\n' ' ')"
+case "$values_order" in
+  "./helm/sre-simulator/values.yaml ./helm/sre-simulator/values-oci.yaml ./helm/sre-simulator/values-oci-direct.yaml ") ;;
+  *) fail "OCI_EDGE=direct must layer values-oci-direct.yaml right after values-oci.yaml, got: $values_order" ;;
+esac
+direct_count="$(grep -Fc "values-oci-direct.yaml" "$FAKE_HELM_ARGS" || true)"
+[ "$direct_count" -eq 1 ] || fail "the direct overlay must be passed exactly once, got $direct_count"
+
+OCI_EDGE=cloudflare FAKE_SECRETS="$ALL_SECRETS" run_case "$TMP_DIR/out" "$DEPLOY"
+[ "$CASE_RC" -eq 0 ] || fail "OCI_EDGE=cloudflare must deploy: $(cat "$TMP_DIR/out")"
+assert_not_contains "values-oci-direct.yaml" "$FAKE_HELM_ARGS"
+
+# Anything else is a typo, not a third mode: refuse before helm runs.
+for edge in Direct none "direct "; do
+  OCI_EDGE="$edge" FAKE_SECRETS="$ALL_SECRETS" run_case "$TMP_DIR/out" "$DEPLOY"
+  [ "$CASE_RC" -ne 0 ] || fail "OCI_EDGE='$edge' must be refused"
+  assert_contains "OCI_EDGE must be 'cloudflare' or 'direct', got '$edge'" "$TMP_DIR/out"
+  [ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run with OCI_EDGE='$edge'"
 done
 
 # Without resolved digests the deploy refuses rather than fall back to a
@@ -322,6 +375,63 @@ FAKE_HELM_RC=1 FAKE_SECRETS="$ALL_SECRETS" TMPDIR="$values_dir" \
 [ "$CASE_RC" -ne 0 ] || fail "a failed helm upgrade must fail the deploy"
 leftover="$(find "$values_dir" -name 'sre-oci-exposure.*' | wc -l | tr -d ' ')"
 [ "$leftover" -eq 0 ] || fail "a failed helm upgrade leaked $leftover values file(s)"
+
+# --- oci_dns_check ------------------------------------------------------------
+
+BOX_IP=203.0.113.10
+DNS_CHECK="OCI_EDGE=direct oci_dns_check sre.example.org $BOX_IP"
+
+FAKE_DIG="$BOX_IP\n" run_case "$TMP_DIR/out" "$DNS_CHECK"
+[ "$CASE_RC" -eq 0 ] || fail "a matching A record must pass: $(cat "$TMP_DIR/out")"
+assert_contains "DNS OK: sre.example.org -> $BOX_IP" "$TMP_DIR/out"
+
+# dig +short prints the CNAME chain first; only the A records count.
+FAKE_DIG="edge.example.net.\n$BOX_IP\n" run_case "$TMP_DIR/out" "$DNS_CHECK"
+[ "$CASE_RC" -eq 0 ] || fail "a CNAME to the right address must pass: $(cat "$TMP_DIR/out")"
+
+FAKE_DIG="198.51.100.7\n" run_case "$TMP_DIR/out" "$DNS_CHECK"
+[ "$CASE_RC" -ne 0 ] || fail "a stale A record must fail"
+assert_contains "DNS MISMATCH: sre.example.org resolves to 198.51.100.7 but the box is at $BOX_IP" "$TMP_DIR/out"
+assert_contains "Update the A record for sre.example.org at your DNS provider" "$TMP_DIR/out"
+
+# A leftover second record sends some visitors elsewhere.
+FAKE_DIG="$BOX_IP\n198.51.100.7\n" run_case "$TMP_DIR/out" "$DNS_CHECK"
+[ "$CASE_RC" -ne 0 ] || fail "an extra A record must fail"
+assert_contains "DNS MISMATCH" "$TMP_DIR/out"
+
+FAKE_DIG="" run_case "$TMP_DIR/out" "$DNS_CHECK"
+[ "$CASE_RC" -ne 0 ] || fail "a missing A record must fail"
+assert_contains "has no A record" "$TMP_DIR/out"
+
+# An unreachable resolver is not a missing record: say which one it is.
+FAKE_DIG=";; connection timed out; no servers could be reached\n" FAKE_DIG_RC=9 \
+  run_case "$TMP_DIR/out" "$DNS_CHECK"
+[ "$CASE_RC" -ne 0 ] || fail "a failed lookup must fail"
+assert_contains "dig could not reach a resolver" "$TMP_DIR/out"
+assert_not_contains "has no A record" "$TMP_DIR/out"
+
+run_case "$TMP_DIR/out" "OCI_EDGE=direct oci_dns_check 'bad host;id' $BOX_IP"
+[ "$CASE_RC" -ne 0 ] || fail "a malformed host must be refused"
+assert_contains "is not a DNS hostname" "$TMP_DIR/out"
+
+# Without an explicit address the box's comes from Terraform state, read
+# through infra/oci's Makefile so the Object Storage credentials it loads from
+# the backend env file reach terraform.
+printf 'AWS_ACCESS_KEY_ID=test-key-id\nAWS_SECRET_ACCESS_KEY=test-secret\n' >"$TMP_DIR/backend.env"
+: >"$FAKE_TF_LOG"
+FAKE_DIG="$BOX_IP\n" FAKE_TF_IP="$BOX_IP" OCI_BACKEND_ENV_FILE="$TMP_DIR/backend.env" \
+  run_case "$TMP_DIR/out" 'OCI_EDGE=direct oci_dns_check sre.example.org'
+[ "$CASE_RC" -eq 0 ] || fail "the Terraform public_ip must be the default: $(cat "$TMP_DIR/out")"
+assert_contains "dir=$ROOT_DIR/infra/oci args=output -raw public_ip key=test-key-id" "$FAKE_TF_LOG"
+
+# OCI_PUBLIC_IP skips Terraform entirely.
+: >"$FAKE_TF_LOG"
+FAKE_DIG="$BOX_IP\n" OCI_PUBLIC_IP="$BOX_IP" run_case "$TMP_DIR/out" 'OCI_EDGE=direct oci_dns_check sre.example.org'
+[ "$CASE_RC" -eq 0 ] || fail "OCI_PUBLIC_IP must be honoured: $(cat "$TMP_DIR/out")"
+[ ! -s "$FAKE_TF_LOG" ] || fail "OCI_PUBLIC_IP must not read Terraform state"
+FAKE_DIG="$BOX_IP\n" FAKE_TF_IP="" run_case "$TMP_DIR/out" 'OCI_EDGE=direct oci_dns_check sre.example.org'
+[ "$CASE_RC" -ne 0 ] || fail "unreadable Terraform state must fail"
+assert_contains "Cannot read public_ip" "$TMP_DIR/out"
 
 # --- recipes ----------------------------------------------------------------
 # The helpers above are only safe if the recipes call them in the right order.
@@ -354,5 +464,108 @@ FAKE_SERVER="https://127.0.0.1:6443" run_make "$TMP_DIR/out" sre-simulator oci-d
 [ "$CASE_RC" -eq 0 ] || fail "oci-down must succeed on the OCI context: $(cat "$TMP_DIR/out")"
 assert_contains "OCI namespace removed" "$TMP_DIR/out"
 [ ! -f "$TMP_DIR/oci-route.env" ] || fail "oci-down must remove the metadata after deletion"
+
+# oci-refresh defaults to the edge oci-up recorded, so a refresh without
+# OCI_EDGE cannot silently drop a direct deploy back to Cloudflare mode; a bad
+# value stops it before it touches the cluster.
+printf 'TAG=v0.6.0\nEDGE=bogus\n' >"$TMP_DIR/oci-route.env"
+FAKE_SERVER="https://127.0.0.1:6443" run_make "$TMP_DIR/out" "" oci-refresh
+[ "$CASE_RC" -ne 0 ] || fail "oci-refresh must refuse a bad recorded edge"
+assert_contains "got 'bogus'" "$TMP_DIR/out"
+assert_not_contains "get nodes" "$FAKE_LOG"
+
+FAKE_SERVER="https://127.0.0.1:6443" run_make "$TMP_DIR/out" "" oci-refresh OCI_EDGE=sideways
+[ "$CASE_RC" -ne 0 ] || fail "oci-refresh must refuse a bad OCI_EDGE"
+assert_contains "got 'sideways'" "$TMP_DIR/out"
+assert_not_contains "get nodes" "$FAKE_LOG"
+
+FAKE_SERVER="https://127.0.0.1:6443" run_make "$TMP_DIR/out" "" oci-up OCI_EDGE=sideways
+[ "$CASE_RC" -ne 0 ] || fail "oci-up must refuse a bad OCI_EDGE"
+assert_contains "got 'sideways'" "$TMP_DIR/out"
+assert_not_contains "get nodes" "$FAKE_LOG"
+rm -f "$TMP_DIR/oci-route.env"
+
+FAKE_DIG="198.51.100.7\n" run_make "$TMP_DIR/out" "" oci-dns-check OCI_EDGE=direct \
+  OCI_INGRESS_HOST=sre.example.org OCI_PUBLIC_IP="$BOX_IP"
+[ "$CASE_RC" -ne 0 ] || fail "oci-dns-check must fail on a stale record"
+assert_contains "DNS MISMATCH" "$TMP_DIR/out"
+
+# The recipe runs under `set -eo pipefail`: an empty answer must still reach
+# the message rather than end the recipe silently.
+FAKE_DIG="" run_make "$TMP_DIR/out" "" oci-dns-check OCI_EDGE=direct \
+  OCI_INGRESS_HOST=sre.example.org OCI_PUBLIC_IP="$BOX_IP"
+[ "$CASE_RC" -ne 0 ] || fail "oci-dns-check must fail without an A record"
+assert_contains "has no A record" "$TMP_DIR/out"
+
+# The nested infra/oci make must print only the address, even under the root
+# make's MAKEFLAGS. The edge here is the one oci-up recorded.
+: >"$FAKE_TF_LOG"
+printf 'TAG=v0.6.0\nEDGE=direct\n' >"$TMP_DIR/oci-route.env"
+FAKE_DIG="$BOX_IP\n" FAKE_TF_IP="$BOX_IP" OCI_BACKEND_ENV_FILE="$TMP_DIR/backend.env" \
+  run_make "$TMP_DIR/out" "" oci-dns-check OCI_INGRESS_HOST=sre.example.org
+[ "$CASE_RC" -eq 0 ] || fail "oci-dns-check must read the box address through infra/oci: $(cat "$TMP_DIR/out")"
+assert_contains "DNS OK: sre.example.org -> $BOX_IP" "$TMP_DIR/out"
+assert_contains "key=test-key-id" "$FAKE_TF_LOG"
+
+# On the Cloudflare edge a proxied record answers with Cloudflare's addresses,
+# so comparing it with the origin would always report a mismatch: skip, and
+# never query DNS or Terraform. Both the recorded edge and the default count.
+printf 'TAG=v0.6.0\nEDGE=cloudflare\n' >"$TMP_DIR/oci-route.env"
+: >"$FAKE_TF_LOG"
+FAKE_DIG="198.51.100.7\n" FAKE_TF_IP="$BOX_IP" \
+  run_make "$TMP_DIR/out" "" oci-dns-check OCI_INGRESS_HOST=sre.example.org
+[ "$CASE_RC" -eq 0 ] || fail "oci-dns-check must skip on a recorded Cloudflare edge: $(cat "$TMP_DIR/out")"
+assert_contains "DNS check skipped: the edge is cloudflare" "$TMP_DIR/out"
+assert_not_contains "DNS MISMATCH" "$TMP_DIR/out"
+[ ! -s "$FAKE_TF_LOG" ] || fail "a skipped DNS check must not read Terraform state"
+rm -f "$TMP_DIR/oci-route.env"
+FAKE_DIG="198.51.100.7\n" run_make "$TMP_DIR/out" "" oci-dns-check \
+  OCI_INGRESS_HOST=sre.example.org OCI_PUBLIC_IP="$BOX_IP"
+[ "$CASE_RC" -eq 0 ] || fail "oci-dns-check must skip on the default edge: $(cat "$TMP_DIR/out")"
+assert_contains "DNS check skipped" "$TMP_DIR/out"
+
+FAKE_DIG="$BOX_IP\n" run_make "$TMP_DIR/out" "" oci-dns-check OCI_EDGE=direct \
+  OCI_INGRESS_HOST=sre.example.org OCI_PUBLIC_IP="$BOX_IP"
+[ "$CASE_RC" -eq 0 ] || fail "oci-dns-check must pass on a matching record: $(cat "$TMP_DIR/out")"
+assert_contains "DNS OK" "$TMP_DIR/out"
+
+# --- public probe -------------------------------------------------------------
+# Switching a live release to the direct edge happens while the NSG still
+# admits only Cloudflare, so the public probe from this machine cannot pass
+# yet. OCI_SKIP_PUBLIC_PROBE=1 finishes the deploy on the in-cluster rollout
+# wait instead, and must not call curl at all.
+
+FE_INDEX="$(index_json "$FE" linux/arm64)"
+BE_INDEX="$(index_json "$BE" linux/arm64)"
+refresh_direct() { # <OCI_SKIP_PUBLIC_PROBE value>
+  : >"$FAKE_CURL_LOG"
+  : >"$FAKE_HELM_ARGS"
+  FAKE_SERVER="https://127.0.0.1:6443" FAKE_SECRETS="$ALL_SECRETS" \
+    FAKE_MANIFEST_frontend="$FE_INDEX" FAKE_MANIFEST_backend="$BE_INDEX" \
+    OCI_SKIP_PUBLIC_PROBE="$1" \
+    run_make "$TMP_DIR/out" "" oci-refresh OCI_EDGE=direct TAG=v0.6.0
+}
+
+refresh_direct 1
+[ "$CASE_RC" -eq 0 ] || fail "oci-refresh with OCI_SKIP_PUBLIC_PROBE=1 must succeed: $(cat "$TMP_DIR/out")"
+assert_contains "Public probe skipped (OCI_SKIP_PUBLIC_PROBE=1)" "$TMP_DIR/out"
+assert_contains "rerun make oci-refresh" "$TMP_DIR/out"
+assert_not_contains "Probe status: 200" "$TMP_DIR/out"
+[ ! -s "$FAKE_CURL_LOG" ] || fail "a skipped public probe must not call curl"
+assert_contains "EDGE=direct" "$TMP_DIR/oci-route.env"
+
+# Without the flag the same refresh probes the public hostname.
+refresh_direct ""
+[ "$CASE_RC" -eq 0 ] || fail "oci-refresh must pass its public probe: $(cat "$TMP_DIR/out")"
+assert_contains "Probe status: 200" "$TMP_DIR/out"
+assert_contains "https://sre.example.org/api/ai/probe" "$FAKE_CURL_LOG"
+
+# A typo is refused before anything is deployed.
+refresh_direct yes
+[ "$CASE_RC" -ne 0 ] || fail "OCI_SKIP_PUBLIC_PROBE=yes must be refused"
+assert_contains "OCI_SKIP_PUBLIC_PROBE must be 1 or empty, got 'yes'" "$TMP_DIR/out"
+assert_not_contains "get nodes" "$FAKE_LOG"
+[ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run with a bad OCI_SKIP_PUBLIC_PROBE"
+rm -f "$TMP_DIR/oci-route.env"
 
 echo "oci deploy checks passed."

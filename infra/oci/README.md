@@ -16,7 +16,7 @@ configuration, and `infra/` continues to work unchanged.
 | One public subnet | `10.0.0.0/24` |
 | Network security group on the instance VNIC | The firewall. See below. |
 | `VM.Standard.A1.Flex` instance | 2 OCPU / 12 GB / 60 GB by default — the entire Always Free A1 allowance |
-| Reserved public IP | Survives stop/start so the Cloudflare A record stays valid |
+| Reserved public IP | Survives stop/start and instance replacement so the DNS A record stays valid |
 | cloud-init | Installs pinned k3s, writes the Traefik config, flushes the host firewall, adds swap |
 
 Everything is inside the Always Free envelope (2 OCPU / 12 GB / 200 GB block
@@ -85,6 +85,9 @@ keeps only the ICMP rule.
 Restricting 80/443 to Cloudflare's published ranges (fetched with the `http`
 data source at plan time) is what makes `cf-connecting-ip` trustworthy: without
 it, anyone who learns the origin IP can bypass the proxy and forge that header.
+`restrict_ingress_to_cloudflare = false` opens 80/443 to `0.0.0.0/0` for the
+direct edge, where the app trusts Traefik's `X-Real-Ip` instead; see
+[docs/operations/oci/README.md](../../docs/operations/oci/README.md#direct-edge-no-cloudflare).
 
 `k8s_api_allowed_cidrs = ["0.0.0.0/0"]` is rejected by a variable validation,
 and `ssh_allowed_cidrs = ["0.0.0.0/0"]` requires setting
@@ -511,7 +514,10 @@ low-traffic demo.
   only to Always-Free-only tenancies, and Always Free resources remain $0.
 - Secondary: this root plus cloud-init makes a rebuild roughly 15 minutes with
   no manual steps, provided state and DNS are backed up. After a rebuild the
-  reserved IP is new, so update the Cloudflare A record.
+  reserved IP is new, so update the A record: on Cloudflare, the proxied
+  record's origin; on a direct edge, the plain record, then confirm it with
+  `make oci-dns-check OCI_EDGE=direct`. A proxied record answers with
+  Cloudflare's addresses, so the check skips the Cloudflare edge.
 
 Do not paper over it with a `stress-ng` keepalive cron.
 

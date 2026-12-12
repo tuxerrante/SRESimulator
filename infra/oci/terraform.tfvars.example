@@ -35,6 +35,8 @@ availability_domain_index = 0
 
 # Ports 80/443 are restricted to Cloudflare's published ranges by default,
 # which is what makes cf-connecting-ip trustworthy and stops anyone bypassing
-# the proxy by hitting the origin IP. Set to false only for a first bring-up
-# before DNS exists, and remember to set it back.
+# the proxy by hitting the origin IP. false is the direct edge: 80/443 open to
+# the internet, a plain A record at any DNS provider, and the app deployed
+# with OCI_EDGE=direct (docs/operations/oci/README.md). It is also the setting
+# for a bring-up before DNS exists.
 # restrict_ingress_to_cloudflare = false

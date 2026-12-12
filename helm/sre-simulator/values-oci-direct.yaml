@@ -1,0 +1,59 @@
+---
+# Direct-edge overlay for the OCI profile: the public DNS A record points
+# straight at the box, with no Cloudflare proxy in front of Traefik.
+#
+# Usage, always on top of values-oci.yaml:
+#   helm template sre-simulator ./helm/sre-simulator \
+#     --values ./helm/sre-simulator/values.yaml \
+#     --values ./helm/sre-simulator/values-oci.yaml \
+#     --values ./helm/sre-simulator/values-oci-direct.yaml \
+#     --set exposure.host=<the hostname you actually own>
+#
+# `make oci-up OCI_EDGE=direct` adds this file. It pairs with
+# restrict_ingress_to_cloudflare = false in infra/oci, which opens 80/443 to
+# the internet; with the Cloudflare-only NSG nothing reaches the box.
+#
+# Which header carries the player's address:
+#
+# CF-Connecting-IP is written by Cloudflare's edge, and X-Real-Ip by Traefik
+# on the box. CF-Connecting-IP is trustworthy only while the NSG admits
+# Cloudflare alone, because Cloudflare overwrites it; once the origin is open,
+# any client can send its own. X-Real-Ip is trustworthy here because Traefik
+# deletes any client-sent copy (no entry point trusts forwarded headers) and
+# writes it from the TCP peer, which with hostNetwork and no proxy in front is
+# the player. Trusting CF-Connecting-IP in this mode lets a player forge an
+# identity and mint unlimited anonymous trials; trusting X-Real-Ip behind
+# Cloudflare would give every player the same few Cloudflare edge addresses.
+
+ingress:
+  traefik:
+    # Empty keys both middlewares on the TCP remote address (ipStrategy depth
+    # 0), which on hostNetwork Traefik is the player.
+    clientIpHeader: ""
+    # Both middlewares count every request from one address, static Next.js
+    # assets included, and with no CDN in front every asset reaches the box: a
+    # single page load is tens of requests. The chart defaults (30 per minute)
+    # would throttle normal browsing, so these are sized for a page-heavy SPA.
+    #
+    # Traefik's rate is average / period: 300 per 1m is 5 requests per second
+    # sustained per address. burst is the bucket size, so a cold page load can
+    # spend up to 150 requests at once and the bucket then refills at that
+    # rate.
+    rateLimit:
+      enabled: true
+      average: 300
+      burst: 150
+      period: 1m
+    # Simultaneous requests per address. HTTP/2 fetches a cold page's assets
+    # in parallel while chat holds an SSE stream open, so 50 leaves headroom
+    # for a browser and for a few players behind one NAT, while one address
+    # still cannot hold every connection the box can serve.
+    inFlightReq:
+      enabled: true
+      amount: 50
+
+frontend:
+  # The header Traefik overwrites with the TCP peer (see above). The proxy
+  # reads exactly this one, signs it with the HMAC secret and forwards only
+  # the signed copy.
+  trustedClientIpHeader: x-real-ip

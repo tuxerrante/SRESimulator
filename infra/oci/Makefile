@@ -1,4 +1,4 @@
-.PHONY: help tf-oci-bootstrap tf-oci-init tf-oci-init-local tf-oci-validate tf-oci-fmt tf-oci-test tf-oci-plan tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output
+.PHONY: help tf-oci-bootstrap tf-oci-init tf-oci-init-local tf-oci-validate tf-oci-fmt tf-oci-test tf-oci-plan tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output tf-oci-output-public-ip
 
 OWNER_ALIAS ?=
 CONFIRM_APPLY ?=
@@ -593,8 +593,8 @@ tf-oci-destroy: ## Destroy the free-tier box and its network
 		echo "Re-run with CONFIRM_DESTROY=$(OWNER_ALIAS_RAW)-free"; \
 		exit 1; \
 	fi
-	@echo "NOTE: the reserved public IP is destroyed too. Update the Cloudflare"
-	@echo "A record after any rebuild, or the domain will point at nothing."
+	@echo "NOTE: the reserved public IP is destroyed too. Point the DNS A record at"
+	@echo "the new one after any rebuild (direct edge: then make oci-dns-check)."
 	terraform destroy $(TF_VAR_FLAGS)
 
 tf-oci-kubeconfig: ## Fetch a kubeconfig that reaches the API through an SSH tunnel
@@ -623,3 +623,6 @@ tf-oci-ssh: ## SSH into the box
 
 tf-oci-output: ## Show all Terraform outputs
 	terraform output
+
+tf-oci-output-public-ip: ## Print only the reserved public IP (read by make oci-dns-check)
+	@terraform output -raw public_ip
