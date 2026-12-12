@@ -32,13 +32,55 @@ GitHub** as a disabled grey button, `/api/auth/github/login` answers 503, and
 only the anonymous Easy run (one a day) is playable; Medium and Hard answer
 403 `github_required`.
 
-Client IP: the NSG admits only Cloudflare, which overwrites
-`CF-Connecting-IP`. The frontend trusts exactly that header
+Client IP, on the default Cloudflare edge: the NSG admits only Cloudflare,
+which overwrites `CF-Connecting-IP`. The frontend trusts exactly that header
 (`frontend.trustedClientIpHeader`), signs it with `anti-abuse-hmac-secret`
 and forwards only the signed copy, so rate limits and the daily anonymous run
 are per visitor rather than shared by everyone behind one Cloudflare edge. The
 DNS record must stay proxied: a request without the header gets 400 on chat,
-command and scenario, and anonymous Easy gets 503.
+command and scenario, and anonymous Easy gets 503. Without Cloudflare, use the
+[direct edge](#direct-edge-no-cloudflare) instead.
+
+## Direct edge (no Cloudflare)
+
+For a DNS provider without a Cloudflare proxy in front, the A record points
+straight at the box and `values-oci-direct.yaml` is layered on top of the
+profile.
+
+1. At the DNS provider, create an A record for `OCI_INGRESS_HOST` pointing at
+   `make tf-oci-output` → `public_ip`. Any provider works; nothing in the
+   deploy calls its API.
+2. Open 80/443 to the internet: set `restrict_ingress_to_cloudflare = false`
+   in `infra/oci/terraform.tfvars`, then `make tf-oci-plan` and
+   `make tf-oci-apply`. Port 80 stays open only for the permanent redirect to
+   HTTPS and for the Let's Encrypt HTTP-01 challenge.
+3. Deploy with `OCI_EDGE=direct`: `make oci-up OCI_EDGE=direct`. `oci-refresh`
+   reuses the recorded edge unless `OCI_EDGE` is set.
+4. Run `make oci-dns-check OCI_INGRESS_HOST=<host>` after every
+   `make tf-oci-apply`. The reserved public IP survives instance replacement,
+   so the A record changes only if the public IP resource itself is destroyed;
+   the check says so when it no longer matches.
+
+The two client-IP headers, and why each mode trusts only its own:
+`CF-Connecting-IP` is written by Cloudflare's edge, `X-Real-Ip` by Traefik on
+the box. `CF-Connecting-IP` is trustworthy only while the NSG admits Cloudflare
+alone, because Cloudflare overwrites it; once the origin is open, any client
+can send its own. Traefik deletes any `X-Real-Ip` a client sends (no entry
+point trusts forwarded headers) and writes it from the TCP peer, which with
+`hostNetwork` and no proxy in front is the player. Trusting `CF-Connecting-IP`
+on a direct edge lets a player forge an identity and mint unlimited anonymous
+runs; trusting `X-Real-Ip` behind Cloudflare gives every player the same few
+Cloudflare edge addresses, so they share one rate limit and one daily
+anonymous run.
+
+The overlay also turns on the Traefik `rateLimit` (300 requests per minute,
+5 per second sustained, burst 150) and `inFlightReq` (50 concurrent)
+middlewares, keyed on the TCP peer. Both count every request including static
+Next.js assets, which with no CDN all reach the box.
+
+Trade-off: there is no DDoS shield in front of the box, and the origin IP is
+public. Turnstile keeps working, because it is a separate Cloudflare product
+and does not need the proxy.
 
 ## Prerequisites
 
@@ -70,6 +112,8 @@ server it found.
 | `OCI_NAMESPACE` | no | Default `sre-simulator` |
 | `TAG` / `OCI_IMAGE_TAG` | no | Released image tag; default `latest` |
 | `OCI_KUBE_API_SERVER` | no | Expected API server, default `https://127.0.0.1:6443` |
+| `OCI_EDGE` | no | `cloudflare` (default) or `direct`; see [Direct edge](#direct-edge-no-cloudflare) |
+| `OCI_PUBLIC_IP` | no | Box address for `oci-dns-check`; default `public_ip` from the `infra/oci` Terraform state |
 
 Set them in the environment or in the `E2E_ENV_FILE`. All three Secrets must
 exist in the namespace before a deploy; the targets check them and every
@@ -122,8 +166,9 @@ Rotating `auth-session-secret` signs every player out; rotating
 
 | Target | What it does |
 | --- | --- |
-| `make oci-up` | Checks the context, the arm64 manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml`; waits for rollout and the readiness probe; records the deployment in `data/oci-route.env` |
-| `make oci-refresh TAG=...` | Same, defaulting `TAG` to the recorded one |
+| `make oci-up` | Checks the context, the arm64 manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml` (+ `values-oci-direct.yaml` when `OCI_EDGE=direct`); waits for rollout and the readiness probe; records the deployment in `data/oci-route.env` |
+| `make oci-refresh TAG=...` | Same, defaulting `TAG` and `OCI_EDGE` to the recorded ones |
+| `make oci-dns-check` | Resolves the A record of `OCI_INGRESS_HOST` (`dig`, else `host`, `nslookup` or `getent`) and fails unless it is exactly the box's public IP, naming the address to set at the DNS provider |
 | `make oci-status` | Logs in, then lists pods, the Ingress, Traefik middlewares and the recorded deployment |
 | `make oci-down` | Logs in and prints the target, then asks for the namespace name before deleting it. Neon and OpenRouter are external and untouched |
 
@@ -143,5 +188,9 @@ before Helm, because it would otherwise schedule and crashloop with
   an empty model or API key value fails AI strict startup, both before
   readiness. A missing Secret or key fails the pod earlier, with
   `CreateContainerConfigError`; `make oci-up` checks for both before Helm.
+- **DNS mismatch**: update the A record at the DNS provider to the address
+  `make oci-dns-check` prints, wait out the old record's TTL, and rerun it.
+- **Anonymous Easy 503 or chat 400 on a direct edge**: the release still
+  trusts `CF-Connecting-IP`; rerun with `OCI_EDGE=direct`.
 - **Roll back**: `helm -n sre-simulator rollback sre-simulator`, or
   `make oci-refresh TAG=<previous-tag>`.

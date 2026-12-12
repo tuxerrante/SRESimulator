@@ -122,7 +122,7 @@ run "opting_out_of_cloudflare_restriction_opens_the_origin" {
     condition = toset([
       for r in values(oci_core_network_security_group_security_rule.ingress_https) : r.source
     ]) == toset(["0.0.0.0/0"])
-    error_message = "restrict_ingress_to_cloudflare = false is the documented bring-up escape hatch and should open 443 to the internet."
+    error_message = "restrict_ingress_to_cloudflare = false is the direct-edge mode and should open 443 to the internet."
   }
 }
 

@@ -27,6 +27,22 @@ OCI_REQUIRED_PLATFORM="${OCI_REQUIRED_PLATFORM:-linux/arm64}"
 # other local tunnel use it too), so both are checked.
 OCI_KUBE_API_SERVER="${OCI_KUBE_API_SERVER:-https://127.0.0.1:6443}"
 OCI_KUBE_CONTEXT="${OCI_KUBE_CONTEXT:-sre-simulator-oci}"
+# What sits in front of Traefik. `cloudflare`: a proxied DNS record and an NSG
+# that admits only Cloudflare, so the app keys clients on CF-Connecting-IP.
+# `direct`: the A record points at the box, and values-oci-direct.yaml keys
+# clients on the address Traefik sees instead.
+OCI_EDGE="${OCI_EDGE:-cloudflare}"
+OCI_DIRECT_VALUES_FILE="./helm/sre-simulator/values-oci-direct.yaml"
+
+require_oci_edge() {
+  case "$OCI_EDGE" in
+    cloudflare|direct) ;;
+    *)
+      echo "OCI_EDGE must be 'cloudflare' or 'direct', got '${OCI_EDGE}'." >&2
+      return 1
+      ;;
+  esac
+}
 
 # Usage: oci_image_repository <component>
 oci_image_repository() {
@@ -208,6 +224,12 @@ helm_deploy_sre() {
     return 1
   fi
 
+  require_oci_edge || return 1
+  local edge_values=()
+  if [ "$OCI_EDGE" = direct ]; then
+    edge_values=(--values "$OCI_DIRECT_VALUES_FILE")
+  fi
+
   DEPLOY_HOST="$OCI_INGRESS_HOST"
   DEPLOY_SCHEME="https"
   OCI_IMAGE_TAG="$tag"
@@ -305,6 +327,7 @@ helm_deploy_sre() {
     fi
   done
 
+  echo "Edge: ${OCI_EDGE}"
   values_file="$(write_oci_exposure_values)" || return 1
 
   # Status captured in an `if` so a failed upgrade under the caller's `set -e`
@@ -313,6 +336,7 @@ helm_deploy_sre() {
       --kube-context "$OCI_KUBE_CONTEXT" \
       --values ./helm/sre-simulator/values.yaml \
       --values ./helm/sre-simulator/values-oci.yaml \
+      ${edge_values[@]+"${edge_values[@]}"} \
       --values "$values_file" \
       --set-string ai.liveProbeToken="$probe_token" \
       --set "database.existingSecretName=$DB_SECRET_NAME" \
@@ -327,4 +351,81 @@ helm_deploy_sre() {
 
   rm -f "$values_file"
   return "$rc"
+}
+
+# Usage: oci_resolve_a <host>
+# Prints the host's IPv4 A records, one per line, following any CNAME. Uses
+# dig when present and falls back to host, nslookup, then getent. Returns 2
+# when none of them is installed, and 3 when dig cannot reach a resolver
+# (dig exits 0 for NXDOMAIN, so only a failed query is nonzero; the fallbacks
+# cannot tell the two apart and report both as no records).
+oci_resolve_a() {
+  local host=$1 answer ipv4='^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
+  if command -v dig >/dev/null 2>&1; then
+    answer=$(dig +short A "$host" 2>/dev/null) || return 3
+  elif command -v host >/dev/null 2>&1; then
+    answer=$(host -t A "$host" 2>/dev/null | awk '/ has address / { print $NF }')
+  elif command -v nslookup >/dev/null 2>&1; then
+    # The resolver's own "Address:" line comes before the first "Name:".
+    answer=$(nslookup -type=A "$host" 2>/dev/null \
+      | awk '/^Name:/ { found = 1 } found && /^Address:/ { print $2 }')
+  elif command -v getent >/dev/null 2>&1; then
+    answer=$(getent ahostsv4 "$host" 2>/dev/null | awk '{ print $1 }')
+  else
+    echo "No DNS lookup tool found (dig, host, nslookup or getent)." >&2
+    return 2
+  fi
+  # awk, not grep: no match is an empty answer, not a failure under pipefail.
+  printf '%s\n' "$answer" | awk -v re="$ipv4" '$0 ~ re' | sort -u
+}
+
+# Usage: oci_dns_check [host] [expected-ip]
+# Compares the host's A records with the box's reserved public IP. Defaults:
+# OCI_INGRESS_HOST, and OCI_PUBLIC_IP or `terraform output -raw public_ip` in
+# infra/oci. Passes only when that one address is the whole answer.
+oci_dns_check() {
+  local host="${1:-${OCI_INGRESS_HOST:-}}" expected="${2:-${OCI_PUBLIC_IP:-}}"
+  local resolved rc=0
+
+  if [ -z "$host" ]; then
+    echo "OCI_INGRESS_HOST is required (the public hostname to check)." >&2
+    return 1
+  fi
+  if ! [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]]; then
+    echo "OCI_INGRESS_HOST '${host}' is not a DNS hostname." >&2
+    return 1
+  fi
+  if [ -z "$expected" ]; then
+    require_cli terraform || return 1
+    if ! expected=$(terraform -chdir="${SCRIPT_DIR}/../infra/oci" output -raw public_ip 2>/dev/null) \
+        || [ -z "$expected" ]; then
+      echo "Cannot read public_ip from the infra/oci Terraform state." >&2
+      echo "Run make tf-oci-init first, or pass OCI_PUBLIC_IP=<address>." >&2
+      return 1
+    fi
+  fi
+
+  resolved=$(oci_resolve_a "$host") || rc=$?
+  case "$rc" in
+    0) ;;
+    3)
+      echo "DNS lookup for ${host} failed: dig could not reach a resolver." >&2
+      return 1
+      ;;
+    *) return 1 ;;
+  esac
+
+  if [ "$resolved" = "$expected" ]; then
+    echo "DNS OK: ${host} -> ${expected}"
+    return 0
+  fi
+
+  if [ -z "$resolved" ]; then
+    echo "DNS MISMATCH: ${host} has no A record; the box is at ${expected}." >&2
+  else
+    echo "DNS MISMATCH: ${host} resolves to ${resolved//$'\n'/, } but the box is at ${expected}." >&2
+  fi
+  echo "Update the A record for ${host} at your DNS provider so that ${expected}" >&2
+  echo "is its only address, then rerun once the old record's TTL has expired." >&2
+  return 1
 }

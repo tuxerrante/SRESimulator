@@ -467,9 +467,16 @@ variable "restrict_ingress_to_cloudflare" {
   description = <<-EOT
     Restrict TCP 80/443 to Cloudflare's published ranges.
 
-    This is what makes cf-connecting-ip trustworthy and prevents an attacker
-    from bypassing the proxy by hitting the origin IP directly. Set to false
-    only for a bring-up before DNS is in place.
+    true (Cloudflare edge): a proxied Cloudflare record fronts the box. This
+    is what makes cf-connecting-ip trustworthy and prevents an attacker from
+    bypassing the proxy by hitting the origin IP directly.
+
+    false (direct edge): 80/443 are open to the internet and a plain A record
+    at any DNS provider points at the box. Deploy with OCI_EDGE=direct so the
+    app keys clients on the address Traefik sees (values-oci-direct.yaml)
+    instead of cf-connecting-ip, which any caller could then send. There is
+    no DDoS shield and the origin IP is public. Also the setting for a
+    bring-up before DNS is in place.
   EOT
   type        = bool
   default     = true

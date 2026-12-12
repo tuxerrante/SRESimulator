@@ -1,5 +1,5 @@
 output "public_ip" {
-  description = "Reserved public IP of the k3s box. This is the Cloudflare A-record target."
+  description = "Reserved public IP of the k3s box: the DNS A-record target (proxied on Cloudflare, plain on a direct edge)."
   value       = oci_core_public_ip.k3s.ip_address
 }
 
@@ -50,6 +50,7 @@ output "post_apply_checklist" {
     Terraform stops here on purpose. The remaining steps touch DNS, a third
     party, and a live certificate authority, none of which belong in state.
 
+%{if var.restrict_ingress_to_cloudflare~}
      1. Cloudflare: create a PROXIED A record for your apex pointing at
         ${oci_core_public_ip.k3s.ip_address}. Leave the proxy on -- it is the
         only realistic DDoS mitigation at this budget, and restricting 80/443
@@ -59,6 +60,17 @@ output "post_apply_checklist" {
      2. Confirm the origin is not reachable directly:
           curl -sS --max-time 10 http://${oci_core_public_ip.k3s.ip_address}/
         should hang or refuse from a non-Cloudflare address.
+%{else~}
+     1. Direct edge: 80/443 are open to the internet. At your DNS provider,
+        point a plain A record for the app hostname at
+        ${oci_core_public_ip.k3s.ip_address}, deploy with OCI_EDGE=direct, and
+        confirm the record from the repository root:
+          make oci-dns-check OCI_INGRESS_HOST=<hostname>
+        There is no DDoS shield in front of the box and this IP is public.
+
+     2. Port 80 stays open only for the HTTPS redirect and Let's Encrypt
+        HTTP-01; Traefik answers it with a permanent redirect to 443.
+%{endif~}
 
      3. Wait for cloud-init, then check k3s came up with the intended Traefik:
           ssh ${var.operator_username}@${oci_core_public_ip.k3s.ip_address}
@@ -100,12 +112,22 @@ output "post_apply_checklist" {
         only Cloudflare's ranges by default -- which leaves a pod as the
         closest thing to an external client available before DNS exists.
 
+%{if var.restrict_ingress_to_cloudflare~}
         The app itself trusts only CF-Connecting-IP
         (frontend.trustedClientIpHeader in values-oci.yaml), which the pod
         probe cannot produce. Once DNS resolves, give the whoami Ingress a
         proxied hostname, request it from your own machine, and check that
         the echoed Cf-Connecting-Ip equals your public address.
-        Keep the ip-probe namespace until then; afterwards remove it:
+%{else~}
+        On a direct edge the app trusts X-Real-Ip
+        (frontend.trustedClientIpHeader in values-oci-direct.yaml), and 443
+        is open, so probe it from your own machine with a forged copy:
+          curl -sk -H "X-Real-Ip: 192.0.2.1" \
+            --resolve probe.invalid:443:${oci_core_public_ip.k3s.ip_address} \
+            https://probe.invalid/
+        The echoed X-Real-Ip must be your public address, not 192.0.2.1.
+%{endif~}
+        Keep the ip-probe namespace until that check passes; then remove it:
           kubectl delete namespace ip-probe
 
      5. Only once DNS resolves: let Traefik order a certificate, and watch it.

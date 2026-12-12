@@ -4,7 +4,7 @@
        typecheck typecheck-backend validate \
        security audit lockfile-lint gitleaks grype require-mssql-sa-password require-mssql-database-url require-postgres-database-url \
        test test-shell test-integration test-e2e-live playwright-install test-mssql test-postgres dev-db dev-db-mssql smoke-backend-mssql smoke-backend-postgres smoke-local-vertex release-prepare verify-release-version env-check cluster-capacity-report aro-login aks-login e2e-azure-route e2e-azure-route-up e2e-azure-route-refresh e2e-azure-route-down \
-       oci-up oci-refresh oci-down oci-status \
+       oci-up oci-refresh oci-down oci-status oci-dns-check \
        prod-up prod-up-tag prod-down prod-status public-exposure-audit db-mode-check db-port-forward-check db-inspect db-inspect-live db-admin-stats db-admin-stats-live geneva-suppression-check prod-up-final \
        build dev start capture-readme-hero \
        docker-build-frontend docker-build-backend docker-build \
@@ -101,6 +101,14 @@ GENEVA_SUPPRESSION_RULE_ACTIVE ?= false
 OCI_NAMESPACE ?= sre-simulator
 OCI_METADATA_FILE ?= data/oci-route.env
 OCI_INGRESS_HOST ?=
+# cloudflare (proxied DNS, Cloudflare-only NSG) or direct (A record straight
+# at the box; adds values-oci-direct.yaml). See docs/operations/oci/README.md.
+# Empty means cloudflare for oci-up, and the edge oci-up recorded in
+# OCI_METADATA_FILE for oci-refresh.
+OCI_EDGE ?=
+# oci-dns-check reads the box address from the infra/oci Terraform state
+# unless this is set.
+OCI_PUBLIC_IP ?=
 OCI_IMAGE_TAG ?= latest
 OCI_IMAGE_REGISTRY ?= ghcr.io
 OCI_IMAGE_OWNER ?= tuxerrante
@@ -137,6 +145,7 @@ export AKS_SKIP_GATEWAY_BOOTSTRAP AKS_LOCAL_PORT_FORWARD_PORT
 export AKS_E2E_PUSH_DEV_IMAGES AKS_E2E_IMAGE_CACHE AKS_E2E_DEV_IMAGE_TAG AKS_E2E_DEV_IMAGE_TAG_SUFFIX AKS_E2E_DEV_IMAGE_PLATFORM
 export AOAI_RG AOAI_ACCOUNT AOAI_DEPLOYMENT
 export AOAI_DEPLOYMENT_CHAT AOAI_DEPLOYMENT_COMMAND AOAI_DEPLOYMENT_SCENARIO AOAI_DEPLOYMENT_PROBE
+export OCI_EDGE OCI_INGRESS_HOST OCI_PUBLIC_IP
 export E2E_RELEASE BUN_VERSION
 export PROD_NAMESPACE DB_SECRET_NAME DB_SECRET_SOURCE_NAMESPACE
 export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQUIRED_PLATFORM OCI_KUBE_API_SERVER OCI_KUBE_CONTEXT
@@ -976,6 +985,7 @@ oci-up: ## Deploy released GHCR images to the OCI k3s box and print the public U
 	fi; \
 	export CLUSTER_FLAVOR=oci; \
 	. scripts/select-deploy.sh; \
+	require_oci_edge; \
 	NS="$(OCI_NAMESPACE)"; \
 	TAG="$${TAG:-$(OCI_IMAGE_TAG)}"; \
 	PROBE_TOKEN="$$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"; \
@@ -986,7 +996,7 @@ oci-up: ## Deploy released GHCR images to the OCI k3s box and print the public U
 	helm_deploy_sre "$$NS" "$$TAG" "$$PROBE_TOKEN"; \
 	wait_for_rollout "$$NS"; \
 	mkdir -p "$$(dirname "$(OCI_METADATA_FILE)")"; \
-	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "oci" > "$(OCI_METADATA_FILE)"; \
+	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nEDGE=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$$OCI_EDGE" "oci" > "$(OCI_METADATA_FILE)"; \
 	probe_readiness "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
 	echo "OCI deployment is ready."; \
 	echo "URL: $$DEPLOY_SCHEME://$$DEPLOY_HOST"; \
@@ -1004,18 +1014,22 @@ oci-refresh: ## Redeploy the OCI namespace at TAG=... (defaults to the recorded 
 	. scripts/select-deploy.sh; \
 	NS="$(OCI_NAMESPACE)"; \
 	RECORDED_TAG=""; \
+	RECORDED_EDGE=""; \
 	if [ -f "$(OCI_METADATA_FILE)" ]; then \
 		RECORDED_TAG="$$(sed -n 's/^TAG=//p' "$(OCI_METADATA_FILE)")"; \
+		RECORDED_EDGE="$$(sed -n 's/^EDGE=//p' "$(OCI_METADATA_FILE)")"; \
 	fi; \
+	$(if $(strip $(OCI_EDGE)),,OCI_EDGE="$${RECORDED_EDGE:-cloudflare}";) \
+	require_oci_edge; \
 	TAG="$${TAG:-$${RECORDED_TAG:-$(OCI_IMAGE_TAG)}}"; \
 	PROBE_TOKEN="$$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"; \
-	echo "Refreshing namespace $$NS at tag $$TAG"; \
+	echo "Refreshing namespace $$NS at tag $$TAG (edge $$OCI_EDGE)"; \
 	cluster_login; \
 	prepare_release_images "$$NS" "$$TAG"; \
 	helm_deploy_sre "$$NS" "$$TAG" "$$PROBE_TOKEN"; \
 	wait_for_rollout "$$NS"; \
 	mkdir -p "$$(dirname "$(OCI_METADATA_FILE)")"; \
-	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "oci" > "$(OCI_METADATA_FILE)"; \
+	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nEDGE=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$$OCI_EDGE" "oci" > "$(OCI_METADATA_FILE)"; \
 	probe_readiness "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
 	echo "OCI deployment refreshed."; \
 	echo "URL: $$DEPLOY_SCHEME://$$DEPLOY_HOST"; \
@@ -1053,6 +1067,12 @@ oci-down: ## Delete the OCI namespace (REQUIRES CONFIRMATION – type namespace 
 	fi; \
 	if [ -f "$(OCI_METADATA_FILE)" ]; then rm -f "$(OCI_METADATA_FILE)"; fi; \
 	echo "OCI namespace removed. Neon and OpenRouter resources remain intact."
+
+oci-dns-check: ## Check that OCI_INGRESS_HOST's A record is the OCI box's public IP
+	@set -eo pipefail; \
+	export CLUSTER_FLAVOR=oci; \
+	. scripts/select-deploy.sh; \
+	oci_dns_check
 
 oci-status: ## Show OCI namespace status (pods, ingress, Traefik middlewares)
 	@set -e; \

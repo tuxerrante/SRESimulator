@@ -631,6 +631,15 @@ jobs:
             --values ./helm/sre-simulator/values-oci.yaml \
             --set exposure.host=sre-simulator.invalid-placeholder.dev
 
+      - name: Helm lint (OCI free-tier profile + direct-edge overlay)
+        run: |
+          set -euo pipefail
+          helm lint ./helm/sre-simulator \
+            --values ./helm/sre-simulator/values.yaml \
+            --values ./helm/sre-simulator/values-oci.yaml \
+            --values ./helm/sre-simulator/values-oci-direct.yaml \
+            --set exposure.host=sre-simulator.invalid-placeholder.dev
+
       - name: Helm lint (OCI free-tier profile + CI k3d overlay)
         run: |
           set -euo pipefail
@@ -809,6 +818,64 @@ jobs:
               "host while a cert resolver is set"
             exit 1
           fi
+
+      - name: Helm template (OCI free-tier profile + direct-edge overlay)
+        run: |
+          set -euo pipefail
+          rendered="$(
+            helm template sre-simulator ./helm/sre-simulator \
+              --values ./helm/sre-simulator/values.yaml \
+              --values ./helm/sre-simulator/values-oci.yaml \
+              --values ./helm/sre-simulator/values-oci-direct.yaml \
+              --set exposure.host=sre-simulator.invalid-placeholder.dev
+          )"
+          # No Cloudflare in front: the frontend must trust X-Real-Ip, which
+          # Traefik overwrites from the TCP peer, and nothing may key on
+          # CF-Connecting-IP, which any caller can now send.
+          trusted_header="$(
+            awk '/^ +- name: TRUSTED_CLIENT_IP_HEADER$/ {
+              getline; sub(/^ +value: /, ""); gsub(/"/, ""); print; exit
+            }' <<<"${rendered}"
+          )"
+          if [[ "${trusted_header}" != "x-real-ip" ]]; then
+            echo "::error::OCI direct edge must trust x-real-ip," \
+              "got '${trusted_header:-none}'"
+            exit 1
+          fi
+          if grep -Eiq 'requestHeaderName|cf-connecting-ip' <<<"${rendered}"
+          then
+            echo "::error::OCI direct edge must not key on a client-set header"
+            exit 1
+          fi
+          # Both limiters on, keyed on the TCP remote address, and referenced
+          # from the Ingress: with no Cloudflare shield they are the only
+          # per-client throttle in front of the app.
+          middlewares="$(grep -Ec '^kind: Middleware$' <<<"${rendered}" ||
+            true)"
+          depth_zero="$(grep -Ec '^        depth: 0$' <<<"${rendered}" || true)"
+          if [[ "${middlewares}" -ne 2 ]] || [[ "${depth_zero}" -ne 2 ]]; then
+            echo "::error::OCI direct edge must render both Middlewares keyed" \
+              "on the remote address (got ${middlewares} and ${depth_zero})"
+            exit 1
+          fi
+          if ! grep -Fq -- '-ratelimit@kubernetescrd,' <<<"${rendered}" ||
+            ! grep -Fq -- '-inflightreq@kubernetescrd' <<<"${rendered}"
+          then
+            echo "::error::OCI direct edge Ingress must reference both" \
+              "Middlewares"
+            exit 1
+          fi
+          # The rest of the profile still applies.
+          for expected in \
+            '^  TRUST_PROXY_HEADERS: "true"$' \
+            '^  REQUIRE_ANONYMOUS_CLIENT_IP: "true"$' \
+            '^  AI_PROVIDER: "openrouter"$'
+          do
+            if ! grep -Eq -- "${expected}" <<<"${rendered}"; then
+              echo "::error::OCI direct edge must render ${expected}"
+              exit 1
+            fi
+          done
 
       - name: Helm template (OCI free-tier profile + CI k3d overlay)
         run: |

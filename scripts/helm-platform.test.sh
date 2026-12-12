@@ -27,8 +27,9 @@ traefik_mw_render="$(mktemp)"
 traefik_mw_partial_render="$(mktemp)"
 traefik_mw_route_render="$(mktemp)"
 traefik_mw_oci_render="$(mktemp)"
+traefik_mw_direct_render="$(mktemp)"
 openrouter_render="$(mktemp)"
-trap 'rm -f "${route_render}" "${auth_render}" "${auth_guard_render}" "${auth_disabled_render}" "${lb_render}" "${lb_no_db_render}" "${ingress_render}" "${gw_render}" "${hostless_render}" "${legacy_kv_render}" "${gw_bad_scheme_err}" "${gw_missing_host_err}" "${gw_route_host_bypass_err}" "${gw_ingress_host_bypass_err}" "${gw_whitespace_host_err}" "${test_pod_render}" "${gw_xff_render}" "${trusted_ip_blank_render}" "${trusted_ip_padded_render}" "${traefik_mw_render}" "${traefik_mw_partial_render}" "${traefik_mw_route_render}" "${traefik_mw_oci_render}" "${openrouter_render}"' EXIT
+trap 'rm -f "${route_render}" "${auth_render}" "${auth_guard_render}" "${auth_disabled_render}" "${lb_render}" "${lb_no_db_render}" "${ingress_render}" "${gw_render}" "${hostless_render}" "${legacy_kv_render}" "${gw_bad_scheme_err}" "${gw_missing_host_err}" "${gw_route_host_bypass_err}" "${gw_ingress_host_bypass_err}" "${gw_whitespace_host_err}" "${test_pod_render}" "${gw_xff_render}" "${trusted_ip_blank_render}" "${trusted_ip_padded_render}" "${traefik_mw_render}" "${traefik_mw_partial_render}" "${traefik_mw_route_render}" "${traefik_mw_oci_render}" "${traefik_mw_direct_render}" "${openrouter_render}"' EXIT
 
 fail() {
   echo "FAIL: $*" >&2
@@ -545,6 +546,36 @@ header_count="$(grep -Ec '^      requestHeaderName: "CF-Connecting-IP"$' "${trae
 if grep -Fq 'ipStrategy' "${traefik_mw_oci_render}"; then
   fail "A Middleware keyed on a header must not also carry an ipStrategy."
 fi
+
+# Direct edge: no proxy in front, so the overlay must key both Middlewares on
+# the TCP peer and the frontend on the header Traefik writes from it. A
+# CF-Connecting-IP left anywhere in this render is a header any caller can set.
+helm template sre-simulator "${CHART_DIR}" \
+  --namespace oci-live \
+  -f "${CHART_DIR}/values-oci.yaml" \
+  -f "${CHART_DIR}/values-oci-direct.yaml" \
+  --set exposure.host=sre-simulator.invalid-placeholder.dev >"${traefik_mw_direct_render}"
+direct_mw_count="$(grep -Ec '^kind: Middleware$' "${traefik_mw_direct_render}" || true)"
+[ "${direct_mw_count}" -eq 2 ] || \
+  fail "The direct-edge overlay must enable both Traefik Middlewares, got ${direct_mw_count}."
+direct_depth_count="$(grep -Ec '^        depth: 0$' "${traefik_mw_direct_render}" || true)"
+[ "${direct_depth_count}" -eq 2 ] || \
+  fail "The direct-edge overlay must key both Middlewares on the TCP remote address, got ${direct_depth_count}."
+if grep -Eiq 'requestHeaderName|cf-connecting-ip' "${traefik_mw_direct_render}"; then
+  fail "The direct-edge render must not key anything on a client-settable header."
+fi
+grep -Fq 'router.middlewares: oci-live-sre-simulator-ratelimit@kubernetescrd,oci-live-sre-simulator-inflightreq@kubernetescrd' "${traefik_mw_direct_render}" || \
+  fail "The direct-edge Ingress must reference both Middlewares."
+# The chart defaults (30/min) throttle a cold Next.js page load once every
+# static asset counts, so the overlay's own sizing must reach the render.
+for limit in 'average: 300' 'burst: 150' 'period: 1m' 'amount: 50'; do
+  grep -Eq "^    ${limit}$" "${traefik_mw_direct_render}" || \
+    fail "The direct-edge Middlewares must render '${limit}'."
+done
+grep -Eq '^ +value: "x-real-ip"$' <<<"$(grep -A1 -E '^ +- name: TRUSTED_CLIENT_IP_HEADER$' "${traefik_mw_direct_render}")" || \
+  fail "The direct-edge frontend must trust X-Real-Ip, which Traefik overwrites."
+grep -Eq '^  REQUIRE_ANONYMOUS_CLIENT_IP: "true"$' "${traefik_mw_direct_render}" || \
+  fail "The direct-edge overlay must keep requireAnonymousClientIp from the profile."
 
 middleware_ref="$(grep -Eo 'traefik\.ingress\.kubernetes\.io/router\.middlewares: .*' "${traefik_mw_render}" | sed 's/^[^ ]* //' || true)"
 [ -n "${middleware_ref}" ] || \
