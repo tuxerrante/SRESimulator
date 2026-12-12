@@ -2,15 +2,22 @@ locals {
   # versions.env at the repository root is the single source of the platform
   # pins. Parsed here rather than passed in by Make, so a bare `terraform plan`
   # reads the same values CI does. Strictly KEY=value lines; comments and
-  # blank lines never match.
+  # blank lines never match. CR is stripped first so a CRLF checkout still
+  # parses. A line this regex skips (leading spaces, a trailing comment)
+  # leaves its key missing, which the instance precondition below reports by
+  # name instead of rendering an empty pin.
   platform_versions = {
-    for kv in regexall("(?m)^([A-Z][A-Z0-9_]*)=([^\\s]+)$", file("${path.module}/../../versions.env")) :
+    for kv in regexall("(?m)^([A-Z][A-Z0-9_]*)=([^\\s]+)$", replace(file("${path.module}/../../versions.env"), "\r", "")) :
     kv[0] => kv[1]
   }
+  platform_versions_required = ["K3S_VERSION", "K3S_INSTALL_SCRIPT_SHA256", "TRAEFIK_IMAGE_TAG"]
+  platform_versions_missing  = setsubtract(local.platform_versions_required, keys(local.platform_versions))
 
-  # The variables are explicit overrides and default to null.
-  k3s_version               = coalesce(var.k3s_version, local.platform_versions["K3S_VERSION"])
-  k3s_install_script_sha256 = coalesce(var.k3s_install_script_sha256, local.platform_versions["K3S_INSTALL_SCRIPT_SHA256"])
+  # The variables are explicit overrides and default to null; the file is
+  # only read when they are unset. A missing key falls back to "" so that
+  # nothing errors before the precondition can name it.
+  k3s_version               = var.k3s_version != null ? var.k3s_version : lookup(local.platform_versions, "K3S_VERSION", "")
+  k3s_install_script_sha256 = var.k3s_install_script_sha256 != null ? var.k3s_install_script_sha256 : lookup(local.platform_versions, "K3S_INSTALL_SCRIPT_SHA256", "")
 
   # The two documented substitutions into the shared Traefik config. See the
   # header of traefik-config.yaml: CI performs the same replace with a dummy
@@ -40,7 +47,7 @@ locals {
       jsonencode(var.acme_email),
     ),
     "TRAEFIK_IMAGE_TAG_PLACEHOLDER",
-    local.platform_versions["TRAEFIK_IMAGE_TAG"],
+    lookup(local.platform_versions, "TRAEFIK_IMAGE_TAG", ""),
   )
 
   # indent() pads blank lines too, which leaves trailing whitespace that
@@ -161,6 +168,11 @@ resource "oci_core_instance" "k3s" {
     # A limit rather than an equality: the manifest, the bootstrap script and
     # the operator's SSH key all grow, and the whole point is that the next
     # person to add 6 KB of cloud-config finds out at plan.
+    precondition {
+      condition     = length(local.platform_versions_missing) == 0
+      error_message = "versions.env at the repository root does not define ${join(", ", sort(tolist(local.platform_versions_missing)))}. Each pin must be a strict KEY=value line: no leading spaces, quotes or trailing comment."
+    }
+
     precondition {
       condition     = local.metadata_bytes <= 32000
       error_message = <<-EOT

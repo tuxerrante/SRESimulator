@@ -680,6 +680,14 @@ variable "k3s_install_script_sha256" {
     condition     = var.k3s_install_script_sha256 == null || can(regex("^[0-9a-f]{64}$", var.k3s_install_script_sha256))
     error_message = "k3s_install_script_sha256 must be 64 lowercase hex characters."
   }
+
+  # The digest belongs to one installer release, so overriding one value
+  # without the other plans cleanly and then fails at boot, when cloud-init
+  # refuses the installer.
+  validation {
+    condition     = (var.k3s_version == null) == (var.k3s_install_script_sha256 == null)
+    error_message = "Override k3s_version and k3s_install_script_sha256 together or not at all; the digest must be the one of the install.sh tagged for that k3s version."
+  }
 }
 
 variable "acme_email" {

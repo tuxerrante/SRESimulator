@@ -1853,6 +1853,10 @@ jobs:
       - name: Create k3d cluster
         run: |
           set -euo pipefail
+          if [[ -z "${K3S_IMAGE:-}" ]]; then
+            echo "::error::K3S_IMAGE is not set; versions.env was not loaded."
+            exit 1
+          fi
           # --port 80:80@loadbalancer publishes Traefik on the runner's port
           # 80, and Chromium maps *.localhost to loopback internally, so the
           # browser reaches the ingress with no /etc/hosts edit and no

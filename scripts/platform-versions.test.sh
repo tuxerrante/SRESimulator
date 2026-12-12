@@ -29,9 +29,31 @@ assert_contains() {
 }
 
 # Print every tracked line outside the allowlist that carries a k3s pin.
+# git grep exits 1 for "no match"; anything above that (128: not a
+# repository, safe.directory refusal) means the scan never ran, and must not
+# read as a clean tree.
 stray_pins() {
+  local rc=0
   git -C "$1" grep -nIE "$K3S_PIN_RE" -- . \
-    ':(exclude)versions.env' ':(exclude)CHANGELOG.md' || true
+    ':(exclude)versions.env' ':(exclude)CHANGELOG.md' || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    fail "git grep exited $rc in $1; the k3s pin scan did not run"
+  fi
+}
+
+# Print the lines of one top-level job in ci.yml, from its key to the next.
+job_block() {
+  awk -v job="  $1:" '
+    $0 == job { found = 1; print; next }
+    found && /^  [a-z0-9-]+:$/ { exit }
+    found { print }
+  ' "$WORKFLOW"
+}
+
+assert_job_contains() {
+  local job=$1 expected=$2
+  grep -Fq -- "$expected" <<<"$(job_block "$job")" ||
+    fail "expected '$expected' in the $job job"
 }
 
 # --- 1. control: the scanner flags a stray pin and allows versions.env ------
@@ -54,6 +76,14 @@ fi
 git -C "$control" rm -q --cached ci.yml
 [ -z "$(stray_pins "$control")" ] ||
   fail "control: versions.env and CHANGELOG.md must be allowed"
+
+# A directory git cannot scan must fail the scan, not pass it as clean.
+# GIT_CEILING_DIRECTORIES stops git from finding a repository above it.
+not_a_repo="$control/not-a-repo"
+mkdir -p "$not_a_repo"
+if (GIT_CEILING_DIRECTORIES="$control" stray_pins "$not_a_repo") >/dev/null 2>&1; then
+  fail "control: a scan outside a git repository must fail, not report no pins"
+fi
 
 # --- 2. the real tree carries no stray pin ----------------------------------
 found="$(stray_pins "$ROOT_DIR")"
@@ -90,10 +120,23 @@ assert_contains 'versions.env' "$ROOT_DIR/infra/oci/compute.tf"
 assert_contains 'TRAEFIK_IMAGE_TAG_PLACEHOLDER' "$ROOT_DIR/infra/oci/compute.tf"
 assert_contains 'TRAEFIK_IMAGE_TAG_PLACEHOLDER' \
   "$ROOT_DIR/infra/oci/traefik-config.yaml"
-assert_contains 'bash scripts/platform-versions.sh >> "$GITHUB_ENV"' "$WORKFLOW"
-assert_contains '--image "${K3S_IMAGE}"' "$WORKFLOW"
-assert_contains 'TRAEFIK_IMAGE_TAG_PLACEHOLDER/${TRAEFIK_IMAGE_TAG}' "$WORKFLOW"
-assert_contains 'bash scripts/check-k3s-installer-digest.sh' "$WORKFLOW"
+# Scoped per job: one job's copy of a step must not satisfy another's.
+load_step='bash scripts/platform-versions.sh >> "$GITHUB_ENV"'
+for job in free-e2e oci-shape-e2e; do
+  assert_job_contains "$job" "$load_step"
+done
+assert_job_contains free-e2e '[[ -z "${K3S_IMAGE:-}" ]]'
+assert_job_contains free-e2e '--image "${K3S_IMAGE}"'
+assert_job_contains oci-shape-e2e '[[ -z "${TRAEFIK_IMAGE_TAG:-}" ]]'
+assert_job_contains oci-shape-e2e \
+  'TRAEFIK_IMAGE_TAG_PLACEHOLDER/${TRAEFIK_IMAGE_TAG}'
+assert_job_contains terraform-validate \
+  'bash scripts/check-k3s-installer-digest.sh'
+# The load step has to run before the cluster that reads K3S_IMAGE.
+load_line="$(job_block free-e2e | grep -nF -- "$load_step" | head -1 | cut -d: -f1)"
+image_line="$(job_block free-e2e | grep -nF -- '--image "${K3S_IMAGE}"' | head -1 | cut -d: -f1)"
+[ "$load_line" -lt "$image_line" ] ||
+  fail "free-e2e must load versions.env before creating the k3d cluster"
 if grep -Eq '^[[:space:]]+K3S_IMAGE:' "$WORKFLOW"; then
   fail "K3S_IMAGE must come from scripts/platform-versions.sh, not a job env"
 fi

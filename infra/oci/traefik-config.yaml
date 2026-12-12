@@ -1,7 +1,7 @@
 # Traefik configuration for the single-node OCI k3s box.
 #
 # THIS FILE IS SHARED. It is consumed by exactly two callers, and they must
-# stay byte-identical apart from one documented substitution:
+# stay byte-identical apart from two documented substitutions:
 #
 #   1. infra/oci/cloud-init.yaml.tftpl embeds it via file() and writes it to
 #      /var/lib/rancher/k3s/server/manifests/traefik-config.yaml on the box.

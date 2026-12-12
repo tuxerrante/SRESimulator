@@ -192,12 +192,28 @@ run "acme_email_must_be_an_email" {
 run "k3s_version_must_be_pinned_precisely" {
   command = plan
 
+  # The digest is set too, so only the format rule can fail here.
   variables {
-    k3s_version = "latest"
+    k3s_version               = "latest"
+    k3s_install_script_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
   }
 
   expect_failures = [
     var.k3s_version,
+  ]
+}
+
+run "k3s_overrides_must_come_in_pairs" {
+  command = plan
+
+  # A digest override with the version still read from versions.env would
+  # plan cleanly and then fail at boot when cloud-init refuses the installer.
+  variables {
+    k3s_install_script_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+
+  expect_failures = [
+    var.k3s_install_script_sha256,
   ]
 }
 
