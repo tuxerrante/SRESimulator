@@ -485,6 +485,58 @@ describe("openrouter provider", () => {
     expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "medium" }, undefined, undefined]);
   });
 
+  it("keeps `reasoning` dropped across a per-minute 429 backoff after a rejection", async () => {
+    process.env.AI_OPENROUTER_MODEL = "vendor/reject-then-throttle:free";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        errorResponse(400, { error: { message: "Unsupported parameter: reasoning" } }),
+      )
+      .mockResolvedValueOnce(
+        errorResponse(429, { error: { message: "Rate limit exceeded: 20 per minute" } }, IMMEDIATE_RETRY),
+      )
+      .mockResolvedValueOnce(okResponse("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await generateAiText({ ...BASIC_REQUEST, route: "chat" })).toBe("ok");
+
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "medium" }, undefined, undefined]);
+  });
+
+  it("recognises an in-band rejection wrapped in error.metadata.raw", async () => {
+    process.env.AI_OPENROUTER_MODEL = "vendor/wrapped-reject:free";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        streamResponse([
+          {
+            error: {
+              code: 400,
+              message: "Provider returned error",
+              metadata: {
+                provider_name: "Upstream",
+                raw: JSON.stringify({ error: { message: "Unsupported parameter: reasoning" } }),
+              },
+            },
+          },
+        ]),
+      )
+      .mockImplementation(() =>
+        streamResponse([{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }]),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const chunks: string[] = [];
+    for await (const chunk of streamAiText({ ...BASIC_REQUEST, route: "chat" })) {
+      if (typeof chunk === "string") chunks.push(chunk);
+    }
+
+    expect(chunks.join("")).toBe("ok");
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "medium" }, undefined]);
+  });
+
   it("keeps the partial answer when an in-band reasoning rejection follows streamed text", async () => {
     process.env.AI_OPENROUTER_MODEL = "vendor/late-reject:free";
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

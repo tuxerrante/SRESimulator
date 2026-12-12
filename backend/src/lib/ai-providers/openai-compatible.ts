@@ -251,6 +251,11 @@ async function requestOpenAiCompatibleResponse(
       try {
         ({ response, sentReasoningEffort } =
           await executeOpenAiCompatibleRequest(target, request, stream));
+        // A rejected effort stays dropped for the 429 backoff attempts below,
+        // which would otherwise rebuild the body from the original target.
+        if (target.supportsReasoningEffort && !sentReasoningEffort) {
+          target = { ...target, supportsReasoningEffort: false };
+        }
       } catch (error) {
         if (
           !consumedFallback &&
@@ -519,16 +524,19 @@ export async function* streamOpenAiCompatible(
   // partial answer and the truncation is only worth a log.
   if (midStreamError || finishReason === "error") {
     const detail = midStreamError?.message ?? "upstream reported finish_reason=error";
+    // The whole envelope, not just `message`: OpenRouter can report a generic
+    // "Provider returned error" and carry the upstream text in `metadata.raw`.
+    const envelope = JSON.stringify({ error: midStreamError ?? { message: detail } });
     const classified = target.classifyFailure?.(
       typeof midStreamError?.code === "number" ? midStreamError.code : 0,
-      JSON.stringify({ error: midStreamError ?? { message: detail } }),
+      envelope,
     );
     if (!sawText) {
       // A rejected effort can also arrive in-band, after HTTP 200. With nothing
       // streamed yet it gets the same one-shot removal as the HTTP 400 path in
       // executeOpenAiCompatibleRequest; the retry target sends no effort, so
       // it cannot loop.
-      if (!classified && sentReasoningEffort && isReasoningEffortRejection(target, detail)) {
+      if (!classified && sentReasoningEffort && isReasoningEffortRejection(target, envelope)) {
         target.onReasoningEffortRejected?.();
         console.warn(
           `[ai-runtime] ${target.providerLabel} rejected the reasoning effort mid-stream on route=${request.route ?? "none"}; retrying once without it`,
