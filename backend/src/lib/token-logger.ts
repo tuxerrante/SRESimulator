@@ -1,3 +1,5 @@
+import { singleLine } from "./log-line";
+
 export type AiRoute = "chat" | "command" | "scenario" | "probe";
 
 export interface TokenUsageEntry {
@@ -64,6 +66,39 @@ export function logTokenUsage(entry: TokenUsageEntry): void {
 
 function sanitizeLogString(s: string): string {
   return s.replace(/[\r\n"\\]/g, " ").slice(0, 200);
+}
+
+const MAX_PROVIDER_MESSAGE_CHARS = 120;
+
+/**
+ * What a failed provider response may put in a log: the HTTP status and, when
+ * the body is OpenAI-style JSON, the provider's own error code and message.
+ * Never the rest of the body. OpenRouter's moderation refusal carries the
+ * flagged player text in `error.metadata.flagged_input`, and `metadata.raw`
+ * can hold the upstream provider's response; a body that is not JSON is
+ * reported by size alone.
+ */
+export function summarizeProviderFailure(status: number, body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { error?: { code?: unknown; message?: unknown } };
+    return summarizeProviderError(parsed?.error, `HTTP ${status}`);
+  } catch {
+    return `HTTP ${status} (non-JSON body, ${body.length} chars)`;
+  }
+}
+
+/** The same for an in-band error object from a stream, which has no status. */
+export function summarizeProviderError(
+  error: { code?: unknown; message?: unknown } | undefined,
+  prefix = "in-band error",
+): string {
+  const code =
+    typeof error?.code === "string" || typeof error?.code === "number" ? ` code=${error.code}` : "";
+  const message =
+    typeof error?.message === "string" && error.message.trim()
+      ? ` ${singleLine(error.message, MAX_PROVIDER_MESSAGE_CHARS)}`
+      : "";
+  return `${prefix}${code}${message}`;
 }
 
 export function logTokenError(route: AiRoute, error: string): void {

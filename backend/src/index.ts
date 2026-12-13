@@ -1,3 +1,4 @@
+import { logLine, infraErrorFields, stackFrames } from "./lib/log-line";
 import "./instrument";
 import { getAiReadiness } from "./lib/ai-config";
 import { initStorage, shutdownStorage, getStorageBackend } from "./lib/storage";
@@ -53,7 +54,7 @@ async function main() {
     await new Promise<void>((resolve, reject) => {
       server.close((err?: Error) => {
         if (err) {
-          console.error("[shutdown] error while closing server:", err);
+          logLine("error", "[shutdown] error while closing server", infraErrorFields(err));
           return reject(err);
         }
         resolve();
@@ -65,7 +66,7 @@ async function main() {
 
   const onSignal = (signal: NodeJS.Signals) => {
     shutdown(signal).catch((err) => {
-      console.error("[shutdown] fatal error:", err);
+      logLine("error", "[shutdown] fatal error", { ...infraErrorFields(err), stack: stackFrames(err) });
       process.exit(1);
     });
   };
@@ -75,6 +76,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("Fatal startup error:", err);
+  logLine("error", "Fatal startup error", { ...infraErrorFields(err), stack: stackFrames(err) });
   process.exit(1);
 });

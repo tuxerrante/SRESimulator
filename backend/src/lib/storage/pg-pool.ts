@@ -1,3 +1,4 @@
+import { logLine, infraErrorFields } from "../log-line";
 import type { Pool, PoolConfig, QueryResultRow } from "pg";
 
 /**
@@ -65,7 +66,7 @@ export function buildPgPoolConfig(databaseUrl: string): PoolConfig {
  */
 export function attachPoolErrorHandler(pool: Pool): void {
   pool.on("error", (error) => {
-    console.error("[storage] idle Postgres client error (pool will reconnect)", error);
+    logLine("error", "[storage] idle Postgres client error (pool will reconnect)", infraErrorFields(error));
   });
 }
 

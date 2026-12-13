@@ -561,6 +561,49 @@ describe("scenario reservation before AI generation", () => {
     expect(capturedError?.cause).toBeInstanceOf(SyntaxError);
   });
 
+  it("logs an unexpected provider failure as one line without the provider body", async () => {
+    // What openai-compatible throws for an HTTP error: the whole body in the
+    // message, here a moderation refusal quoting the player across lines.
+    generateAiTextMock.mockRejectedValueOnce(
+      new Error(
+        'OpenRouter request failed (403): {"error":{"message":"flagged","code":403,' +
+          '"metadata":{"flagged_input":"my secret plan"}}}\nsecond line: my secret plan again',
+      ),
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    const app = createApp(scenarioModule.scenarioRouter);
+
+    const response = await postJson(
+      app,
+      "/api/scenario",
+      { difficulty: "easy", turnstileToken: "pass" },
+      {
+        cookie: createAnonymousProofCookie("fp_provider_body"),
+        "user-agent": anonymousUserAgent,
+        ...createSignedClientIpHeaders("203.0.113.96"),
+      },
+    );
+
+    expect(response.status).toBe(500);
+    const failureCalls = errorSpy.mock.calls.filter((call) =>
+      String(call[0]).startsWith("[scenario] unexpected scenario creation failure"),
+    );
+    expect(failureCalls).toHaveLength(1);
+    const call = failureCalls[0] ?? [];
+    expect(call).toHaveLength(1);
+    const line = String(call[0]);
+    expect(line).not.toMatch(/[\r\n]/);
+    expect(line).toContain('"errorName":"Error"');
+    expect(line).toContain('"stages":[');
+    expect(line).not.toContain("secret plan");
+    expect(line).not.toContain("flagged_input");
+    expect(line).not.toContain("request failed");
+  });
+
   it("falls back when incident and cluster context identity fields diverge", async () => {
     const invalidScenario = createValidAiScenario();
     invalidScenario.incidentTicket.region = "westeurope";

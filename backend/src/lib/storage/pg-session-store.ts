@@ -1,3 +1,4 @@
+import { logLine, infraErrorFields } from "../log-line";
 import type { Difficulty } from "../../../../shared/types/game";
 import { DEFAULT_PLATFORM_ID } from "../../../../shared/types/platform";
 import { getSessionIdleTimeoutMs, SESSION_TTL_MS } from "../session-limits";
@@ -160,7 +161,7 @@ export class PgSessionStore implements ISessionStore {
     ]);
 
     this.cleanupStale().catch((err) => {
-      console.error("[session] failed to cleanup stale sessions", err);
+      logLine("error", "[session] failed to cleanup stale sessions", infraErrorFields(err));
     });
 
     return token;

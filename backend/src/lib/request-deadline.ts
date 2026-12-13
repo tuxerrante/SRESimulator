@@ -28,11 +28,12 @@ export interface WaitWithinOptions<T> {
   onLateSettle?: (result: T | undefined, error: unknown) => void;
 }
 
-export interface StageTiming {
+// A type alias, not an interface, so a timing list is a plain log field.
+export type StageTiming = {
   stage: string;
   durationMs: number;
   outcome: "ok" | "failed" | "deadline-exceeded";
-}
+};
 
 export interface RequestDeadline {
   readonly totalMs: number;

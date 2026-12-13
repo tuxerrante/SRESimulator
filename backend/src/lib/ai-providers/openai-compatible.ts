@@ -1,6 +1,12 @@
 import { chargeAiProviderRetry } from "../ai-budget";
 import { getConfiguredModel } from "../ai-config";
-import { logTokenError, logTokenUsage } from "../token-logger";
+import {
+  logTokenError,
+  logTokenUsage,
+  summarizeProviderError,
+  summarizeProviderFailure,
+} from "../token-logger";
+import { singleLine } from "../log-line";
 import {
   RETRY_MAX_ATTEMPTS,
   raceWithAbort,
@@ -237,7 +243,9 @@ async function executeOpenAiCompatibleRequest(
     const classified = target.classifyFailure?.(response.status, details);
     if (classified) throw classified;
 
-    if (request.route) logTokenError(request.route, details.slice(0, 200));
+    if (request.route) {
+      logTokenError(request.route, summarizeProviderFailure(response.status, details));
+    }
     throw new Error(
       `${target.providerLabel} request failed (${response.status}): ${details}`
     );
@@ -286,8 +294,10 @@ async function requestOpenAiCompatibleResponse(
           consumedFallback = true;
           continue outer;
         }
+        // The class name only: Azure's DeploymentNotFound message embeds the
+        // response body.
         if (request.route && target.isFallbackTrigger?.(error) && error instanceof Error) {
-          logTokenError(request.route, error.message);
+          logTokenError(request.route, error.name);
         }
         throw error;
       }
@@ -327,7 +337,9 @@ async function requestOpenAiCompatibleResponse(
 
   if (!response!.ok) {
     const details = await response!.text();
-    if (request.route) logTokenError(request.route, details.slice(0, 200));
+    if (request.route) {
+      logTokenError(request.route, summarizeProviderFailure(response!.status, details));
+    }
     throw new Error(`${target.providerLabel} request failed (${response!.status}): ${details}`);
   }
 
@@ -540,6 +552,10 @@ export async function* streamOpenAiCompatible(
   // partial answer and the truncation is only worth a log.
   if (midStreamError || finishReason === "error") {
     const detail = midStreamError?.message ?? "upstream reported finish_reason=error";
+    // What a log may carry: the in-band code and message, never `metadata`.
+    const logDetail = midStreamError
+      ? summarizeProviderError(midStreamError)
+      : singleLine(detail);
     // The whole envelope, not just `message`: OpenRouter can report a generic
     // "Provider returned error" and carry the upstream text in `metadata.raw`.
     const envelope = JSON.stringify({ error: midStreamError ?? { message: detail } });
@@ -560,7 +576,7 @@ export async function* streamOpenAiCompatible(
         yield* streamOpenAiCompatible({ ...target, supportsReasoningEffort: false }, request);
         return;
       }
-      if (request.route) logTokenError(request.route, detail);
+      if (request.route) logTokenError(request.route, logDetail);
       throw classified ?? new Error(`${target.providerLabel} stream failed: ${detail}`);
     }
     // A spent quota is the one mid-stream failure the caller can act on, so it
@@ -572,11 +588,11 @@ export async function* streamOpenAiCompatible(
     // Non-quota truncation keeps the original quiet return; Azure classifies
     // only DeploymentNotFound, so its behaviour here is unchanged.
     if (classified instanceof AiQuotaExhaustedError) {
-      if (request.route) logTokenError(request.route, detail);
+      if (request.route) logTokenError(request.route, logDetail);
       throw classified;
     }
     console.warn(
-      `[ai-runtime] ${target.providerLabel} stream ended early on route=${request.route ?? "none"}: ${detail}`,
+      `[ai-runtime] ${target.providerLabel} stream ended early on route=${request.route ?? "none"}: ${logDetail}`,
     );
     return;
   }

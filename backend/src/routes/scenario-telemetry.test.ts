@@ -184,6 +184,54 @@ describe("scenario telemetry", () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain("session-123");
   }, 90000);
 
+  it("logs a failed telemetry write as one line without the scenario title", async () => {
+    const create = vi.fn().mockResolvedValue("session-123");
+    const upsertGithubViewer = vi.fn().mockResolvedValue(undefined);
+    const recordGameplay = vi
+      .fn()
+      .mockRejectedValue(new Error("db unavailable\n    while writing gameplay_events"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    vi.doMock("../lib/storage", async () => {
+      const actual = await vi.importActual<typeof import("../lib/storage")>("../lib/storage");
+      return {
+        ...actual,
+        getSessionStore: () => ({ create }),
+        getPlayerStore: () => ({ upsertGithubViewer }),
+        getMetricsStore: () => ({ recordGameplay }),
+      };
+    });
+
+    const { scenarioRouter } = await import("./scenario");
+    const app = express();
+    app.use(express.json());
+    app.use("/api/scenario", scenarioRouter);
+
+    const response = await postJson(
+      app,
+      "/api/scenario",
+      { difficulty: "medium" },
+      { cookie: buildGithubAuthCookie() }
+    );
+
+    expect(response.status).toBe(200);
+    const title = String((response.body.scenario as { title?: unknown }).title ?? "");
+    expect(title.length).toBeGreaterThan(0);
+
+    const telemetryCalls = warn.mock.calls.filter((call) =>
+      String(call[0]).startsWith("Failed to record scenario gameplay telemetry"),
+    );
+    expect(telemetryCalls).toHaveLength(1);
+    const call = telemetryCalls[0] ?? [];
+    expect(call).toHaveLength(1);
+    const line = String(call[0]);
+    expect(line).not.toMatch(/[\r\n]/);
+    expect(line).toContain('"errorMessage":"db unavailable while writing gameplay_events"');
+    expect(line).not.toContain(title);
+    expect(line).not.toContain("scenarioTitle");
+    expect(line).not.toContain("session-1");
+  }, 90000);
+
   it("does not wait for started telemetry to finish before returning the scenario", async () => {
     const create = vi.fn().mockResolvedValue("session-123");
     const upsertGithubViewer = vi.fn().mockResolvedValue(undefined);

@@ -1,3 +1,4 @@
+import { errorIdentity, infraErrorFields, logLine, stackFrames } from "../lib/log-line";
 import { Router, type Request, type Response } from "express";
 import { loadKnowledgeBase } from "../lib/knowledge";
 import {
@@ -144,7 +145,7 @@ async function releaseClaimKeysSafely(
     getAnonymousTrialStore()
       .releaseClaimKeys(claimKeys)
       .catch((error: unknown) => {
-        console.warn(`[scenario] anonymous claim release failed (${reason})`, error);
+        logLine("warn", `[scenario] anonymous claim release failed (${reason})`, infraErrorFields(error));
       }),
     Math.max(0, waitMs),
   );
@@ -443,12 +444,12 @@ async function recordStartedTelemetry(
       metadata: { source },
     });
   } catch (error) {
-    console.warn("Failed to record scenario gameplay telemetry", {
-      sessionTokenPrefix: sessionToken.slice(0, 8),
+    // The title is scenario text and the token a credential: neither is
+    // logged, only what says which kind of game failed to record and why.
+    logLine("warn", "Failed to record scenario gameplay telemetry", {
       platform,
       difficulty,
-      scenarioTitle,
-      error,
+      ...infraErrorFields(error),
     });
   }
 }
@@ -634,12 +635,13 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
           // deadline was reported, so releasing again here could delete a claim
           // that a newer request has since reserved. Only log the orphan.
           if (lateToken) {
-            console.warn(
+            logLine(
+              "warn",
               "[scenario] session persisted after the deadline; token was never delivered",
               { sessionCreated: true },
             );
           } else if (error) {
-            console.warn("[scenario] late session persistence failed", error);
+            logLine("warn", "[scenario] late session persistence failed", infraErrorFields(error));
           }
         },
       });
@@ -924,14 +926,14 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       return;
     }
     if (disconnect.signal.aborted || error instanceof ClientDisconnectedError) {
-      console.warn("[scenario] client disconnected before the response was sent", {
+      logLine("warn", "[scenario] client disconnected before the response was sent", {
         elapsedMs: deadline.elapsedMs(),
       });
       return;
     }
     if (error instanceof RequestDeadlineExceededError) {
       captureBackendRouteError(req, error);
-      console.warn("[scenario] request deadline exceeded", {
+      logLine("warn", "[scenario] request deadline exceeded", {
         stage: error.stage,
         totalMs: error.totalMs,
         elapsedMs: deadline.elapsedMs(),
@@ -955,28 +957,25 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       return;
     }
     if (error instanceof InvalidScenarioPayloadError) {
-      console.warn("Invalid AI scenario payload", { message: error.message });
+      logLine("warn", "Invalid AI scenario payload", { message: error.message });
       res.status(502).json({ error: error.clientMessage });
       return;
     }
     if (error instanceof ScenarioCatalogError) {
-      console.warn("Scenario catalog error", { message: error.message });
+      logLine("warn", "Scenario catalog error", { message: error.message });
       res.status(error.status).json({ error: error.clientMessage });
       return;
     }
-    // Sentry receives a sanitized error with the raw message dropped, so the
-    // detailed log is emitted only where Sentry cannot report at all (CI and
-    // local runs). Name and stage timings carry no user or AI content and are
-    // always logged, otherwise this branch is silent when Sentry is degraded.
-    console.error("[scenario] unexpected scenario creation failure", {
-      name: error instanceof Error ? error.name : typeof error,
+    // The error can be an AI provider's, whose message quotes the response
+    // body and with it the player's input, so its message is never logged:
+    // Sentry gets a sanitized copy. Name and stage timings carry no user or AI
+    // content and are always logged; where Sentry cannot report (CI, local
+    // runs, a box without a DSN) the stack frames are added, without the
+    // message line.
+    logLine("error", "[scenario] unexpected scenario creation failure", {
+      ...errorIdentity(error),
       stages: deadline.timings(),
-      ...(isSentryEnabled()
-        ? {}
-        : {
-          message: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack : undefined,
-        }),
+      ...(isSentryEnabled() ? {} : { stack: stackFrames(error) }),
     });
     captureBackendRouteError(req, error);
     res.status(500).json({ error: "Scenario generation failed" });

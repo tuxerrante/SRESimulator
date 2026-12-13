@@ -18,6 +18,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   reaches the cluster only from stdin. `make test-oci-observability` proves the
   redaction in a real Alloy.
 
+### Changed (Unreleased)
+
+- Backend logs write one line per record, an event name and a JSON object of
+  picked fields (`backend/src/lib/log-line.ts`), instead of inspected objects
+  and errors that spanned several lines. A failed AI call logs the HTTP status
+  and the provider's error code and message, never the response body, and the
+  scenario route's unexpected-failure log no longer carries the error message
+  or the scenario title.
+
 ## [0.7.0] - 2026-12-13
 
 ### Added (0.7.0)

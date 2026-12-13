@@ -1,3 +1,4 @@
+import { logLine, infraErrorFields } from "./log-line";
 import { createHmac, randomBytes } from "node:crypto";
 import type { Response } from "express";
 import {
@@ -604,7 +605,7 @@ async function releaseChargedMinute(
   try {
     await releaseSharedWindow(MINUTE_KEY, releaseToken);
   } catch (releaseError) {
-    console.warn("[ai-budget] could not release the charged minute slot", releaseError);
+    logLine("warn", "[ai-budget] could not release the charged minute slot", infraErrorFields(releaseError));
     return;
   }
 
@@ -637,7 +638,7 @@ async function releaseChargedViewer(
   try {
     await releaseSharedWindow(viewerDayKey, releaseToken);
   } catch (releaseError) {
-    console.warn("[ai-budget] could not release the charged viewer slot", releaseError);
+    logLine("warn", "[ai-budget] could not release the charged viewer slot", infraErrorFields(releaseError));
   }
 }
 
@@ -722,12 +723,12 @@ export async function chargeAiBudget(
     await releaseChargedViewer(viewer, viewerDayKey);
 
     if (!shouldFailClosed()) {
-      console.warn("[ai-budget] budget store unavailable, failing open", error);
+      logLine("warn", "[ai-budget] budget store unavailable, failing open", infraErrorFields(error));
       res.setHeader(AI_BUDGET_HEADER, "fail-open");
       return "ok";
     }
 
-    console.warn("[ai-budget] budget store unavailable, failing closed", error);
+    logLine("warn", "[ai-budget] budget store unavailable, failing closed", infraErrorFields(error));
     if (!shouldDegradeOnDailyExhaustion()) {
       rejectWithBudgetUnavailable(res, AI_BUDGET_UNAVAILABLE_RETRY_AFTER_SECONDS);
       return "answered";
@@ -863,7 +864,7 @@ export async function chargeAiProviderRetry(
       resetAtMs: nextUtcMidnightMs(nowMs),
     });
   } catch (error) {
-    console.warn("[ai-budget] could not charge a provider retry", error);
+    logLine("warn", "[ai-budget] could not charge a provider retry", infraErrorFields(error));
   }
 }
 
