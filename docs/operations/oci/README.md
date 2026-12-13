@@ -246,6 +246,19 @@ or two and run `make oci-refresh`.
 For later releases, `make oci-refresh TAG=vX.Y.Z`; without `TAG` it redeploys
 the recorded tag and edge.
 
+Both targets show a red maintenance banner on every page for the length of
+the rollout. Just before `helm upgrade` they run the backend image's own
+`maintenance.js on` inside the running backend pod (so the database
+credential never leaves the cluster), wait `OCI_MAINTENANCE_LEAD_SECONDS`
+(45) so open pages pick it up before any pod is replaced, and switch it off
+once the rollout wait and the public probe pass. The flag carries its own
+expiry (`OCI_MAINTENANCE_MINUTES`, 15): a deploy that fails leaves it on,
+prints when it clears, and `make oci-maintenance-off` clears it sooner. A
+first deploy, or the first rollout of the release that adds the banner, has
+no backend that can show it and goes ahead without it.
+`OCI_MAINTENANCE_BANNER=0` rolls out without it. For other planned work,
+`make oci-maintenance-on MINUTES=30 MESSAGE='Database upgrade'`.
+
 ### 6. Verify
 
 On both edges, the release, the frontend's trusted client-IP header and the
@@ -369,13 +382,18 @@ answer 403 `github_required`.
 | `OCI_PUBLIC_IP` | no | Box address for `oci-dns-check`; default `public_ip` from the `infra/oci` Terraform state |
 | `OCI_SKIP_PUBLIC_PROBE` | no | `1` ends `oci-deploy` / `oci-refresh` after the in-cluster rollout wait, without the public probe |
 | `OCI_SECRETS_REPLACE` | no | Secret names, space or comma separated, that `oci-secrets` replaces instead of skipping |
+| `OCI_MAINTENANCE_BANNER` | no | `0` deploys without the maintenance banner; default `1` |
+| `OCI_MAINTENANCE_MINUTES` | no | How long the deploy's banner lasts if nothing switches it off; default 15, at most 240 |
+| `OCI_MAINTENANCE_MESSAGE` | no | Extra line under the deploy banner's default copy; one line, at most 200 characters |
+| `OCI_MAINTENANCE_LEAD_SECONDS` | no | Wait between switching the banner on and `helm upgrade`; default 45, `0` skips it |
 
 [.env.oci.example](../../../.env.oci.example) lists every key above except
-the per-run switches `TAG`, `OCI_SKIP_PUBLIC_PROBE` and `OCI_SECRETS_REPLACE`;
+the per-run switches `TAG`, `OCI_SKIP_PUBLIC_PROBE`, `OCI_SECRETS_REPLACE` and
+`OCI_MAINTENANCE_*`;
 any other key in `.env.oci` is refused, and a malformed line is refused by
 number. `.env.oci` is gitignored. make reads it as `KEY=VALUE` data only when
-`oci-secrets`, `oci-deploy`, `oci-refresh`, `oci-down`, `oci-dns-check` or
-`oci-status` runs, and binds its values to those targets alone: a typo in it
+`oci-secrets`, `oci-deploy`, `oci-refresh`, `oci-down`, `oci-dns-check`,
+`oci-status` or `oci-maintenance-on`/`-off` runs, and binds its values to those targets alone: a typo in it
 never blocks `oci-infra-*`, and `make azure-prod-deploy oci-status` still
 hands Azure its own `DB_SECRET_NAME`. Precedence, highest first: the command
 line, the environment, `.env.oci` (`OCI_ENV_FILE=` points elsewhere), then
@@ -460,8 +478,10 @@ order.
 | `make oci-ssh` | Opens a shell on the box |
 | `make oci-kubeconfig` | Writes `~/.kube/sre-simulator-free` for the SSH tunnel |
 | `make oci-secrets` | Checks the context, creates the DB, OpenRouter and auth Secrets that do not exist yet from prompts, replaces those in `OCI_SECRETS_REPLACE` keeping their other keys, restarts the Deployments that read a written Secret, prints the key names |
-| `make oci-deploy` | Checks the context, the `linux/arm64` manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml` (+ `values-oci-direct.yaml` when `OCI_EDGE=direct`); waits for rollout and the public probe; records the deployment in `data/oci-route.env` |
+| `make oci-deploy` | Checks the context, the `linux/arm64` manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml` (+ `values-oci-direct.yaml` when `OCI_EDGE=direct`); waits for rollout and the public probe; records the deployment in `data/oci-route.env`. Shows the maintenance banner from just before Helm until the probe passes |
 | `make oci-refresh` | Same, defaulting `TAG` and `OCI_EDGE` to the recorded ones |
+| `make oci-maintenance-on` | Checks the context and shows the red maintenance banner on every page for `MINUTES` (default 15, at most 240), with an optional one-line `MESSAGE`; a message containing `$` goes through the environment, since make expands it on the command line |
+| `make oci-maintenance-off` | Checks the context and hides the banner now |
 | `make oci-dns-check` | Direct edge only (skips on the Cloudflare edge, recorded or default). Resolves the A record of `OCI_INGRESS_HOST` and fails unless it is exactly the box's public IP, naming the address to set |
 | `make oci-status` | Lists pods, the Ingress, Traefik middlewares and the recorded deployment |
 | `make oci-down` | Asks for the namespace name, then deletes it. Neon and OpenRouter are external and untouched |
@@ -496,3 +516,6 @@ before Helm, because it would otherwise crashloop with `exec format error`.
   trusts `CF-Connecting-IP`; `make oci-refresh OCI_EDGE=direct`.
 - **Roll back**: `helm -n sre-simulator rollback sre-simulator`, or
   `make oci-refresh TAG=<previous-tag>`.
+- **Maintenance banner still up after a failed deploy**: expected; it clears
+  at the time the deploy printed. Once the site is healthy,
+  `make oci-maintenance-off`.

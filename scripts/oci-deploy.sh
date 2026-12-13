@@ -337,6 +337,9 @@ helm_deploy_sre() {
   echo "Edge: ${OCI_EDGE}"
   values_file="$(write_oci_exposure_values)" || return 1
 
+  # After every preflight above, so a refused deploy never shows the banner.
+  oci_maintenance_begin "$ns"
+
   # Status captured in an `if` so a failed upgrade under the caller's `set -e`
   # still reaches the cleanup below.
   if helm upgrade --install "$E2E_RELEASE" ./helm/sre-simulator -n "$ns" \
@@ -386,6 +389,116 @@ require_oci_skip_public_probe() {
       return 1
       ;;
   esac
+}
+
+# --- maintenance banner ---------------------------------------------------
+# A red banner on every page while a rollout runs: oci-deploy and oci-refresh
+# switch it on just before helm upgrade and off once the rollout wait and the
+# public probe pass. The state lives in the app database (one row with an
+# expiry), written by the backend image's own script inside the backend pod,
+# so no database credential leaves the cluster and every replica, old or new,
+# reads the same answer.
+#
+#   OCI_MAINTENANCE_BANNER=0         roll out without the banner
+#   OCI_MAINTENANCE_MINUTES          expiry, default the script's (15); the
+#                                    banner clears itself after it even if the
+#                                    deploy dies, so make it outlast a rollout
+#   OCI_MAINTENANCE_MESSAGE          optional extra line under the default copy
+#   OCI_MAINTENANCE_LEAD_SECONDS     wait after switching it on before helm
+#                                    runs, default 45: one frontend poll plus
+#                                    one backend cache lifetime, so open tabs
+#                                    show it before any pod is replaced. The
+#                                    timing contract is in
+#                                    shared/types/maintenance.ts; a backend
+#                                    test fails if this default drops below it
+OCI_MAINTENANCE_SCRIPT=dist/backend/src/scripts/maintenance.js
+
+# Checked at the start of the deploy targets, like OCI_SKIP_PUBLIC_PROBE.
+require_oci_maintenance_settings() {
+  case "${OCI_MAINTENANCE_BANNER:-1}" in
+    0|1) ;;
+    *)
+      echo "OCI_MAINTENANCE_BANNER must be 0 or 1, got '${OCI_MAINTENANCE_BANNER}'." >&2
+      return 1
+      ;;
+  esac
+  if ! [[ "${OCI_MAINTENANCE_LEAD_SECONDS:-45}" =~ ^[0-9]+$ ]]; then
+    echo "OCI_MAINTENANCE_LEAD_SECONDS must be a whole number of seconds, got '${OCI_MAINTENANCE_LEAD_SECONDS}'." >&2
+    return 1
+  fi
+  if ! [[ "${OCI_MAINTENANCE_MINUTES:-15}" =~ ^[0-9]+$ ]]; then
+    echo "OCI_MAINTENANCE_MINUTES must be a whole number of minutes, got '${OCI_MAINTENANCE_MINUTES}'." >&2
+    return 1
+  fi
+}
+
+# Usage: oci_maintenance <namespace> on [minutes] [message] | off | status
+# Runs the script in the backend pod on the pinned context. Returns 2, after
+# saying so, when the namespace has no backend Deployment yet; otherwise the
+# script's own status (3: that backend predates the banner).
+oci_maintenance() {
+  local ns=$1 deploy="${E2E_RELEASE}-backend"
+  shift
+  if ! kubectl --context "$OCI_KUBE_CONTEXT" -n "$ns" get deployment "$deploy" >/dev/null 2>&1; then
+    echo "No backend Deployment ${ns}/${deploy} yet: no maintenance banner to switch."
+    return 2
+  fi
+  kubectl --context "$OCI_KUBE_CONTEXT" -n "$ns" exec "deployment/${deploy}" -c backend -- \
+    node "$OCI_MAINTENANCE_SCRIPT" "$@"
+}
+
+# Usage: oci_maintenance_begin <namespace>
+# Never fails the deploy: a banner that cannot be shown is no reason to hold a
+# release back. The first rollout of a release that adds the banner lands here
+# with a backend that has no script or table yet, and goes ahead without it.
+oci_maintenance_begin() {
+  local ns=$1 out rc=0
+  OCI_MAINTENANCE_ON=0
+  OCI_MAINTENANCE_UNTIL=""
+  if [ "${OCI_MAINTENANCE_BANNER:-1}" = 0 ]; then
+    echo "Maintenance banner skipped (OCI_MAINTENANCE_BANNER=0)."
+    return 0
+  fi
+  out=$(oci_maintenance "$ns" on "${OCI_MAINTENANCE_MINUTES:-}" "${OCI_MAINTENANCE_MESSAGE:-}" 2>&1) || rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
+  case "$rc" in
+    0)
+      OCI_MAINTENANCE_ON=1
+      OCI_MAINTENANCE_UNTIL=$(printf '%s\n' "$out" | sed -n 's/.* on until \([^ ]*\).*/\1/p')
+      # Fires only while the banner is still on, i.e. when the deploy stops
+      # before oci_maintenance_end; the shell's exit status is kept.
+      trap oci_maintenance_left_on EXIT
+      local lead="${OCI_MAINTENANCE_LEAD_SECONDS:-45}"
+      if [ "$lead" -gt 0 ]; then
+        echo "Waiting ${lead}s so open pages show the banner before pods roll."
+        sleep "$lead"
+      fi
+      ;;
+    2) ;;
+    *) echo "Maintenance banner not switched on (exit ${rc}); deploying without it." >&2 ;;
+  esac
+  return 0
+}
+
+oci_maintenance_left_on() {
+  [ "${OCI_MAINTENANCE_ON:-0}" = 1 ] || return 0
+  echo "" >&2
+  echo "The maintenance banner is still on; it clears itself at ${OCI_MAINTENANCE_UNTIL:-its expiry}." >&2
+  echo "Once the site is healthy, clear it sooner with: make oci-maintenance-off" >&2
+}
+
+# Usage: oci_maintenance_end <namespace>
+# After the rollout wait and the public probe. A failure here is reported, not
+# fatal: the release is out, and the banner expires on its own.
+oci_maintenance_end() {
+  [ "${OCI_MAINTENANCE_ON:-0}" = 1 ] || return 0
+  if oci_maintenance "$1" off; then
+    OCI_MAINTENANCE_ON=0
+    return 0
+  fi
+  oci_maintenance_left_on
+  OCI_MAINTENANCE_ON=0
+  return 0
 }
 
 # Usage: oci_resolve_a <host>

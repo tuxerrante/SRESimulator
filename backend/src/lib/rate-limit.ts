@@ -1029,6 +1029,22 @@ export const aiLiveProbeRateLimit: RequestHandler = createSlidingWindowRateLimit
   },
 });
 
+/**
+ * `GET /api/status`, which every page polls for the maintenance banner. The
+ * same kind of read as the budget -- public, no identity behind the default
+ * proxy, cheap because the answer is cached per pod -- so it takes the same
+ * cap (`AI_BUDGET_READ_RATE_LIMIT_MAX`) as a front-door flood guard, in its own
+ * bucket so a burst of page loads never hides the budget banner or vice versa.
+ */
+export const statusReadRateLimit: RequestHandler = createSlidingWindowRateLimit({
+  windowMs: getAiRateLimitWindowMs,
+  max: getAiBudgetReadRateLimitMax,
+  keyPrefix: "status-read",
+  message: {
+    error: "Too many status checks. Please slow down and try again in a moment.",
+  },
+});
+
 export const gameplayTelemetryRateLimit = rateLimit({
   windowMs: DEFAULT_AI_RATE_LIMIT_WINDOW_MS,
   limit: () => readCachedPositiveLimit(
