@@ -49,9 +49,36 @@ export function forceConnectionClose(res: ServerResponse): void {
   };
 }
 
+/**
+ * Close the connection of a response that is already in flight once it ends.
+ *
+ * Before its headers are out it gets the same pinned `Connection: close` as a
+ * new request. After that (an SSE stream, say) the client has already been
+ * promised keep-alive, so the server ends the socket right behind the last
+ * byte: the client reads the end of the response and the FIN together and
+ * drops the socket instead of leaving it idle in its pool until server.close()
+ * destroys it.
+ */
+function closeAfterResponse(res: ServerResponse): void {
+  if (!res.headersSent) {
+    forceConnectionClose(res);
+    return;
+  }
+  // Captured now: Node detaches the socket from the response on 'finish',
+  // before this listener runs.
+  const socket = res.socket;
+  if (!socket || res.writableFinished) return;
+  res.once("finish", () => {
+    socket.end(() => socket.destroy());
+  });
+}
+
 export interface DrainableServer {
   server: Server;
-  /** From now on every response closes its connection after it is sent. */
+  /**
+   * From now on every response closes its connection after it is sent,
+   * including the responses already in flight.
+   */
   startDraining(): void;
 }
 
@@ -69,14 +96,23 @@ export interface DrainableServer {
  */
 export function createDrainableServer(handler: RequestListener): DrainableServer {
   let draining = false;
+  const inFlight = new Set<ServerResponse>();
   const server = createServer((req, res) => {
-    if (draining) forceConnectionClose(res);
+    if (draining) {
+      forceConnectionClose(res);
+    } else {
+      inFlight.add(res);
+      res.once("close", () => inFlight.delete(res));
+    }
     handler(req, res);
   });
   return {
     server,
     startDraining: () => {
+      if (draining) return;
       draining = true;
+      for (const res of inFlight) closeAfterResponse(res);
+      inFlight.clear();
     },
   };
 }
