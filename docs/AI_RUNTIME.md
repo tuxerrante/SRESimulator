@@ -796,10 +796,11 @@ actually answered. The turn is reserved just before `chargeAiBudget` with one
 conditional write (`ai_turns = ai_turns + 1 … WHERE ai_turns < cap`), so
 concurrent requests at the last turn cannot both take it and a refused
 reservation writes nothing. It is kept once the model produces text (the first
-streamed chunk for chat, the generated output for command) and handed back on
-every other ending: a budget refusal or simulated answer, a provider throttle
-or quota error, a timeout, missing output answered by the fallback, or a
-failure before the first chunk. Mock mode, validation failures and readiness
+streamed chunk for chat, non-empty generated output for command) and handed
+back on every other ending: a budget refusal or simulated answer, a provider
+throttle or quota error, a timeout, missing or empty output answered by the
+fallback (checked in the route, so every provider is covered), or a failure
+before the first chunk. Mock mode, validation failures and readiness
 errors return earlier and count nothing. A session that stopped being live
 between the route's read and the reservation (consumed by a score submission,
 expired) is answered 403 with no provider call. Scenario generation is not a

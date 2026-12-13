@@ -515,6 +515,30 @@ describe("commandRouter", () => {
     await expectTurnReleased();
   });
 
+  it.each([
+    ["an empty string", ""],
+    ["whitespace only", "  \n\t "],
+    ["an empty code fence", "```\n```"],
+  ])(
+    "treats a provider answer of %s as missing output and hands the turn back",
+    async (_label, responseText) => {
+      // Some adapters (Vertex) return the trimmed text rather than throwing
+      // when the model produced nothing, so the route has to catch it.
+      mocks.generateAiText.mockResolvedValue(responseText);
+
+      const response = await postCommand();
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({
+        output: "fallback output\nError: missing_output",
+        exitCode: 1,
+        mode: "degraded",
+        degradedReason: "missing_output",
+      });
+      await expectTurnReleased();
+    },
+  );
+
   it("keeps the turn when the provider answered, and charges its retries to the same viewer", async () => {
     mocks.generateAiText.mockResolvedValue("NAME STATUS");
 

@@ -86,6 +86,14 @@ class CommandGenerationTimeoutError extends Error {
   }
 }
 
+/** The provider answered, but with nothing a terminal could show. */
+class CommandMissingOutputError extends Error {
+  constructor() {
+    super("Command generation returned empty output");
+    this.name = "CommandMissingOutputError";
+  }
+}
+
 function buildMockCommandResponse(
   command: string,
   type: CompatibleCommandType,
@@ -298,11 +306,18 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       { suppressAbortErrorAfterTimeout: true },
     );
 
-    aiTurn.markAnswered();
-
     let output = responseText;
     output = output.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
     output = stripTerminalCommandEcho(output, commandResolved);
+
+    // Checked here rather than per provider: some adapters (Vertex) return an
+    // empty string after trimming instead of throwing, and an empty fence or
+    // a bare echo of the command cleans down to nothing too. None of that is
+    // an answer, so it takes the refundable missing-output fallback below.
+    if (output.trim() === "") {
+      throw new CommandMissingOutputError();
+    }
+    aiTurn.markAnswered();
 
     res.json({ output, exitCode: 0 });
   } catch (error) {
@@ -334,6 +349,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
 
     if (
       error instanceof CommandGenerationTimeoutError ||
+      error instanceof CommandMissingOutputError ||
       message.includes("without output text") ||
       message.includes("did not include text content")
     ) {
