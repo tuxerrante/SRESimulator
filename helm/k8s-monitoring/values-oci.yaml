@@ -73,10 +73,14 @@ destinations:
       name: grafana-cloud-write
 
 # A single collector for everything. On one node a DaemonSet is one pod, and
-# a second collector would only add a second Alloy process.
+# a second collector would only add a second Alloy process. host-storage keeps
+# Alloy's data directory (the remote-write WAL and the log read positions) on
+# the node at /var/lib/alloy instead of the container's /tmp, so a replaced
+# pod resumes where the last one stopped: buffered samples are still sent and
+# log lines written while it was down are read, not skipped.
 collectors:
   alloy:
-    presets: [daemonset, clustered, filesystem-log-reader]
+    presets: [daemonset, clustered, filesystem-log-reader, host-storage]
     alloy:
       resources:
         requests:
