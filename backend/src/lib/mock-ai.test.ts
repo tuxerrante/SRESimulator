@@ -281,6 +281,21 @@ describe("generateMockCommandOutput", () => {
     ).toContain("v1.35.9");
   });
 
+  it("normalizes a session version with a leading v and surrounding spaces", () => {
+    const aks = generateMockCommandOutput("kubectl get nodes", "kubectl", {
+      platform: "aks",
+      clusterVersion: " v1.35.9 ",
+    });
+    expect(aks).toContain(" v1.35.9");
+    expect(aks).not.toContain("vv");
+    const classic = generateMockCommandOutput("oc describe pod monitor-abc12", "oc", {
+      platform: "aro-classic",
+      clusterVersion: "v4.20.49",
+    });
+    expect(classic).toContain("quay.io/openshift/mock-image:v4.20");
+    expect(classic).not.toContain("vv");
+  });
+
   it("falls back to the platform sample when the session version is unusable", () => {
     const sampleKubelet = kubernetesMinorOf("aro-classic", PLATFORM_VERSION_WINDOWS["aro-classic"].sampleUpgrade.to);
     for (const clusterVersion of [undefined, "latest", "4.99.1"]) {

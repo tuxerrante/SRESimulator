@@ -31,9 +31,12 @@ function mockCliVersions(
   clusterVersion?: string,
 ): { node: string; imageTag: string } {
   const sample = PLATFORM_VERSION_WINDOWS[platform].sampleUpgrade.to;
+  // The validators accept a leading v and surrounding spaces; drop them so the
+  // printed node version does not start with a doubled v.
+  const normalized = clusterVersion?.trim().replace(/^v/, "");
   const version =
-    clusterVersion !== undefined && kubernetesMinorOf(platform, clusterVersion) !== null
-      ? clusterVersion
+    normalized !== undefined && kubernetesMinorOf(platform, normalized) !== null
+      ? normalized
       : sample;
   return {
     node: platform === "aks" ? `v${version}` : `v${kubernetesMinorOf(platform, version)}.0+mock`,
