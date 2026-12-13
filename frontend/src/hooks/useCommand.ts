@@ -164,6 +164,12 @@ export function useCommand() {
         }
 
         recalculateScore();
+
+        // The session has spent its AI turns: the output above is the
+        // backend's closing message, and the game ends as on [RESOLVED].
+        if (data.sessionLimitReached === true) {
+          useGameStore.getState().endGame();
+        }
       } catch (error) {
         captureFrontendError(error, buildCommandTelemetryContext());
         const errorMessage = error instanceof Error ? error.message : String(error ?? "");

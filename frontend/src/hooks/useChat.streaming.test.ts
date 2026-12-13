@@ -45,6 +45,31 @@ describe("useChat streaming", () => {
     });
   });
 
+  it("ends the game on the backend's session-limit frame and shows its closing message", async () => {
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      value: vi.fn().mockResolvedValue(
+        createStreamResponse([
+          'data: {"text":"Session limit reached: this Easy investigation is over."}\n\n',
+          'data: {"sessionLimitReached":true,"aiTurnCap":40}\n\n',
+          "data: [DONE]\n\n",
+        ]),
+      ),
+    });
+
+    const { result } = renderHook(() => useChat());
+
+    await act(async () => {
+      await result.current.sendMessage("One more question");
+    });
+
+    const state = useGameStore.getState();
+    expect(state.messages[1]?.content).toBe(
+      "Session limit reached: this Easy investigation is over.",
+    );
+    expect(state.status).toBe("completed");
+  });
+
   it("reassembles SSE events split across chunk boundaries", async () => {
     Object.defineProperty(globalThis, "fetch", {
       configurable: true,

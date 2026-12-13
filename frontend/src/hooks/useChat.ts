@@ -170,6 +170,9 @@ export function useChat() {
         let accumulated = "";
         let buffer = "";
         let streamDone = false;
+        // The backend ends a session that has spent its AI turns with a fixed
+        // closing message and this flag; the game ends exactly as on [RESOLVED].
+        let sessionLimitReached = false;
 
         const processBufferedEvents = () => {
           while (true) {
@@ -188,6 +191,10 @@ export function useChat() {
             try {
               const parsed = JSON.parse(data);
               if (parsed.error) throw new Error(parsed.error);
+              if (parsed.sessionLimitReached === true) {
+                sessionLimitReached = true;
+                continue;
+              }
               if (parsed.reasoning) {
                 updateLastAssistantMessage("_The AI is thinking deeper..._");
                 continue;
@@ -225,7 +232,7 @@ export function useChat() {
         }
         if (scoreEvents.length > 0) recalculateScore();
 
-        if (extractResolved(accumulated)) endGame();
+        if (sessionLimitReached || extractResolved(accumulated)) endGame();
         setRetryMessage(null);
       } catch (error) {
         captureFrontendError(error, {
