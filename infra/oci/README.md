@@ -557,11 +557,12 @@ low-traffic demo.
 - Primary mitigation: upgrade the tenancy to Pay-As-You-Go. The policy applies
   only to Always-Free-only tenancies, and Always Free resources remain $0.
 - Secondary: this root plus cloud-init makes a rebuild roughly 15 minutes with
-  no manual steps, provided state and DNS are backed up. After a rebuild the
-  reserved IP is new, so update the A record: on Cloudflare, the proxied
-  record's origin; on a direct edge, the plain record, then confirm it with
-  `make oci-dns-check OCI_EDGE=direct`. A proxied record answers with
-  Cloudflare's addresses, so the check skips the Cloudflare edge.
+  no manual steps, provided state and DNS are backed up. The reserved public
+  IP survives instance replacement, so the A record changes only when the
+  public IP resource itself is recreated (a full destroy, or a reclaimed
+  tenancy). Confirm it after every apply with `make oci-dns-check`; a proxied
+  Cloudflare record answers with Cloudflare's addresses, so the check skips
+  the Cloudflare edge.
 
 Do not paper over it with a `stress-ng` keepalive cron.
 

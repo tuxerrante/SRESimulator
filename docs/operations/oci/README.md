@@ -1,214 +1,220 @@
 # OCI (k3s) Operations
 
 Operator runbook for the single-node k3s box on an OCI Always Free A1.Flex
-instance. The box itself is built by the Terraform root in `infra/oci/`; this
-page covers deploying the app onto it. The cloud-neutral runbook is
-[docs/OPERATIONS.md](../../OPERATIONS.md).
+instance: build the box, reach its cluster, create the Secrets, deploy,
+verify, check costs. The Terraform root that builds the box, and why it is
+shaped the way it is, is described in
+[infra/oci/README.md](../../../infra/oci/README.md). The cloud-neutral runbook
+is [docs/OPERATIONS.md](../../OPERATIONS.md).
 
-## Profile
+The steps use these placeholders: `<host>` is `OCI_INGRESS_HOST`, `<ip>` the
+box's reserved public IP (`make oci-infra-output`, `public_ip`), `<alias>`
+your `OWNER_ALIAS`. The box serves one of two edges: `cloudflare` (default,
+proxied DNS, NSG admits only Cloudflare) or `direct` (plain A record, NSG open
+to the internet); see [Direct edge](#direct-edge-no-cloudflare). Run every
+command from the repository root.
 
-`helm/sre-simulator/values-oci.yaml` deploys the backend on Neon Postgres
-(`database.driver: postgres`, connection string in Secret `neon-db`, key
-`connection-string`) and live OpenRouter (key in Secret `openrouter`, key
-`api-key`). It leaves `ai.openrouter.model` empty: the base model is a deploy
-input, and `make oci-deploy` passes it from `OCI_OPENROUTER_MODEL` together with
-the Secret names below, which override the profile's defaults.
+## Runbook
 
-Both components read runtime auth from one Secret, `sre-simulator-auth`:
+### 1. Accounts and inputs
 
-| Key | Required | Meaning |
-| --- | --- | --- |
-| `auth-session-secret` | yes | Signs viewer session cookies and the OAuth state; random |
-| `anti-abuse-hmac-secret` | yes | Signs the anonymous proof cookie and the client IP the frontend forwards to the backend; random. Without it anonymous Easy answers 503 |
-| `turnstile-site-key` | yes | Cloudflare Turnstile widget site key (public) |
-| `turnstile-secret-key` | yes | Cloudflare Turnstile secret, checked by the backend. Without the pair anonymous Easy cannot pass verification |
-| `turnstile-expected-hostname` | no | Rejects Turnstile tokens minted for another hostname |
-| `github-client-id`, `github-client-secret` | no | GitHub OAuth app; both or neither |
-| `github-callback-url` | no | The OAuth app's callback; login is disabled if it differs from the deployed one |
+Each account is set up once; the step names where its value ends up.
 
-GitHub login is off in the profile. `make oci-deploy` turns it on only when the
-Secret holds both OAuth keys. Without them the home page shows **Sign in with
-GitHub** as a disabled grey button, `/api/auth/github/login` answers 503, and
-only the anonymous Easy run (one a day) is playable; Medium and Hard answer
-403 `github_required`.
+- **OCI tenancy** with `oci setup config`, Terraform, an SSH keypair and
+  `infra/oci/terraform.tfvars`, as in the
+  [Terraform root prerequisites](../../../infra/oci/README.md#prerequisites).
+  Put your address in `ssh_allowed_cidrs`: port 22 is closed otherwise
+  ([firewall](../../../infra/oci/README.md#the-firewall)). Add a
+  [budget with an alert](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/budgetsoverview.htm)
+  on the tenancy so a billable resource cannot run unnoticed.
+- **DNS A record** for `<host>` pointing at `<ip>`: proxied on Cloudflare, or
+  plain at any provider for the [direct edge](#direct-edge-no-cloudflare).
+- **Neon** Postgres: the pooled connection string (host contains `-pooler`,
+  `sslmode=require`); see
+  [Postgres mode](../../ARCHITECTURE.md#postgres-mode-neon-free-tier). It goes
+  into Secret `neon-db` in step 4.
+- **OpenRouter**: an [API key](https://openrouter.ai/settings/keys) with a
+  credit limit set on the key, and a base model id for `OCI_OPENROUTER_MODEL`
+  ([per-route models](../../AI_RUNTIME.md#openrouter-per-route-models)). The
+  key goes into Secret `openrouter` in step 4.
+- **Cloudflare Turnstile**: a
+  [widget](https://developers.cloudflare.com/turnstile/get-started/) whose
+  hostname is `<host>`. It gives a site key and a secret key for step 4.
+  Turnstile works on either edge.
+- **GitHub OAuth app** (optional, enables GitHub login and Medium/Hard):
+  [create one](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
+  with homepage `https://<host>` and authorization callback URL exactly
+  `https://<host>/api/auth/github/callback`, no wildcard; leave **Enable
+  Device Flow** off. The app asks for `read:user user:email`.
 
-Client IP, on the default Cloudflare edge: the NSG admits only Cloudflare,
-which overwrites `CF-Connecting-IP`. The frontend trusts exactly that header
-(`frontend.trustedClientIpHeader`), signs it with `anti-abuse-hmac-secret`
-and forwards only the signed copy, so rate limits and the daily anonymous run
-are per visitor rather than shared by everyone behind one Cloudflare edge. The
-DNS record must stay proxied: a request without the header gets 400 on chat,
-command and scenario, and anonymous Easy gets 503. Without Cloudflare, use the
-[direct edge](#direct-edge-no-cloudflare) instead.
+Deploy inputs live in `.env.oci` at the repository root: copy
+[.env.oci.example](../../../.env.oci.example) and fill in `OCI_INGRESS_HOST`,
+`OCI_OPENROUTER_MODEL` and, for the direct edge, `OCI_EDGE=direct`. It holds
+names, hosts and model ids only ([Inputs](#inputs)). Secret values (the Neon
+URL, the OpenRouter key, the Turnstile and OAuth keys) are kept in a password
+manager and typed into `make oci-secrets`; they never go into a file in the
+repository.
 
-## Direct edge (no Cloudflare)
+### 2. Build or rebuild the box
 
-For a DNS provider without a Cloudflare proxy in front, the A record points
-straight at the box and `values-oci-direct.yaml` is layered on top of the
-profile.
+Remote state, once per tenancy. Terraform state lives in an Object Storage
+bucket reached through its S3-compatible endpoint
+([State backend](../../../infra/oci/README.md#state-backend)). The
+`oci-infra-*` targets read its settings from `infra/oci/.oci-backend.env`, a
+gitignored file of `KEY=VALUE` lines
+([format](../../../infra/oci/README.md#oci-backendenv-is-data-not-makefile-text)).
+Before the bootstrap it needs the bucket to create, the tenancy's Object
+Storage namespace (`oci os ns get`) and the compartment that owns the bucket:
 
-Switch the release before opening the NSG. A Cloudflare-mode release still
-trusts `CF-Connecting-IP`, so with 80/443 open a direct caller could set that
-header and bypass per-IP limits and the anonymous daily run. On a fresh box
-with no release yet, the order of steps 2 and 3 does not matter.
+```bash
+OCI_STATE_BUCKET=<bucket>
+OCI_STATE_NAMESPACE=<namespace>
+OCI_STATE_COMPARTMENT_OCID=<compartment-ocid>
+# OCI_STATE_REGION=eu-frankfurt-1
+```
 
-1. At the DNS provider, create an A record for `OCI_INGRESS_HOST` pointing at
-   `make oci-infra-output` → `public_ip`. Any provider works; nothing in the
-   deploy calls its API.
+`make oci-infra-bootstrap` creates the versioned bucket in `OCI_STATE_REGION`
+and prints the endpoint. Then generate a Customer Secret Key (Identity, Users,
+your user, Customer Secret Keys; not the API signing key) and add the pair to
+the same file, which Terraform's S3 backend reads as its credentials:
 
-2. Deploy with `OCI_EDGE=direct OCI_SKIP_PUBLIC_PROBE=1` (`make oci-deploy` or
-   `make oci-refresh`). Once step 1 points DNS at the box, the
-   Cloudflare-only NSG drops this machine's requests to it, so the public
-   readiness probe that ends both targets cannot pass yet. With the flag the
-   target ends after the rollout wait, which has confirmed both Deployments
-   Ready in-cluster, and prints `Public probe skipped`. Without it, a probe
-   that fails here (`Probe failed with status 000` after the rollout
-   succeeded) is this NSG, not the release. Then confirm the running
-   frontend trusts the Traefik header; this must print `x-real-ip`:
+```bash
+AWS_ACCESS_KEY_ID=<customer-secret-key-id>
+AWS_SECRET_ACCESS_KEY=<customer-secret-key>
+```
 
-   ```bash
-   kubectl -n sre-simulator get deploy sre-simulator-frontend -o \
-     jsonpath='{.spec.template.spec.containers[?(@.name=="frontend")].env[?(@.name=="TRUSTED_CLIENT_IP_HEADER")].value}'
-   ```
+The targets also export `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`,
+which OCI's S3 endpoint needs; a `terraform` command run by hand must export it
+too.
 
-   `oci-refresh` reuses the recorded edge unless `OCI_EDGE` is set.
+First build: `oci-infra-init` once per checkout, then plan (details in
+[Usage](../../../infra/oci/README.md#usage)):
 
-3. Only then open 80/443 to the internet: set
-   `restrict_ingress_to_cloudflare = false` in `infra/oci/terraform.tfvars`,
-   then `make oci-infra-plan` and `make oci-infra-apply`. Port 80 stays open only
-   for the permanent redirect to HTTPS and for the Let's Encrypt HTTP-01
-   challenge. Then run `make oci-refresh` without the flag: it redeploys the
-   same tag and edge and runs the public probe, which must print
-   `Probe status: 200`.
+```bash
+make oci-infra-init OWNER_ALIAS=<alias>
+make oci-infra-plan OWNER_ALIAS=<alias>
+```
 
-4. Run `make oci-dns-check OCI_EDGE=direct OCI_INGRESS_HOST=<host>` after every
-   `make oci-infra-apply`. The reserved public IP survives instance replacement,
-   so the A record changes only if the public IP resource itself is destroyed;
-   the check says so when it no longer matches. The check is for the direct
-   edge only: a proxied Cloudflare record answers with Cloudflare's addresses,
-   so on the Cloudflare edge (recorded, or the default) it skips.
+To rebuild an existing box, for a merged cloud-init or Traefik template change
+or a broken box, plan a replacement instead of `oci-infra-plan`
+([why](../../../infra/oci/README.md#template-changes-need-a-deliberate-rebuild)):
 
-The two client-IP headers, and why each mode trusts only its own:
-`CF-Connecting-IP` is written by Cloudflare's edge, `X-Real-Ip` by Traefik on
-the box. `CF-Connecting-IP` is trustworthy only while the NSG admits Cloudflare
-alone, because Cloudflare overwrites it; once the origin is open, any client
-can send its own. Traefik deletes any `X-Real-Ip` a client sends (no entry
-point trusts forwarded headers) and writes it from the TCP peer, which with
-`hostNetwork` and no proxy in front is the player. Trusting `CF-Connecting-IP`
-on a direct edge lets a player forge an identity and mint unlimited anonymous
-runs; trusting `X-Real-Ip` behind Cloudflare gives every player the same few
-Cloudflare edge addresses, so they share one rate limit and one daily
-anonymous run.
+```bash
+make oci-infra-rebuild OWNER_ALIAS=<alias>
+```
 
-The overlay also turns on the Traefik `rateLimit` (300 requests per minute,
-5 per second sustained, burst 150) and `inFlightReq` (50 concurrent)
-middlewares, keyed on the TCP peer. Both count every request including static
-Next.js assets, which with no CDN all reach the box.
+A rebuild wipes the cluster: workloads, Secrets and Traefik's certificate
+state. Neon and OpenRouter are external and keep their data. Read the plan
+before applying it. A rebuild plan must show exactly:
 
-Trade-off: there is no DDoS shield in front of the box, and the origin IP is
-public. Turnstile keeps working, because it is a separate Cloudflare product
-and does not need the proxy.
+- `Plan: 1 to add, 1 to change, 1 to destroy`;
+- `oci_core_instance.k3s` must be replaced;
+- `oci_core_public_ip.k3s` updated in-place, with only `private_ip_id`
+  changing: the reserved address, and so the A record, stay;
+- no NSG rule destroyed.
 
-## Prerequisites
+If the plan differs, stop and find out why before applying. Then apply the
+saved plan:
 
-1. The box exists: `make oci-infra-apply` (see `infra/oci/`).
-2. A kubeconfig for it: `make oci-kubeconfig` writes
-   `~/.kube/sre-simulator-free` with the API server rewritten to
-   `https://127.0.0.1:6443`.
-3. The SSH tunnel is open, because port 6443 is closed at the NSG:
-   `ssh -N -L 6443:127.0.0.1:6443 <user>@<public-ip>` (the kubeconfig target
-   prints the exact command).
-4. `export KUBECONFIG=~/.kube/sre-simulator-free`.
+```bash
+make oci-infra-apply OWNER_ALIAS=<alias> CONFIRM_APPLY=<alias>
+```
 
-Every OCI target refuses a kubeconfig context whose API server is not
-`OCI_KUBE_API_SERVER` (default `https://127.0.0.1:6443`), so a stale AKS or
-k3d context is never deployed to or deleted from. It prints the context and
-server it found.
+"Out of host capacity" is the common failure here; see
+[the fix](../../../infra/oci/README.md#expect-out-of-host-capacity). The apply
+ends with a post-apply checklist for the chosen edge.
 
-## Inputs
+### 3. Reach the cluster
 
-| Variable | Required | Meaning |
-| --- | --- | --- |
-| `OCI_INGRESS_HOST` | yes | Public hostname Traefik serves and requests an ACME certificate for |
-| `DB_SECRET_NAME` | yes | Secret in the namespace holding the Postgres connection string (key `connection-string`, a `postgres://` URL) |
-| `OCI_OPENROUTER_SECRET_NAME` | yes | Secret in the namespace holding the OpenRouter key |
-| `OCI_OPENROUTER_SECRET_KEY` | no | Key inside that Secret, default `api-key` |
-| `OCI_OPENROUTER_MODEL` | yes | Base model every route falls back to; backend readiness requires it |
-| `OCI_AUTH_SECRET_NAME` | no | Runtime-auth Secret, default `sre-simulator-auth` |
-| `OCI_OPENROUTER_MODEL_{CHAT,COMMAND,SCENARIO,PROBE}` | no | Per-route overrides |
-| `OCI_NAMESPACE` | no | Default `sre-simulator` |
-| `TAG` / `OCI_IMAGE_TAG` | no | Released image tag; default `latest` |
-| `OCI_KUBE_API_SERVER` | no | Expected API server, default `https://127.0.0.1:6443` |
-| `OCI_EDGE` | no | `cloudflare` (default) or `direct`; see [Direct edge](#direct-edge-no-cloudflare) |
-| `OCI_PUBLIC_IP` | no | Box address for `oci-dns-check`; default `public_ip` from the `infra/oci` Terraform state |
-| `OCI_SKIP_PUBLIC_PROBE` | no | `1` ends `oci-deploy` / `oci-refresh` after the in-cluster rollout wait, without the public probe; for the direct-edge switch while the NSG still admits only Cloudflare |
-| `OCI_SECRETS_REPLACE` | no | Secret names, space or comma separated, that `oci-secrets` replaces instead of skipping when they exist |
+A new instance has a new SSH host key. Check it out of band before trusting
+it: cloud-init prints the host key fingerprints to the serial console between
+`BEGIN SSH HOST KEY FINGERPRINTS` and `END SSH HOST KEY FINGERPRINTS`. Read
+them in the OCI console (the instance, Console history, Capture console
+history) or with the CLI:
 
-Persist them in `.env.oci` at the repository root: copy `.env.oci.example`,
-which lists every key above except the per-run switches `TAG`,
-`OCI_SKIP_PUBLIC_PROBE` and `OCI_SECRETS_REPLACE`; any other key is refused.
-The file is gitignored and holds only names, hosts and model ids; secret
-values stay in the cluster's Secrets. make reads it as `KEY=VALUE` data, only
-when `oci-secrets`, `oci-deploy`, `oci-refresh`, `oci-down`, `oci-dns-check` or
-`oci-status` runs, and binds its values to those targets alone: a typo in it
-never blocks `oci-infra-*`, and `make azure-prod-deploy oci-status` still
-hands Azure its own `DB_SECRET_NAME`. A malformed line is refused by number. Precedence, highest first: the command line, the
-environment, `.env.oci` (`OCI_ENV_FILE=` points elsewhere), then
-`backend/.env.local` (`E2E_ENV_FILE`), which keeps working for setups that
-already keep these keys there. For these targets an exported variable beats
-`backend/.env.local` too, with or without a `.env.oci`. An empty value in
-`.env.oci` is ignored.
+```bash
+# make loads the state-backend credentials; a bare `terraform output` would not.
+INSTANCE=$(make -s --no-print-directory oci-infra-output | awk -F'"' '/^instance_id /{print $2}')
+ID=$(oci compute console-history capture \
+  --instance-id "$INSTANCE" \
+  --wait-for-state SUCCEEDED --query 'data.id' --raw-output)
+oci compute console-history get-content --instance-console-history-id "$ID" \
+  --length 1000000 --file - | sed -n '/BEGIN SSH HOST KEY/,/END SSH HOST KEY/p'
+```
 
-All three Secrets must exist in the namespace before a deploy; the targets
-check them and every required key before Helm runs and name the missing one.
+Then drop the old entry and connect. Accept the key only if the
+`SHA256:...` fingerprint ssh shows for its key type matches the console's;
+otherwise answer `no` and find out why:
 
-Create a Turnstile widget first (Cloudflare dashboard, Turnstile, Add widget,
-hostname `OCI_INGRESS_HOST`); it gives the site key and the secret key. For
-GitHub login, create the OAuth app too ([below](#optional-github-login)).
-Then create the Secrets:
+```bash
+ssh-keygen -R <ip>
+ssh sre@<ip> 'sudo cloud-init status --wait; k3s --version; sudo k3s kubectl get nodes'
+```
+
+Expect `status: done`, the `K3S_VERSION` from
+[versions.env](../../../versions.env), and the node `Ready`. `make oci-ssh`
+opens an interactive shell on the box for the same checks.
+
+Fetch the kubeconfig. It is written to `~/.kube/sre-simulator-free`, with the
+API server rewritten to `https://127.0.0.1:6443` and the context named
+`sre-simulator-oci`:
+
+```bash
+make oci-kubeconfig
+```
+
+Port 6443 is closed at the NSG, so the API is reached through an SSH tunnel.
+Open it in a second terminal and leave it running:
+
+```bash
+ssh -N -o ServerAliveInterval=30 -L 6443:127.0.0.1:6443 sre@<ip>
+```
+
+Back in the first terminal:
+
+```bash
+export KUBECONFIG=~/.kube/sre-simulator-free
+kubectl get nodes -o wide
+```
+
+Every `oci-*` deploy target refuses a context whose API server is not
+`OCI_KUBE_API_SERVER` (default `https://127.0.0.1:6443`) and prints the
+context and server it found, so a stale AKS or k3d context is never deployed
+to or deleted from.
+
+### 4. Create the Secrets
 
 ```bash
 make oci-secrets
 ```
 
-It passes the same context guard as `oci-deploy` and pins every later kubectl
-call to that context, checks which Secrets exist (any error but NotFound
-stops it before the first question) and creates the namespace if it is
-missing. For each Secret that does not exist yet it
-prompts on the terminal, without echo, for the Neon connection string, the
-OpenRouter key, both Turnstile keys and the optional GitHub OAuth client ID
-and secret (leave both empty for no GitHub login); it generates
-`auth-session-secret` and `anti-abuse-hmac-secret`. An empty answer aborts
-before anything is written. It ends by printing each Secret's key names,
-never the values.
+It creates the namespace if missing and, for each of the three Secrets that
+does not exist yet, prompts on the terminal without echo. The prompts are
+labelled: the Neon connection string, the OpenRouter key, the **Turnstile site
+key**, the **Turnstile secret key**, then the optional GitHub OAuth client ID
+and secret (leave both empty for no GitHub login). It generates
+`auth-session-secret` and `anti-abuse-hmac-secret` itself. An empty required
+answer aborts before anything is written. It ends by printing each Secret's
+key names, never the values.
 
-A Secret that exists is skipped unless `OCI_SECRETS_REPLACE` names it, for
-example `make oci-secrets OCI_SECRETS_REPLACE=openrouter`. A replace rewrites
-the keys the target asks for or generates and keeps every other key, such as
-`github-callback-url` and `turnstile-expected-hostname`; empty GitHub answers
-keep the current OAuth keys.
+Do not swap the two Turnstile keys. The site key is the public one, 24
+characters, and is served to every browser; the secret key is longer and only
+the backend reads it. Pasting the secret key into the site-key prompt
+publishes it in the page.
 
-After writing a Secret, created or replaced, it restarts the Deployments that
-read it, since pods load Secret values only at start: the backend for the DB
-and OpenRouter Secrets, frontend and backend together for the auth Secret. It
-finds them by the chart's `app.kubernetes.io/instance` (`E2E_RELEASE`) and
-`app.kubernetes.io/component` labels. Before the first `oci-deploy` there is
-nothing to restart.
+Rotation: `make oci-secrets OCI_SECRETS_REPLACE=<name>` (space or comma
+separated, for example `openrouter`) rewrites the keys the target asks for or
+generates and keeps every other key. After writing a Secret it restarts the
+Deployments that read it, since pods load Secret values only at start: the
+backend for `neon-db` and `openrouter`, frontend and backend for
+`sre-simulator-auth`. Replacing `sre-simulator-auth` regenerates both
+generated keys, which signs every player out and resets the anonymous daily
+runs.
 
-Values reach kubectl only as files in a private temp dir that is removed on
-exit, never as arguments, and a replace goes through `kubectl replace`, not
-`apply`, so no last-applied annotation keeps a copy. `scripts/oci-secrets.sh`
-holds the exact commands.
-
-### Optional: GitHub login
-
-Create an OAuth app (GitHub, Settings, Developer settings, OAuth Apps, New
-OAuth App) with homepage `https://<OCI_INGRESS_HOST>` and authorization
-callback URL `https://<OCI_INGRESS_HOST>/api/auth/github/callback`. The app
-asks for `read:user user:email`. `make oci-secrets` asks for its client ID
-and a new client secret when it creates the auth Secret. To add them to an
-existing Secret without regenerating its keys, patch it, then rerun
-`make oci-deploy`:
+GitHub login is a Helm value, so once the auth Secret holds both OAuth keys
+run `make oci-refresh` (the target says so); a pod restart alone leaves login
+off. To add the OAuth keys to an existing auth Secret without regenerating its
+other keys, patch it, then run `make oci-refresh`:
 
 ```bash
 read -rs GH_ID && read -rs GH_SECRET && \
@@ -219,27 +225,257 @@ read -rs GH_ID && read -rs GH_SECRET && \
 unset GH_ID GH_SECRET
 ```
 
-Rotating `auth-session-secret` signs every player out; rotating
-`anti-abuse-hmac-secret` resets the anonymous daily runs. Replacing
-`sre-simulator-auth` with `oci-secrets` regenerates both.
+Values reach kubectl only as files in a private temp dir removed on exit, and
+a replace goes through `kubectl replace`, so no last-applied annotation keeps
+a copy; [scripts/oci-secrets.sh](../../../scripts/oci-secrets.sh) holds the
+exact commands.
+
+### 5. Deploy
+
+```bash
+make oci-deploy TAG=vX.Y.Z
+```
+
+The other inputs come from `.env.oci`. The target checks the context, the
+arm64 images, the Secrets and the base model before Helm, waits for the
+rollout, records the deployment in `data/oci-route.env` and ends with a public
+probe that must print `Probe status: 200` and the URL. On a fresh box the
+probe can fail while Traefik is still obtaining the certificate; wait a minute
+or two and run `make oci-refresh`.
+
+For later releases, `make oci-refresh TAG=vX.Y.Z`; without `TAG` it redeploys
+the recorded tag and edge.
+
+### 6. Verify
+
+On both edges, the release, the frontend's trusted client-IP header and the
+AI budget:
+
+```bash
+make oci-status
+kubectl -n sre-simulator get deploy sre-simulator-frontend -o \
+  jsonpath='{.spec.template.spec.containers[?(@.name=="frontend")].env[?(@.name=="TRUSTED_CLIENT_IP_HEADER")].value}'; echo
+curl -s https://<host>/api/ai/budget
+```
+
+The header must be `x-real-ip` on the direct edge and `cf-connecting-ip` on
+the Cloudflare edge ([why](#client-ip-headers)). The budget response is
+described in [`GET /api/ai/budget`](../../AI_RUNTIME.md#get-apiaibudget);
+`"degraded": true` means answers are simulated
+([quota exhaustion](../../AI_RUNTIME.md#openrouter-quota-exhaustion)).
+
+On the direct edge, also check DNS, the redirect and the certificate:
+
+```bash
+make oci-dns-check
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' http://<host>/
+curl -sv -o /dev/null https://<host>/ 2>&1 | grep -E 'HTTP/|issuer|expire'
+```
+
+Expect the A record to match the box, `301 https://<host>/`, then `200` with a
+Let's Encrypt issuer and a future expiry date. The redirect is permanent:
+Traefik answers a GET with 301 and other methods with 308, so `curl -I`
+(a HEAD) shows 308.
+
+Rate limit, direct edge only. This sends 400 requests, 25 at a time, each
+with a different forged `X-Real-Ip` and `CF-Connecting-IP`, which is more than
+the burst of 150 plus the refill of 5 per second can absorb. Some `429`
+answers show the limiter keys on the TCP peer: the forged headers do not split
+the bucket. All `200` is inconclusive, since requests slower than the refill
+never drain the bucket; rerun closer to the box or with more parallelism.
+Which header the app trusts is checked separately, by the
+`TRUSTED_CLIENT_IP_HEADER` command above. The probe throttles your own IP for
+about a minute.
+
+```bash
+seq 400 | xargs -P 25 -I{} sh -c 'n=$(({} % 250)); curl -s -o /dev/null -w "%{http_code}\n" \
+  -H "X-Real-Ip: 10.9.$n.1" -H "CF-Connecting-IP: 10.8.$n.1" "https://$0/"' <host> \
+  | sort | uniq -c
+```
+
+Last, play a real anonymous game in a browser: pass Turnstile, start an Easy
+scenario, ask one chat question and run one command. Then the backend log
+must show a `[token-usage]` line per AI call, with its route and model:
+
+```bash
+kubectl -n sre-simulator logs deploy/sre-simulator-backend --since=15m \
+  | grep -E '\[token-usage\]|error' | tail -40
+```
+
+### 7. Check costs
+
+OCI cost for the current month, by service and SKU. The tenancy OCID is the
+`tenancy` line of `~/.oci/config`; the times are midnight UTC:
+
+```bash
+oci usage-api usage-summary request-summarized-usages \
+  --tenant-id <tenancy-ocid> \
+  --time-usage-started <YYYY-MM-01>T00:00:00Z \
+  --time-usage-ended <YYYY-MM-DD>T00:00:00Z \
+  --granularity MONTHLY --query-type COST \
+  --group-by '["service","skuName"]'
+```
+
+Every line should be zero. Always Free block storage is 200 GB in total
+across the whole tenancy, not per compartment, so boot volumes left over in
+other compartments count against it and the excess is billed
+([Always Free resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)).
+
+OpenRouter spend per key and model is on the
+[activity page](https://openrouter.ai/activity). Neon usage against the plan
+limits is in the Neon console ([plans](https://neon.com/pricing)).
+
+## Profile and runtime auth
+
+`helm/sre-simulator/values-oci.yaml` deploys the backend on Neon Postgres
+(`database.driver: postgres`, Secret `neon-db`, key `connection-string`) and
+live OpenRouter (Secret `openrouter`, key `api-key`). It leaves
+`ai.openrouter.model` empty: `make oci-deploy` passes the base model from
+`OCI_OPENROUTER_MODEL` and the Secret names from [Inputs](#inputs).
+
+Both components read runtime auth from Secret `sre-simulator-auth`:
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `auth-session-secret` | yes | Signs viewer session cookies and the OAuth state; generated |
+| `anti-abuse-hmac-secret` | yes | Signs the anonymous proof cookie and the client IP the frontend forwards to the backend; generated. Without it anonymous Easy answers 503 |
+| `turnstile-site-key` | yes | Turnstile widget site key (public) |
+| `turnstile-secret-key` | yes | Turnstile secret, checked by the backend. Without the pair anonymous Easy cannot pass verification |
+| `turnstile-expected-hostname` | no | Rejects Turnstile tokens minted for another hostname |
+| `github-client-id`, `github-client-secret` | no | GitHub OAuth app; both or neither |
+| `github-callback-url` | no | The OAuth app's callback; login is disabled if it differs from the deployed one |
+
+GitHub login is off in the profile; `make oci-deploy` turns it on only when
+the Secret holds both OAuth keys. Without them the home page shows **Sign in
+with GitHub** as a disabled grey button, `/api/auth/github/login` answers 503,
+and only the anonymous Easy run (one a day) is playable; Medium and Hard
+answer 403 `github_required`.
+
+## Inputs
+
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `OCI_INGRESS_HOST` | yes | Public hostname Traefik serves and requests an ACME certificate for |
+| `DB_SECRET_NAME` | yes | Secret holding the Postgres connection string (key `connection-string`, a `postgres://` URL) |
+| `OCI_OPENROUTER_SECRET_NAME` | yes | Secret holding the OpenRouter key |
+| `OCI_OPENROUTER_SECRET_KEY` | no | Key inside that Secret, default `api-key` |
+| `OCI_OPENROUTER_MODEL` | yes | Base model every route falls back to; backend readiness requires it |
+| `OCI_AUTH_SECRET_NAME` | no | Runtime-auth Secret, default `sre-simulator-auth` |
+| `OCI_OPENROUTER_MODEL_{CHAT,COMMAND,SCENARIO,PROBE}` | no | Per-route overrides |
+| `OCI_NAMESPACE` | no | Default `sre-simulator` |
+| `TAG` / `OCI_IMAGE_TAG` | no | Released image tag; default `latest` |
+| `OCI_KUBE_API_SERVER` | no | Expected API server, default `https://127.0.0.1:6443` |
+| `OCI_EDGE` | no | `cloudflare` (default) or `direct`; see [Direct edge](#direct-edge-no-cloudflare) |
+| `OCI_PUBLIC_IP` | no | Box address for `oci-dns-check`; default `public_ip` from the `infra/oci` Terraform state |
+| `OCI_SKIP_PUBLIC_PROBE` | no | `1` ends `oci-deploy` / `oci-refresh` after the in-cluster rollout wait, without the public probe |
+| `OCI_SECRETS_REPLACE` | no | Secret names, space or comma separated, that `oci-secrets` replaces instead of skipping |
+
+[.env.oci.example](../../../.env.oci.example) lists every key above except
+the per-run switches `TAG`, `OCI_SKIP_PUBLIC_PROBE` and `OCI_SECRETS_REPLACE`;
+any other key in `.env.oci` is refused, and a malformed line is refused by
+number. `.env.oci` is gitignored. make reads it as `KEY=VALUE` data only when
+`oci-secrets`, `oci-deploy`, `oci-refresh`, `oci-down`, `oci-dns-check` or
+`oci-status` runs, and binds its values to those targets alone: a typo in it
+never blocks `oci-infra-*`, and `make azure-prod-deploy oci-status` still
+hands Azure its own `DB_SECRET_NAME`. Precedence, highest first: the command
+line, the environment, `.env.oci` (`OCI_ENV_FILE=` points elsewhere), then
+`backend/.env.local` (`E2E_ENV_FILE`). An empty value in `.env.oci` is
+ignored.
+
+## Direct edge (no Cloudflare)
+
+For a DNS provider without a Cloudflare proxy, the A record points straight
+at the box, `restrict_ingress_to_cloudflare = false` in
+`infra/oci/terraform.tfvars` opens 80/443 to the internet, and
+`values-oci-direct.yaml` is layered on top of the profile. Port 80 stays open
+only for the permanent redirect to HTTPS and the Let's Encrypt HTTP-01
+challenge. The overlay also turns on the Traefik `rateLimit` (300 requests per
+minute, 5 per second sustained, burst 150) and `inFlightReq` (50 concurrent)
+middlewares, keyed on the TCP peer; both count every request, static Next.js
+assets included, since with no CDN all of them reach the box.
+
+Trade-off: there is no DDoS shield in front of the box, and the origin IP is
+public. Turnstile keeps working, because it does not need the proxy.
+
+### Client-IP headers
+
+`CF-Connecting-IP` is written by Cloudflare's edge, `X-Real-Ip` by Traefik on
+the box, and each edge trusts only its own (`frontend.trustedClientIpHeader`).
+The frontend signs the trusted value with `anti-abuse-hmac-secret` and
+forwards only the signed copy, so rate limits and the daily anonymous run are
+per visitor.
+
+- `CF-Connecting-IP` is trustworthy only while the NSG admits Cloudflare
+  alone, because Cloudflare overwrites it; once the origin is open, any client
+  can send its own. Behind Cloudflare the DNS record must stay proxied: a
+  request without the header gets 400 on chat, command and scenario, and
+  anonymous Easy gets 503.
+- Traefik deletes any `X-Real-Ip` a client sends (no entry point trusts
+  forwarded headers) and writes it from the TCP peer, which with
+  `hostNetwork` and no proxy in front is the player.
+
+Trusting `CF-Connecting-IP` on a direct edge lets a player forge an identity
+and mint unlimited anonymous runs; trusting `X-Real-Ip` behind Cloudflare
+gives every player the same few Cloudflare edge addresses, so they share one
+rate limit and one daily anonymous run.
+
+### Switching a running release to the direct edge
+
+Switch the release before opening the NSG: a Cloudflare-mode release still
+trusts `CF-Connecting-IP`, so with 80/443 open a direct caller could set that
+header and bypass per-IP limits and the anonymous daily run. A fresh box with
+no release can follow the [runbook](#runbook) with `OCI_EDGE=direct` in either
+order.
+
+1. Point the A record for `<host>` at `<ip>` at the DNS provider. Nothing in
+   the deploy calls its API.
+2. `make oci-refresh OCI_EDGE=direct OCI_SKIP_PUBLIC_PROBE=1`. The
+   Cloudflare-only NSG now drops this machine's requests to `<host>`, so the
+   public probe cannot pass yet; with the flag the target ends after the
+   in-cluster rollout wait and prints `Public probe skipped`. Without it,
+   `Probe failed with status 000` after a successful rollout is this NSG, not
+   the release. Confirm the frontend header is `x-real-ip` (the `jsonpath`
+   command in [Verify](#6-verify)).
+3. Set `restrict_ingress_to_cloudflare = false`, then `make oci-infra-plan`
+   and `make oci-infra-apply` with your alias. Then `make oci-refresh` without
+   the flag: it redeploys the recorded tag and edge and must print
+   `Probe status: 200`.
+4. `make oci-dns-check`, and again after every `make oci-infra-apply`. The
+   reserved public IP survives instance replacement, so the A record changes
+   only if the public IP resource itself is destroyed. On the Cloudflare edge
+   the check skips, because a proxied record answers with Cloudflare's
+   addresses.
 
 ## Targets
 
 | Target | What it does |
 | --- | --- |
-| `make oci-secrets` | Checks the context, then creates the DB, OpenRouter and auth Secrets that do not exist yet, prompting for their values; replaces those named in `OCI_SECRETS_REPLACE`, keeping their other keys; restarts the Deployments that read a written Secret; prints the key names |
-| `make oci-deploy` | Checks the context, the arm64 manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml` (+ `values-oci-direct.yaml` when `OCI_EDGE=direct`); waits for rollout and the readiness probe; records the deployment in `data/oci-route.env` |
-| `make oci-refresh TAG=...` | Same, defaulting `TAG` and `OCI_EDGE` to the recorded ones |
-| `make oci-dns-check` | Direct edge only (skips on the Cloudflare edge, recorded or default). Resolves the A record of `OCI_INGRESS_HOST` (`dig`, else `host`, `nslookup` or `getent`) and fails unless it is exactly the box's public IP, naming the address to set at the DNS provider |
-| `make oci-status` | Logs in, then lists pods, the Ingress, Traefik middlewares and the recorded deployment |
-| `make oci-down` | Logs in and prints the target, then asks for the namespace name before deleting it. Neon and OpenRouter are external and untouched |
+| `make oci-infra-bootstrap` | One-time: creates the Object Storage bucket for Terraform state |
+| `make oci-infra-init` | Terraform init against that backend (`OWNER_ALIAS=`) |
+| `make oci-infra-plan` | Plans the box (`OWNER_ALIAS=`) |
+| `make oci-infra-rebuild` | Plans a replacement of the instance, wiping the cluster (`OWNER_ALIAS=`) |
+| `make oci-infra-apply` | Applies the saved plan (`OWNER_ALIAS=`, `CONFIRM_APPLY=`) and prints the post-apply checklist |
+| `make oci-infra-destroy` | Destroys the box, its network and the reserved IP (`OWNER_ALIAS=`, `CONFIRM_DESTROY=<alias>-free`) |
+| `make oci-infra-output` | Prints the Terraform outputs, `public_ip` among them |
+| `make oci-ssh` | Opens a shell on the box |
+| `make oci-kubeconfig` | Writes `~/.kube/sre-simulator-free` for the SSH tunnel |
+| `make oci-secrets` | Checks the context, creates the DB, OpenRouter and auth Secrets that do not exist yet from prompts, replaces those in `OCI_SECRETS_REPLACE` keeping their other keys, restarts the Deployments that read a written Secret, prints the key names |
+| `make oci-deploy` | Checks the context, the `linux/arm64` manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml` (+ `values-oci-direct.yaml` when `OCI_EDGE=direct`); waits for rollout and the public probe; records the deployment in `data/oci-route.env` |
+| `make oci-refresh` | Same, defaulting `TAG` and `OCI_EDGE` to the recorded ones |
+| `make oci-dns-check` | Direct edge only (skips on the Cloudflare edge, recorded or default). Resolves the A record of `OCI_INGRESS_HOST` and fails unless it is exactly the box's public IP, naming the address to set |
+| `make oci-status` | Lists pods, the Ingress, Traefik middlewares and the recorded deployment |
+| `make oci-down` | Asks for the namespace name, then deletes it. Neon and OpenRouter are external and untouched |
 
-The box is aarch64. A tag whose manifest has no `linux/arm64` entry is refused
-before Helm, because it would otherwise schedule and crashloop with
-`exec format error`.
+The box is aarch64: a tag whose manifest has no `linux/arm64` entry is refused
+before Helm, because it would otherwise crashloop with `exec format error`.
 
 ## Recovery
 
+- **SSH `REMOTE HOST IDENTIFICATION HAS CHANGED`**: expected only after the
+  instance was replaced. Compare the new fingerprint with the serial console
+  ([step 3](#3-reach-the-cluster)) before `ssh-keygen -R <ip>`; a mismatch is
+  not a rebuild, so do not connect.
+- **SSH times out**: your address is not in `ssh_allowed_cidrs`.
 - **Context refused**: export the right `KUBECONFIG`, or set
   `OCI_KUBE_API_SERVER` if the tunnel uses another local port.
 - **Cannot reach the k3s API**: the tunnel is down; reopen it.
@@ -252,9 +488,11 @@ before Helm, because it would otherwise schedule and crashloop with
   an empty model or API key value fails AI strict startup, both before
   readiness. A missing Secret or key fails the pod earlier, with
   `CreateContainerConfigError`; `make oci-deploy` checks for both before Helm.
-- **DNS mismatch**: update the A record at the DNS provider to the address
-  `make oci-dns-check` prints, wait out the old record's TTL, and rerun it.
+- **Probe fails right after a fresh deploy**: Traefik is still obtaining the
+  certificate; wait, then `make oci-refresh`.
+- **DNS mismatch**: set the A record to the address `make oci-dns-check`
+  prints, wait out the old record's TTL, and rerun it.
 - **Anonymous Easy 503 or chat 400 on a direct edge**: the release still
-  trusts `CF-Connecting-IP`; rerun with `OCI_EDGE=direct`.
+  trusts `CF-Connecting-IP`; `make oci-refresh OCI_EDGE=direct`.
 - **Roll back**: `helm -n sre-simulator rollback sre-simulator`, or
   `make oci-refresh TAG=<previous-tag>`.
