@@ -67,7 +67,12 @@ infra/crash.log
 # level, so infra/oci/ needs its own entries.
 infra/oci/.terraform/
 infra/oci/.terraform.lock.hcl
-infra/oci/.oci-backend.env
+# The R2 env file, the pre-R2 copy migrate-state reads (.legacy), and any
+# other variant; only the example is committed.
+infra/oci/.oci-backend.env*
+!infra/oci/.oci-backend.env.example
+# Pre-apply state backups (R2 has no object versioning).
+infra/oci/.state-backups/
 infra/oci/tfplan
 infra/oci/*.tfstate*
 infra/oci/terraform.tfvars

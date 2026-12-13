@@ -33,7 +33,10 @@ no second instance. The variable validations refuse to exceed it unless
 2. Terraform >= 1.10 (`use_lockfile` on the S3 backend; `versions.tf` pins the
    same floor, and the cross-variable validation below needs 1.9 of it).
 3. An SSH keypair.
-4. Optional but recommended: **upgrade the tenancy to Pay-As-You-Go.** Always
+4. For remote state: an R2 bucket and token on the Cloudflare account, and
+   `infra/oci/.oci-backend.env` ([State backend](#state-backend)). `curl`
+   with `--aws-sigv4` (7.75 or later) for `oci-infra-lock-probe`.
+5. Optional but recommended: **upgrade the tenancy to Pay-As-You-Go.** Always
    Free resources stay $0, but the idle-reclamation policy (see below) applies
    only to Always-Free-*only* tenancies.
 
@@ -99,6 +102,30 @@ packets still traverse the 50 Mbps-per-OCPU link, and the 10 TB/month egress
 cap is an availability *and* a billing risk. Cloudflare's proxy is the actual
 mitigation. Layered on top: Traefik `rateLimit` / `inFlightReq` middlewares,
 the application's own rate limiter, and Turnstile.
+
+### Operator access: an SSH tunnel, not Tailscale
+
+The Kubernetes API is reached through an SSH tunnel to the box
+(`make oci-kubeconfig` writes a kubeconfig for `https://127.0.0.1:6443`, and
+`ssh -N -L 6443:127.0.0.1:6443` carries it), with port 22 open in the NSG to
+the operator's own `/32` only and 6443 closed. The tunnel replaces Tailscale:
+there is no tailnet node on the box.
+
+- **Fewer moving parts.** sshd is already on the box and already the
+  break-glass path; the tunnel adds no daemon, no package and no second
+  identity to rotate.
+- **No third-party control plane.** A tailnet puts the coordination server
+  and its ACLs in the path to the API. With the tunnel the trust boundary is
+  the NSG rule and one SSH key.
+- **The cost, accepted.** Tailscale would need no inbound port at all; the
+  tunnel keeps port 22 open to one address. 6443 is closed to the internet
+  either way.
+
+Revisit it when the `/32` stops being stable (a home or mobile address that
+changes often enough that editing `ssh_allowed_cidrs` and re-applying becomes
+routine), when a second operator needs access (each would need their own
+address in the NSG and a key on the box), or when something other than a
+person, such as CI, has to reach the API.
 
 ### Why there is no IPv6
 
@@ -443,52 +470,220 @@ and it is the wider grant of the two.
 
 ## State backend
 
-`backend.tf` targets OCI Object Storage through its S3-compatible endpoint.
-`skip_s3_checksum = true` is load-bearing: it drops the SHA256 checksum
-Terraform asks the AWS SDK to compute — `x-amz-checksum-sha256` plus
-`x-amz-sdk-checksum-algorithm` — which OCI's S3 shim rejects.
+The state lives in a Cloudflare R2 bucket on the account that already serves
+Turnstile, reached through R2's
+[S3-compatible API](https://developers.cloudflare.com/r2/api/s3/api/) at
+`https://<account_id>.r2.cloudflarestorage.com` with region `auto`. It is off
+OCI on purpose: losing the tenancy must not take the description of the
+tenancy with it. The bucket holds this state and nothing else; the Neon
+backups have a bucket of their own.
 
-It does not leave the request checksum-free. Measured against Terraform 1.16.3
-with a logging stub endpoint, `PutObject` still carries the SDK's own default
-full-object `x-amz-checksum-crc32` with the flag set. Removing that one is the
-SDK's business rather than the backend block's, so the `oci-infra-*` targets
-export `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`, which was verified on
-the same stub to drop the header entirely. A bare `terraform init` run by hand
-should export it too.
+### Bucket and token
+
+Once, in the Cloudflare dashboard, under **R2 object storage**:
+
+1. **Create bucket** `sre-simulator-tfstate`, location Automatic, no
+   jurisdiction. A bucket created with a jurisdiction is served from
+   `https://<account_id>.<jurisdiction>.r2.cloudflarestorage.com`; put that in
+   `OCI_STATE_ENDPOINT`.
+2. **Overview → Account Details → API Tokens → Manage → Create Account API
+   token**, with permission **Object Read & Write** and **Apply to specific
+   buckets only: `sre-simulator-tfstate`**. Not Admin Read & Write, which can
+   create and delete buckets. Object Read & Write reads, writes, lists and
+   deletes objects in that bucket, which is every call the backend and its
+   lock make. A preset expiry is optional; the token then needs replacing
+   before it.
+3. Copy the **Access Key ID** and **Secret Access Key** it shows. Cloudflare
+   shows the secret once.
+4. Copy `.oci-backend.env.example` to `.oci-backend.env` beside it, fill in
+   `R2_ACCOUNT_ID` (Overview → Account Details), `OCI_STATE_BUCKET`,
+   `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, and `chmod 600` it. Every
+   target that uses the key pair refuses the file while group or others can
+   read it.
+5. `make oci-infra-lock-probe` ([State locking](#state-locking)).
+
+Then `make oci-infra-init OWNER_ALIAS=<alias>` on a fresh checkout, or
+[the migration](#moving-the-state-off-oci-object-storage) on one that still
+uses the OCI bucket.
+
+### Backend settings
+
+`backend.tf` holds the settings that never change; `oci-infra-init` supplies
+the rest as `-backend-config` from `.oci-backend.env`. These are the ones in
+Cloudflare's own
+[R2 backend example](https://developers.cloudflare.com/terraform/advanced-topics/remote-backend/),
+plus the lock:
+
+| Setting | Why |
+| --- | --- |
+| `bucket`, `key`, `region`, `endpoints.s3` | From the env file and the alias at init. `region = "auto"` is the only region R2 has; the endpoint is composed from `R2_ACCOUNT_ID` |
+| `use_lockfile = true` | The lock; see below |
+| `use_path_style = true` | Bucket in the path of the endpoint URL, not in its host name |
+| `skip_region_validation` | `auto` is not an AWS region name |
+| `skip_credentials_validation` | No STS to validate the key against |
+| `skip_requesting_account_id` | No STS or IAM to look an account ID up in |
+| `skip_metadata_api_check` | No EC2 metadata service to find credentials in |
+| `skip_s3_checksum = true` | Drops the SHA-256 checksum Terraform asks for; see below |
+
+There is no `key` in `backend.tf`, and no `bucket` or `region` either, so a
+bare `terraform init` fails closed instead of picking a shared object. The
+flags are the same ones the OCI Object Storage bucket used, which is why
+rolling back to it is a re-init with the old env file.
+
+### Checksums
+
+`skip_s3_checksum = true` drops the SHA-256 checksum Terraform asks the AWS
+SDK to compute: `x-amz-checksum-sha256` plus `x-amz-sdk-checksum-algorithm`,
+measured on Terraform 1.16.3 against a logging stub. R2's API reference lists
+SHA-256, CRC-32 and CRC-32C as composite (multipart) checksums only and
+CRC-64/NVME as the one full-object checksum, so a single `PutObject` carrying
+either of the first two is not a combination R2 documents.
+
+The flag does not leave the request checksum-free. With it set, `PutObject`
+still carries the SDK's own default full-object `x-amz-checksum-crc32`
+(measured on the same stub). Removing that one is the SDK's business rather
+than the backend block's, so the `oci-infra-*` targets export
+`AWS_REQUEST_CHECKSUM_CALCULATION=when_required`; on the stub that left no
+`x-amz-checksum-*` header at all. A `terraform` command run by hand should
+export it too.
 
 ### State locking
 
 `use_lockfile = true` is on, which is why `versions.tf` floors at Terraform
-1.10. Terraform writes a `<key>.tflock` object with `If-None-Match: *` and
-deletes it on release — verified as the actual wire behaviour on 1.16.3 against
-the same stub endpoint (`PUT …tflock` with the precondition, `GET` on release,
-`DELETE`). Without it, two operators sharing one `OCI_STATE_KEY` can apply
-concurrently and the second write silently discards the first; bucket
-versioning recovers the object afterwards but does not prevent the race.
+1.10. Terraform writes a `<key>.tflock` object with `If-None-Match: *`, reads
+it back on release and deletes it, measured on 1.16.3 against a stub; with the
+lock held, a second `plan` fails with `412 PreconditionFailed` and `Error
+acquiring the state lock`. Without it, two operators sharing one key can apply
+concurrently and the second write silently discards the first.
 
-**Confirm the precondition is honoured on the real bucket before relying on
-it.** The lock is only as good as OCI's handling of `If-None-Match`, and that
-cannot be tested without the tenancy. Run the same conditional create twice:
+R2 documents `If-None-Match` on `PutObject` as supported and its conditional
+headers as "evaluated atomically against the committed bucket state", so the
+lock should hold. That is the documentation, not a test of the bucket. Before
+relying on it, run:
 
 ```bash
-aws --endpoint-url "https://<namespace>.compat.objectstorage.<region>.oraclecloud.com" \
-  s3api put-object --bucket "<bucket>" --key locking-probe --if-none-match '*' --body /dev/null
-# repeat the identical command; it must fail with PreconditionFailed (412)
-aws --endpoint-url "https://<namespace>.compat.objectstorage.<region>.oraclecloud.com" \
-  s3api delete-object --bucket "<bucket>" --key locking-probe
+make oci-infra-lock-probe
 ```
 
-If the second call succeeds instead of returning 412, the shim overwrites
-rather than refusing, two simultaneous applies would each believe they hold the
-lock, and the mitigation falls back to the alias-derived key plus not sharing
-one. Either way the ordinary single-operator case is unshared.
+It runs the lock's own lifecycle on a throwaway `tflock-probe-*` key: a
+conditional create (want `200`), a read (`200`), a second conditional create
+(`412`) and a delete (`204`). curl signs the requests itself and gets the key
+pair on stdin, never in its argv. The read and the delete also prove the
+token may do what releasing a lock needs.
 
-The credentials are **Customer Secret Keys** (an access-key/secret pair
-generated once in the console), not the API signing key the provider uses.
-Terraform reads them from the environment as `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`; the Makefile exports both out of `.oci-backend.env`,
-but a bare `terraform init` run by hand has to export them itself — and has to
-pass `-backend-config=key=<alias>-free-sre-simulator.tfstate` as well.
+If the second create returns `200`, R2 overwrote instead of refusing, two
+simultaneous applies would each believe they hold the lock, and the
+protection falls back to the alias-derived key: one operator per key, which is
+the ordinary case anyway.
+
+### No versioning, so a backup before every write
+
+R2 does not implement object versioning (`PutBucketVersioning` is in its list
+of unimplemented operations), so the bucket cannot hand back a state that a bad
+apply overwrote. `oci-infra-apply` and `oci-infra-destroy` therefore run
+`terraform state pull` into `infra/oci/.state-backups/<alias>-free-sre-simulator-<UTC time>-<random>.tfstate`
+before they touch anything: mode 0600, never overwritten, gitignored. A pull
+that fails stops the target before Terraform writes. `make
+oci-infra-state-backup OWNER_ALIAS=<alias>` takes one on demand, for example
+before a `terraform state` command run by hand.
+
+The backups are local, so they cover a bad write, not a lost laptop; R2 holds
+the current state, and the two together survive either loss. Nothing prunes
+them. Restoring one is `terraform state push <file>`, which refuses a file
+whose serial is lower than the bucket's; `-force` overrides that and is the
+deliberate act it should be.
+
+### Moving the state off OCI Object Storage
+
+One time, for a checkout whose `.terraform/` is still bound to the OCI bucket.
+
+1. Move the old file aside and write the new one. `migrate-state` reads the old
+   settings from `.oci-backend.env.legacy`:
+
+   ```bash
+   cd infra/oci
+   mv .oci-backend.env .oci-backend.env.legacy
+   cp .oci-backend.env.example .oci-backend.env   # fill in, as above
+   chmod 600 .oci-backend.env .oci-backend.env.legacy
+   cd ../..
+   ```
+
+2. Confirm the baseline, so a non-empty plan afterwards means the migration
+   and not older drift:
+
+   ```bash
+   make oci-infra-plan OWNER_ALIAS=<alias> OCI_BACKEND_ENV_FILE=.oci-backend.env.legacy
+   make oci-infra-lock-probe
+   ```
+
+   The plan must say `No changes`.
+
+3. Migrate. This is a single-operator procedure: stop every apply against
+   the OCI backend, on every machine, first. No lock spans the two buckets.
+
+   ```bash
+   make oci-infra-migrate-state OWNER_ALIAS=<alias>
+   ```
+
+   It (1) pulls the state from the old bucket with the legacy key pair into
+   `.state-backups/`, (2) re-initialises against R2 with `-reconfigure`,
+   (3) `terraform state push`es the backup there, (4) reads it back and
+   compares it with the backup, and (5) runs `terraform plan
+   -detailed-exitcode`, which must report no changes. Any failure after step 1
+   prints the rollback command.
+
+The old bucket is only ever read. Push keeps Terraform's own guards (it
+refuses another lineage or a lower serial, and `-force` is never passed), so a
+bucket that already holds a different state is not overwritten. Into an empty
+key Terraform writes the state under a **new lineage at serial 1**, measured
+on 1.16.3 for `state push` and for `init -migrate-state` alike, so the
+read-back is compared on everything except lineage, serial and
+`terraform_version`.
+
+**Why not `terraform init -migrate-state`.** It opens the old and the new
+backend in one process, with one environment, so both read the same
+`AWS_ACCESS_KEY_ID`, and the two buckets have different key pairs. Measured on
+1.16.3 against two stubs: the migration stops at `InvalidAccessKeyId` listing
+the old bucket with the new key. The ways around it put a secret where this
+root never puts one: `-backend-config=secret_key=...` lands in argv and, in
+plain text, in `.terraform/terraform.tfstate` (measured); a named profile
+needs a second credentials file.
+
+**Rollback.** Until the first apply against R2, the old bucket still holds the
+current state, so going back is a re-bind:
+
+```bash
+make oci-infra-reinit OWNER_ALIAS=<alias> OCI_BACKEND_ENV_FILE=.oci-backend.env.legacy
+make oci-infra-plan   OWNER_ALIAS=<alias> OCI_BACKEND_ENV_FILE=.oci-backend.env.legacy
+```
+
+After an apply against R2 the old copy is stale. Take
+`make oci-infra-state-backup OWNER_ALIAS=<alias>` first, re-bind as above,
+then push that backup from `infra/oci` with the legacy key pair in the
+environment: `terraform state push -force .state-backups/<file>`. `-force` is
+needed because the R2 copy carries the new lineage.
+
+**Other checkouts.** A second machine still bound to the OCI bucket gets
+`Backend configuration changed` from `oci-infra-init`. Give it the new
+`.oci-backend.env` and run `make oci-infra-reinit OWNER_ALIAS=<alias>`, never
+`-migrate-state`: its copy of the old bucket is not newer than R2's.
+
+**Retiring the old bucket**, by hand, once a few applies have gone through R2:
+in the OCI console, Object Storage, the state bucket, delete its objects
+(versioning was on, so delete the previous versions too, or the bucket will
+not delete), then the bucket. Delete the Customer Secret Key under your user
+and `infra/oci/.oci-backend.env.legacy`. Nothing in this repository automates
+it.
+
+### Credentials
+
+The key pair is the R2 token's S3 credentials. Terraform reads them from the
+environment as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`; the Makefile
+exports both out of `.oci-backend.env` and never puts them in argv or in
+`-backend-config`, which Terraform would write in plain text into
+`.terraform/terraform.tfstate`. A bare `terraform init` run by hand has to
+export them itself, together with `AWS_REQUEST_CHECKSUM_CALCULATION`, and has
+to pass `-backend-config=key=<alias>-free-sre-simulator.tfstate`:
 `backend.tf` carries **no default key**, so a manual init that omits it stops
 with `The attribute "key" is required by the backend` rather than quietly
 picking a shared object. Prefer `make oci-infra-init`, which derives the key.
@@ -496,11 +691,21 @@ picking a shared object. Prefer `make oci-infra-init`, which derives the key.
 ### `.oci-backend.env` is data, not makefile text
 
 The Makefile reads the file as `KEY=VALUE` lines and binds only these seven
-keys: `OCI_STATE_BUCKET`, `OCI_STATE_NAMESPACE`, `OCI_STATE_REGION`,
-`OCI_STATE_COMPARTMENT_OCID`, `OCI_STATE_ENDPOINT`, `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`. Blank lines, `#` comments, a trailing `# note`, an
-`export` prefix, spaces around the equals and CRLF line endings are all
-accepted; the value itself may not contain whitespace.
+keys: `R2_ACCOUNT_ID`, `OCI_STATE_BUCKET`, `OCI_STATE_ENDPOINT`,
+`OCI_STATE_REGION`, `OCI_STATE_NAMESPACE`, `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY`; other keys are ignored. Blank lines, `#` comments, a
+trailing `# note`, an `export` prefix, spaces around the equals and CRLF line
+endings are all accepted; the value itself may not contain whitespace.
+
+Which bucket the file names follows from which key it sets. `R2_ACCOUNT_ID`
+composes `https://<id>.r2.cloudflarestorage.com` with region `auto`;
+`OCI_STATE_NAMESPACE`, which only `.oci-backend.env.legacy` should carry,
+composes the old Object Storage endpoint with region `eu-frankfurt-1`. A file
+with both is refused rather than resolved, and an explicit
+`OCI_STATE_ENDPOINT` or `OCI_STATE_REGION` beats either composition. Every
+value except the key pair is checked against a character allowlist at parse
+time, because it is interpolated into a shell command line; the key pair goes
+only into Terraform's and curl's environment and stdin.
 
 Anything else — a `KEY := value` makefile assignment, a bare `$(shell ...)`,
 a target — is refused **by line number** rather than ignored, because under
@@ -543,11 +748,6 @@ therefore done by sharing the `OWNER_ALIAS` it is derived from — which is the
 point, because the key and the resource names the plan carries then cannot say
 different things.
 
-Worth stating plainly, because it partly defeats the purpose: this makes the
-free path depend on the OCI tenancy for its own state. Back it up —
-`terraform state pull > backup-$(date +%F).tfstate` — and note that deleting
-`backend.tf` falls back to local state with no other change.
-
 ## Idle reclamation
 
 OCI reclaims Always Free instances idle for over 7 days (95th-percentile CPU
@@ -557,9 +757,10 @@ low-traffic demo.
 - Primary mitigation: upgrade the tenancy to Pay-As-You-Go. The policy applies
   only to Always-Free-only tenancies, and Always Free resources remain $0.
 - Secondary: this root plus cloud-init makes a rebuild roughly 15 minutes with
-  no manual steps, provided state and DNS are backed up. The reserved public
-  IP survives instance replacement, so the A record changes only when the
-  public IP resource itself is recreated (a full destroy, or a reclaimed
+  no manual steps: the state is in R2, outside the tenancy, and DNS is at the
+  DNS provider. The reserved public IP survives instance replacement, so the
+  A record changes only when the public IP resource itself is recreated (a
+  full destroy, or a reclaimed
   tenancy). Confirm it after every apply with `make oci-dns-check`; a proxied
   Cloudflare record answers with Cloudflare's addresses, so the check skips
   the Cloudflare edge.

@@ -554,7 +554,7 @@ oci_dns_check() {
   fi
   if [ -z "$expected" ]; then
     # Through infra/oci's Makefile, not a bare `terraform output`: that
-    # Makefile is what loads the Object Storage backend credentials from
+    # Makefile is what loads the R2 state-bucket credentials from
     # .oci-backend.env, and without them the remote state cannot be read.
     require_cli terraform || return 1
     if ! expected=$("${MAKE:-make}" -s --no-print-directory -C "${SCRIPT_DIR}/../infra/oci" \

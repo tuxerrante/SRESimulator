@@ -347,11 +347,29 @@ assert_contains 'kubernetes.default.svc' "$K8S_API_FILE"
 # the property worth locking is not the exit code but that terraform is never
 # *reached* with a key nobody chose. A recording stub on PATH answers that
 # directly and keeps the section free of a real terraform.
+# Section 20 drives the state-backup and migration recipes, which read state
+# back from terraform, so the stub can also answer `state pull` from a fixture
+# (STUB_STATE_FILE; STUB_READBACK_FILE instead for every pull after the first,
+# tracked in STUB_PULL_SEEN), fail it (STUB_PULL_FAIL), and exit with a chosen
+# code from `plan -detailed-exitcode` (STUB_PLAN_EXIT), or fail `init`
+# (STUB_INIT_FAIL). Unset, it records and exits 0 as it always did.
 cat > "$TERRAFORM_STUB_DIR/terraform" <<STUB
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$TERRAFORM_ARGV_FILE"
 printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' \
   "\${AWS_ACCESS_KEY_ID-}" "\${AWS_SECRET_ACCESS_KEY-}" >> "$TERRAFORM_ENV_FILE"
+case "\$*" in
+  "state pull")
+    [ -z "\${STUB_PULL_FAIL-}" ] || exit 1
+    if [ -n "\${STUB_READBACK_FILE-}" ] && [ -e "\${STUB_PULL_SEEN-}" ]; then
+      cat "\$STUB_READBACK_FILE"
+    elif [ -n "\${STUB_STATE_FILE-}" ]; then
+      cat "\$STUB_STATE_FILE"
+      [ -z "\${STUB_PULL_SEEN-}" ] || : > "\$STUB_PULL_SEEN"
+    fi ;;
+  plan*-detailed-exitcode*) exit "\${STUB_PLAN_EXIT:-0}" ;;
+  init*) [ -z "\${STUB_INIT_FAIL-}" ] || exit 1 ;;
+esac
 STUB
 chmod +x "$TERRAFORM_STUB_DIR/terraform"
 
@@ -633,22 +651,17 @@ assert_contains "Terraform >= 1.$REQUIRED_MINOR" "$ROOT_DIR/infra/oci/README.md"
 assert_contains 'export AWS_REQUEST_CHECKSUM_CALCULATION' "$OCI_MAKEFILE"
 
 # --- 14. every backend value that reaches a shell is vetted at parse time --
-# OWNER_ALIAS was guarded in an earlier round and the four state settings
-# beside it were not, though they arrive on the same two channels and land in
-# the same recipes: `oci os bucket create --name "..."` and terraform's
-# -backend-config arguments. Both attacks below were reproduced against
-# recipes copied verbatim from the makefile before the guard existed.
+# OWNER_ALIAS was guarded in an earlier round and the state settings beside it
+# were not, though they arrive on the same two channels and land in the same
+# recipes: terraform's double-quoted -backend-config arguments and the lock
+# probe's URL. Both attacks below were reproduced against recipes copied
+# verbatim from the makefile before the guard existed.
 #
 # Executed rather than grepped, for the reason section 8 gives: a string
 # assertion had already approved an exploitable makefile. The canary is the
 # half that matters -- an exit code alone cannot tell "refused" from "ran the
 # payload and then failed for some unrelated reason".
 OCI_CANARY="$OCI_MAKE_DIR/pwned"
-cat > "$TERRAFORM_STUB_DIR/oci" <<'STUB'
-#!/usr/bin/env bash
-exit 0
-STUB
-chmod +x "$TERRAFORM_STUB_DIR/oci"
 
 oci_make_raw() {
   PATH="$TERRAFORM_STUB_DIR:$PATH" make -C "$OCI_MAKE_DIR" "$@" >/dev/null 2>&1
@@ -677,8 +690,12 @@ backend_value_is_refused "a \$(shell ...) OCI_STATE_BUCKET" \
   "OCI_STATE_BUCKET=\$(shell touch $OCI_CANARY)" help
 backend_value_is_refused "a \$(shell ...) OCI_STATE_REGION" \
   "OCI_STATE_REGION=\$(shell touch $OCI_CANARY)" help
-backend_value_is_refused "a \$(shell ...) OCI_STATE_COMPARTMENT_OCID" \
-  "OCI_STATE_COMPARTMENT_OCID=\$(shell touch $OCI_CANARY)" help
+backend_value_is_refused "a \$(shell ...) R2_ACCOUNT_ID" \
+  "R2_ACCOUNT_ID=\$(shell touch $OCI_CANARY)" help
+backend_value_is_refused "a \$(shell ...) STATE_BACKUP_STAMP" \
+  "STATE_BACKUP_STAMP=\$(shell touch $OCI_CANARY)" help
+backend_value_is_refused "a \$(shell ...) OCI_LEGACY_BACKEND_ENV_FILE" \
+  "OCI_LEGACY_BACKEND_ENV_FILE=\$(shell touch $OCI_CANARY)" help
 backend_value_is_refused "a \$(shell ...) OCI_STATE_ENDPOINT" \
   "OCI_STATE_ENDPOINT=\$(shell touch $OCI_CANARY)" help
 
@@ -694,11 +711,14 @@ fi
 
 # The second attack, and the one -n cannot see: the value closes the double
 # quote the recipe wrote and the rest runs as its own command. Run for real
-# against oci-infra-bootstrap, where the bucket name is interpolated into
-# `oci os bucket create --name "..."`, with `oci` stubbed out.
+# against oci-infra-init, where the bucket name is interpolated into
+# `-backend-config="bucket=..."`, with terraform stubbed out.
 backend_value_is_refused "a quote-closing OCI_STATE_BUCKET" \
   "OCI_STATE_BUCKET=x\"; touch $OCI_CANARY; echo \"" \
-  OCI_STATE_COMPARTMENT_OCID=ocid1.compartment.oc1..aaaa bootstrap
+  OWNER_ALIAS=jdoe R2_ACCOUNT_ID=abc123 init
+backend_value_is_refused "a quote-closing R2_ACCOUNT_ID" \
+  "R2_ACCOUNT_ID=x\"; touch $OCI_CANARY; echo \"" \
+  OWNER_ALIAS=jdoe OCI_STATE_BUCKET=b init
 
 # .oci-backend.env is the channel with no other validation on it -- an
 # operator-edited file make reads directly -- so the guard has to sit after
@@ -707,7 +727,7 @@ OCI_ENV_FIXTURE="$OCI_MAKE_DIR/backend.env"
 printf 'OCI_STATE_BUCKET=x"; touch %s; echo "\n' "$OCI_CANARY" > "$OCI_ENV_FIXTURE"
 rm -f "$OCI_CANARY"
 if oci_make_raw "OCI_BACKEND_ENV_FILE=$OCI_ENV_FIXTURE" \
-  OCI_STATE_COMPARTMENT_OCID=ocid1.compartment.oc1..aaaa bootstrap; then
+  OWNER_ALIAS=jdoe R2_ACCOUNT_ID=abc123 init; then
   fail "infra/oci/Makefile accepted a quote-closing OCI_STATE_BUCKET from the env file"
 fi
 if [ -e "$OCI_CANARY" ]; then
@@ -758,10 +778,13 @@ OCI_DOTENV_FIXTURE="$OCI_MAKE_DIR/dotenv.env"
 # real credentials in their environment, and they must neither reach the
 # recording stub's log nor stand in for the fixture values the happy path
 # asserts on.
+# Each fixture is made private first: init refuses an env file that group or
+# others can read (section 20 locks that), and these runs are about parsing.
 dotenv_make() {
   : > "$TERRAFORM_ARGV_FILE"
   : > "$TERRAFORM_ENV_FILE"
   rm -f "$OCI_CANARY"
+  chmod 600 "$OCI_DOTENV_FIXTURE"
   PATH="$TERRAFORM_STUB_DIR:$PATH" \
     env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
     make -C "$OCI_MAKE_DIR" OCI_BACKEND_ENV_FILE="$OCI_DOTENV_FIXTURE" "$@" \
@@ -1110,35 +1133,51 @@ if ! PATH="$TERRAFORM_STUB_DIR:$PATH" make -n -C "$OCI_MAKE_DIR" \
   fail "the override hardening broke a well-formed oci-infra-plan"
 fi
 
-# --- 17. bootstrap creates the bucket the backend then looks for ----------
-# oci-infra-bootstrap creates the state bucket and oci-infra-init points the S3
-# backend at OCI_STATE_REGION. The create used to pass no --region at all, so
-# it landed wherever `oci setup config` last pointed: the create succeeds, the
-# target prints an endpoint for a region the bucket is not in, and init then
-# fails looking for a bucket that exists somewhere else. Both halves must read
-# the same variable, so both are rendered with a non-default value and must
-# carry it -- a default-valued check would pass on a hardcoded region.
-BOOTSTRAP_REGION_RENDER="$(
+# --- 17. the backend config names R2, and one backend at a time ------------
+# The env file says which bucket holds the state by which key it sets: an R2
+# account ID, or the legacy OCI namespace that migrate-state and a rollback
+# still read. Rendered with -n, because what matters is the argv terraform
+# would get: R2's endpoint with its one region, `auto`, or the old bucket's
+# endpoint and region -- never a mix of the two.
+init_render() {
   PATH="$TERRAFORM_STUB_DIR:$PATH" make -n -C "$OCI_MAKE_DIR" \
-    OCI_BACKEND_ENV_FILE=/dev/null bootstrap \
-    OCI_STATE_REGION=us-ashburn-1 OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n \
-    OCI_STATE_COMPARTMENT_OCID=ocid1.compartment.oc1..x 2>&1
-)"
+    OCI_BACKEND_ENV_FILE=/dev/null init OWNER_ALIAS=jdoe OCI_STATE_BUCKET=b "$@" 2>&1
+}
 
-case "$BOOTSTRAP_REGION_RENDER" in
-  *'--region "us-ashburn-1"'*) : ;;
-  *) fail "oci-infra-bootstrap creates the bucket without OCI_STATE_REGION; it would land in whatever region the OCI CLI profile selects" ;;
+R2_RENDER="$(init_render R2_ACCOUNT_ID=0123abcd)"
+case "$R2_RENDER" in
+  *'endpoints={s3=\"https://0123abcd.r2.cloudflarestorage.com\"}'*) : ;;
+  *) fail "oci-infra-init does not compose the R2 endpoint from R2_ACCOUNT_ID: $R2_RENDER" ;;
+esac
+case "$R2_RENDER" in
+  *'-backend-config="region=auto"'*) : ;;
+  *) fail "oci-infra-init does not default the region to auto for R2: $R2_RENDER" ;;
 esac
 
-INIT_REGION_RENDER="$(
-  PATH="$TERRAFORM_STUB_DIR:$PATH" make -n -C "$OCI_MAKE_DIR" \
-    OCI_BACKEND_ENV_FILE=/dev/null init OWNER_ALIAS=jdoe \
-    OCI_STATE_REGION=us-ashburn-1 OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n 2>&1
-)"
+LEGACY_RENDER="$(init_render OCI_STATE_NAMESPACE=frns)"
+case "$LEGACY_RENDER" in
+  *'region=eu-frankfurt-1'*'https://frns.compat.objectstorage.eu-frankfurt-1.oraclecloud.com'*) : ;;
+  *) fail "the legacy OCI file no longer composes the old endpoint and region, so a rollback cannot reach the old bucket: $LEGACY_RENDER" ;;
+esac
 
-case "$INIT_REGION_RENDER" in
-  *us-ashburn-1*) : ;;
-  *) fail "oci-infra-init does not carry OCI_STATE_REGION, so section 17 is comparing bootstrap against nothing" ;;
+# An explicit endpoint still wins: it is how a bucket created with a
+# jurisdiction (https://<id>.eu.r2.cloudflarestorage.com) is reached.
+EU_RENDER="$(init_render R2_ACCOUNT_ID=0123abcd \
+  OCI_STATE_ENDPOINT=https://0123abcd.eu.r2.cloudflarestorage.com)"
+case "$EU_RENDER" in
+  *'s3=\"https://0123abcd.eu.r2.cloudflarestorage.com\"'*) : ;;
+  *) fail "an explicit OCI_STATE_ENDPOINT no longer beats the composed R2 one: $EU_RENDER" ;;
+esac
+
+# Both keys at once is the half-edited file: R2_ACCOUNT_ID added beside the
+# old settings instead of in a fresh file. Which bucket gets the state is not
+# guessed.
+if BOTH_RENDER="$(init_render R2_ACCOUNT_ID=0123abcd OCI_STATE_NAMESPACE=frns)"; then
+  fail "oci-infra-init accepted both R2_ACCOUNT_ID and OCI_STATE_NAMESPACE"
+fi
+case "$BOTH_RENDER" in
+  *'sets both R2_ACCOUNT_ID and OCI_STATE_NAMESPACE'*) : ;;
+  *) fail "both backends set was refused for another reason: $BOTH_RENDER" ;;
 esac
 
 # --- 18. the oci-shape-e2e job --------------------------------------------
@@ -1268,5 +1307,296 @@ for shell_caller in integration-test integration-test-mssql \
 default checkout, so its GITHUB_TOKEN sits in .git/config where that shell \
 can read it; set persist-credentials: false on its checkout"
 done
+
+# --- 20. R2 state: backups, the migration, the lock probe -----------------
+# R2 has no object versioning, so the bucket cannot hand back a state a bad
+# apply overwrote; apply and destroy copy the current state aside first. The
+# move off OCI is a one-time sequence that has to read with one key pair and
+# write with another. And whether the lock holds is a property of the real
+# bucket, which only a probe of that bucket can show. All three are recipes,
+# so all three are executed here against the recording stub.
+#
+# A fresh directory, because section 12 left a recorded backend and a tfplan
+# in OCI_MAKE_DIR that would decide these runs.
+R2_DIR="$OCI_MAKE_DIR/r2"
+mkdir -p "$R2_DIR/.terraform"
+cp "$ROOT_DIR/infra/oci/Makefile" "$R2_DIR/Makefile"
+R2_STATE="$R2_DIR/state.fixture"
+cat > "$R2_STATE" <<'STATE'
+{
+  "version": 4,
+  "terraform_version": "1.16.3",
+  "serial": 7,
+  "lineage": "d43ca9c4-3bd5-d25e-8f90-d956073ec303",
+  "outputs": {},
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "oci_core_instance",
+      "name": "k3s",
+      "instances": []
+    }
+  ],
+  "check_results": null
+}
+STATE
+
+# Recorded the way terraform 1.16.3 writes it (captured from a real init
+# against a stub, trimmed): the legacy OCI endpoint, the alias's key.
+record_backend() {
+  cat > "$R2_DIR/.terraform/terraform.tfstate" <<RECORDED
+{
+  "version": 3,
+  "terraform_version": "1.16.3",
+  "backend": {
+    "type": "s3",
+    "config": {
+      "bucket": "oci-tfstate",
+      "endpoints": {
+        "dynamodb": null,
+        "iam": null,
+        "s3": "$1",
+        "sso": null,
+        "sts": null
+      },
+      "key": "jdoe-free-sre-simulator.tfstate",
+      "region": "eu-frankfurt-1",
+      "use_lockfile": true,
+      "use_path_style": true
+    },
+    "hash": 3149818719
+  }
+}
+RECORDED
+}
+LEGACY_ENDPOINT='https://frns.compat.objectstorage.eu-frankfurt-1.oraclecloud.com'
+R2_ENDPOINT='https://0123abcd.r2.cloudflarestorage.com'
+record_backend "$LEGACY_ENDPOINT"
+
+printf 'OCI_STATE_BUCKET=sre-simulator-tfstate\nR2_ACCOUNT_ID=0123abcd\nAWS_ACCESS_KEY_ID=r2-fixture-key\nAWS_SECRET_ACCESS_KEY=r2-fixture-secret\n' \
+  > "$R2_DIR/.oci-backend.env"
+printf 'OCI_STATE_BUCKET=oci-tfstate\nOCI_STATE_NAMESPACE=frns\nAWS_ACCESS_KEY_ID=oci-fixture-key\nAWS_SECRET_ACCESS_KEY=oci-fixture-secret\n' \
+  > "$R2_DIR/.oci-backend.env.legacy"
+chmod 600 "$R2_DIR/.oci-backend.env" "$R2_DIR/.oci-backend.env.legacy"
+
+R2_OUT="$R2_DIR/out"
+r2_make() {
+  : > "$TERRAFORM_ARGV_FILE"
+  : > "$TERRAFORM_ENV_FILE"
+  rm -rf "$R2_DIR/.state-backups"
+  PATH="$TERRAFORM_STUB_DIR:$PATH" \
+    env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
+    make -C "$R2_DIR" "$@" > "$R2_OUT" 2>&1
+}
+
+# A loose env file is refused before terraform runs: it holds the bucket's
+# key pair. Mode is the whole question, so the same file passes at 0600.
+chmod 644 "$R2_DIR/.oci-backend.env"
+if r2_make init OWNER_ALIAS=jdoe; then
+  fail "oci-infra-init used an env file that group and others can read"
+fi
+[ -s "$TERRAFORM_ARGV_FILE" ] &&
+  fail "oci-infra-init reached terraform with a world-readable env file: $(cat "$TERRAFORM_ARGV_FILE")"
+grep -Fq 'chmod 600' "$R2_OUT" ||
+  fail "the env-file refusal does not say how to fix it: $(cat "$R2_OUT")"
+chmod 600 "$R2_DIR/.oci-backend.env"
+r2_make init OWNER_ALIAS=jdoe ||
+  fail "oci-infra-init refused a private env file: $(cat "$R2_OUT")"
+
+# init never reconfigures; reinit always does, and the command line cannot
+# hand init the flag (it lands unquoted in argv, like TF_PLAN_REPLACE).
+grep -Fq -- '-reconfigure' "$TERRAFORM_ARGV_FILE" &&
+  fail "oci-infra-init passed -reconfigure: $(cat "$TERRAFORM_ARGV_FILE")"
+r2_make init OWNER_ALIAS=jdoe TF_INIT_FLAGS=-migrate-state ||
+  fail "oci-infra-init refused a command-line TF_INIT_FLAGS instead of ignoring it"
+grep -Fq -- '-migrate-state' "$TERRAFORM_ARGV_FILE" &&
+  fail "a command-line TF_INIT_FLAGS reached terraform: $(cat "$TERRAFORM_ARGV_FILE")"
+r2_make reinit OWNER_ALIAS=jdoe ||
+  fail "oci-infra-reinit failed: $(cat "$R2_OUT")"
+grep -Eq '^init -reconfigure .*s3=\\?"https://0123abcd\.r2\.cloudflarestorage\.com' "$TERRAFORM_ARGV_FILE" ||
+  fail "oci-infra-reinit did not reconfigure against R2: $(cat "$TERRAFORM_ARGV_FILE")"
+
+# apply copies the state aside before it writes, privately, and in that order.
+: > "$R2_DIR/tfplan"
+if ! STUB_STATE_FILE="$R2_STATE" r2_make apply OWNER_ALIAS=jdoe CONFIRM_APPLY=jdoe; then
+  fail "oci-infra-apply failed with a readable state: $(cat "$R2_OUT")"
+fi
+case "$(tr '\n' '|' < "$TERRAFORM_ARGV_FILE")" in
+  "state pull|apply tfplan|"*) : ;;
+  *) fail "oci-infra-apply did not back the state up before applying: $(cat "$TERRAFORM_ARGV_FILE")" ;;
+esac
+R2_BACKUP="$(find "$R2_DIR/.state-backups" -name 'jdoe-free-sre-simulator-*.tfstate')"
+if [ -z "$R2_BACKUP" ] || ! cmp -s "$R2_BACKUP" "$R2_STATE"; then
+  fail "the pre-apply backup is missing or differs from the state: [$R2_BACKUP]"
+fi
+[ -n "$(find "$R2_BACKUP" -perm 600)" ] ||
+  fail "the pre-apply backup is not mode 0600: $(ls -ln "$R2_BACKUP")"
+
+# An unreadable state is no backup, and no backup is no apply.
+if STUB_PULL_FAIL=1 r2_make apply OWNER_ALIAS=jdoe CONFIRM_APPLY=jdoe; then
+  fail "oci-infra-apply went ahead when the state could not be backed up"
+fi
+grep -Fq 'apply tfplan' "$TERRAFORM_ARGV_FILE" &&
+  fail "oci-infra-apply reached terraform apply without a backup: $(cat "$TERRAFORM_ARGV_FILE")"
+
+# destroy is the other writer.
+if ! STUB_STATE_FILE="$R2_STATE" r2_make destroy OWNER_ALIAS=jdoe CONFIRM_DESTROY=jdoe-free; then
+  fail "oci-infra-destroy failed with a readable state: $(cat "$R2_OUT")"
+fi
+case "$(tr '\n' '|' < "$TERRAFORM_ARGV_FILE")" in
+  "state pull|destroy -var owner_alias=jdoe|") : ;;
+  *) fail "oci-infra-destroy did not back the state up before destroying: $(cat "$TERRAFORM_ARGV_FILE")" ;;
+esac
+
+# Every target that hands terraform or curl the key pair refuses a loose env
+# file, through one shared prerequisite rather than a line in each recipe. The
+# loop is the inventory: a target added without the prerequisite reaches
+# terraform here. tfplan is present so apply gets as far as it can.
+chmod 644 "$R2_DIR/.oci-backend.env"
+for target in init reinit plan rebuild apply destroy state-backup migrate-state \
+    lock-probe output output-public-ip kubeconfig ssh; do
+  if r2_make "$target" OWNER_ALIAS=jdoe CONFIRM_APPLY=jdoe CONFIRM_DESTROY=jdoe-free; then
+    fail "$target ran with an env file that group and others can read"
+  fi
+  [ -s "$TERRAFORM_ARGV_FILE" ] &&
+    fail "$target reached terraform with a loose env file: $(cat "$TERRAFORM_ARGV_FILE")"
+  grep -Fq 'chmod 600' "$R2_OUT" ||
+    fail "$target was refused, but not by the env-file check: $(head -3 "$R2_OUT")"
+done
+chmod 600 "$R2_DIR/.oci-backend.env"
+
+# A saved plan records the backend it was made under, and applying it uses
+# that record. So a successful init or reinit discards tfplan, and a failed
+# one leaves it, since nothing was rebound.
+r2_make init OWNER_ALIAS=jdoe || fail "oci-infra-init failed: $(cat "$R2_OUT")"
+[ -e "$R2_DIR/tfplan" ] && fail "oci-infra-init kept a tfplan made under the previous binding"
+: > "$R2_DIR/tfplan"
+if STUB_INIT_FAIL=1 r2_make reinit OWNER_ALIAS=jdoe; then
+  fail "oci-infra-reinit reported success when terraform init failed"
+fi
+[ -e "$R2_DIR/tfplan" ] || fail "a failed oci-infra-reinit deleted tfplan"
+r2_make reinit OWNER_ALIAS=jdoe || fail "oci-infra-reinit failed: $(cat "$R2_OUT")"
+[ -e "$R2_DIR/tfplan" ] && fail "oci-infra-reinit kept a tfplan made under the previous binding"
+: > "$R2_DIR/tfplan"
+
+# The migration. The checkout is bound to the old bucket; the env file names
+# R2 and the legacy file the old bucket. Read with the old keys, bind to R2,
+# push, read back, plan -- each step with the key pair it needs, and no key
+# ever in argv.
+r2_migrate() {
+  PULL_SEEN="$R2_DIR/pull-seen"
+  rm -f "$PULL_SEEN"
+  STUB_STATE_FILE="$R2_STATE" STUB_PULL_SEEN="$PULL_SEEN" r2_make migrate-state OWNER_ALIAS=jdoe "$@"
+}
+# A dry run executes nothing. The recipe line that starts the sub-makes is one
+# make runs even under -n, so without its guard `make -n` would push state.
+if ! r2_migrate -n; then
+  fail "make -n oci-infra-migrate-state failed: $(cat "$R2_OUT")"
+fi
+[ -s "$TERRAFORM_ARGV_FILE" ] &&
+  fail "make -n oci-infra-migrate-state ran terraform: $(cat "$TERRAFORM_ARGV_FILE")"
+[ -e "$R2_DIR/.state-backups" ] && fail "make -n oci-infra-migrate-state wrote a backup"
+[ -e "$R2_DIR/tfplan" ] || fail "make -n oci-infra-migrate-state deleted tfplan"
+
+r2_migrate || fail "oci-infra-migrate-state failed on the happy path: $(cat "$R2_OUT")"
+[ -e "$R2_DIR/tfplan" ] && fail "oci-infra-migrate-state kept a tfplan made against the old bucket"
+MIGRATE_ARGV="$(sed -E 's/(state push \.state-backups\/)[^ ]*/\1<backup>/' "$TERRAFORM_ARGV_FILE" | tr '\n' '|')"
+case "$MIGRATE_ARGV" in
+  "state pull|init -reconfigure "*"s3=\"$R2_ENDPOINT\"}|state push .state-backups/<backup>|state pull|plan -var owner_alias=jdoe -input=false -detailed-exitcode|") : ;;
+  *) fail "oci-infra-migrate-state ran an unexpected sequence: $MIGRATE_ARGV" ;;
+esac
+case "$(tr '\n' '|' < "$TERRAFORM_ENV_FILE")" in
+  "AWS_ACCESS_KEY_ID=oci-fixture-key|AWS_SECRET_ACCESS_KEY=oci-fixture-secret|AWS_ACCESS_KEY_ID=r2-fixture-key|"*) : ;;
+  *) fail "the old state was not read with the legacy key pair, then R2's: $(cat "$TERRAFORM_ENV_FILE")" ;;
+esac
+[ "$(grep -c 'r2-fixture-key' "$TERRAFORM_ENV_FILE")" -eq 4 ] ||
+  fail "init, push, read-back and plan must all run with R2's key pair: $(cat "$TERRAFORM_ENV_FILE")"
+grep -Eq 'fixture-(key|secret)' "$TERRAFORM_ARGV_FILE" &&
+  fail "a key from an env file reached terraform's argv: $(cat "$TERRAFORM_ARGV_FILE")"
+grep -Fq 'Migrated.' "$R2_OUT" || fail "oci-infra-migrate-state did not report success: $(cat "$R2_OUT")"
+
+# A read-back that differs from the backup is refused before the plan.
+R2_OTHER="$R2_DIR/other.fixture"
+sed 's/"k3s"/"other"/' "$R2_STATE" > "$R2_OTHER"
+if STUB_READBACK_FILE="$R2_OTHER" r2_migrate; then
+  fail "oci-infra-migrate-state accepted a read-back that differs from the backup"
+fi
+grep -Fq 'plan ' "$TERRAFORM_ARGV_FILE" &&
+  fail "oci-infra-migrate-state planned after a mismatched read-back: $(cat "$TERRAFORM_ARGV_FILE")"
+grep -Fq "make oci-infra-reinit OWNER_ALIAS=jdoe OCI_BACKEND_ENV_FILE=.oci-backend.env.legacy" "$R2_OUT" ||
+  fail "a failed migration does not print the rollback: $(cat "$R2_OUT")"
+
+# Only lineage, serial and terraform_version may differ: terraform writes a
+# new lineage at serial 1 into an empty key (measured on 1.16.3).
+R2_RELINED="$R2_DIR/relined.fixture"
+sed -e 's/"serial": 7/"serial": 1/' -e 's/d43ca9c4/0b0b0b0b/' "$R2_STATE" > "$R2_RELINED"
+STUB_READBACK_FILE="$R2_RELINED" r2_migrate ||
+  fail "oci-infra-migrate-state refused a read-back that differs only in lineage and serial: $(cat "$R2_OUT")"
+
+# A plan with changes fails the migration and says how to go back.
+if STUB_PLAN_EXIT=2 r2_migrate; then
+  fail "oci-infra-migrate-state reported success with a non-empty plan"
+fi
+grep -Fq 'make oci-infra-reinit OWNER_ALIAS=jdoe OCI_BACKEND_ENV_FILE=.oci-backend.env.legacy' "$R2_OUT" ||
+  fail "a non-empty migration plan does not print the rollback: $(cat "$R2_OUT")"
+
+# Refusals that must stop before terraform: already on R2, no legacy file,
+# and an env file that still describes the old bucket.
+record_backend "$R2_ENDPOINT"
+if r2_migrate; then fail "oci-infra-migrate-state ran against a checkout already on R2"; fi
+[ -s "$TERRAFORM_ARGV_FILE" ] && fail "a second migration reached terraform: $(cat "$TERRAFORM_ARGV_FILE")"
+record_backend "$LEGACY_ENDPOINT"
+if r2_migrate OCI_LEGACY_BACKEND_ENV_FILE=missing.env; then
+  fail "oci-infra-migrate-state ran without the legacy env file"
+fi
+[ -s "$TERRAFORM_ARGV_FILE" ] && fail "a migration without the legacy file reached terraform"
+if r2_migrate OCI_BACKEND_ENV_FILE=.oci-backend.env.legacy; then
+  fail "oci-infra-migrate-state migrated with an env file that still names the OCI bucket"
+fi
+[ -s "$TERRAFORM_ARGV_FILE" ] && fail "a migration to the OCI bucket reached terraform"
+# The legacy file holds a key pair too; the sub-make that reads it runs the
+# same prerequisite for it.
+chmod 644 "$R2_DIR/.oci-backend.env.legacy"
+if r2_migrate; then fail "oci-infra-migrate-state read a legacy env file others can read"; fi
+[ -s "$TERRAFORM_ARGV_FILE" ] && fail "a migration with a loose legacy file reached terraform"
+grep -Fq 'chmod 600 infra/oci/.oci-backend.env.legacy' "$R2_OUT" ||
+  fail "the loose legacy file was refused for another reason: $(cat "$R2_OUT")"
+chmod 600 "$R2_DIR/.oci-backend.env.legacy"
+
+# The lock probe: conditional create, read, second conditional create, delete
+# -- the lock's own lifecycle -- through a stub curl that answers from a list
+# and records its argv and stdin. The key pair goes in on stdin, never argv.
+CURL_LOG="$R2_DIR/curl.argv"
+CURL_STDIN="$R2_DIR/curl.stdin"
+CURL_CODES="$R2_DIR/curl.codes"
+cat > "$TERRAFORM_STUB_DIR/curl" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$CURL_LOG"
+cat >> "$CURL_STDIN"
+code=\$(head -1 "$CURL_CODES"); sed -i.bak 1d "$CURL_CODES"
+printf '%s' "\$code"
+STUB
+chmod +x "$TERRAFORM_STUB_DIR/curl"
+
+lock_probe() {
+  : > "$CURL_LOG"; : > "$CURL_STDIN"
+  printf '%s\n' "$@" > "$CURL_CODES"
+  r2_make lock-probe
+}
+lock_probe 200 200 412 204 ||
+  fail "oci-infra-lock-probe failed on a bucket that honours If-None-Match: $(cat "$R2_OUT")"
+[ "$(grep -c -- "-H If-None-Match: \*" "$CURL_LOG")" -eq 2 ] ||
+  fail "the probe did not send two conditional creates: $(cat "$CURL_LOG")"
+grep -Fq "aws:amz:auto:s3" "$CURL_LOG" || fail "the probe did not sign for region auto: $(cat "$CURL_LOG")"
+grep -Fq "$R2_ENDPOINT/sre-simulator-tfstate/tflock-probe-" "$CURL_LOG" ||
+  fail "the probe did not target the state bucket: $(cat "$CURL_LOG")"
+grep -Fq 'fixture-secret' "$CURL_LOG" && fail "the probe put the secret in curl's argv"
+grep -Fq 'user = "r2-fixture-key:r2-fixture-secret"' "$CURL_STDIN" ||
+  fail "the probe did not hand curl the key pair on stdin"
+if lock_probe 200 200 200 204; then
+  fail "oci-infra-lock-probe passed a bucket that overwrote instead of answering 412"
+fi
+grep -Fq 'FAILED' "$R2_OUT" || fail "a failed probe does not say so: $(cat "$R2_OUT")"
+rm -f "$TERRAFORM_STUB_DIR/curl"
 
 echo "terraform gate checks passed."

@@ -1058,7 +1058,7 @@ jobs:
           set -euo pipefail
 
           # `terraform console` refuses to run against an uninitialised
-          # backend, and the real one is OCI Object Storage behind credentials
+          # backend, and the real one is an R2 bucket behind credentials
           # CI deliberately does not hold. An override file swaps in the local
           # backend for this step alone.
           #
