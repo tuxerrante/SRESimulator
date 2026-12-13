@@ -79,6 +79,7 @@ describe.skipIf(SKIP)("Postgres migration 002_session_ai_turns_and_activity (rea
     expect(applied.rows.map((row) => row.name)).toEqual([
       "001_init.sql",
       "002_session_ai_turns_and_activity.sql",
+      "003_maintenance_window.sql",
     ]);
     const cols = await columns(pool);
     expect(cols.get("ai_turns")).toEqual({ type: "integer", nullable: "NO" });

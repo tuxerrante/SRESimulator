@@ -655,7 +655,9 @@ none of it. Equivalence is held by the shared contract suite rather than by
 line-by-line SQL, which is the stronger guarantee of the two. The lineage
 continues at `002_session_ai_turns_and_activity.sql`, which adds the session
 turn counter and idle clock additively and idempotently (`ADD COLUMN IF NOT
-EXISTS` with non-volatile defaults, so no table rewrite on Neon).
+EXISTS` with non-volatile defaults, so no table rewrite on Neon), then
+`003_maintenance_window.sql`, the maintenance banner's single-row table
+(MSSQL `009_…`).
 
 ### Local Postgres testing
 

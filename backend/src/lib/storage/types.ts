@@ -153,3 +153,23 @@ export interface IAnonymousTrialStore {
   reserveClaimKeys(claimKeys: string[], claim: AnonymousTrialClaim): Promise<boolean>;
   releaseClaimKeys(claimKeys: string[]): Promise<void>;
 }
+
+/**
+ * The site-wide maintenance banner. Written by `scripts/maintenance` around a
+ * rollout and read by `GET /api/status`.
+ */
+export interface MaintenanceWindow {
+  /**
+   * Epoch ms at which the banner stops showing whether or not anyone switched
+   * it off, so a deploy that dies halfway cannot leave it up.
+   */
+  untilMs: number;
+  message: string | null;
+}
+
+export interface IMaintenanceStore {
+  /** The stored window, expired or not; `null` when none is set. */
+  get(): Promise<MaintenanceWindow | null>;
+  set(window: MaintenanceWindow): Promise<void>;
+  clear(): Promise<void>;
+}

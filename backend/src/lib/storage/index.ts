@@ -6,12 +6,14 @@ import type {
   IMetricsStore,
   IPlayerStore,
   IAnonymousTrialStore,
+  IMaintenanceStore,
 } from "./types";
 import { JsonSessionStore } from "./json-session-store";
 import { JsonLeaderboardStore } from "./json-leaderboard-store";
 import { JsonMetricsStore } from "./json-metrics-store";
 import { JsonPlayerStore } from "./json-player-store";
 import { JsonAnonymousTrialStore } from "./json-anonymous-trial-store";
+import { JsonMaintenanceStore } from "./json-maintenance-store";
 
 export type {
   ISessionStore,
@@ -19,6 +21,8 @@ export type {
   IMetricsStore,
   IPlayerStore,
   IAnonymousTrialStore,
+  IMaintenanceStore,
+  MaintenanceWindow,
   GameSession,
   GameplayRecord,
   CreateGameSessionInput,
@@ -31,6 +35,7 @@ let leaderboardStore: ILeaderboardStore;
 let metricsStore: IMetricsStore;
 let playerStore: IPlayerStore;
 let anonymousTrialStore: IAnonymousTrialStore;
+let maintenanceStore: IMaintenanceStore;
 let mssqlPool: sql.ConnectionPool | undefined;
 let pgPool: PgPool | undefined;
 
@@ -106,6 +111,8 @@ export async function initStorage(): Promise<void> {
       const { MssqlAnonymousTrialStore } = await import("./mssql-anonymous-trial-store");
       playerStore = new MssqlPlayerStore(pool);
       anonymousTrialStore = new MssqlAnonymousTrialStore(pool);
+      const { MssqlMaintenanceStore } = await import("./mssql-maintenance-store");
+      maintenanceStore = new MssqlMaintenanceStore(pool);
       console.log("[storage] backend=mssql ready");
     } catch (error) {
       try { await pool.close(); } catch { /* ignore close errors on failed pool */ }
@@ -146,6 +153,8 @@ export async function initStorage(): Promise<void> {
       const { PgAnonymousTrialStore } = await import("./pg-anonymous-trial-store");
       playerStore = new PgPlayerStore(pool);
       anonymousTrialStore = new PgAnonymousTrialStore(pool);
+      const { PgMaintenanceStore } = await import("./pg-maintenance-store");
+      maintenanceStore = new PgMaintenanceStore(pool);
       console.log("[storage] backend=postgres ready");
     } catch (error) {
       try { await pool.end(); } catch { /* ignore close errors on failed pool */ }
@@ -157,6 +166,7 @@ export async function initStorage(): Promise<void> {
     metricsStore = new JsonMetricsStore();
     playerStore = new JsonPlayerStore();
     anonymousTrialStore = new JsonAnonymousTrialStore();
+    maintenanceStore = new JsonMaintenanceStore();
     console.log("[storage] backend=json ready");
   }
 }
@@ -184,6 +194,11 @@ export function getPlayerStore(): IPlayerStore {
 export function getAnonymousTrialStore(): IAnonymousTrialStore {
   if (!anonymousTrialStore) throw new Error("Storage not initialized. Call initStorage() first.");
   return anonymousTrialStore;
+}
+
+export function getMaintenanceStore(): IMaintenanceStore {
+  if (!maintenanceStore) throw new Error("Storage not initialized. Call initStorage() first.");
+  return maintenanceStore;
 }
 
 /**
