@@ -1,0 +1,51 @@
+# Sample pod log lines for scripts/oci-observability-redaction.test.sh.
+# Three tab-separated columns: namespace, what the container wrote, and what
+# must reach Loki ("DROPPED" when the line must not ship at all). Lines
+# starting with # are comments. The test wraps each input in a CRI record.
+#
+# [token-usage] usage lines: the dashboards parse them, so byte-for-byte.
+sre-simulator	[token-usage] route=chat model=openai/gpt-4.1-mini prompt=1200 completion=300 reasoning=0 total=1500 latency=2345ms	[token-usage] route=chat model=openai/gpt-4.1-mini prompt=1200 completion=300 reasoning=0 total=1500 latency=2345ms
+sre-simulator	[token-usage] route=command model=meta-llama/llama-3.3-70b-instruct:free deployment=or-1 prompt=10 completion=5 reasoning=2 cached=4 total=17 latency=999ms compacted=3msgs	[token-usage] route=command model=meta-llama/llama-3.3-70b-instruct:free deployment=or-1 prompt=10 completion=5 reasoning=2 cached=4 total=17 latency=999ms compacted=3msgs
+sre-simulator	[token-usage] route=scenario error="OpenRouter request timed out after 30000ms"	[token-usage] route=scenario error="OpenRouter request timed out after 30000ms"
+# A moderation refusal, as token-logger.ts sanitizes it (quotes become spaces).
+sre-simulator	[token-usage] route=chat error="{ error :{ message : Your input was flagged , code :403, metadata :{ reasons :[ harassment ], flagged_input : you are all useless, my name is Jane Doe , provider_name : OpenRouter }}}"	[token-usage] route=chat error="{ error :{ message : Your input was flagged , code :403, metadata <redacted>
+# The same body unsanitized, in a stream warning, or as an older backend's
+# no-Sentry fallback log printed it on one line.
+sre-simulator	[ai-runtime] OpenRouter stream ended early on route=chat: {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"error\":\"bad prompt: my card is 4111 1111\"}","provider_name":"Groq"}}}	[ai-runtime] OpenRouter stream ended early on route=chat: {"error":{"message":"Provider returned error","code":400,"metadata <redacted>
+sre-simulator	[scenario] unexpected scenario creation failure message='OpenRouter request failed (403): {"error":{"message":"flagged","code":403,"metadata":{"flagged_input":"call me at home"}}}'	[scenario] unexpected scenario creation failure message='OpenRouter request failed (403): {"error":{"message":"flagged","code":403,"metadata <redacted>
+sre-simulator	flagged_input: what a player typed	flagged_input <redacted>
+# One record printed across lines: util.inspect of an object, a string split
+# into quoted pieces, a provider body with its own newline, a stack. Every
+# continuation starts with whitespace or a quote and is dropped, so a title
+# or body that runs past the line naming it never ships.
+sre-simulator	Failed to record scenario gameplay telemetry {	Failed to record scenario gameplay telemetry {
+sre-simulator	  sessionTokenPrefix: 'a1b2c3d4',	DROPPED
+sre-simulator	  scenarioTitle: 'The Sleeping Cluster: a very long title that util.inspect ' +	DROPPED
+sre-simulator	    'continues here with the rest of the scenario text',	DROPPED
+sre-simulator	  error: Error: connect ECONNREFUSED 10.43.0.17:5432	DROPPED
+sre-simulator	"my secret plan, second line of a provider body"	DROPPED
+sre-simulator	'quoted continuation of a long message'	DROPPED
+sre-simulator	`template continuation`	DROPPED
+sre-simulator	    at Object.<anonymous> (/app/dist/routes/scenario.js:971:13)	DROPPED
+sre-simulator	}	}
+# The backend's own single-line JSON records (backend/src/lib/log-line.ts).
+sre-simulator	Failed to record scenario gameplay telemetry {"platform":"aro","difficulty":"easy","errorName":"Error","errorMessage":"connect ECONNREFUSED 10.43.0.17:5432"}	Failed to record scenario gameplay telemetry {"platform":"aro","difficulty":"easy","errorName":"Error","errorMessage":"connect ECONNREFUSED <ipv4>:5432"}
+sre-simulator	[scenario] unexpected scenario creation failure {"errorName":"Error","stages":[{"stage":"ai-generate","durationMs":812,"outcome":"failed"}]}	[scenario] unexpected scenario creation failure {"errorName":"Error","stages":[{"stage":"ai-generate","durationMs":812,"outcome":"failed"}]}
+# The same fields in JSON form, should a log call regress to logging them.
+sre-simulator	telemetry {"sessionTokenPrefix":"a1b2c3d4","scenarioTitle":"Bob's nodes","platform":"aro"}	telemetry {"sessionTokenPrefix":"<redacted>","scenarioTitle":'<redacted>'
+sre-simulator	[metrics] gameplay recorded (in-memory only): session=abcd1234 state=started difficulty=easy	[metrics] gameplay recorded (in-memory only): session=<redacted> state=started difficulty=easy
+# Addresses in any form; lookalikes stay.
+sre-simulator	client 203.0.113.7 via 2001:db8::1, ::ffff:198.51.100.23 and fe80::1ff:fe23:4567:890a	client <ipv4> via <ipv6>, <ipv6>:<ipv4> and <ipv6>
+sre-simulator	full 2001:0db8:85a3:0000:0000:8a2e:0370:7334 loopback ::1	full <ipv6> loopback <ipv6>
+sre-simulator	Backend listening on port 8080	Backend listening on port 8080
+sre-simulator	[context-compactor] chat: compacted 4/10 messages, tokens 5000 -> 2000 at 10:11:12.345	[context-compactor] chat: compacted 4/10 messages, tokens 5000 -> 2000 at 10:11:12.345
+sre-simulator	alloy v1.22.1 chart 4.6.3 build 2026.12.13 node v24.11.0.1	alloy v1.22.1 chart 4.6.3 build 2026.12.13 node v24.11.0.1
+# kube-system and the release namespace: errors and warnings only, with
+# addresses redacted and the rest of the text kept.
+kube-system	I1213 10:00:00.000000       1 controller.go:123] Starting controller	DROPPED
+kube-system	E1213 10:00:01.000000       1 reflector.go:166] failed to list *v1.Pod: dial tcp 10.43.0.1:443: connect: connection refused	E1213 10:00:01.000000       1 reflector.go:166] failed to list *v1.Pod: dial tcp <ipv4>:443: connect: connection refused
+kube-system	W1213 10:00:02.000000       1 warnings.go:70] object has no metadata.name	W1213 10:00:02.000000       1 warnings.go:70] object has no metadata.name
+kube-system	2026-12-13T10:00:03Z INF Starting provider *acme.ChallengeTLSALPN	DROPPED
+kube-system	2026-12-13T10:00:04Z ERR Unable to obtain ACME certificate for domains error="acme: error: 429" providerName=letsencrypt.acme	2026-12-13T10:00:04Z ERR Unable to obtain ACME certificate for domains error="acme: error: 429" providerName=letsencrypt.acme
+monitoring	ts=2026-12-13T10:00:05Z level=info msg="finished node evaluation"	DROPPED
+monitoring	ts=2026-12-13T10:00:06Z level=warn msg="Failed to send batch, retrying" component_id=loki.write.grafanacloudlogs status=401	ts=2026-12-13T10:00:06Z level=warn msg="Failed to send batch, retrying" component_id=loki.write.grafanacloudlogs status=401

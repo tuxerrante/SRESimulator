@@ -19,7 +19,7 @@ LIVE_E2E_VIEWER_PREFIX ?= live-e2e
 
 .PHONY: fmt lint lint-unused-exports lint-hooks security test test-shell test-integration test-infra \
         test-e2e-install test-e2e-live test-e2e-local test-postgres test-mssql test-smoke-mssql \
-        test-smoke-postgres test-dm-eval check
+        test-smoke-postgres test-dm-eval test-oci-observability check
 
 # terraform fmt -recursive from infra/ covers the nested infra/oci/ root too.
 fmt: ## Auto-fix formatting: eslint, markdownlint, terraform fmt (both roots)
@@ -107,6 +107,7 @@ test-shell: ## Run shell regression tests
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/aks-deploy.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/oci-deploy.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/oci-secrets.test.sh
+	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/oci-observability.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/cleanup-old-worktrees.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash infra/scripts/cluster-capacity-report.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/docker-image-slimming.test.sh
@@ -162,6 +163,15 @@ test-e2e-live: ## Run parallel live browser users across every platform path
 # cannot drift. Needs docker, k3d, helm, kubectl and `make install`.
 test-e2e-local: ## Run the free-e2e browser gate on a throwaway local k3d cluster (KEEP=1 keeps it)
 	bash scripts/e2e-local.sh
+
+# Renders the pinned chart with helm/k8s-monitoring/values-oci.yaml, checks the
+# manifests against the Kubernetes schemas, then runs the rendered pod-log
+# pipeline in the pinned Alloy image over sample lines. Needs docker, helm,
+# kubeconform, yq, jq and network for the chart, image and schemas; no cluster.
+test-oci-observability: ## Validate the k8s-monitoring render and prove its log redaction in a real Alloy
+	@set -eo pipefail; \
+	bash scripts/oci-observability.sh template | kubeconform -strict -summary -ignore-missing-schemas -skip Alloy
+	bash scripts/oci-observability-redaction.test.sh
 
 # Live model, so opt-in and never in CI or `check`: it skips with a message when
 # OPENROUTER_API_KEY is unset. The key is read from the environment only and

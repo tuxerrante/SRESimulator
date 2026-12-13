@@ -19,8 +19,10 @@
 # hands azure-prod-deploy its own DB_SECRET_NAME. Precedence: command line,
 # environment, .env.oci, backend/.env.local, the defaults below.
 OCI_ENV_FILE ?= .env.oci
+override OCI_OBSERVABILITY_GOALS := oci-observability-secret oci-observability-deploy \
+  oci-observability-template oci-observability-status oci-observability-down
 override OCI_ENV_GOALS := oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status \
-  oci-maintenance-on oci-maintenance-off
+  oci-maintenance-on oci-maintenance-off $(OCI_OBSERVABILITY_GOALS)
 # `\#` stays a backslash inside a function call from GNU make 4.3 on, and `#`
 # starts a comment there before it; a variable holding `#` works in both.
 override OCI_HASH := \#
@@ -99,6 +101,14 @@ OCI_MISSING_VARS = $(strip \
   $(if $(strip $(OCI_OPENROUTER_SECRET_NAME)),,OCI_OPENROUTER_SECRET_NAME) \
   $(if $(strip $(OCI_OPENROUTER_MODEL)),,OCI_OPENROUTER_MODEL))
 
+# Grafana Cloud endpoints for oci-observability-deploy: the stack's Prometheus
+# remote-write and Loki push URLs and their numeric instance IDs. Not secret,
+# but specific to the owner's account, so they live in .env.oci, not here.
+OCI_GRAFANA_PROM_URL ?=
+OCI_GRAFANA_PROM_USER ?=
+OCI_GRAFANA_LOKI_URL ?=
+OCI_GRAFANA_LOKI_USER ?=
+
 # Maintenance banner around oci-deploy / oci-refresh; see scripts/oci-deploy.sh.
 # Empty means the defaults there: on, 15 minutes, a 45-second lead.
 OCI_MAINTENANCE_BANNER ?=
@@ -109,10 +119,11 @@ OCI_MAINTENANCE_LEAD_SECONDS ?=
 export OCI_EDGE OCI_INGRESS_HOST OCI_PUBLIC_IP OCI_SKIP_PUBLIC_PROBE OCI_SECRETS_REPLACE
 export OCI_MAINTENANCE_BANNER OCI_MAINTENANCE_MINUTES OCI_MAINTENANCE_MESSAGE OCI_MAINTENANCE_LEAD_SECONDS
 export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQUIRED_PLATFORM OCI_KUBE_API_SERVER OCI_KUBE_CONTEXT
+export OCI_GRAFANA_PROM_URL OCI_GRAFANA_PROM_USER OCI_GRAFANA_LOKI_URL OCI_GRAFANA_LOKI_USER
 export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_SECRET_KEY OCI_OPENROUTER_MODEL OCI_AUTH_SECRET_NAME OCI_OPENROUTER_MODEL_CHAT OCI_OPENROUTER_MODEL_COMMAND OCI_OPENROUTER_MODEL_SCENARIO OCI_OPENROUTER_MODEL_PROBE
 
 .PHONY: oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status oci-maintenance-on \
-        oci-maintenance-off oci-infra-bootstrap \
+        oci-maintenance-off $(OCI_OBSERVABILITY_GOALS) oci-infra-bootstrap \
         oci-infra-init oci-infra-plan oci-infra-rebuild oci-infra-apply oci-infra-destroy \
         oci-infra-output oci-ssh oci-kubeconfig
 
@@ -273,6 +284,26 @@ oci-status: ## Show OCI namespace status (pods, ingress, Traefik middlewares)
 	else \
 		echo "No deployment metadata at $(OCI_METADATA_FILE)."; \
 	fi
+
+# ──────────────────────────────────────────────
+# Observability: grafana/k8s-monitoring ships k3s metrics and pod logs to
+# Grafana Cloud. scripts/oci-observability.sh does the work; the steps are in
+# docs/operations/oci/README.md, step 8.
+# ──────────────────────────────────────────────
+oci-observability-secret: ## Store the Grafana Cloud write token from stdin (op read ... | make oci-observability-secret)
+	@bash scripts/oci-observability.sh secret
+
+oci-observability-deploy: ## Install or upgrade k8s-monitoring with the endpoints from .env.oci
+	@bash scripts/oci-observability.sh deploy
+
+oci-observability-template: ## Render k8s-monitoring locally (no cluster), to read or diff before a deploy
+	@bash scripts/oci-observability.sh template
+
+oci-observability-status: ## Show the k8s-monitoring release, its pods and the token Secret's key names
+	@bash scripts/oci-observability.sh status
+
+oci-observability-down: ## Uninstall k8s-monitoring (REQUIRES CONFIRMATION – type the release name)
+	@bash scripts/oci-observability.sh down
 
 # ──────────────────────────────────────────────
 # Terraform root infra/oci: a separate root from the Azure one, with its own

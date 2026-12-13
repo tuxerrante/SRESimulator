@@ -1,3 +1,4 @@
+import { logLine, infraErrorFields } from "./log-line";
 import { getMaintenanceStore, type MaintenanceWindow } from "./storage";
 import {
   MAINTENANCE_STATUS_CACHE_TTL_MS,
@@ -107,7 +108,7 @@ async function readWindow(nowMs: number): Promise<MaintenanceWindow | null> {
     // database is most likely to blip) and never fails the request. The
     // failure is cached for one TTL too, so a database that is down is not
     // queried again by every poll.
-    console.warn("[maintenance] status read failed; serving the last known state", error);
+    logLine("warn", "[maintenance] status read failed; serving the last known state", infraErrorFields(error));
     cached = { window: cached?.window ?? null, readAtMs: nowMs };
     return cached.window;
   }

@@ -1,3 +1,4 @@
+import { logLine, infraErrorFields } from "./log-line";
 import type { Response } from "express";
 import { getSessionAiTurnCap } from "./session-limits";
 import { getSessionStore, type GameSession } from "./storage";
@@ -60,7 +61,7 @@ export async function reserveSessionAiTurn(session: GameSession): Promise<Sessio
       try {
         await store.releaseAiTurn(session.token);
       } catch (error) {
-        console.warn("[session-limits] could not release an AI turn", error);
+        logLine("warn", "[session-limits] could not release an AI turn", infraErrorFields(error));
       }
     },
   };
@@ -75,7 +76,7 @@ export async function touchSession(session: GameSession): Promise<void> {
   try {
     await getSessionStore().touch(session.token);
   } catch (error) {
-    console.warn("[session-limits] could not refresh session activity", error);
+    logLine("warn", "[session-limits] could not refresh session activity", infraErrorFields(error));
   }
 }
 

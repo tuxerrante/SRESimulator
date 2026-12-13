@@ -1,3 +1,4 @@
+import { logLine, infraErrorFields } from "../log-line";
 import type sql from "mssql";
 import type { Difficulty } from "../../../../shared/types/game";
 import { DEFAULT_PLATFORM_ID } from "../../../../shared/types/platform";
@@ -120,7 +121,7 @@ export class MssqlSessionStore implements ISessionStore {
       `);
 
     this.cleanupStale().catch((err) => {
-      console.error("[session] failed to cleanup stale sessions", err);
+      logLine("error", "[session] failed to cleanup stale sessions", infraErrorFields(err));
     });
 
     return token;

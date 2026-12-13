@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { logTokenUsage, logTokenError, getTokenMetrics, _resetForTests, type TokenUsageEntry } from "./token-logger";
+import {
+  logTokenUsage,
+  logTokenError,
+  getTokenMetrics,
+  summarizeProviderError,
+  summarizeProviderFailure,
+  _resetForTests,
+  type TokenUsageEntry,
+} from "./token-logger";
 
 function makeEntry(overrides: Partial<TokenUsageEntry> = {}): TokenUsageEntry {
   return {
@@ -70,6 +78,42 @@ describe("token-logger", () => {
     expect(console.error).toHaveBeenCalledWith(
       expect.stringMatching(/error="line1 line2 {2}injected "/)
     );
+  });
+
+  it("summarizes a provider failure without its metadata", () => {
+    const moderation = JSON.stringify({
+      error: {
+        message: 'Your input was flagged for "harassment".\nNo credits were charged.',
+        code: 403,
+        metadata: {
+          reasons: ["harassment"],
+          flagged_input: "my name is Jane Doe and I live at",
+          raw: "{\"error\":\"upstream echoed the prompt\"}",
+          provider_name: "OpenRouter",
+        },
+      },
+    });
+
+    const summary = summarizeProviderFailure(403, moderation);
+
+    expect(summary).toBe(
+      'HTTP 403 code=403 Your input was flagged for "harassment". No credits were charged.',
+    );
+    expect(summary).not.toMatch(/Jane|echoed|metadata|flagged_input/);
+    expect(summarizeProviderFailure(502, "<html>\nBad gateway\n</html>")).toBe(
+      "HTTP 502 (non-JSON body, 26 chars)",
+    );
+    expect(summarizeProviderFailure(500, "{}")).toBe("HTTP 500");
+  });
+
+  it("summarizes an in-band stream error by code and message only", () => {
+    expect(summarizeProviderError({ code: 502, message: "Provider returned error" })).toBe(
+      "in-band error code=502 Provider returned error",
+    );
+    expect(summarizeProviderError({ message: "x".repeat(300) })).toHaveLength(
+      "in-band error ".length + 120,
+    );
+    expect(summarizeProviderError(undefined)).toBe("in-band error");
   });
 
   it("includes compaction info in log when compacted", () => {

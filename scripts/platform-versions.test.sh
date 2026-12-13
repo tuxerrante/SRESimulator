@@ -104,12 +104,16 @@ value() { sed -n "s/^$1=//p" <<<"$versions"; }
   fail "K3S_INSTALL_SCRIPT_SHA256 must be 64 lowercase hex characters"
 [[ "$(value TRAEFIK_IMAGE_TAG)" =~ ^v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]] ||
   fail "TRAEFIK_IMAGE_TAG must be vX.Y.Z@sha256:<64 hex>"
+[[ "$(value K8S_MONITORING_CHART)" =~ ^[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]] ||
+  fail "K8S_MONITORING_CHART must be X.Y.Z@sha256:<64 hex>"
+[[ "$(value ALLOY_IMAGE_TAG)" =~ ^v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]] ||
+  fail "ALLOY_IMAGE_TAG must be vX.Y.Z@sha256:<64 hex>"
 [ "$(value K3S_IMAGE)" = "docker.io/rancher/k3s:$(value K3S_VERSION | tr + -)" ] ||
   fail "K3S_IMAGE must be derived from K3S_VERSION with + replaced by -"
 
 # Every Renovate-bumpable key sits directly under its annotation, so a single
 # regex custom manager matches the pair.
-for key in K3S_VERSION TRAEFIK_IMAGE_TAG; do
+for key in K3S_VERSION TRAEFIK_IMAGE_TAG K8S_MONITORING_CHART ALLOY_IMAGE_TAG; do
   above="$(awk -v key="$key" 'index($0, key "=") == 1 { print prev; exit } { prev = $0 }' "$VERSIONS_FILE")"
   [[ "$above" == '# renovate: datasource='* ]] ||
     fail "$key must be directly preceded by a '# renovate: datasource=...' line"
@@ -135,6 +139,9 @@ assert_job_contains oci-shape-e2e \
   'TRAEFIK_IMAGE_TAG_PLACEHOLDER/${TRAEFIK_IMAGE_TAG}'
 assert_job_contains terraform-validate \
   'bash scripts/check-k3s-installer-digest.sh'
+# The observability pins reach Helm only through scripts/oci-observability.sh.
+assert_contains 'pin K8S_MONITORING_CHART' "$ROOT_DIR/scripts/oci-observability.sh"
+assert_contains 'pin ALLOY_IMAGE_TAG' "$ROOT_DIR/scripts/oci-observability.sh"
 # The pins have to be read before the cluster that uses K3S_IMAGE.
 load_line="$(grep -nF -- 'bash scripts/platform-versions.sh' "$GATE_SCRIPT" | head -1 | cut -d: -f1)"
 image_line="$(grep -nF -- '--image "${K3S_IMAGE}"' "$GATE_SCRIPT" | head -1 | cut -d: -f1)"

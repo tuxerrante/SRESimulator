@@ -1,3 +1,4 @@
+import { logLine, infraErrorFields } from "./log-line";
 import { createHash } from "node:crypto";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
@@ -601,7 +602,7 @@ class RedisSlidingWindowStore implements SlidingWindowStore {
 
     this.client = createClient({ url: this.url });
     this.client.on("error", (error) => {
-      console.warn("[rate-limit] redis client error", error);
+      logLine("warn", "[rate-limit] redis client error", infraErrorFields(error));
     });
     return this.client;
   }
@@ -918,9 +919,10 @@ function createSlidingWindowRateLimit(options: {
       } catch (error) {
         if (store.distributed) {
           if (!loggedRedisFailOpen) {
-            console.warn(
+            logLine(
+              "warn",
               "[rate-limit] redis unavailable, failing open for AI rate limiting",
-              error,
+              infraErrorFields(error),
             );
             loggedRedisFailOpen = true;
           }

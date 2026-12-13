@@ -1,3 +1,4 @@
+import { logLine } from "../lib/log-line";
 import { Router, type Request, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import { getMetricsStore, getSessionStore } from "../lib/storage";
@@ -252,7 +253,7 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
   } catch (error) {
     captureBackendRouteError(req, error);
     const errorName = error instanceof Error ? error.name : "UnknownError";
-    console.error("Failed to record gameplay event", { errorName });
+    logLine("error", "Failed to record gameplay event", { errorName });
     res.status(500).json({ error: "Failed to record gameplay event" });
   }
 });
@@ -285,7 +286,7 @@ gameplayRouter.get(
   } catch (error) {
     captureBackendRouteError(req, error);
     const errorName = error instanceof Error ? error.name : "UnknownError";
-    console.error("Failed to read gameplay analytics", { errorName });
+    logLine("error", "Failed to read gameplay analytics", { errorName });
     res.status(500).json({ error: "Failed to read gameplay analytics" });
   }
 },
