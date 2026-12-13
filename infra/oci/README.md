@@ -618,7 +618,8 @@ One time, for a checkout whose `.terraform/` is still bound to the OCI bucket.
 
    The plan must say `No changes`.
 
-3. Migrate:
+3. Migrate. This is a single-operator procedure: stop every apply against
+   the OCI backend, on every machine, first. No lock spans the two buckets.
 
    ```bash
    make oci-infra-migrate-state OWNER_ALIAS=<alias>

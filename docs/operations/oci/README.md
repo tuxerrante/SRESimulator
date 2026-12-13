@@ -90,7 +90,9 @@ state to `infra/oci/.state-backups/` before they write
 A checkout whose state is still in the OCI Object Storage bucket moves it once
 with `make oci-infra-migrate-state OWNER_ALIAS=<alias>`
 ([steps, verification and rollback](../../../infra/oci/README.md#moving-the-state-off-oci-object-storage)).
-Any other checkout already bound to a different bucket re-binds with
+This is a single-operator procedure: stop every apply against the OCI
+backend, on every machine, before migrating, because no lock spans the two
+buckets. Any other checkout already bound to a different bucket re-binds with
 `make oci-infra-reinit OWNER_ALIAS=<alias>`.
 
 First build: `oci-infra-init` once per checkout, then plan (details in

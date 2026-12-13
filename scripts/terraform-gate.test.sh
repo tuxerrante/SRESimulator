@@ -1488,6 +1488,16 @@ r2_migrate() {
   rm -f "$PULL_SEEN"
   STUB_STATE_FILE="$R2_STATE" STUB_PULL_SEEN="$PULL_SEEN" r2_make migrate-state OWNER_ALIAS=jdoe "$@"
 }
+# A dry run executes nothing. The recipe line that starts the sub-makes is one
+# make runs even under -n, so without its guard `make -n` would push state.
+if ! r2_migrate -n; then
+  fail "make -n oci-infra-migrate-state failed: $(cat "$R2_OUT")"
+fi
+[ -s "$TERRAFORM_ARGV_FILE" ] &&
+  fail "make -n oci-infra-migrate-state ran terraform: $(cat "$TERRAFORM_ARGV_FILE")"
+[ -e "$R2_DIR/.state-backups" ] && fail "make -n oci-infra-migrate-state wrote a backup"
+[ -e "$R2_DIR/tfplan" ] || fail "make -n oci-infra-migrate-state deleted tfplan"
+
 r2_migrate || fail "oci-infra-migrate-state failed on the happy path: $(cat "$R2_OUT")"
 [ -e "$R2_DIR/tfplan" ] && fail "oci-infra-migrate-state kept a tfplan made against the old bucket"
 MIGRATE_ARGV="$(sed -E 's/(state push \.state-backups\/)[^ ]*/\1<backup>/' "$TERRAFORM_ARGV_FILE" | tr '\n' '|')"

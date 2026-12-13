@@ -768,7 +768,14 @@ migrate-state: env-file-private ## One-time: copy this alias's state from the ol
 		echo "Nothing to migrate: .terraform/ already points at $$recorded."; \
 		exit 1; \
 	fi
-	@set -e; \
+	@# The line below starts sub-makes, and make runs such a line even under -n,
+	@# so without the guard a dry run would push state. Under -n MAKEFLAGS
+	@# leads with the single-letter flags, n among them.
+	@if [ -n "$(findstring n,$(firstword -$(MAKEFLAGS)))" ]; then \
+		echo "make -n: migrate-state runs nothing in a dry run."; \
+		exit 0; \
+	fi; \
+	set -e; \
 	backup="$(STATE_BACKUP_FILE)"; \
 	readback="$(patsubst %.tfstate,%-readback.tfstate,$(STATE_BACKUP_FILE))"; \
 	rollback() { \
