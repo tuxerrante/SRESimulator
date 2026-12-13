@@ -1,0 +1,323 @@
+---
+# yamllint disable rule:line-length
+# The Alloy relabel and redaction regexes below live inside block scalars,
+# where they cannot be wrapped without changing the pattern.
+# grafana/k8s-monitoring on the OCI box: k3s metrics and pod logs, shipped to
+# Grafana Cloud (Free tier). Installed by `make oci-observability-deploy`
+# (scripts/oci-observability.sh), which pins the chart to
+# K8S_MONITORING_CHART_VERSION from versions.env and layers a generated values
+# file on top of this one with what is specific to the owner's stack:
+#
+#   destinations.grafanaCloudMetrics.url / .auth.usernameFrom
+#   destinations.grafanaCloudLogs.url    / .auth.usernameFrom
+#   podLogsViaLoki.namespaces            (OCI_NAMESPACE plus the two below)
+#
+# Those come from .env.oci, which is gitignored. The write token never appears
+# here or on a command line: `make oci-observability-secret` stores it in the
+# Secret named below, and Alloy reads it from there at run time.
+#
+# Budget. The Free tier caps active series at 10k; this file keeps the box
+# around 500 (docs/operations/oci/README.md, step 8, "Series budget"). Every
+# metric source runs with its default allowlist off and an explicit, shorter
+# one on, and labels that only add cardinality are dropped before remote
+# write.
+#
+# Footprint. One Alloy DaemonSet pod (a single node, so one pod) scrapes and
+# tails logs; the operator, kube-state-metrics and node-exporter are the other
+# three pods. They used about 220Mi together on k3d with this file; requests
+# add up to 256Mi and limits to about 600Mi, on an A1.Flex box with 12 GB that
+# also runs the app.
+#
+# Nothing here needs a Service of type LoadBalancer: the box runs k3s with
+# --disable=servicelb, and every Service below is ClusterIP. node-exporter stays
+# off the host network, so no port opens on the node either.
+
+cluster:
+  name: sre-simulator-oci
+
+global:
+  scrapeInterval: 60s
+
+destinations:
+  grafanaCloudMetrics:
+    type: prometheus
+    # Placeholder; the generated values file sets the stack's remote-write URL.
+    url: https://prometheus.invalid/api/prom/push
+    auth:
+      type: basic
+      # Placeholder; the generated values file sets the instance ID as an
+      # Alloy string literal.
+      usernameFrom: '"0"'
+      passwordKey: token
+    secret:
+      create: false
+      name: grafana-cloud-write
+    # High-cardinality labels no dashboard here groups by. Dropped before the
+    # write-ahead log, so they never count as distinct series upstream.
+    metricProcessingRulesBeforeWAL: true
+    metricProcessingRules: |
+      rule {
+        action = "labeldrop"
+        regex  = "id|name|uid|pod_ip|host_ip|internal_ip|provider_id|system_uuid|boot_id|container_id|image_id|endpoint|kernel_version|os_image|container_runtime_version|kubelet_version|kubeproxy_version"
+      }
+  grafanaCloudLogs:
+    type: loki
+    # Placeholder; the generated values file sets the stack's push URL.
+    url: https://logs.invalid/loki/api/v1/push
+    auth:
+      type: basic
+      usernameFrom: '"0"'
+      passwordKey: token
+    secret:
+      create: false
+      name: grafana-cloud-write
+
+# A single collector for everything. On one node a DaemonSet is one pod, and
+# a second collector would only add a second Alloy process.
+collectors:
+  alloy:
+    presets: [daemonset, clustered, filesystem-log-reader]
+    alloy:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 160Mi
+        limits:
+          memory: 384Mi
+
+clusterMetrics:
+  enabled: true
+  collector: alloy
+  controlPlane:
+    enabled: false
+  apiServer:
+    enabled: false
+  kubeControllerManager:
+    enabled: false
+  kubeScheduler:
+    enabled: false
+  kubeProxy:
+    enabled: false
+  kubeDNS:
+    enabled: false
+  kubeletProbes:
+    enabled: false
+
+  # Running pods and containers, plus PVC usage for volume plugins that report
+  # it (local-path does not; the node filesystem below covers its disk).
+  kubelet:
+    enabled: true
+    metricsTuning:
+      useDefaultAllowList: false
+      includeMetrics:
+        - kubelet_running_pods
+        - kubelet_running_containers
+        - kubelet_volume_stats_available_bytes
+        - kubelet_volume_stats_capacity_bytes
+        - kubelet_volume_stats_used_bytes
+
+  kubeletResource:
+    enabled: true
+    metricsTuning:
+      useDefaultAllowList: false
+      includeMetrics:
+        - node_cpu_usage_seconds_total
+        - node_memory_working_set_bytes
+
+  # Per-container CPU, memory, throttling and per-pod network.
+  cadvisor:
+    enabled: true
+    metricsTuning:
+      useDefaultAllowList: false
+      includeMetrics:
+        - container_cpu_usage_seconds_total
+        - container_cpu_cfs_periods_total
+        - container_cpu_cfs_throttled_periods_total
+        - container_memory_working_set_bytes
+        - container_memory_rss
+        - container_network_receive_bytes_total
+        - container_network_transmit_bytes_total
+        - machine_memory_bytes
+
+  # Pod phase, readiness, restarts and why, requests and limits, Deployment
+  # and node state, PVCs and ResourceQuotas.
+  kube-state-metrics:
+    enabled: true
+    metricsTuning:
+      useDefaultAllowList: false
+      includeMetrics:
+        - kube_daemonset_status_desired_number_scheduled
+        - kube_daemonset_status_number_ready
+        - kube_deployment_spec_replicas
+        - kube_deployment_status_replicas_available
+        - kube_deployment_status_replicas_unavailable
+        - kube_deployment_status_replicas_updated
+        - kube_job_status_failed
+        - kube_namespace_status_phase
+        - kube_node_info
+        - kube_node_status_allocatable
+        - kube_node_status_capacity
+        - kube_node_status_condition
+        - kube_node_spec_unschedulable
+        - kube_persistentvolumeclaim_resource_requests_storage_bytes
+        - kube_persistentvolumeclaim_status_phase
+        - kube_pod_container_resource_limits
+        - kube_pod_container_resource_requests
+        - kube_pod_container_status_last_terminated_reason
+        - kube_pod_container_status_ready
+        - kube_pod_container_status_restarts_total
+        - kube_pod_container_status_waiting_reason
+        - kube_pod_info
+        - kube_pod_owner
+        - kube_pod_status_phase
+        - kube_pod_status_ready
+        - kube_resourcequota
+        - kube_statefulset_status_replicas_ready
+        - kube_statefulset_replicas
+
+hostMetrics:
+  enabled: true
+  collector: alloy
+  linuxHosts:
+    enabled: true
+    metricsTuning:
+      useDefaultAllowList: false
+      includeMetrics:
+        - node_cpu_seconds_total
+        - node_load1
+        - node_load5
+        - node_load15
+        - node_memory_MemAvailable_bytes
+        - node_memory_MemTotal_bytes
+        - node_filesystem_avail_bytes
+        - node_filesystem_size_bytes
+        - node_filesystem_files_free
+        - node_filesystem_files
+        - node_disk_read_bytes_total
+        - node_disk_written_bytes_total
+        - node_disk_io_time_seconds_total
+        - node_pressure_cpu_waiting_seconds_total
+        - node_pressure_memory_waiting_seconds_total
+        - node_pressure_io_waiting_seconds_total
+        - node_boot_time_seconds
+        - node_uname_info
+
+# Pod logs, tailed from /var/log/pods. The app namespace ships every line;
+# kube-system and this release's namespace ship errors and warnings only.
+# extraLogProcessingStages runs on the container's line after CRI parsing, so
+# `^` anchors at the start of what the process wrote.
+#
+# Redaction. The backend never logs chat text, scenario text or client IPs on
+# purpose, but three paths can carry them (README step 8, "What leaves the
+# box"), so they are scrubbed here, before the line leaves the node:
+#   * provider error bodies echoed into `[token-usage] ... error="..."`,
+#     `[ai-runtime] ... stream ended early ...` and the scenario route's
+#     fallback log: OpenRouter's moderation error carries the flagged player
+#     text in `metadata.flagged_input`, and `metadata.raw` can carry the
+#     upstream provider's body. Everything from `metadata` (or a bare
+#     `flagged_input`) to the end of the line is replaced.
+#   * `scenarioTitle` and the session-token prefix in the scenario route's
+#     telemetry warning.
+#   * IPv4 and IPv6 addresses, in every namespace.
+# `[token-usage]` usage lines (route, model, tokens, latency) carry none of
+# these and pass byte-for-byte: the dashboards parse them.
+# scripts/oci-observability-redaction.test.sh runs these stages in a real
+# Alloy over sample lines.
+podLogsViaLoki:
+  enabled: true
+  collector: alloy
+  # Placeholder for the app namespace; the generated values file replaces the
+  # list with OCI_NAMESPACE, kube-system and the release namespace.
+  namespaces: [sre-simulator, kube-system, monitoring]
+  labels:
+    app_kubernetes_io_name: app.kubernetes.io/name
+    app_kubernetes_io_component: app.kubernetes.io/component
+  extraLogProcessingStages: |
+    // BEGIN sre-simulator redaction stages
+    stage.match {
+      selector            = "{namespace=~\"kube-system|monitoring\"} !~ \"(?i)(^[EWF][0-9]{4} |\\\\b(err|error|warn|warning|fatal|panic|failed|failure)\\\\b)\""
+      action              = "drop"
+      drop_counter_reason = "not_an_error"
+    }
+    stage.match {
+      selector = "{namespace!~\"kube-system|monitoring\"}"
+      stage.replace {
+        expression = "(?i)(?:\\bmetadata\\b|flagged_input)(.*)$"
+        replace    = " <redacted>"
+      }
+      stage.replace {
+        expression = "scenarioTitle:\\s*(.+?),?$"
+        replace    = "'<redacted>'"
+      }
+      stage.replace {
+        expression = "(?:sessionTokenPrefix:\\s*'|session=)([0-9A-Za-z_-]+)"
+        replace    = "<redacted>"
+      }
+    }
+    stage.replace {
+      expression = "(\\b(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}\\b)"
+      replace    = "<ipv4>"
+    }
+    stage.replace {
+      expression = "((?:[0-9A-Fa-f]{1,4}:){4,7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{1,4}){0,5}|::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})"
+      replace    = "<ipv6>"
+    }
+    // END sre-simulator redaction stages
+
+# Self-reporting sends one info series a day about this chart; it is what the
+# Grafana Cloud Kubernetes app reads to show the install.
+selfReporting:
+  enabled: true
+
+telemetryServices:
+  kube-state-metrics:
+    deploy: true
+    # Only the object kinds the allowlist above reads, so kube-state-metrics
+    # neither watches nor holds the rest in memory.
+    collectors:
+      - daemonsets
+      - deployments
+      - jobs
+      - namespaces
+      - nodes
+      - persistentvolumeclaims
+      - pods
+      - resourcequotas
+      - statefulsets
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 64Mi
+  node-exporter:
+    deploy: true
+    # Off the host network: no port 9100 on the node, and the dashboards read
+    # per-pod network from cAdvisor instead of node_network_*.
+    hostNetwork: false
+    # Replaces the chart's list, so its filesystem exclusion is repeated.
+    extraArgs:
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.diskstats
+      - --collector.filesystem
+      - --collector.loadavg
+      - --collector.meminfo
+      - --collector.pressure
+      - --collector.stat
+      - --collector.uname
+      - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|erofs|sysfs|tracefs|tmpfs|ramfs)$
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        memory: 48Mi
+
+alloy-operator:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 48Mi
+    limits:
+      memory: 96Mi
