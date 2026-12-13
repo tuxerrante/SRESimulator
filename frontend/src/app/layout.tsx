@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Script from "next/script";
 import { Geist, Geist_Mono } from "next/font/google";
+import { MaintenanceBanner } from "@/components/layout/MaintenanceBanner";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -33,6 +34,7 @@ export default function RootLayout({
           strategy="afterInteractive"
           src="/api/telemetry/browser-config"
         />
+        <MaintenanceBanner />
         {children}
       </body>
     </html>

@@ -68,4 +68,21 @@ describe("RootLayout", () => {
     const scriptElement = asElementWithProps(script);
     expect(scriptElement?.props.src).toBe("/api/telemetry/browser-config");
   });
+
+  it("mounts the maintenance banner ahead of every page", async () => {
+    const { default: RootLayout } = await import("./layout");
+    const { MaintenanceBanner } = await import("@/components/layout/MaintenanceBanner");
+
+    const tree = asElementWithProps(RootLayout({ children: <div>page</div> }));
+    const body = Children.toArray((tree?.props.children ?? null) as ReactNode)
+      .map(asElementWithProps)
+      .find((element) => element?.type === "body");
+    const bodyChildren = Children.toArray((body?.props.children ?? null) as ReactNode)
+      .map(asElementWithProps);
+
+    const bannerIndex = bodyChildren.findIndex((element) => element?.type === MaintenanceBanner);
+    const pageIndex = bodyChildren.findIndex((element) => element?.type === "div");
+    expect(bannerIndex).toBeGreaterThanOrEqual(0);
+    expect(bannerIndex).toBeLessThan(pageIndex);
+  });
 });
