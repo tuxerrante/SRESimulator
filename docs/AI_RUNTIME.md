@@ -1004,32 +1004,42 @@ prevention, rate-limit enforcement, and token-metrics recording.
 ### DM pacing eval
 
 `make test-dm-eval` (`scripts/dm-eval.mjs`) is an opt-in check of the Dungeon
-Master's pacing against a live model. It builds the real chat system prompt
-for the ARO Classic "Master Node Deleted" catalog scenario, replays a scripted
-six-turn player transcript of partial answers through the backend's OpenRouter
-runtime, and prints per turn the phase reached, whether the reply the UI
-receives carried a phase marker (`phase_marker`, after the chat route's
-fallback) and whether the model wrote one itself (`model_marker`), the number
-of score markers, whether the model replied with nothing but code
-(`code_only`), the reply length (prose only) and the number of questions
-asked. A run passes when every reply the UI receives carries a phase marker,
-all but at most one carry a score marker (scoring is the game's real-time
-feedback; one miss is tolerated as model variance), Reading and Context are
-both done within 4 player turns, and the DM asks at most one question per
-reply on average; `model_marker` and `code_only` are reported, not gated.
-`DM_EVAL_RUNS=N` repeats the transcript N times and reports the pass rate;
-the target fails unless every run passes.
+Master's pacing and scoring against a live model. It builds the real chat
+system prompt for the ARO Classic "Master Node Deleted" catalog scenario and
+replays a scripted six-turn player transcript of partial answers through the
+backend's OpenRouter runtime, streamed the way the chat route streams it: the
+`turn_feedback` tool offered, the phase fallback applied, and each reply sent
+back as history with the call it made.
+
+Per turn it prints the phase reached and its source (`phase_source`: `tool`,
+a `marker` the model wrote, or the route's `fallback`), whether the model
+called `turn_feedback` (`tool_call`: `valid`, `invalid` or `none`), the
+scores the call and any inline markers carried (`tool_scores`,
+`inline_scores`), which of the two the UI scores from (`scored`), how many
+provider requests the turn took (`ai_calls`; 2 means the model sent the call
+without text and was asked again), whether the reply was nothing but code
+(`code_only`), the reply length (prose only) and the number of questions. The
+summary reports the inline-marker and tool counts apart.
+
+The pass criterion is taken over all runs together, so one bad run is model
+variance rather than a failure: at least 90% of replies scored, and at most
+1.3 provider requests per turn on average. Every run must also pass the
+phase and pacing checks: every reply ends up with a phase, Reading and Context
+are both done within 4 player turns, and the DM asks at most one question per
+reply on average.
 
 ```bash
-OPENROUTER_API_KEY=... OCI_OPENROUTER_MODEL=<slug> DM_EVAL_RUNS=3 make test-dm-eval
+OPENROUTER_API_KEY=... OCI_OPENROUTER_MODEL=<slug> DM_EVAL_RUNS=5 make test-dm-eval
 ```
 
-The key is read from the environment and never printed; without it the target
-prints a skip message and exits 0. The model comes from `DM_EVAL_MODEL`, else
+`AI_TURN_FEEDBACK=markers` runs the same transcript with the inline-marker
+prompt instead, for a side-by-side comparison. The key is read from the
+environment and never printed; without it the target prints a skip message
+and exits 0. The model comes from `DM_EVAL_MODEL`, else
 `OCI_OPENROUTER_MODEL_CHAT`, `OCI_OPENROUTER_MODEL`, `AI_OPENROUTER_MODEL_CHAT`
-or `AI_OPENROUTER_MODEL`. `DM_EVAL_VERBOSE=1` also prints each reply. Each run
-spends six requests of the shared free-tier budget, and the target is not part
-of CI or `make check`.
+or `AI_OPENROUTER_MODEL`. `DM_EVAL_VERBOSE=1` also prints each reply and its
+feedback. Each run spends at least six requests of the shared free-tier
+budget, and the target is not part of CI or `make check`.
 
 ---
 
