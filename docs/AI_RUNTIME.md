@@ -686,7 +686,8 @@ streaming response can be read without parsing a body:
 | `ok` | Charged, within budget |
 | `minute-exhausted` | Refused on the per-minute window (429, retry helps) |
 | `daily-exhausted` | Refused on the daily window (429). Reached under `reject` mode, and always on the live probe, which has no simulated answer to degrade to |
-| `degraded` | Daily budget spent and this response is simulated output |
+| `viewer-exhausted` | This viewer's daily share is spent (see below): 429 with `scope: "viewer"` under `reject` mode, otherwise answered with simulated output |
+| `degraded` | Daily budget or this viewer's share spent, and this response is simulated output |
 | `store-unavailable` | Window store unreadable: 503 under `reject` mode, a simulated answer under `degrade`, and 503 again on the routes that decline to degrade |
 | `fail-open` | Store unavailable and `AI_GLOBAL_BUDGET_FAIL_MODE=open` |
 
@@ -720,6 +721,126 @@ tomorrow".
 one replica each pod would allow the full budget, which is why the OCI values
 overlay pins the backend to one replica; `AI_RATE_LIMIT_REDIS_URL` is the
 documented escape hatch and the global keys work unchanged through it.
+
+### Per-viewer daily share
+
+The global budget bounds the deployment, not any one player: at the
+per-identity rate limit a single player could still spend the whole day in
+about an hour and leave everybody else on simulated answers. So each charge
+also consumes one slot of that **viewer's share** of the day, between the
+minute window and the day window:
+
+| Variable | Default | Meaning |
+| ------------------------------- | ------- | ------------------------------------------------------------- |
+| `AI_VIEWER_DAILY_SHARE_PERCENT` | `10` | Share of the *effective* daily cap (after the OpenRouter clamp) one viewer may spend |
+| `AI_VIEWER_DAILY_MIN` | `10` | Floor for the share, so a small account still leaves each viewer a usable allowance; never above the cap itself |
+
+With the 1000/day tier that is 100 requests per viewer per day; on the 50/day
+tier the floor gives 10. The share exists only while the global budget is
+enabled (OpenRouter by default) and is keyed by UTC day like the day window
+(`global:ai:viewer-day:YYYY-MM-DD:<hmac>`), on the same Redis-or-memory store.
+The identity goes through HMAC-SHA256 keyed with `ANTI_ABUSE_HMAC_SECRET`
+before it reaches the store, so neither a raw IP nor an account id is stored
+and an IPv4 address cannot be recovered by enumerating the address space.
+Without that secret (local dev and tests) a random per-process key is used,
+which keeps the digest unguessable but means a Redis-held share is not
+recognised across replicas or restarts.
+
+The identity is `getAiViewerKey`. Inside a session it is what the server bound
+to the session at creation: the GitHub owner (`viewer:<id>`), or for an
+anonymous run its trial claim key (`anonymous-claim:<key>`). Neither can be
+shed by dropping the cookie or minting a fresh anonymous proof mid-session.
+`/api/scenario` runs before the session exists: it charges a signed-in viewer
+by the viewer cookie and an anonymous run by the claim key it has just
+reserved, the same key its session will carry. Only a request with neither
+falls back to the cookie-then-IP identity (anonymous proof fingerprint, then
+signed client IP). It is deliberately not the per-minute limiter's key, which
+is the session token on chat and command and would reset with every new
+session. A caller with no identity at all (`unknown`) is charged only the
+shared windows, since one shared bucket would let any of them exhaust it for
+the rest.
+
+Provider retries (429 backoff, parameter fallbacks, the reasoning retry) are
+charged to the same share: the route passes the identity on the provider
+request, and `chargeAiProviderRetry` records the viewer window alongside the
+shared ones. Like those, a retry is recorded rather than refused, because it
+is already on its way out; a share it carries past the limit makes that
+viewer's next request degrade.
+
+A spent share is answered exactly like a spent day: `chargeAiBudget` returns
+`exhausted` with `x-sresim-ai-budget: viewer-exhausted`, and the route degrades
+the way it already does (simulated chat and command output, a catalog
+scenario), or under `AI_GLOBAL_DAILY_EXHAUSTED_MODE=reject` answers 429
+`ai_budget_exhausted` with `scope: "viewer"`. Only that viewer is affected. A
+request the share refuses never charges the day, and a request the day refuses
+hands its share slot back. `/api/scenario` charges the share too; the live
+probe does not.
+
+### Per-session limits
+
+Two limits apply to every game session on top of its 24-hour hard TTL:
+
+| Variable | Default | Meaning |
+| ---------------------------- | --------- | --------------------------------------------------------- |
+| `SESSION_IDLE_TIMEOUT_MS` | `7200000` | A session with no chat or command request for this long expires |
+| `SESSION_AI_TURN_CAP_EASY` | `40` | Provider-backed turns one Easy session may spend |
+| `SESSION_AI_TURN_CAP_MEDIUM` | `60` | Same, Medium |
+| `SESSION_AI_TURN_CAP_HARD` | `80` | Same, Hard |
+
+Chart values: `backend.sessionLimits.idleTimeoutMs`,
+`backend.sessionLimits.aiTurnCap.{easy,medium,hard}`,
+`backend.aiViewerShare.{percent,minPerViewer}`.
+
+**What counts as a turn.** A `/api/chat` or `/api/command` request the model
+actually answered. The turn is reserved just before `chargeAiBudget` with one
+conditional write (`ai_turns = ai_turns + 1 … WHERE ai_turns < cap`), so
+concurrent requests at the last turn cannot both take it and a refused
+reservation writes nothing. It is kept once the model produces text (the first
+streamed chunk for chat, non-empty generated output for command) and handed
+back on every other ending: a budget refusal or simulated answer, a provider
+throttle or quota error, a timeout, missing or empty output answered by the
+fallback (checked in the route, so every provider is covered), or a failure
+before the first chunk. Mock mode, validation failures and readiness
+errors return earlier and count nothing. A session that stopped being live
+between the route's read and the reservation (consumed by a score submission,
+expired) is answered 403 with no provider call. Scenario generation is not a
+turn: it runs once, before the session exists, and is bounded by session
+creation and by the viewer share instead. Provider-side retries are not extra
+turns.
+
+**Reaching the cap ends the game, not the request.** The over-cap request gets
+a fixed, non-AI answer at HTTP 200 with `x-sresim-session-limit: reached`:
+
+- chat: an SSE `text` frame with the closing message, then
+  `{"sessionLimitReached":true,"aiTurnCap":N}`, then `[DONE]`;
+- command: `{ output, exitCode: 1, mode: "session_limit", sessionLimitReached:
+  true, aiTurnCap: N }`.
+
+The frontend ends the game on that flag exactly as on `[RESOLVED]`, so the
+score breakdown opens and the score can be submitted. The session stays live
+for the completion telemetry and `/api/scores`.
+
+**Idle timeout.** Every chat and command request refreshes the session's
+`last_activity_at` (mock mode included). Past the idle timeout a session is
+expired for play: chat, command, gameplay telemetry and turn reservations treat
+it as gone. Score submission does not apply the idle timeout, only the hard
+TTL: it already requires completion telemetry recorded while the session was
+live, so a player who ended the game (resolved or at the cap) and left the
+score screen open can still submit. For the same reason `/api/gameplay` still
+acknowledges (202, `deduped`) a `completed` event that was already recorded,
+which the score screen waits for before submitting; any other event on an
+idle session, including a first `completed`, is refused with 403. The
+opportunistic cleanup therefore deletes by the hard TTL only.
+
+An anonymous run that goes idle is not refunded: its trial claim still holds
+for 24 hours, so the player cannot start another Easy run that day. Releasing
+the claim on idle expiry would let an anonymous player reset the one-run-a-day
+limit by idling for two hours, which defeats the limit the claim exists for.
+
+Postgres migration `002_session_ai_turns_and_activity.sql` (MSSQL `008_…`)
+adds `ai_turns` and `last_activity_at`; rows that existed before it take the
+migration time as their last activity, so sessions in flight at deploy time are
+not expired by it.
 
 ### AOAI capacity sizing
 
@@ -884,6 +1005,8 @@ of CI or `make check`.
 | Per-route models | `AI_OPENROUTER_MODEL_CHAT`, `_COMMAND`, `_SCENARIO`, `_PROBE` |
 | Quota degradation | `AI_DEGRADE_ON_QUOTA_EXHAUSTED` (default `true`) |
 | Global AI budget | `AI_GLOBAL_BUDGET_ENABLED` (default on for OpenRouter), `AI_GLOBAL_DAILY_MAX` (default `1000`; `50` on OpenRouter until observed), `AI_GLOBAL_MINUTE_MAX` (default `20`), `AI_GLOBAL_DAILY_EXHAUSTED_MODE` (default `degrade`), `AI_GLOBAL_BUDGET_FAIL_MODE` (default `closed`), `AI_OPENROUTER_QUOTA_TTL_MS` (default `60000`) |
+| Per-viewer share | `AI_VIEWER_DAILY_SHARE_PERCENT` (default `10`), `AI_VIEWER_DAILY_MIN` (default `10`) |
+| Session limits | `SESSION_IDLE_TIMEOUT_MS` (default `7200000`), `SESSION_AI_TURN_CAP_EASY` / `_MEDIUM` / `_HARD` (defaults `40` / `60` / `80`) |
 | Reasoning | `AI_REASONING_EFFORT` (`low` / `medium` / `high`) global default; per-route `AI_REASONING_EFFORT_<ROUTE>` (e.g. `_CHAT`, `_COMMAND`, `_SCENARIO`) overrides it. The `command` route defaults to `low`. Applies to Azure (`reasoning_effort`) and OpenRouter (`reasoning.effort`). |
 | Token budgets | `AI_MAX_CHAT_TOKENS` (default `16384`), `AI_MAX_COMMAND_TOKENS` (default `8192`) |
 | Compaction tuning | `COMPACTION_TOKEN_BUDGET`, `COMPACTION_TAIL_MESSAGES` |

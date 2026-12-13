@@ -134,6 +134,39 @@ describe("useCommand", () => {
     );
   });
 
+  it("ends the game when the backend reports the session's AI turns are spent", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            output: "Session limit reached: this Easy investigation is over.",
+            exitCode: 1,
+            mode: "session_limit",
+            sessionLimitReached: true,
+            aiTurnCap: 40,
+          });
+        },
+      } as Response),
+    );
+
+    useGameStore.getState().startGame(createScenario(), "session-raw-token");
+
+    const { result } = renderHook(() => useCommand());
+
+    await act(async () => {
+      await result.current.executeCommand("oc get pods", "oc");
+    });
+
+    const state = useGameStore.getState();
+    expect(state.terminalEntries.at(-1)?.output).toBe(
+      "Session limit reached: this Easy investigation is over.",
+    );
+    expect(state.status).toBe("completed");
+  });
+
   it("captures safe telemetry when the command proxy returns a non-ok response", async () => {
     vi.stubGlobal(
       "fetch",

@@ -79,13 +79,17 @@ describe("runPgMigrations", () => {
     const inserts = client.query.mock.calls.filter(
       ([text]) => typeof text === "string" && text.startsWith("INSERT INTO _migrations"),
     );
-    expect(inserts).toHaveLength(1);
-    expect(inserts[0][1]).toEqual(["001_init.sql"]);
+    expect(inserts.map(([, params]) => params)).toEqual([
+      ["001_init.sql"],
+      ["002_session_ai_turns_and_activity.sql"],
+    ]);
     expect(texts().some((t) => t.includes("CREATE TABLE IF NOT EXISTS sessions"))).toBe(true);
   });
 
   it("skips a migration that is already recorded", async () => {
-    const { pool, client } = createFakePool({ appliedNames: ["001_init.sql"] });
+    const { pool, client } = createFakePool({
+      appliedNames: ["001_init.sql", "002_session_ai_turns_and_activity.sql"],
+    });
 
     await runPgMigrations(pool);
 

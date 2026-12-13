@@ -493,6 +493,9 @@ describe("POST /api/scenario", () => {
       create: vi.fn().mockResolvedValue("session-ordered"),
       get: vi.fn(),
       validateAndConsume: vi.fn(),
+      reserveAiTurn: vi.fn(),
+      releaseAiTurn: vi.fn(),
+      touch: vi.fn(),
     });
 
     const isolatedScenarioModule = await import("./scenario");
@@ -646,6 +649,9 @@ describe("POST /api/scenario", () => {
         ),
         get: vi.fn(),
         validateAndConsume: vi.fn(),
+        reserveAiTurn: vi.fn(),
+        releaseAiTurn: vi.fn(),
+        touch: vi.fn(),
       });
 
       const isolated = await import("./scenario");
@@ -685,6 +691,9 @@ describe("POST /api/scenario", () => {
         create: vi.fn().mockReturnValue(new Promise(() => {})),
         get: vi.fn(),
         validateAndConsume: vi.fn(),
+        reserveAiTurn: vi.fn(),
+        releaseAiTurn: vi.fn(),
+        touch: vi.fn(),
       });
 
       const isolated = await import("./scenario");

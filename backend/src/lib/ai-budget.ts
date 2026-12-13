@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import type { Response } from "express";
 import {
   getAiReadiness,
@@ -36,6 +37,11 @@ const DAY_KEY_PREFIX = "global:ai:day";
 const AI_BUDGET_HEADER = "x-sresim-ai-budget";
 
 type BudgetScope = "minute" | "daily";
+/** `viewer` is one identity's share of the daily scope; see `getViewerDailyMax`. */
+type RefusalScope = BudgetScope | "viewer";
+const VIEWER_DAY_KEY_PREFIX = "global:ai:viewer-day";
+const DEFAULT_VIEWER_DAILY_SHARE_PERCENT = 10;
+const DEFAULT_VIEWER_DAILY_MIN = 10;
 
 /**
  * The daily cap is a **UTC calendar day**, not a 24-hour sliding window.
@@ -220,6 +226,50 @@ function getGlobalDailyMax(): number {
   return stated ? configured : Math.min(configured, UNOBSERVED_OPENROUTER_DAILY_MAX);
 }
 
+/**
+ * One identity's share of the enforced daily cap, so a single player cannot
+ * spend the whole shared day and push everybody else onto simulated answers.
+ *
+ * A percentage of the *effective* cap (after the OpenRouter clamp), raised to
+ * a floor so a small account still leaves each player a usable allowance, and
+ * never above the cap itself. `AI_VIEWER_DAILY_SHARE_PERCENT=100` turns the
+ * share off in practice.
+ */
+function getViewerDailyMax(dailyMax: number): number {
+  const percent = Math.min(
+    100,
+    parsePositiveInt(process.env.AI_VIEWER_DAILY_SHARE_PERCENT, DEFAULT_VIEWER_DAILY_SHARE_PERCENT),
+  );
+  const floor = parsePositiveInt(process.env.AI_VIEWER_DAILY_MIN, DEFAULT_VIEWER_DAILY_MIN);
+  return Math.min(dailyMax, Math.max(floor, Math.ceil((dailyMax * percent) / 100)));
+}
+
+/**
+ * Used only when `ANTI_ABUSE_HMAC_SECRET` is unset (local dev and tests; the
+ * anonymous flow and proxy trust require it everywhere else). Random per
+ * process, so the digest is still unguessable, at the cost that a share kept
+ * in Redis is not recognised across replicas or restarts without the secret.
+ */
+const PROCESS_VIEWER_KEY_SECRET = randomBytes(32).toString("hex");
+
+/**
+ * Same UTC-day keying as the shared day (see `dayKeyForUtcDate`). The identity
+ * goes through a keyed HMAC, not a bare hash, so the window store never holds
+ * a raw IP or account id and an IPv4 address cannot be recovered from its key
+ * by enumerating the address space.
+ *
+ * `undefined` for no identity or `unknown`: a key every unidentifiable caller
+ * shares would let one of them exhaust the share for all the others.
+ */
+function resolveViewerDayKey(viewerKey: string | undefined, nowMs: number): string | undefined {
+  if (!viewerKey || viewerKey === "unknown") {
+    return undefined;
+  }
+  const secret = process.env.ANTI_ABUSE_HMAC_SECRET?.trim() || PROCESS_VIEWER_KEY_SECRET;
+  const digest = createHmac("sha256", secret).update(viewerKey).digest("hex").slice(0, 32);
+  return `${VIEWER_DAY_KEY_PREFIX}:${new Date(nowMs).toISOString().slice(0, 10)}:${digest}`;
+}
+
 /** `degrade` answers with simulated output; `reject` answers 429. */
 function shouldDegradeOnDailyExhaustion(): boolean {
   return (process.env.AI_GLOBAL_DAILY_EXHAUSTED_MODE ?? "degrade")
@@ -321,9 +371,15 @@ function rejectWithBudgetUnavailable(res: Response, retryAfterSeconds: number): 
   });
 }
 
+const EXHAUSTED_MESSAGES: Record<RefusalScope, string> = {
+  minute: "The shared AI budget is busy right now. Please retry in a moment.",
+  daily: "The shared AI budget for today is spent. Please try again tomorrow.",
+  viewer: "Your share of today's AI budget is spent. Please try again tomorrow.",
+};
+
 function rejectWithBudgetExhausted(
   res: Response,
-  scope: BudgetScope,
+  scope: RefusalScope,
   retryAfterSeconds: number,
   resetAtMs: number,
 ): void {
@@ -332,10 +388,7 @@ function rejectWithBudgetExhausted(
   // `error` stays the first key: the frontend's fetchJsonObject surfaces it
   // verbatim, and every other field here is additive.
   res.status(429).json({
-    error:
-      scope === "minute"
-        ? "The shared AI budget is busy right now. Please retry in a moment."
-        : "The shared AI budget for today is spent. Please try again tomorrow.",
+    error: EXHAUSTED_MESSAGES[scope],
     code: "ai_budget_exhausted",
     scope,
     retryAfterSeconds,
@@ -395,6 +448,11 @@ function rejectWithAiDailyBudgetExhausted(res: Response): void {
 export function rejectWithAiBudgetRefusal(res: Response): void {
   if (isAiBudgetStoreUnavailable(res)) {
     rejectWithBudgetUnavailable(res, AI_BUDGET_UNAVAILABLE_RETRY_AFTER_SECONDS);
+    return;
+  }
+  if (res.getHeader(AI_BUDGET_HEADER) === "viewer-exhausted") {
+    const reset = describeAiDailyBudgetReset();
+    rejectWithBudgetExhausted(res, "viewer", reset.retryAfterSeconds, reset.resetAtMs);
     return;
   }
   rejectWithAiDailyBudgetExhausted(res);
@@ -462,12 +520,15 @@ export function isAiBudgetStoreUnavailable(res: Response): boolean {
  * catalog session. So the route says so once it has chosen, and a streaming
  * client reading only headers can tell a refusal from a simulated answer.
  *
- * It refuses to overwrite `store-unavailable`: that value is the one signal an
- * operator has that the window store, not the account, is what degraded the
- * deployment, and the response is equally simulated either way.
+ * It upgrades a spent day and a spent viewer share alike, since the answer is
+ * simulated either way. It refuses to overwrite `store-unavailable`: that
+ * value is the one signal an operator has that the window store, not the
+ * account, is what degraded the deployment, and the response is equally
+ * simulated either way.
  */
 export function markAiBudgetDegraded(res: Response): void {
-  if (res.getHeader(AI_BUDGET_HEADER) !== "daily-exhausted") {
+  const cause = res.getHeader(AI_BUDGET_HEADER);
+  if (cause !== "daily-exhausted" && cause !== "viewer-exhausted") {
     return;
   }
   res.setHeader(AI_BUDGET_HEADER, "degraded");
@@ -559,7 +620,41 @@ async function releaseChargedMinute(
   });
 }
 
-export async function chargeAiBudget(res: Response): Promise<AiBudgetOutcome> {
+/**
+ * Give back the viewer-share slot of a request refused further down. Same
+ * best-effort contract as `releaseChargedMinute`; the viewer window is not
+ * reported by `/api/ai/budget`, so there is no remembered state to correct.
+ */
+async function releaseChargedViewer(
+  viewer: Awaited<ReturnType<typeof consumeSharedWindow>> | undefined,
+  viewerDayKey: string | undefined,
+): Promise<void> {
+  const releaseToken = viewer?.decision.releaseToken;
+  if (!viewer?.decision.allowed || !releaseToken || !viewerDayKey) {
+    return;
+  }
+
+  try {
+    await releaseSharedWindow(viewerDayKey, releaseToken);
+  } catch (releaseError) {
+    console.warn("[ai-budget] could not release the charged viewer slot", releaseError);
+  }
+}
+
+export interface ChargeAiBudgetOptions {
+  /**
+   * The caller's identity for the per-viewer daily share, as resolved by
+   * `getAiViewerKey`. Omitted (or `unknown`) means only the shared windows
+   * apply: a key every unidentifiable caller shares would let one of them
+   * exhaust the share for all the others.
+   */
+  viewerKey?: string;
+}
+
+export async function chargeAiBudget(
+  res: Response,
+  options: ChargeAiBudgetOptions = {},
+): Promise<AiBudgetOutcome> {
   if (!isAiGlobalBudgetEnabled()) {
     return "ok";
   }
@@ -569,8 +664,10 @@ export async function chargeAiBudget(res: Response): Promise<AiBudgetOutcome> {
   const dailyMax = getGlobalDailyMax();
   const nowMs = Date.now();
   const dayResetAtMs = nextUtcMidnightMs(nowMs);
+  const viewerDayKey = resolveViewerDayKey(options.viewerKey, nowMs);
 
   let minute;
+  let viewer;
   let day;
   try {
     minute = await consumeSharedWindow(MINUTE_KEY, MINUTE_MS, minuteMax, nowMs);
@@ -592,21 +689,37 @@ export async function chargeAiBudget(res: Response): Promise<AiBudgetOutcome> {
       return "answered";
     }
 
-    day = await consumeSharedWindow(dayKeyForUtcDate(nowMs), DAY_MS, dailyMax, nowMs);
-    // The store's own `resetAtMs` is oldest-entry + 24h, which is the sliding
-    // window this key deliberately is not. Everything the caller is told about
-    // the daily scope -- Retry-After, `resetAt`, the banner -- comes from the
-    // calendar instead.
-    rememberWindow("daily", {
-      limit: dailyMax,
-      remaining: day.decision.remaining,
-      resetAtMs: dayResetAtMs,
-    });
+    // The viewer's share sits between the minute and the day: a viewer refused
+    // here reaches no provider, so the shared day -- the scarce resource the
+    // share protects -- is never charged for them.
+    if (viewerDayKey) {
+      viewer = await consumeSharedWindow(
+        viewerDayKey,
+        DAY_MS,
+        getViewerDailyMax(dailyMax),
+        nowMs,
+      );
+    }
+
+    if (!viewer || viewer.decision.allowed) {
+      day = await consumeSharedWindow(dayKeyForUtcDate(nowMs), DAY_MS, dailyMax, nowMs);
+      // The store's own `resetAtMs` is oldest-entry + 24h, which is the sliding
+      // window this key deliberately is not. Everything the caller is told about
+      // the daily scope -- Retry-After, `resetAt`, the banner -- comes from the
+      // calendar instead.
+      rememberWindow("daily", {
+        limit: dailyMax,
+        remaining: day.decision.remaining,
+        resetAtMs: dayResetAtMs,
+      });
+    }
   } catch (error) {
     // The minute slot is charged before the day is, so a day consume that
     // throws leaves a request that never reached a provider holding a minute
-    // slot until the window rolls. Hand it back before answering.
+    // slot until the window rolls. Hand it back before answering, and the
+    // viewer slot with it.
     await releaseChargedMinute(minute, minuteMax);
+    await releaseChargedViewer(viewer, viewerDayKey);
 
     if (!shouldFailClosed()) {
       console.warn("[ai-budget] budget store unavailable, failing open", error);
@@ -629,6 +742,24 @@ export async function chargeAiBudget(res: Response): Promise<AiBudgetOutcome> {
     return "exhausted";
   }
 
+  if (!day) {
+    // Only reachable when the viewer's share refused the request. Answered
+    // exactly like a spent day -- same degrade switch, same UTC reset -- but
+    // only for this viewer; everybody else keeps reaching the provider.
+    await releaseChargedMinute(minute, minuteMax);
+    if (!shouldDegradeOnDailyExhaustion()) {
+      rejectWithBudgetExhausted(
+        res,
+        "viewer",
+        Math.max(1, Math.ceil((dayResetAtMs - nowMs) / 1000)),
+        dayResetAtMs,
+      );
+      return "answered";
+    }
+    res.setHeader(AI_BUDGET_HEADER, "viewer-exhausted");
+    return "exhausted";
+  }
+
   if (day.decision.allowed) {
     res.setHeader(AI_BUDGET_HEADER, "ok");
     return "ok";
@@ -638,8 +769,9 @@ export async function chargeAiBudget(res: Response): Promise<AiBudgetOutcome> {
   // route answers it -- the 429 below, or the simulated output the degraded
   // path produces. It charged a minute slot on the way in; hand that back, on
   // the same rule that stops a request refused on the minute window charging
-  // the day.
+  // the day. The viewer's share is handed back for the same reason.
   await releaseChargedMinute(minute, minuteMax);
+  await releaseChargedViewer(viewer, viewerDayKey);
 
   if (!shouldDegradeOnDailyExhaustion()) {
     rejectWithBudgetExhausted(
@@ -695,7 +827,9 @@ export async function chargeAiBudget(res: Response): Promise<AiBudgetOutcome> {
  * and swallowed for the same reason -- failing closed here would convert a
  * Redis blip into a lost answer rather than into a refusal.
  */
-export async function chargeAiProviderRetry(): Promise<void> {
+export async function chargeAiProviderRetry(
+  options: ChargeAiBudgetOptions = {},
+): Promise<void> {
   if (!isAiGlobalBudgetEnabled()) {
     return;
   }
@@ -703,8 +837,18 @@ export async function chargeAiProviderRetry(): Promise<void> {
   const nowMs = Date.now();
   const minuteMax = getGlobalMinuteMax();
   const dailyMax = getGlobalDailyMax();
+  const viewerDayKey = resolveViewerDayKey(options.viewerKey, nowMs);
 
   try {
+    // The viewer's share is recorded like the shared windows, for the same
+    // reason: the retry is already going out, so it cannot be refused, but a
+    // share it carries past the limit makes that viewer's *next* request
+    // degrade on time.
+    if (viewerDayKey) {
+      await recordSharedWindow(viewerDayKey, DAY_MS, getViewerDailyMax(dailyMax), nowMs);
+    }
+
+
     const minute = await recordSharedWindow(MINUTE_KEY, MINUTE_MS, minuteMax, nowMs);
     rememberWindow("minute", {
       limit: minuteMax,

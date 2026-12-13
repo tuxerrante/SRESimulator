@@ -144,7 +144,11 @@ scoresRouter.post("/", async (req: Request, res: Response) => {
       return;
     }
 
-    const existingSession = await getSessionStore().get(sessionToken);
+    // The idle timeout ends play, not scoring: a submission needs completion
+    // telemetry recorded while the session was live (checked below), so a
+    // player who ended the game and then left the score screen open can
+    // still submit until the hard TTL.
+    const existingSession = await getSessionStore().get(sessionToken, { includeIdle: true });
     if (!existingSession || existingSession.used) {
       res.status(403).json({
         error: "Invalid or already used session token",
@@ -220,7 +224,7 @@ scoresRouter.post("/", async (req: Request, res: Response) => {
       : (gameplayRecord.commandsExecuted?.length ?? 0);
     const grade = scoreToGrade(score.total);
 
-    const session = await getSessionStore().validateAndConsume(sessionToken);
+    const session = await getSessionStore().validateAndConsume(sessionToken, { includeIdle: true });
     if (!session) {
       res.status(403).json({
         error: "Invalid or already used session token",

@@ -158,6 +158,22 @@ backend:
   # cleanup. The backend clamps this to 24000 ms so it always answers before
   # the 30s Envoy Gateway timeout on the same route.
   scenarioRequestBudgetMs: 24000
+  # Per-session limits on top of the 24h hard session TTL. A session idle for
+  # idleTimeoutMs expires; once it has spent its difficulty's aiTurnCap of
+  # provider-backed chat and command turns, the game ends with a fixed closing
+  # message and the player keeps their score.
+  sessionLimits:
+    idleTimeoutMs: 7200000
+    aiTurnCap:
+      easy: 40
+      medium: 60
+      hard: 80
+  # One viewer's share of the effective shared daily AI cap (only enforced when
+  # the global budget is, i.e. on OpenRouter by default): percent of the cap,
+  # raised to minPerViewer. Past it, that viewer gets simulated answers.
+  aiViewerShare:
+    percent: 10
+    minPerViewer: 10
   rateLimit:
     windowMs: 60000
     max: 15

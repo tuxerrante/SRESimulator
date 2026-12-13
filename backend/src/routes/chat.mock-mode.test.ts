@@ -103,6 +103,9 @@ describe("POST /api/chat mock mode", () => {
     };
     mocks.getSessionStore.mockReturnValue({
       get: mocks.sessionGet,
+      reserveAiTurn: vi.fn().mockResolvedValue("reserved"),
+      releaseAiTurn: vi.fn(),
+      touch: vi.fn(),
     });
     mocks.sessionGet.mockResolvedValue({
       token: "session-123",

@@ -437,9 +437,10 @@ versa.
 
 Best for local development and test runs only.
 
-- **Sessions**: In-memory `Map` with 24h TTL, now tagged with identity kind
-  (`github` vs `anonymous`), selected gameplay platform, and score persistence
-  eligibility. Lost on pod restart.
+- **Sessions**: In-memory `Map` with a 24h hard TTL and a 2h idle timeout,
+  tagged with identity kind (`github` vs `anonymous`), selected gameplay
+  platform, score persistence eligibility, AI turns spent and last activity.
+  Lost on pod restart.
 - **Players**: JSON file (`data/players.json`) storing GitHub player metadata
   used to normalize persistent identities locally.
 - **Anonymous trials**: JSON file (`data/anonymous-trial-claims.json`) storing
@@ -463,9 +464,13 @@ Required for multi-replica deployments and the intended production path. Uses Az
 Database free tier (100K vCore-seconds/month, 32 GB storage, $0/month).
 
 - **Sessions**: Stored in `sessions` table. Shared across replicas.
-  Stale entries (>24h) are cleaned up opportunistically. Session rows now record
-  identity kind, GitHub identity, anonymous claim key, selected gameplay
-  platform, and whether the run is eligible for persistent score submission.
+  Entries past the 24h hard TTL are cleaned up opportunistically; a session
+  idle past the idle timeout is expired for play but kept for score
+  submission until then. Session rows record identity kind, GitHub identity,
+  anonymous claim key, selected gameplay platform, whether the run is eligible
+  for persistent score submission, the AI turns spent (`ai_turns`) and the last
+  chat or command request (`last_activity_at`). The limits these drive are in
+  [AI_RUNTIME.md](AI_RUNTIME.md#per-session-limits).
 - **Players**: Stored in `players` and upserted by GitHub user id so nickname
   changes do not create duplicate persistent identities.
 - **Anonymous trials**: Stored in `anonymous_trial_claims`, keyed by salted
@@ -647,7 +652,10 @@ consolidated `001_init.sql` rather than a translation of the eight T-SQL files.
 Those encode the history of an existing Azure SQL database — indexes created
 three times, columns re-typed after being added — and a new Neon database has
 none of it. Equivalence is held by the shared contract suite rather than by
-line-by-line SQL, which is the stronger guarantee of the two.
+line-by-line SQL, which is the stronger guarantee of the two. The lineage
+continues at `002_session_ai_turns_and_activity.sql`, which adds the session
+turn counter and idle clock additively and idempotently (`ADD COLUMN IF NOT
+EXISTS` with non-volatile defaults, so no table rewrite on Neon).
 
 ### Local Postgres testing
 

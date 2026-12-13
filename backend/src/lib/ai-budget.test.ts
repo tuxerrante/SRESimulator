@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Response } from "express";
@@ -17,6 +18,9 @@ const TEST_ENV_KEYS = [
   "AI_OPENROUTER_API_KEY",
   "AI_OPENROUTER_BASE_URL",
   "AI_OPENROUTER_QUOTA_TTL_MS",
+  "AI_VIEWER_DAILY_SHARE_PERCENT",
+  "AI_VIEWER_DAILY_MIN",
+  "ANTI_ABUSE_HMAC_SECRET",
 ] as const;
 
 const ORIGINAL_ENV_VALUES: Record<string, string | undefined> = {};
@@ -547,6 +551,199 @@ describe("chargeAiBudget", () => {
 
     expect(outcome).toBe("ok");
     expect(res.headers["x-sresim-ai-budget"]).toBe("fail-open");
+  });
+});
+
+describe("chargeAiBudget per-viewer daily share", () => {
+  beforeEach(() => {
+    restoreTestEnv();
+    vi.doUnmock("./rate-limit");
+    process.env.AI_PROVIDER = "openrouter";
+    process.env.AI_GLOBAL_DAILY_MAX = "100";
+    process.env.AI_GLOBAL_MINUTE_MAX = "1000";
+    process.env.AI_VIEWER_DAILY_SHARE_PERCENT = "10";
+    process.env.AI_VIEWER_DAILY_MIN = "1";
+    delete process.env.AI_RATE_LIMIT_REDIS_URL;
+    delete process.env.AI_OPENROUTER_API_KEY;
+    delete process.env.AI_MOCK_MODE;
+  });
+
+  afterEach(() => {
+    restoreTestEnv();
+  });
+
+  async function chargeAs(
+    budget: typeof import("./ai-budget"),
+    viewerKey: string,
+  ): Promise<ChargeResult> {
+    const res = createResponse();
+    const outcome = await budget.chargeAiBudget(res as unknown as Response, { viewerKey });
+    return { res, outcome };
+  }
+
+  it("degrades one viewer whose share is spent while another keeps the provider", async () => {
+    const budget = await loadBudget();
+
+    for (let i = 0; i < 10; i += 1) {
+      expect((await chargeAs(budget, "viewer:alice")).outcome).toBe("ok");
+    }
+    const spent = await chargeAs(budget, "viewer:alice");
+    const other = await chargeAs(budget, "viewer:bob");
+
+    // `exhausted` is the same verdict a spent shared day gives, so the routes
+    // answer it with the same simulated output.
+    expect(spent.outcome).toBe("exhausted");
+    expect(spent.res.headers["x-sresim-ai-budget"]).toBe("viewer-exhausted");
+    expect(spent.res.statusCode).toBeNull();
+    expect(other.outcome).toBe("ok");
+    expect(other.res.headers["x-sresim-ai-budget"]).toBe("ok");
+  });
+
+  it("does not charge the shared day for a request the viewer's share refused", async () => {
+    const budget = await loadBudget();
+
+    for (let i = 0; i < 12; i += 1) {
+      await chargeAs(budget, "anonymous:fingerprint-1");
+    }
+
+    // 10 granted, 2 refused by the share: only the granted ones reached the day.
+    const snapshot = await budget.getAiBudgetSnapshot();
+    expect(snapshot.dailyRemaining).toBe(90);
+  });
+
+  it("answers a spent share with a viewer-scoped 429 when the mode says reject", async () => {
+    process.env.AI_GLOBAL_DAILY_EXHAUSTED_MODE = "reject";
+    process.env.AI_VIEWER_DAILY_SHARE_PERCENT = "1";
+    const budget = await loadBudget();
+
+    await chargeAs(budget, "ip:203.0.113.7");
+    const { res, outcome } = await chargeAs(budget, "ip:203.0.113.7");
+
+    expect(outcome).toBe("answered");
+    expect(res.statusCode).toBe(429);
+    expect(res.body).toMatchObject({
+      code: "ai_budget_exhausted",
+      scope: "viewer",
+      error: "Your share of today's AI budget is spent. Please try again tomorrow.",
+    });
+    expect(res.body?.resetAt).toMatch(/T00:00:00\.000Z$/);
+  });
+
+  it("hands the viewer slot back when the shared day refuses the request", async () => {
+    process.env.AI_GLOBAL_DAILY_MAX = "2";
+    process.env.AI_VIEWER_DAILY_MIN = "2";
+    vi.resetModules();
+    const releasedKeys: string[] = [];
+    vi.doMock("./rate-limit", async () => {
+      const actual = await vi.importActual<typeof import("./rate-limit")>("./rate-limit");
+      return {
+        ...actual,
+        releaseSharedWindow: async (key: string, token: string) => {
+          releasedKeys.push(key);
+          await actual.releaseSharedWindow(key, token);
+        },
+      };
+    });
+    const budget = await import("./ai-budget");
+
+    // Bob spends the shared day; Alice is then refused by the day, not by her
+    // own share, so the slot her share granted has to come back.
+    await chargeAs(budget, "viewer:bob");
+    await chargeAs(budget, "viewer:bob");
+    const refused = await chargeAs(budget, "viewer:alice");
+
+    expect(refused.outcome).toBe("exhausted");
+    expect(refused.res.headers["x-sresim-ai-budget"]).toBe("daily-exhausted");
+    expect(releasedKeys.filter((key) => key.startsWith("global:ai:viewer-day:"))).toHaveLength(1);
+    expect(releasedKeys).toContain("global:ai:minute");
+  });
+
+  it("applies no share to a caller it cannot identify", async () => {
+    process.env.AI_VIEWER_DAILY_SHARE_PERCENT = "1";
+    const { budget, consumedKeys } = await loadBudgetWithRecordingStore();
+
+    await chargeAs(budget, "unknown");
+    const second = await chargeAs(budget, "unknown");
+
+    expect(second.outcome).toBe("ok");
+    expect(consumedKeys.some((key) => key.startsWith("global:ai:viewer-day:"))).toBe(false);
+  });
+
+  it("never stores the raw identity in the window key", async () => {
+    const { budget, consumedKeys } = await loadBudgetWithRecordingStore();
+
+    await chargeAs(budget, "ip:203.0.113.7");
+
+    const viewerKey = consumedKeys.find((key) => key.startsWith("global:ai:viewer-day:"));
+    expect(viewerKey).toMatch(/^global:ai:viewer-day:\d{4}-\d{2}-\d{2}:[0-9a-f]{32}$/);
+    expect(viewerKey).not.toContain("203.0.113.7");
+  });
+
+  it("keys the identity with the anti-abuse secret, not a bare hash anyone can recompute", async () => {
+    async function viewerWindowKey(): Promise<string | undefined> {
+      const { budget, consumedKeys } = await loadBudgetWithRecordingStore();
+      await chargeAs(budget, "ip:203.0.113.7");
+      return consumedKeys.find((key) => key.startsWith("global:ai:viewer-day:"));
+    }
+    const date = new Date().toISOString().slice(0, 10);
+    const bareSha256 = createHash("sha256").update("ip:203.0.113.7").digest("hex");
+
+    process.env.ANTI_ABUSE_HMAC_SECRET = "secret-a";
+    const first = await viewerWindowKey();
+    // Stable across processes that share the secret, so Redis-backed shares
+    // are recognised by every replica.
+    expect(await viewerWindowKey()).toBe(first);
+    process.env.ANTI_ABUSE_HMAC_SECRET = "secret-b";
+    const rekeyed = await viewerWindowKey();
+
+    expect(rekeyed).not.toBe(first);
+    expect(first).not.toContain(bareSha256.slice(0, 24));
+    expect(first?.startsWith(`global:ai:viewer-day:${date}:`)).toBe(true);
+  });
+
+  it("charges the provider's retries to the viewer's share, so they cannot carry it past the limit", async () => {
+    process.env.AI_VIEWER_DAILY_SHARE_PERCENT = "1";
+    process.env.AI_VIEWER_DAILY_MIN = "3";
+    const budget = await loadBudget();
+
+    expect((await chargeAs(budget, "viewer:alice")).outcome).toBe("ok");
+    // Two retries of that call (reasoning, parameter fallback, 429 backoff).
+    await budget.chargeAiProviderRetry({ viewerKey: "viewer:alice" });
+    await budget.chargeAiProviderRetry({ viewerKey: "viewer:alice" });
+
+    const next = await chargeAs(budget, "viewer:alice");
+    expect(next.outcome).toBe("exhausted");
+    expect(next.res.headers["x-sresim-ai-budget"]).toBe("viewer-exhausted");
+    expect((await chargeAs(budget, "viewer:bob")).outcome).toBe("ok");
+  });
+
+  async function grantedBeforeRefusal(dailyMax: string): Promise<{ granted: number; cause?: string }> {
+    process.env.AI_GLOBAL_DAILY_MAX = dailyMax;
+    const budget = await loadBudget();
+    for (let granted = 0; granted < 1000; granted += 1) {
+      const { res, outcome } = await chargeAs(budget, "viewer:alice");
+      if (outcome !== "ok") return { granted, cause: res.headers["x-sresim-ai-budget"] };
+    }
+    return { granted: 1000 };
+  }
+
+  it("sizes the share from the effective cap with a floor and a ceiling", async () => {
+    process.env.AI_VIEWER_DAILY_MIN = "10";
+
+    // 10% of 1000; the floor of 10 over 10% of 50; and never past the day
+    // itself, so on a cap of 5 the floor of 10 is clamped to 5.
+    await expect(grantedBeforeRefusal("1000")).resolves.toEqual({
+      granted: 100,
+      cause: "viewer-exhausted",
+    });
+    await expect(grantedBeforeRefusal("50")).resolves.toEqual({
+      granted: 10,
+      cause: "viewer-exhausted",
+    });
+    await expect(grantedBeforeRefusal("5")).resolves.toEqual({
+      granted: 5,
+      cause: "viewer-exhausted",
+    });
   });
 });
 
@@ -1216,7 +1413,7 @@ describe("the charge contract's own documentation", () => {
     const callSites = readdirSync(routesDir)
       .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
       .filter((name) =>
-        readFileSync(resolve(routesDir, name), "utf8").includes("chargeAiBudget(res)"),
+        readFileSync(resolve(routesDir, name), "utf8").includes("chargeAiBudget(res"),
       );
 
     const source = readFileSync(resolve(process.cwd(), "src/lib/ai-budget.ts"), "utf8");
@@ -1324,7 +1521,7 @@ describe("the charge contract's own documentation", () => {
     const charging = readdirSync(routesDir)
       .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
       .filter((name) =>
-        readFileSync(resolve(routesDir, name), "utf8").includes("chargeAiBudget(res)"),
+        readFileSync(resolve(routesDir, name), "utf8").includes("chargeAiBudget(res"),
       )
       .map((name) => name.replace(/\.ts$/, ""));
     expect(charging.length, "no routes call chargeAiBudget(res)").toBeGreaterThan(0);
