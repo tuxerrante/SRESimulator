@@ -41,6 +41,7 @@ case "$*" in
   "create namespace "*) ;;
   *" get secret "*" -o go-template="*)
     name="${args[4]}"
+    if [ -n "${FAKE_GET_ERROR:-}" ]; then echo "$FAKE_GET_ERROR" >&2; exit 1; fi
     [ -d "$FAKE_DATA/$name" ] || { echo "Error from server (NotFound): secrets \"$name\" not found" >&2; exit 1; }
     for f in "$FAKE_DATA/$name"/*; do basename "$f"; done ;;
   *" create secret generic "*)
@@ -178,6 +179,20 @@ for case in empty one-line swapped short blank-first; do
   [ "$CASE_RC" -ne 0 ] || fail "$case input must be refused"
   assert_contains "nothing was written" "$TMP_DIR/out"
   [ ! -s "$FAKE_LOG" ] || fail "$case input must not reach kubectl: $(cat "$FAKE_LOG")"
+  assert_values_hidden "$TMP_DIR/out"
+  assert_work_dir_removed
+done
+
+# An error other than NotFound while checking for the Secret (Forbidden, a
+# dropped tunnel) stops the run: it must not be read as "absent" and lead to
+# a create.
+for error in 'Error from server (Forbidden): secrets "neon-backup-r2" is forbidden: User "x" cannot get resource "secrets"' \
+    'Unable to connect to the server: dial tcp 127.0.0.1:6443: connect: connection refused'; do
+  reset_fakes
+  FAKE_GET_ERROR="$error" run_backup "$TMP_DIR/out" secret "$TMP_DIR/pair"
+  [ "$CASE_RC" -ne 0 ] || fail "a get error must stop oci-backup-secret: $error"
+  assert_contains "cannot read the key names of secret/neon-backup-r2" "$TMP_DIR/out"
+  assert_no_writes
   assert_values_hidden "$TMP_DIR/out"
   assert_work_dir_removed
 done

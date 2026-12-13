@@ -665,22 +665,21 @@ the size of a Neon Free database (0.5 GB at most) keeps it within minutes.
 
 #### Alerts (for the Grafana alert slice)
 
-A failed run is a failed Job, which kube-state-metrics reports. Suggested
-rules, not built here:
+The alert follows the latest run: it fires when the CronJob's last success is
+more than 26 hours old (a night plus slack) and clears at the next success.
+Failed Jobs are not a condition of their own, because kube-state-metrics keeps
+reporting the three the CronJob retains after a later run succeeds. Suggested
+rule, not built here:
 
 ```promql
-# No successful backup in 26 hours (a night plus slack), or never.
-(time() - max(kube_cronjob_status_last_successful_time{namespace="sre-simulator", cronjob="neon-backup"}) > 26 * 3600)
-  or absent(kube_cronjob_status_last_successful_time{namespace="sre-simulator", cronjob="neon-backup"})
-
-# A run failed.
-max(kube_job_status_failed{namespace="sre-simulator", job_name=~"neon-backup-.*"}) > 0
+time() - kube_cronjob_status_last_successful_time{namespace="sre-simulator", cronjob="neon-backup"} > 26 * 3600
 ```
 
-Both metrics are in the kube-state-metrics allowlist of
+The metric is in the kube-state-metrics allowlist of
 [helm/k8s-monitoring/values-oci.yaml](../../../helm/k8s-monitoring/values-oci.yaml)
 ([step 8](#8-ship-metrics-and-logs-to-grafana-cloud)), which also watches
-CronJobs and Jobs. The same signal from the pod logs, which step 8 ships for
+CronJobs. It has no series until the first success, so start the alert after
+`make oci-backup-run`. The same signal from the pod logs, which step 8 ships for
 the app namespace:
 
 ```logql

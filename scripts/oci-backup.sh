@@ -203,8 +203,10 @@ render() {
 # --- cluster helpers ------------------------------------------------------------
 
 # Usage: secret_keys <secret>
-# Prints the Secret's key names, one per line; exits on any error but NotFound,
-# so a dropped tunnel never reads as a missing Secret. NotFound prints nothing.
+# Prints the Secret's key names, one per line, and prints nothing for NotFound.
+# Any other error (Forbidden, a dropped tunnel) fails it, so a missing Secret
+# is never inferred from an error. Callers run it in $(...), where die only
+# ends the subshell, so each one checks the status and exits itself.
 # shellcheck disable=SC2016 # a kubectl go-template, not shell expansion
 KEY_NAMES_TEMPLATE='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}'
 secret_keys() {
@@ -223,7 +225,7 @@ secret_keys() {
 require_secret_keys() {
   local hint=$1 secret=$2 keys key
   shift 2
-  keys="$(secret_keys "$secret")"
+  keys="$(secret_keys "$secret")" || exit 1
   [ -n "$keys" ] || die "secret/$secret is missing in namespace $BK_NAMESPACE; $hint"
   for key in "$@"; do
     grep -qx -- "$key" <<<"$keys" || die "secret/$secret has no '$key' key; $hint"
@@ -273,7 +275,9 @@ cmd_secret() {
   KUBE_CLI=kc
   ensure_namespace "$BK_NAMESPACE"
   local args=("--from-file=$BK_KEY_ID=$dir/$BK_KEY_ID" "--from-file=$BK_KEY_SECRET=$dir/$BK_KEY_SECRET")
-  if [ -n "$(secret_keys "$BK_SECRET")" ]; then
+  local existing keys
+  existing="$(secret_keys "$BK_SECRET")" || exit 1
+  if [ -n "$existing" ]; then
     kc -n "$BK_NAMESPACE" create secret generic "$BK_SECRET" "${args[@]}" --dry-run=client -o yaml \
       | kc -n "$BK_NAMESPACE" replace -f - >/dev/null
     echo "Replaced secret '$BK_SECRET' in namespace '$BK_NAMESPACE'; the next run uses it."
@@ -282,7 +286,8 @@ cmd_secret() {
     echo "Created secret '$BK_SECRET' in namespace '$BK_NAMESPACE'."
   fi
   rm -rf "$dir"
-  echo "Keys present (values not shown): $(secret_keys "$BK_SECRET" | tr '\n' ' ')"
+  keys="$(secret_keys "$BK_SECRET")" || exit 1
+  echo "Keys present (values not shown): $(printf '%s' "$keys" | tr '\n' ' ')"
 }
 
 # --- template / deploy ----------------------------------------------------------
@@ -364,7 +369,7 @@ cmd_status() {
   fi
   echo ""
   local keys
-  keys="$(secret_keys "$BK_SECRET")"
+  keys="$(secret_keys "$BK_SECRET")" || exit 1
   if [ -n "$keys" ]; then
     echo "Secret '$BK_SECRET' keys (values not shown): $(printf '%s' "$keys" | tr '\n' ' ')"
   else
