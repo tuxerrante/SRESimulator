@@ -19,7 +19,7 @@ import { compactHistory, estimateTokens } from "../lib/context-compactor";
 import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
-import { getRequestSession } from "../lib/rate-limit";
+import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
 import { validateSessionScenario } from "../lib/session-scenario";
 import { isScenario } from "../lib/scenario-validation";
 import type { Scenario } from "../../../shared/types/game";
@@ -155,7 +155,8 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     // so none of them can spend a slot the provider never saw. Before any
     // prompt is built, because a spent budget can only come back 429 and a
     // 429 here would read as an outage for the rest of the day.
-    const budget = await chargeAiBudget(res);
+    const viewerKey = getAiViewerKey(req, session);
+    const budget = await chargeAiBudget(res, { viewerKey });
     if (budget === "answered") {
       // Already refused with the structured budget body -- code, scope,
       // resetAt -- which is strictly more than this route could say alone.
@@ -242,6 +243,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       system: systemPrompt,
       messages: compaction.messages,
       route: "chat",
+      budgetViewerKey: viewerKey,
       cacheKey: scenario?.title ?? "no-scenario",
       signal: streamController.signal,
       compactionMeta: {

@@ -177,7 +177,7 @@ async function runOpenAiCompatibleRequest(
   const sent = (request._providerRequestCount ?? 0) + 1;
   request._providerRequestCount = sent;
   if (sent > 1) {
-    await chargeAiProviderRetry();
+    await chargeAiProviderRetry({ viewerKey: request.budgetViewerKey });
   }
 
   return fetch(target.url, {

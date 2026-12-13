@@ -386,6 +386,32 @@ export function getScenarioRateLimitKey(
   return getScenarioCookieIdentity(req, antiAbuseSecret, authSessionSecret) ??
     getIpFallbackIdentity(req, antiAbuseSecret);
 }
+/**
+ * The identity a per-viewer daily AI share is charged to.
+ *
+ * Deliberately not `getRateLimitKey`: that keys chat and command by session
+ * token, which is right for a per-minute limiter and useless for a daily
+ * share, since a GitHub viewer can start a new session whenever they like.
+ * Inside a session the identity is whatever the server bound to it at
+ * creation -- the GitHub owner, or the anonymous trial claim key -- so it
+ * cannot be rotated by dropping the cookie or minting a fresh anonymous proof
+ * mid-session. Only a request without such a session (`/api/scenario`, which
+ * runs before the session exists) falls back to the cookie-then-IP identity
+ * `/api/scenario` is limited by.
+ */
+export function getAiViewerKey(
+  req: RateLimitRequestLike,
+  session?: Pick<GameSession, "identityKind" | "githubUserId" | "anonymousClaimKey"> | null,
+): string {
+  if (session?.identityKind === "github" && session.githubUserId) {
+    return `viewer:${session.githubUserId}`;
+  }
+  if (session?.identityKind === "anonymous" && session.anonymousClaimKey) {
+    return `anonymous-claim:${session.anonymousClaimKey}`;
+  }
+  return getScenarioRateLimitKey(req);
+}
+
 export async function getRateLimitKey(
   req: RateLimitRequestLike,
   antiAbuseSecret = process.env.ANTI_ABUSE_HMAC_SECRET,

@@ -18,6 +18,12 @@ export interface AiTextRequest {
   compactionMeta?: AiCompactionMeta;
   cacheKey?: string;
   signal?: AbortSignal;
+  /**
+   * The identity the route charged the per-viewer AI share to (see
+   * `chargeAiBudget`). Provider retries of this call are charged to the same
+   * share, so retries cannot carry a viewer past it unnoticed.
+   */
+  budgetViewerKey?: string;
   /** @internal Override the reasoning effort on retry. */
   _reasoningEffortOverride?: string;
   /**

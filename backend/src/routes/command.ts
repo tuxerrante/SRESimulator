@@ -22,7 +22,7 @@ import { resolveAngleBracketPlaceholders } from "../lib/prompts/scenario-resourc
 import { isScenario } from "../lib/scenario-validation";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
-import { getRequestSession } from "../lib/rate-limit";
+import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
 import { validateSessionScenario } from "../lib/session-scenario";
 import { withAbortTimeout } from "../lib/timeout";
 import type { Scenario } from "../../../shared/types/game";
@@ -206,7 +206,8 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     // middleware would have charged the shared day for requests that never
     // reach a provider. A spent budget can only come back 429, so raising the
     // error the provider would have raised keeps one degraded path, not two.
-    const budget = await chargeAiBudget(res);
+    const viewerKey = getAiViewerKey(req, session);
+    const budget = await chargeAiBudget(res, { viewerKey });
     if (budget === "answered") {
       return;
     }
@@ -256,6 +257,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
             },
           ],
           route: "command",
+          budgetViewerKey: viewerKey,
           signal,
         }),
       getCommandTimeoutMs(),

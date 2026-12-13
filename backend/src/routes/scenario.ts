@@ -38,6 +38,7 @@ import { matchesSharedSecret } from "../lib/shared-secret";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { isSentryEnabled } from "../lib/telemetry/sentry";
 import { parsePositiveIntEnv } from "../lib/env";
+import { getAiViewerKey } from "../lib/rate-limit";
 import { withAbortTimeout } from "../lib/timeout";
 import {
   createRequestDeadline,
@@ -798,7 +799,16 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
     // It is also past the `SCENARIO_SOURCE=catalog` return above, so a
     // deployment serving curated scenarios charges nothing -- the predicate
     // this used to need is now a property of where the call sits.
-    const budget = await chargeAiBudget(res);
+    // An anonymous run is charged to the claim key its session will carry, so
+    // generation and the run's turns share one bucket that a fresh cookie or
+    // proof cannot reset.
+    const viewerKey = getAiViewerKey(
+      req,
+      reservedClaimKeys[0]
+        ? { identityKind: "anonymous", githubUserId: null, anonymousClaimKey: reservedClaimKeys[0] }
+        : null,
+    );
+    const budget = await chargeAiBudget(res, { viewerKey });
     if (budget === "answered") {
       // The refusal is already written, so the outer catch -- the only thing
       // that releases the reservation -- never runs. Without this an anonymous
@@ -833,6 +843,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
           generateAiText({
             maxTokens: 1024,
             route: "scenario",
+            budgetViewerKey: viewerKey,
             _reasoningEffortOverride: "low",
             signal,
             system: buildScenarioGenerationPrompt({

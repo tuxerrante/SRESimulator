@@ -198,6 +198,24 @@ describe("a provider request beyond the first is charged to the shared budget", 
     expect(consumedKeys).toEqual([]);
   });
 
+  it("charges a retry to the viewer's share the route charged, as well as the shared windows", async () => {
+    const { runtime, consumedKeys, recordedKeys } = await loadRuntimeWithRecordingStore();
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () => throttledResponse())
+      .mockImplementationOnce(async () => okResponse("hi"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      runtime.generateAiText({ ...BASIC_REQUEST, budgetViewerKey: "viewer:4242" }),
+    ).resolves.toBe("hi");
+
+    expect(recordedKeys).toHaveLength(3);
+    expect(recordedKeys[0]).toMatch(/^global:ai:viewer-day:\d{4}-\d{2}-\d{2}:[0-9a-f]{32}$/);
+    expect(recordedKeys.slice(1)).toEqual(["global:ai:minute", dayKey()]);
+    expect(consumedKeys).toEqual([]);
+  });
+
   it("charges every extra send, not just the first of them", async () => {
     const { runtime, consumedKeys, recordedKeys } = await loadRuntimeWithRecordingStore();
     const fetchMock = vi
