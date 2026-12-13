@@ -46,12 +46,18 @@ stray_versions() {
 
 # Print every OpenShift docs link that is not on the docs version $2.
 stale_docs_links() {
-  local current="$2"
-  scan "$1" -noIE "$DOCS_LINK_RE" -- \
+  local current="$2" links rc=0
+  # Scan first, outside a pipeline, so a scan that did not run fails here
+  # instead of reading as "no stale links".
+  links="$(scan "$1" -noIE "$DOCS_LINK_RE" -- \
     backend/src frontend/src shared scripts knowledge_base README.md \
-    ":(exclude)$SOURCE_FILE" ':(exclude)scripts/game-platform-versions.test.sh' |
-    grep -vE "docs\.redhat\.com/[a-z-]+/documentation/(openshift_container_platform|red_hat_openshift)/${current//./\\.}\$" ||
-    true
+    ":(exclude)$SOURCE_FILE" ':(exclude)scripts/game-platform-versions.test.sh')" ||
+    return 1
+  [ -n "$links" ] || return 0
+  # grep exits 1 when every link is current; only that exit is a pass.
+  grep -vE "docs\.redhat\.com/[a-z-]+/documentation/(openshift_container_platform|red_hat_openshift)/${current//./\\.}\$" \
+    <<<"$links" || rc=$?
+  [ "$rc" -le 1 ] || fail "grep exited $rc while filtering docs links"
 }
 
 docs_version() {
@@ -96,6 +102,9 @@ not_a_repo="$control/not-a-repo"
 mkdir -p "$not_a_repo"
 if (GIT_CEILING_DIRECTORIES="$control" stray_versions "$not_a_repo") >/dev/null 2>&1; then
   fail "control: a scan outside a git repository must fail, not report no versions"
+fi
+if (GIT_CEILING_DIRECTORIES="$control" stale_docs_links "$not_a_repo" "$minor") >/dev/null 2>&1; then
+  fail "control: a docs link scan outside a git repository must fail, not report no links"
 fi
 
 # --- 2. the real tree -------------------------------------------------------
