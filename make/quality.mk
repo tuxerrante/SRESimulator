@@ -19,7 +19,7 @@ LIVE_E2E_VIEWER_PREFIX ?= live-e2e
 
 .PHONY: fmt lint lint-unused-exports lint-hooks security test test-shell test-integration test-infra \
         test-e2e-install test-e2e-live test-e2e-local test-postgres test-mssql test-smoke-mssql \
-        test-smoke-postgres check
+        test-smoke-postgres test-dm-eval check
 
 # terraform fmt -recursive from infra/ covers the nested infra/oci/ root too.
 fmt: ## Auto-fix formatting: eslint, markdownlint, terraform fmt (both roots)
@@ -162,6 +162,12 @@ test-e2e-live: ## Run parallel live browser users across every platform path
 # cannot drift. Needs docker, k3d, helm, kubectl and `make install`.
 test-e2e-local: ## Run the free-e2e browser gate on a throwaway local k3d cluster (KEEP=1 keeps it)
 	bash scripts/e2e-local.sh
+
+# Live model, so opt-in and never in CI or `check`: it skips with a message when
+# OPENROUTER_API_KEY is unset. The key is read from the environment only and
+# never printed. See docs/AI_RUNTIME.md, DM pacing eval.
+test-dm-eval: ## Replay a scripted player transcript against the live DM (needs OPENROUTER_API_KEY)
+	cd $(BACKEND_DIR) && node --import tsx ../scripts/dm-eval.mjs
 
 test-postgres: dev-db ## Run the store contract suite against the local Postgres container
 	cd $(BACKEND_DIR) && STORAGE_BACKEND=postgres \

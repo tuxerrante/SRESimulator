@@ -367,7 +367,10 @@ describe("chatRouter", () => {
       allowSecondChunk.resolve();
 
       const secondEvent = await readNextSseEvent(sse, "second SSE chunk");
+      // No marker in the reply, so the route restates the current phase.
+      const phaseEvent = await readNextSseEvent(sse, "phase fallback before DONE SSE chunk");
       const doneEvent = await readNextSseEvent(sse, "DONE SSE chunk");
+      expect(phaseEvent).toBe(`data: ${JSON.stringify({ text: "\n[PHASE:reading]" })}\n\n`);
 
       expect(secondEvent).toBe(`data: ${JSON.stringify({ text: " world" })}\n\n`);
       expect(doneEvent).toBe("data: [DONE]\n\n");
@@ -396,13 +399,94 @@ describe("chatRouter", () => {
       const retryEvent = await readNextSseEvent(sse, "reasoning SSE event");
       const thirdEvent = await readNextSseEvent(sse, "third SSE event");
       const fourthEvent = await readNextSseEvent(sse, "fourth SSE event");
+      // No marker in the reply, so the route restates the current phase.
+      const phaseEvent = await readNextSseEvent(sse, "phase fallback before DONE SSE event");
       const doneEvent = await readNextSseEvent(sse, "DONE SSE event");
+      expect(phaseEvent).toBe(`data: ${JSON.stringify({ text: "\n[PHASE:reading]" })}\n\n`);
 
       expect(firstEvent).toBe(`data: ${JSON.stringify({ text: "Thinking" })}\n\n`);
       expect(retryEvent).toBe(`data: ${JSON.stringify({ reasoning: true })}\n\n`);
       expect(thirdEvent).toBe(`data: ${JSON.stringify({ text: "Recovered" })}\n\n`);
       expect(fourthEvent).toBe(`data: ${JSON.stringify({ text: " output" })}\n\n`);
       expect(doneEvent).toBe("data: [DONE]\n\n");
+    });
+  });
+
+  describe("phase marker fallback", () => {
+    async function streamBody(chunks: string[], currentPhase = "context"): Promise<string> {
+      mocks.streamAiText.mockImplementation(async function* () {
+        yield* chunks;
+      });
+      let body = "";
+      await withChatServer(async (url) => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...defaultChatBody(), currentPhase }),
+        });
+        expect(response.status).toBe(200);
+        body = await response.text();
+      });
+      return body;
+    }
+
+    it("restates the current phase before [DONE] when the reply has no marker", async () => {
+      const body = await streamBody(["Good catch. ", "What does the Dashboard show?"]);
+      expect(body.endsWith(
+        `data: ${JSON.stringify({ text: "\n[PHASE:context]" })}\n\ndata: [DONE]\n\n`,
+      )).toBe(true);
+    });
+
+    it("appends nothing when the reply carries a marker", async () => {
+      const body = await streamBody(["Nice.\n\n", "[PHASE:facts]\n[SCORE:safety:+3:Dashboards first]"]);
+      expect(body).not.toContain("[PHASE:context]");
+      expect(body.endsWith(
+        `data: ${JSON.stringify({ text: "[PHASE:facts]\n[SCORE:safety:+3:Dashboards first]" })}\n\ndata: [DONE]\n\n`,
+      )).toBe(true);
+    });
+
+    it("detects a marker split across streamed chunks", async () => {
+      const body = await streamBody(["Look at the machines.\n[PHA", "SE:fa", "cts]"]);
+      expect(body).not.toContain("[PHASE:context]");
+    });
+
+    it("marks a code-only reply without touching it", async () => {
+      const code = "```oc\noc get machines -n openshift-machine-api\n```";
+      const body = await streamBody([code], "facts");
+      expect(body).toContain(`data: ${JSON.stringify({ text: code })}\n\n`);
+      expect(body).toContain(`data: ${JSON.stringify({ text: "\n[PHASE:facts]" })}\n\n`);
+    });
+
+    it("rejects an invalid phase before any stream, so no marker is invented", async () => {
+      await withChatServer(async (url) => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...defaultChatBody(), currentPhase: "bogus" }),
+        });
+        expect(response.status).toBe(400);
+      });
+      expect(mocks.streamAiText).not.toHaveBeenCalled();
+    });
+
+    it("marks a kept partial answer when the budget runs out mid-stream", async () => {
+      mocks.generateMockChatResponse.mockReturnValue("simulated mentor reply");
+      mocks.streamAiText.mockImplementation(async function* () {
+        yield "Partial answer";
+        throw new AiQuotaExhaustedError("daily", "spent");
+      });
+      let body = "";
+      await withChatServer(async (url) => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(defaultChatBody()),
+        });
+        body = await response.text();
+      });
+      expect(body).toContain(`data: ${JSON.stringify({ text: "\n[PHASE:reading]" })}\n\n`);
+      expect(body).not.toContain("simulated mentor reply");
+      expect(body).toContain('data: {"degraded":true,"degradedReason":"quota_exhausted"}');
     });
   });
 
@@ -602,7 +686,10 @@ describe("chatRouter", () => {
       allowSecondChunk.resolve();
 
       const secondEvent = await readNextSseEvent(sse, "second AKS SSE chunk");
+      // No marker in the reply, so the route restates the current phase.
+      const phaseEvent = await readNextSseEvent(sse, "phase fallback before DONE AKS SSE chunk");
       const doneEvent = await readNextSseEvent(sse, "DONE AKS SSE chunk");
+      expect(phaseEvent).toBe(`data: ${JSON.stringify({ text: "\n[PHASE:reading]" })}\n\n`);
 
       expect(secondEvent).toBe(`data: ${JSON.stringify({ text: " second" })}\n\n`);
       expect(doneEvent).toBe("data: [DONE]\n\n");
