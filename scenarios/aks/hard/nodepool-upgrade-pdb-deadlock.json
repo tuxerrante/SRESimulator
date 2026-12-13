@@ -3,6 +3,10 @@
   "platform": "aks",
   "title": "NodePool Upgrade PDB Deadlock",
   "difficulty": "hard",
+  "validVersions": {
+    "min": "1.35",
+    "max": "1.37"
+  },
   "description": "An AKS node pool upgrade is deadlocked by tight PodDisruptionBudgets and workload placement constraints, creating version skew and stalled rollouts.",
   "incidentTicket": {
     "id": "IcM-260108",
@@ -16,7 +20,7 @@
   },
   "clusterContext": {
     "name": "aks-prod-centralus-05",
-    "version": "1.31.2",
+    "version": "1.37.1",
     "region": "centralus",
     "nodeCount": 12,
     "status": "Critical",
@@ -41,8 +45,8 @@
     ],
     "upgradeHistory": [
       {
-        "from": "1.31.1",
-        "to": "1.31.2",
+        "from": "1.36.5",
+        "to": "1.37.1",
         "status": "in_progress",
         "timestamp": "{{daysAgo:2}}"
       }

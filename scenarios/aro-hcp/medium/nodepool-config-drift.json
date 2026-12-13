@@ -3,6 +3,10 @@
   "platform": "aro-hcp",
   "title": "NodePool Config Drift",
   "difficulty": "medium",
+  "validVersions": {
+    "min": "4.20",
+    "max": "5.0"
+  },
   "description": "A guest-cluster node pool was updated with an unsupported setting, causing rollouts to stall while workloads see uneven scheduling and degraded pool health.",
   "incidentTicket": {
     "id": "IcM-260104",
@@ -16,7 +20,7 @@
   },
   "clusterContext": {
     "name": "hcp-stage-westeurope-03",
-    "version": "4.20.1",
+    "version": "4.22.25",
     "region": "westeurope",
     "nodeCount": 8,
     "status": "Degraded",
@@ -41,8 +45,8 @@
     ],
     "upgradeHistory": [
       {
-        "from": "4.20.0",
-        "to": "4.20.1",
+        "from": "4.22.24",
+        "to": "4.22.25",
         "status": "completed",
         "timestamp": "{{daysAgo:6}}"
       }

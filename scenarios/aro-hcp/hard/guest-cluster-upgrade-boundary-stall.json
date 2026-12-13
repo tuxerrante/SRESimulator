@@ -3,6 +3,10 @@
   "platform": "aro-hcp",
   "title": "Guest Cluster Upgrade Boundary Stall",
   "difficulty": "hard",
+  "validVersions": {
+    "min": "4.20",
+    "max": "4.22"
+  },
   "description": "An upgrade in a hosted cluster is stuck at a guest/control-plane boundary condition, with guest operators waiting on signals that hosted control plane ownership must satisfy.",
   "incidentTicket": {
     "id": "IcM-260105",
@@ -16,7 +20,7 @@
   },
   "clusterContext": {
     "name": "hcp-prod-centralus-02",
-    "version": "4.20.2",
+    "version": "4.21.45",
     "region": "centralus",
     "nodeCount": 10,
     "status": "Critical",
@@ -41,8 +45,8 @@
     ],
     "upgradeHistory": [
       {
-        "from": "4.20.1",
-        "to": "4.20.2",
+        "from": "4.21.45",
+        "to": "4.22.25",
         "status": "in_progress",
         "timestamp": "{{daysAgo:2}}"
       }

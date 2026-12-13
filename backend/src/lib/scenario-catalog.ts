@@ -1,10 +1,17 @@
 import { constants } from "fs";
 import { access, readdir, readFile } from "fs/promises";
 import { join, resolve } from "path";
+import {
+  PLATFORM_VERSION_WINDOWS,
+  formatVersionRange,
+  isRangeWithin,
+  type VersionRange,
+} from "../../../shared/platform-versions";
 import type { Difficulty, Scenario } from "../../../shared/types/game";
 import { PLATFORM_IDS, type PlatformId } from "../../../shared/types/platform";
 import {
   getPlatformContentViolation,
+  getVersionRangeViolation,
   isPlatformContextForPlatform,
 } from "./scenario-validation";
 import { utcOffsetMinutes } from "./sim-clock";
@@ -180,6 +187,31 @@ function assertScenarioTemplate(
       event.timestamp,
       `clusterContext.upgradeHistory[${index}].timestamp`,
     );
+  }
+
+  const validVersions = value.validVersions;
+  if (
+    !isRecord(validVersions) ||
+    typeof validVersions.min !== "string" ||
+    typeof validVersions.max !== "string"
+  ) {
+    throw invalidCatalog(
+      `Catalog scenario ${filePath} must declare validVersions with string min and max minors`,
+    );
+  }
+  const range: VersionRange = { min: validVersions.min, max: validVersions.max };
+  const window = PLATFORM_VERSION_WINDOWS[platform];
+  if (!isRangeWithin(range, window)) {
+    throw invalidCatalog(
+      `Catalog scenario ${filePath} validVersions ${formatVersionRange(range)} must lie inside the supported ${platform} window ${formatVersionRange(window)}`,
+    );
+  }
+  const versionViolation = getVersionRangeViolation(
+    clusterContext as unknown as Scenario["clusterContext"],
+    range,
+  );
+  if (versionViolation) {
+    throw invalidCatalog(`Catalog scenario ${filePath}: ${versionViolation}`);
   }
 
   if (value.platformContext !== undefined) {

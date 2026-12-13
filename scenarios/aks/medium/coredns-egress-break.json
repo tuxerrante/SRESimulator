@@ -3,6 +3,10 @@
   "platform": "aks",
   "title": "CoreDNS Egress Break",
   "difficulty": "medium",
+  "validVersions": {
+    "min": "1.35",
+    "max": "1.36"
+  },
   "description": "An outbound networking change has broken DNS resolution from CoreDNS, creating broad but diagnosable service lookup failures across the cluster.",
   "incidentTicket": {
     "id": "IcM-260107",
@@ -16,7 +20,7 @@
   },
   "clusterContext": {
     "name": "aks-stage-northeurope-02",
-    "version": "1.31.2",
+    "version": "1.35.9",
     "region": "northeurope",
     "nodeCount": 9,
     "status": "Degraded",
@@ -41,8 +45,8 @@
     ],
     "upgradeHistory": [
       {
-        "from": "1.31.1",
-        "to": "1.31.2",
+        "from": "1.35.7",
+        "to": "1.35.9",
         "status": "completed",
         "timestamp": "{{daysAgo:5}}"
       }

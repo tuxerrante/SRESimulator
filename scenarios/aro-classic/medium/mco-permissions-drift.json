@@ -3,6 +3,10 @@
   "platform": "aro-classic",
   "title": "MCO Permissions Drift",
   "difficulty": "medium",
+  "validVersions": {
+    "min": "4.20",
+    "max": "4.21"
+  },
   "description": "A manual permissions change on a worker host has broken Machine Config Daemon reconciliation, leaving nodes degraded and preventing config rollout.",
   "incidentTicket": {
     "id": "IcM-260102",
@@ -16,7 +20,7 @@
   },
   "clusterContext": {
     "name": "aro-stage-westeurope-02",
-    "version": "4.18.14",
+    "version": "4.20.49",
     "region": "westeurope",
     "nodeCount": 9,
     "status": "Degraded",
@@ -41,8 +45,8 @@
     ],
     "upgradeHistory": [
       {
-        "from": "4.18.13",
-        "to": "4.18.14",
+        "from": "4.20.48",
+        "to": "4.20.49",
         "status": "completed",
         "timestamp": "{{daysAgo:4}}"
       }

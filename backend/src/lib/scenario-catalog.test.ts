@@ -2,13 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
+import { PLATFORM_VERSION_WINDOWS } from "../../../shared/platform-versions";
+import type { PlatformId } from "../../../shared/types/platform";
 
-function validScenarioJson(platform: "aro-classic" | "aro-hcp" | "aks" = "aks") {
-  return JSON.stringify({
+function validScenario(platform: PlatformId = "aks") {
+  const window = PLATFORM_VERSION_WINDOWS[platform];
+  return {
     id: "scenario_retryable",
     platform,
     title: "Retryable catalog scenario",
     difficulty: "easy",
+    validVersions: { min: window.min, max: window.max },
     description: "A valid scenario after a failed catalog load.",
     incidentTicket: {
       id: "IcM-100",
@@ -22,7 +26,7 @@ function validScenarioJson(platform: "aro-classic" | "aro-hcp" | "aks" = "aks") 
     },
     clusterContext: {
       name: "cluster-retry",
-      version: "4.19.1",
+      version: window.sampleUpgrade.to,
       region: "eastus",
       nodeCount: 3,
       status: "Degraded",
@@ -37,14 +41,18 @@ function validScenarioJson(platform: "aro-classic" | "aro-hcp" | "aks" = "aks") 
       ],
       upgradeHistory: [
         {
-          from: "4.19.0",
-          to: "4.19.1",
+          from: window.sampleUpgrade.from,
+          to: window.sampleUpgrade.to,
           status: "completed",
           timestamp: "{{daysAgo:2}}",
         },
       ],
     },
-  });
+  };
+}
+
+function validScenarioJson(platform: PlatformId = "aks") {
+  return JSON.stringify(validScenario(platform));
 }
 
 describe("scenario catalog", () => {
@@ -118,5 +126,93 @@ describe("scenario catalog", () => {
     ).rejects.toMatchObject({
       clientMessage: "Scenario catalog is invalid.",
     });
+  });
+
+  it("loads a scenario whose versions sit inside its declared range", async () => {
+    await mkdir(join(tmpDir, "aro-hcp", "easy"), { recursive: true });
+    await writeFile(
+      join(tmpDir, "aro-hcp", "easy", "in-range.json"),
+      validScenarioJson("aro-hcp"),
+    );
+
+    const catalogModule = await import("./scenario-catalog");
+
+    await expect(
+      catalogModule.getCatalogScenario({ platform: "aro-hcp", difficulty: "easy" }),
+    ).resolves.toMatchObject({
+      clusterContext: {
+        version: PLATFORM_VERSION_WINDOWS["aro-hcp"].sampleUpgrade.to,
+      },
+    });
+  });
+
+  const invalidVersionCases: {
+    name: string;
+    mutate: (scenario: ReturnType<typeof validScenario>) => unknown;
+    message: RegExp;
+  }[] = [
+    {
+      name: "a scenario without validVersions",
+      mutate: (scenario) => {
+        const withoutRange: Partial<typeof scenario> = { ...scenario };
+        delete withoutRange.validVersions;
+        return withoutRange;
+      },
+      message: /must declare validVersions/,
+    },
+    {
+      name: "validVersions below the platform window",
+      mutate: (scenario) => ({
+        ...scenario,
+        validVersions: { min: "1.20", max: scenario.validVersions.max },
+      }),
+      message: /must lie inside the supported aks window/,
+    },
+    {
+      name: "validVersions with min above max",
+      mutate: (scenario) => ({
+        ...scenario,
+        validVersions: {
+          min: scenario.validVersions.max,
+          max: scenario.validVersions.min,
+        },
+      }),
+      message: /must lie inside the supported aks window/,
+    },
+    {
+      name: "a cluster version outside validVersions",
+      mutate: (scenario) => ({
+        ...scenario,
+        clusterContext: { ...scenario.clusterContext, version: "1.99.0" },
+      }),
+      message: /clusterContext\.version 1\.99\.0 is outside/,
+    },
+    {
+      name: "an upgrade history version outside validVersions",
+      mutate: (scenario) => ({
+        ...scenario,
+        clusterContext: {
+          ...scenario.clusterContext,
+          upgradeHistory: [
+            { ...scenario.clusterContext.upgradeHistory[0], from: "1.20.1" },
+          ],
+        },
+      }),
+      message: /upgradeHistory\[0\]\.from 1\.20\.1 is outside/,
+    },
+  ];
+
+  it.each(invalidVersionCases)("rejects $name", async ({ mutate, message }) => {
+    await mkdir(join(tmpDir, "aks", "easy"), { recursive: true });
+    await writeFile(
+      join(tmpDir, "aks", "easy", "invalid-version.json"),
+      JSON.stringify(mutate(validScenario("aks"))),
+    );
+
+    const catalogModule = await import("./scenario-catalog");
+
+    await expect(
+      catalogModule.getCatalogScenario({ platform: "aks", difficulty: "easy" }),
+    ).rejects.toThrow(message);
   });
 });

@@ -3,6 +3,10 @@
   "platform": "aks",
   "title": "ImagePullBackOff in AKS",
   "difficulty": "easy",
+  "validVersions": {
+    "min": "1.35",
+    "max": "1.37"
+  },
   "description": "A workload in AKS is failing to start because its image can no longer be pulled, producing obvious pod and event clues.",
   "incidentTicket": {
     "id": "IcM-260106",
@@ -16,7 +20,7 @@
   },
   "clusterContext": {
     "name": "aks-prod-westus3-01",
-    "version": "1.31.2",
+    "version": "1.36.5",
     "region": "westus3",
     "nodeCount": 6,
     "status": "Degraded",
@@ -35,8 +39,8 @@
     ],
     "upgradeHistory": [
       {
-        "from": "1.31.1",
-        "to": "1.31.2",
+        "from": "1.36.3",
+        "to": "1.36.5",
         "status": "completed",
         "timestamp": "{{daysAgo:4}}"
       }

@@ -3,6 +3,10 @@
   "platform": "aro-classic",
   "title": "Etcd Quorum Loss",
   "difficulty": "hard",
+  "validVersions": {
+    "min": "4.20",
+    "max": "4.21"
+  },
   "description": "A disruptive power event has left the control plane in a split state. Multiple etcd members are unhealthy, leader elections are thrashing, and API availability is collapsing under repeated retries.",
   "incidentTicket": {
     "id": "IcM-241305",
@@ -16,7 +20,7 @@
   },
   "clusterContext": {
     "name": "aro-prod-centralus-03",
-    "version": "4.20.3",
+    "version": "4.20.49",
     "region": "centralus",
     "nodeCount": 12,
     "status": "Critical",
@@ -41,8 +45,8 @@
     ],
     "upgradeHistory": [
       {
-        "from": "4.20.2",
-        "to": "4.20.3",
+        "from": "4.20.48",
+        "to": "4.20.49",
         "status": "completed",
         "timestamp": "{{daysAgo:7}}"
       }

@@ -1,0 +1,124 @@
+import type { PlatformId } from "./types/platform";
+
+// Versions of the simulated platforms (ARO Classic, ARO HCP, AKS) that the
+// game may show. The scenario catalog loader checks every scenario's
+// validVersions against these windows.
+// This is game content, not an infrastructure pin: the k3s and Traefik pins
+// that run the game live in versions.env.
+//
+// A minor is in a window when it is installable or upgradable on the day of
+// the check and its end of life (the latest channel, EUS included) falls after
+// PLATFORM_VERSION_CHECK.reviewBy, so the window stays valid until the next
+// review.
+
+/** When the windows were read from the upstream pages, and when to re-read them. */
+export const PLATFORM_VERSION_CHECK = {
+  verifiedOn: "2026-12-13",
+  reviewBy: "2027-03-13",
+} as const;
+
+export interface VersionRange {
+  /** Oldest supported minor, as MAJOR.MINOR. */
+  min: string;
+  /** Newest supported minor, as MAJOR.MINOR. */
+  max: string;
+}
+
+export interface PlatformVersionWindow extends VersionRange {
+  /** Name of the versioned product as a player sees it. */
+  product: string;
+  /** Two consecutive patch releases that exist upstream, for mock and demo data. */
+  sampleUpgrade: { from: string; to: string };
+  /** Kubernetes minor the sample release ships, for node VERSION columns. */
+  sampleKubernetesMinor: string;
+  /** Upstream pages the window was read from on PLATFORM_VERSION_CHECK.verifiedOn. */
+  sources: readonly string[];
+}
+
+export const PLATFORM_VERSION_WINDOWS: Record<PlatformId, PlatformVersionWindow> = {
+  "aro-classic": {
+    product: "OpenShift",
+    min: "4.20",
+    max: "4.21",
+    sampleUpgrade: { from: "4.21.44", to: "4.21.45" },
+    sampleKubernetesMinor: "1.34",
+    sources: [
+      "https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle",
+      "https://access.redhat.com/support/policy/updates/openshift",
+      "https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/whats_new-rn_ocp_about_this_release",
+    ],
+  },
+  "aro-hcp": {
+    product: "OpenShift",
+    min: "4.20",
+    max: "5.0",
+    sampleUpgrade: { from: "4.22.24", to: "4.22.25" },
+    sampleKubernetesMinor: "1.35",
+    sources: [
+      "https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle-hosted",
+      "https://learn.microsoft.com/en-us/azure/openshift/azure-redhat-openshift-release-notes",
+      "https://docs.redhat.com/en/documentation/red_hat_openshift/4.22/whats_new-rn_ocp_about_this_release",
+    ],
+  },
+  aks: {
+    product: "Kubernetes",
+    min: "1.35",
+    max: "1.37",
+    sampleUpgrade: { from: "1.36.3", to: "1.36.5" },
+    sampleKubernetesMinor: "1.36",
+    sources: [
+      "https://learn.microsoft.com/en-us/azure/aks/supported-kubernetes-versions",
+      "https://github.com/Azure/AKS/releases",
+    ],
+  },
+};
+
+interface ParsedVersion {
+  major: number;
+  minor: number;
+}
+
+const VERSION_PATTERN = /^v?(\d+)\.(\d+)(?:\.\d+)?(?:[+-][0-9A-Za-z.+-]*)?$/;
+
+function parseMinor(version: string): ParsedVersion | null {
+  const match = VERSION_PATTERN.exec(version.trim());
+  if (!match) {
+    return null;
+  }
+  return { major: Number(match[1]), minor: Number(match[2]) };
+}
+
+function compareMinor(left: ParsedVersion, right: ParsedVersion): number {
+  return left.major - right.major || left.minor - right.minor;
+}
+
+/**
+ * True when `version` (MAJOR.MINOR, MAJOR.MINOR.PATCH, an optional leading
+ * `v` and build suffix) has a minor inside `range`, bounds included.
+ */
+export function isVersionInRange(version: string, range: VersionRange): boolean {
+  const parsed = parseMinor(version);
+  const min = parseMinor(range.min);
+  const max = parseMinor(range.max);
+  if (!parsed || !min || !max) {
+    return false;
+  }
+  return compareMinor(parsed, min) >= 0 && compareMinor(parsed, max) <= 0;
+}
+
+/** True when `inner` is a well-formed range that lies inside `outer`. */
+export function isRangeWithin(inner: VersionRange, outer: VersionRange): boolean {
+  const min = parseMinor(inner.min);
+  const max = parseMinor(inner.max);
+  return (
+    min !== null &&
+    max !== null &&
+    compareMinor(min, max) <= 0 &&
+    isVersionInRange(inner.min, outer) &&
+    isVersionInRange(inner.max, outer)
+  );
+}
+
+export function formatVersionRange(range: VersionRange): string {
+  return range.min === range.max ? range.min : `${range.min} to ${range.max}`;
+}
