@@ -3,6 +3,7 @@ import rateLimit from "express-rate-limit";
 import { getMetricsStore, getSessionStore } from "../lib/storage";
 import { getScenarioRateLimitKey, gameplayTelemetryRateLimit } from "../lib/rate-limit";
 import { matchesSharedSecret } from "../lib/shared-secret";
+import { getSessionIdleTimeoutMs } from "../lib/session-limits";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import type { GameplayLifecycleState } from "../../../shared/types/gameplay";
 import { PLATFORM_IDS, type PlatformId } from "../../../shared/types/platform";
@@ -192,8 +193,17 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
       return;
     }
 
-    const session = await getSessionStore().get(body.sessionToken);
+    // Read past the idle timeout (the hard TTL still applies) so an idle
+    // session can still have its recorded completion acknowledged below: the
+    // score screen waits for that ack before it submits, and scoring is
+    // allowed until the hard TTL. Anything new on an idle session is refused.
+    const session = await getSessionStore().get(body.sessionToken, { includeIdle: true });
     if (!session) {
+      res.status(403).json({ error: "Invalid session token" });
+      return;
+    }
+    const idle = Date.now() - session.lastActivityAt > getSessionIdleTimeoutMs();
+    if (idle && body.lifecycleState !== "completed") {
       res.status(403).json({ error: "Invalid session token" });
       return;
     }
@@ -208,6 +218,12 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
 
     if (await getMetricsStore().hasLifecycleEvent(body.sessionToken, body.lifecycleState)) {
       res.status(202).json({ ok: true, deduped: true });
+      return;
+    }
+    if (idle) {
+      // A completion first reported after the session went idle is new
+      // telemetry on an expired session, not an acknowledgement.
+      res.status(403).json({ error: "Invalid session token" });
       return;
     }
 

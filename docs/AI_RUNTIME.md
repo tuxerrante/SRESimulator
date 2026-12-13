@@ -825,8 +825,11 @@ expired for play: chat, command, gameplay telemetry and turn reservations treat
 it as gone. Score submission does not apply the idle timeout, only the hard
 TTL: it already requires completion telemetry recorded while the session was
 live, so a player who ended the game (resolved or at the cap) and left the
-score screen open can still submit. The opportunistic cleanup therefore
-deletes by the hard TTL only.
+score screen open can still submit. For the same reason `/api/gameplay` still
+acknowledges (202, `deduped`) a `completed` event that was already recorded,
+which the score screen waits for before submitting; any other event on an
+idle session, including a first `completed`, is refused with 403. The
+opportunistic cleanup therefore deletes by the hard TTL only.
 
 An anonymous run that goes idle is not refunded: its trial claim still holds
 for 24 hours, so the player cannot start another Easy run that day. Releasing

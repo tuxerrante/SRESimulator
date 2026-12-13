@@ -209,12 +209,31 @@ describe("per-session AI turn cap", () => {
     });
     expect(telemetry.status).toBe(202);
 
+    // A second session that is never completed, to show idle still refuses
+    // telemetry that is new rather than an acknowledgement.
+    const neverCompleted = await createSession("easy", `idle-${Date.now()}`);
+
     // The player then leaves the score screen open past the 2h idle timeout.
     // Idle ends play, not scoring: the ended game still submits.
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(Date.now() + 3 * 60 * 60 * 1000);
       expect((await chat(sessionToken)).status).toBe(403);
+
+      const postGameplay = (token: string, lifecycleState: string) =>
+        fetch(`${baseUrl}/api/gameplay`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionToken: token, lifecycleState }),
+        });
+      // The score screen waits for this acknowledgement before submitting.
+      const ack = await postGameplay(sessionToken, "completed");
+      expect(ack.status).toBe(202);
+      expect(await ack.json()).toEqual({ ok: true, deduped: true });
+      expect((await postGameplay(sessionToken, "abandoned")).status).toBe(403);
+      expect((await postGameplay(neverCompleted, "completed")).status).toBe(403);
+      expect((await postGameplay(neverCompleted, "started")).status).toBe(403);
+
       const score = await fetch(`${baseUrl}/api/scores`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
