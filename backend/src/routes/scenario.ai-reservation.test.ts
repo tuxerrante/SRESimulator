@@ -12,6 +12,7 @@ import {
   hashAnonymousProofUserAgent,
 } from "../../../shared/auth/anonymous-proof";
 import { createSignedClientIp } from "../../../shared/auth/client-ip";
+import { PLATFORM_VERSION_WINDOWS } from "../../../shared/platform-versions";
 import { buildAnonymousClaimKeys } from "../lib/anonymous-claim";
 
 const generateAiTextMock = vi.fn();
@@ -167,7 +168,7 @@ describe("scenario reservation before AI generation", () => {
       },
       clusterContext: {
         name: "cluster",
-        version: "4.18.1",
+        version: PLATFORM_VERSION_WINDOWS["aro-classic"].sampleUpgrade.to,
         region: "eastus",
         nodeCount: 3,
         status: "Degraded",
@@ -602,6 +603,72 @@ describe("scenario reservation before AI generation", () => {
     expect(line).not.toContain("secret plan");
     expect(line).not.toContain("flagged_input");
     expect(line).not.toContain("request failed");
+  });
+
+  it("serves a generated scenario whose versions sit inside the platform window", async () => {
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    const app = createApp(scenarioModule.scenarioRouter);
+    const headers = {
+      cookie: createAnonymousProofCookie("fp_version_in_window"),
+      "user-agent": anonymousUserAgent,
+      ...createSignedClientIpHeaders("203.0.113.91"),
+    };
+
+    const response = await postJson(
+      app,
+      "/api/scenario",
+      { difficulty: "easy", turnstileToken: "pass" },
+      headers
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body.mode).not.toBe("degraded");
+    expect((response.body.scenario as Record<string, unknown>).id).toBe("scenario_slow");
+  });
+
+  it.each([
+    {
+      name: "cluster version",
+      mutate: (scenario: ReturnType<typeof createValidAiScenario>) => {
+        scenario.clusterContext.version = "4.15.3";
+      },
+    },
+    {
+      name: "upgrade history version",
+      mutate: (scenario: ReturnType<typeof createValidAiScenario>) => {
+        (scenario.clusterContext.upgradeHistory as unknown[]).push({
+          from: "4.19.9",
+          to: PLATFORM_VERSION_WINDOWS["aro-classic"].sampleUpgrade.to,
+          status: "completed",
+          timestamp: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+        });
+      },
+    },
+  ])("falls back when the generated $name is outside the platform window", async ({ name, mutate }) => {
+    const invalidScenario = createValidAiScenario();
+    mutate(invalidScenario);
+    generateAiTextMock.mockResolvedValueOnce(JSON.stringify(invalidScenario));
+
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    const app = createApp(scenarioModule.scenarioRouter);
+    const headers = {
+      cookie: createAnonymousProofCookie(`fp_version_outside_${name.replace(/\s+/g, "_")}`),
+      "user-agent": anonymousUserAgent,
+      ...createSignedClientIpHeaders(name === "cluster version" ? "203.0.113.92" : "203.0.113.93"),
+    };
+
+    const response = await postJson(
+      app,
+      "/api/scenario",
+      { difficulty: "easy", turnstileToken: "pass" },
+      headers
+    );
+
+    expectCatalogFallback(response);
   });
 
   it("falls back when incident and cluster context identity fields diverge", async () => {

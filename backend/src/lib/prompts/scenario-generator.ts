@@ -1,8 +1,19 @@
 import {
+  PLATFORM_VERSION_CHECK,
+  PLATFORM_VERSION_WINDOWS,
+  formatVersionRange,
+} from "../../../../shared/platform-versions";
+import {
   PLATFORM_PROFILES,
   type PlatformId,
 } from "../../../../shared/types/platform";
 import { PLATFORM_PROMPT_FRAGMENTS } from "./platform";
+
+function getVersionGuidance(platform: PlatformId): string {
+  const window = PLATFORM_VERSION_WINDOWS[platform];
+  const { from, to } = window.sampleUpgrade;
+  return `Use ${window.product} versions whose minor is ${formatVersionRange(window)}, the range supported on ${PLATFORM_VERSION_CHECK.verifiedOn}. clusterContext.version and every upgradeHistory from/to must be MAJOR.MINOR.PATCH inside that range (for example ${from} -> ${to}); a scenario with any other version is rejected.`;
+}
 
 function getPlatformContextTemplate(platform: PlatformId): string {
   if (platform === "aks") {
@@ -38,10 +49,7 @@ export function buildScenarioGenerationPrompt(input: {
   const profile = PLATFORM_PROFILES[platform];
   const fragments = PLATFORM_PROMPT_FRAGMENTS[platform];
   const platformContextTemplate = getPlatformContextTemplate(platform);
-  const versionGuidance =
-    platform === "aks"
-      ? "Use currently supported AKS and upstream Kubernetes version language around 1.30-1.31."
-      : "Use currently supported ARO/OpenShift versions (4.16-4.20). For easy scenarios, 4.15 may appear only when the lesson is to recommend an upgrade.";
+  const versionGuidance = getVersionGuidance(platform);
 
   return `You are a scenario generator for the SRE Simulator.
 Generate a realistic ${platform} incident scenario. Be concise.

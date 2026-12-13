@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  PLATFORM_VERSION_WINDOWS,
+  isVersionInRange,
+} from "../../../shared/platform-versions";
+import { PLATFORM_IDS } from "../../../shared/types/platform";
+import { getVersionRangeViolation } from "./scenario-validation";
+import {
   generateMockScenario,
   generateMockChatResponse,
   generateMockCommandOutput,
@@ -53,11 +59,22 @@ describe("generateMockScenario", () => {
     ).toBe("warning");
   });
 
+  it.each(PLATFORM_IDS)("keeps every %s mock version inside the platform window", (platform) => {
+    for (const difficulty of ["easy", "medium", "hard"] as const) {
+      const scenario = generateMockScenario(difficulty, platform);
+      expect(
+        getVersionRangeViolation(scenario.clusterContext, PLATFORM_VERSION_WINDOWS[platform]),
+      ).toBeNull();
+    }
+  });
+
   it("uses kubectl-oriented mock metadata for aks", () => {
     const scenario = generateMockScenario("easy", "aks");
 
     expect(scenario.platform).toBe("aks");
-    expect(scenario.clusterContext.version).toBe("1.31.2");
+    expect(scenario.clusterContext.version).toBe(
+      PLATFORM_VERSION_WINDOWS.aks.sampleUpgrade.to,
+    );
     expect(scenario.platformContext?.nodePoolNames).toContain("systempool");
   });
 });
@@ -223,6 +240,29 @@ describe("generateMockCommandOutput", () => {
   it("returns kubectl-style node output for aks commands", () => {
     const output = generateMockCommandOutput("kubectl get nodes", "kubectl");
     expect(output).toContain("aks-systempool-000001");
-    expect(output).toContain("v1.31.2");
+    expect(output).toContain(`v${PLATFORM_VERSION_WINDOWS.aks.sampleUpgrade.to}`);
   });
+
+  it.each(["kubectl", "oc"] as const)(
+    "prints only %s node and image versions from the platform window",
+    (cli) => {
+      const window = PLATFORM_VERSION_WINDOWS[cli === "kubectl" ? "aks" : "aro-classic"];
+      const output = [
+        generateMockCommandOutput(`${cli} get nodes`, cli),
+        generateMockCommandOutput(`${cli} get events`, cli),
+        generateMockCommandOutput(`${cli} describe pod monitor-abc12`, cli),
+      ].join("\n");
+      const kubeletMinor =
+        cli === "kubectl" ? window.sampleUpgrade.to : window.sampleKubernetesMinor;
+
+      const nodeVersions = [...output.matchAll(/\bv(\d+\.\d+)\.\d+/g)].map((m) => m[1]);
+      expect(nodeVersions.length).toBeGreaterThan(0);
+      for (const minor of nodeVersions) {
+        expect(kubeletMinor.startsWith(minor)).toBe(true);
+      }
+      for (const [, tag] of output.matchAll(/:v(\d+\.\d+)\b/g)) {
+        expect(isVersionInRange(tag, window)).toBe(true);
+      }
+    },
+  );
 });

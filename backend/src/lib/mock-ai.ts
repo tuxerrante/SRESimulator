@@ -1,3 +1,4 @@
+import { PLATFORM_VERSION_WINDOWS } from "../../../shared/platform-versions";
 import type { InvestigationPhase } from "../../../shared/types/chat";
 import type { Difficulty, Scenario } from "../../../shared/types/game";
 import {
@@ -11,6 +12,19 @@ import { utcOffsetMinutes, utcDaysAgo } from "./sim-clock";
 
 const REGION = "westus3";
 
+const AKS_VERSIONS = PLATFORM_VERSION_WINDOWS.aks;
+const OPENSHIFT_VERSIONS = PLATFORM_VERSION_WINDOWS["aro-classic"];
+
+function minorOf(version: string): string {
+  return version.split(".").slice(0, 2).join(".");
+}
+
+/** Node VERSION column: AKS shows the cluster patch, OpenShift its kubelet minor. */
+const AKS_NODE_VERSION = `v${AKS_VERSIONS.sampleUpgrade.to}`;
+const OPENSHIFT_NODE_VERSION = `v${OPENSHIFT_VERSIONS.sampleKubernetesMinor}.0+mock`;
+const AKS_IMAGE_TAG = `v${minorOf(AKS_VERSIONS.sampleUpgrade.to)}`;
+const OPENSHIFT_IMAGE_TAG = `v${minorOf(OPENSHIFT_VERSIONS.sampleUpgrade.to)}`;
+
 function severityForDifficulty(difficulty: Difficulty): "Sev2" | "Sev3" | "Sev4" {
   if (difficulty === "hard") return "Sev2";
   if (difficulty === "medium") return "Sev3";
@@ -22,6 +36,7 @@ export function generateMockScenario(
   platform: PlatformId,
 ): Scenario {
   const primaryCli = PLATFORM_PROFILES[platform].primaryCli;
+  const { sampleUpgrade } = PLATFORM_VERSION_WINDOWS[platform];
   const clusterName =
     platform === "aks" ? `aks-${difficulty}-mock` : `${platform}-${difficulty}-mock`;
   const platformContext =
@@ -70,7 +85,7 @@ export function generateMockScenario(
     },
     clusterContext: {
       name: clusterName,
-      version: platform === "aks" ? "1.31.2" : "4.19.9",
+      version: sampleUpgrade.to,
       region: REGION,
       nodeCount: difficulty === "easy" ? 6 : difficulty === "medium" ? 9 : 12,
       status: "Degraded (mock)",
@@ -88,8 +103,8 @@ export function generateMockScenario(
       ],
       upgradeHistory: [
         {
-          from: "4.19.8",
-          to: "4.19.9",
+          from: sampleUpgrade.from,
+          to: sampleUpgrade.to,
           status: "completed",
           timestamp: utcOffsetMinutes(-180),
         },
@@ -266,7 +281,7 @@ function mockClusterCliOutput(command: string, type: "oc" | "kubectl"): string {
       `IP:           ${isKubectl ? "10.244.0.15" : "10.128.0.15"}`,
       `Containers:`,
       `  main:`,
-      `    Image:          ${isKubectl ? "mcr.microsoft.com/oss/kubernetes/mock-image:v1.31" : "quay.io/openshift/mock-image:v4.19"}`,
+      `    Image:          ${isKubectl ? `mcr.microsoft.com/oss/kubernetes/mock-image:${AKS_IMAGE_TAG}` : `quay.io/openshift/mock-image:${OPENSHIFT_IMAGE_TAG}`}`,
       `    State:          Running`,
       `      Started:      ${utcOffsetMinutes(-60)}`,
       `    Ready:          True`,
@@ -336,7 +351,7 @@ function mockClusterCliOutput(command: string, type: "oc" | "kubectl"): string {
   if (/^get\s+events/i.test(trimmed)) {
     return [
       `LAST SEEN   TYPE      REASON    OBJECT               MESSAGE`,
-      `${utcOffsetMinutes(-10)}   Normal    Pulling   pod/monitor-abc12    Pulling image "${isKubectl ? "mcr.microsoft.com/oss/kubernetes/mock:v1.31" : "quay.io/openshift/mock:v4.19"}"`,
+      `${utcOffsetMinutes(-10)}   Normal    Pulling   pod/monitor-abc12    Pulling image "${isKubectl ? `mcr.microsoft.com/oss/kubernetes/mock:${AKS_IMAGE_TAG}` : `quay.io/openshift/mock:${OPENSHIFT_IMAGE_TAG}`}"`,
       `${utcOffsetMinutes(-8)}    Normal    Pulled    pod/monitor-abc12    Successfully pulled image`,
       `${utcOffsetMinutes(-5)}    Warning   Unhealthy pod/monitor-abc12    Readiness probe failed: connection refused`,
       `${utcOffsetMinutes(-2)}    Normal    Scheduled pod/api-server-xyz   Successfully assigned pod`,
@@ -347,14 +362,14 @@ function mockClusterCliOutput(command: string, type: "oc" | "kubectl"): string {
     "NAME                                   STATUS   ROLES    AGE   VERSION",
     ...(isKubectl
       ? [
-          "aks-systempool-000001                  Ready    <none>   90d   v1.31.2",
-          "aks-systempool-000002                  Ready    <none>   90d   v1.31.2",
-          "aks-userpool-000001                    Ready    <none>   90d   v1.31.2",
+          `aks-systempool-000001                  Ready    <none>   90d   ${AKS_NODE_VERSION}`,
+          `aks-systempool-000002                  Ready    <none>   90d   ${AKS_NODE_VERSION}`,
+          `aks-userpool-000001                    Ready    <none>   90d   ${AKS_NODE_VERSION}`,
         ]
       : [
-          "master-0                               Ready    master   90d   v1.30.4+mock",
-          "master-1                               Ready    master   90d   v1.30.4+mock",
-          "worker-0                               Ready    worker   90d   v1.30.4+mock",
+          `master-0                               Ready    master   90d   ${OPENSHIFT_NODE_VERSION}`,
+          `master-1                               Ready    master   90d   ${OPENSHIFT_NODE_VERSION}`,
+          `worker-0                               Ready    worker   90d   ${OPENSHIFT_NODE_VERSION}`,
         ]),
     "",
     `# mock command received: ${command}`,
