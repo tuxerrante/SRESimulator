@@ -47,6 +47,30 @@ describe("platform version windows", () => {
     }
   });
 
+  it.each(PLATFORM_IDS)("%s window lists its minors in order and spans them", (platform) => {
+    const window = PLATFORM_VERSION_WINDOWS[platform];
+    expect(window.min).toBe(window.minors[0]);
+    expect(window.max).toBe(window.minors[window.minors.length - 1]);
+    for (const [index, minor] of window.minors.entries()) {
+      expect(isVersionInRange(`${minor}.0`, window)).toBe(true);
+      if (index > 0) {
+        expect(isVersionInRange(minor, { min: window.minors[index - 1], max: window.minors[index - 1] })).toBe(false);
+      }
+    }
+  });
+
+  it("rejects ARO HCP minors between 4.22 and 5.0 that no lifecycle page lists", () => {
+    const hcp = PLATFORM_VERSION_WINDOWS["aro-hcp"];
+    expect(isVersionInRange("4.22.25", hcp)).toBe(true);
+    expect(isVersionInRange("5.0.4", hcp)).toBe(true);
+    expect(isVersionInRange("4.23.0", hcp)).toBe(false);
+    expect(isVersionInRange("4.99.0", hcp)).toBe(false);
+    expect(isRangeWithin({ min: "4.23", max: "5.0" }, hcp)).toBe(false);
+    expect(
+      getVersionRangeViolation({ version: "4.23.0", upgradeHistory: [] }, hcp),
+    ).toBe("clusterContext.version 4.23.0 is outside 4.20, 4.21, 4.22 or 5.0");
+  });
+
   it("schedules the next review after the verification date", () => {
     expect(Date.parse(PLATFORM_VERSION_CHECK.reviewBy)).toBeGreaterThan(
       Date.parse(PLATFORM_VERSION_CHECK.verifiedOn),

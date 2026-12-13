@@ -3,9 +3,11 @@
 The game shows ARO Classic, ARO HCP and AKS clusters. Every version it shows
 comes from one module, [`shared/platform-versions.ts`](../shared/platform-versions.ts):
 
-- `PLATFORM_VERSION_WINDOWS` holds the supported minor range per platform, a
-  pair of real consecutive patch releases for mock and demo data, and the
-  Kubernetes minor that release ships;
+- `PLATFORM_VERSION_WINDOWS` lists the supported minors per platform
+  explicitly (so a window that crosses a major, such as ARO HCP's, does not
+  accept minors that no lifecycle page lists), a pair of real consecutive
+  patch releases for mock and demo data, and the Kubernetes minor that release
+  ships;
 - `PLATFORM_VERSION_CHECK` records when the windows were read from upstream
   and when they are next due for review;
 - `OPENSHIFT_DOCS_URL` is the OpenShift documentation version the in-game links
@@ -32,7 +34,7 @@ platform refresh never touches the deploy.
 - Every catalog scenario declares `validVersions` (`min` and `max` minors) next
   to its content. The loader refuses to start when that range leaves the
   platform window, or when `clusterContext.version` or an `upgradeHistory`
-  version leaves the scenario's range. The range sits in the scenario file
+  version leaves the scenario's range or is not one of the window's minors. The range sits in the scenario file
   because it describes that file's failure mode: whoever edits the content
   sees and edits the range in the same diff.
 - A generated scenario must keep `clusterContext.version` and every

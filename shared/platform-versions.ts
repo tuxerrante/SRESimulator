@@ -24,9 +24,16 @@ export interface VersionRange {
   min: string;
   /** Newest supported minor, as MAJOR.MINOR. */
   max: string;
+  /**
+   * When set, the only minors accepted between min and max. A window that
+   * crosses a major (4.22 to 5.0) would otherwise accept 4.23 or 4.99.
+   */
+  minors?: readonly string[];
 }
 
 export interface PlatformVersionWindow extends VersionRange {
+  /** Every supported minor, oldest first; min and max are its ends. */
+  minors: readonly string[];
   /** Name of the versioned product as a player sees it. */
   product: string;
   /** Two consecutive patch releases that exist upstream, for mock and demo data. */
@@ -37,11 +44,17 @@ export interface PlatformVersionWindow extends VersionRange {
   sources: readonly string[];
 }
 
+type WindowDefinition = Omit<PlatformVersionWindow, "min" | "max">;
+
+function defineWindow(definition: WindowDefinition): PlatformVersionWindow {
+  const { minors } = definition;
+  return { ...definition, min: minors[0], max: minors[minors.length - 1] };
+}
+
 export const PLATFORM_VERSION_WINDOWS: Record<PlatformId, PlatformVersionWindow> = {
-  "aro-classic": {
+  "aro-classic": defineWindow({
     product: "OpenShift",
-    min: "4.20",
-    max: "4.21",
+    minors: ["4.20", "4.21"],
     sampleUpgrade: { from: "4.21.44", to: "4.21.45" },
     sampleKubernetesMinor: "1.34",
     sources: [
@@ -49,11 +62,10 @@ export const PLATFORM_VERSION_WINDOWS: Record<PlatformId, PlatformVersionWindow>
       "https://access.redhat.com/support/policy/updates/openshift",
       "https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/whats_new-rn_ocp_about_this_release",
     ],
-  },
-  "aro-hcp": {
+  }),
+  "aro-hcp": defineWindow({
     product: "OpenShift",
-    min: "4.20",
-    max: "5.0",
+    minors: ["4.20", "4.21", "4.22", "5.0"],
     sampleUpgrade: { from: "4.22.24", to: "4.22.25" },
     sampleKubernetesMinor: "1.35",
     sources: [
@@ -61,18 +73,17 @@ export const PLATFORM_VERSION_WINDOWS: Record<PlatformId, PlatformVersionWindow>
       "https://learn.microsoft.com/en-us/azure/openshift/azure-redhat-openshift-release-notes",
       "https://docs.redhat.com/en/documentation/red_hat_openshift/4.22/whats_new-rn_ocp_about_this_release",
     ],
-  },
-  aks: {
+  }),
+  aks: defineWindow({
     product: "Kubernetes",
-    min: "1.35",
-    max: "1.37",
+    minors: ["1.35", "1.36", "1.37"],
     sampleUpgrade: { from: "1.36.3", to: "1.36.5" },
     sampleKubernetesMinor: "1.36",
     sources: [
       "https://learn.microsoft.com/en-us/azure/aks/supported-kubernetes-versions",
       "https://github.com/Azure/AKS/releases",
     ],
-  },
+  }),
 };
 
 /** OpenShift docs version the knowledge base and the in-game links point at. */
@@ -100,7 +111,8 @@ function compareMinor(left: ParsedVersion, right: ParsedVersion): number {
 
 /**
  * True when `version` (MAJOR.MINOR, MAJOR.MINOR.PATCH, an optional leading
- * `v` and build suffix) has a minor inside `range`, bounds included.
+ * `v` and build suffix) has a minor inside `range`, bounds included, and is
+ * one of `range.minors` when the range lists them.
  */
 export function isVersionInRange(version: string, range: VersionRange): boolean {
   const parsed = parseMinor(version);
@@ -109,7 +121,16 @@ export function isVersionInRange(version: string, range: VersionRange): boolean 
   if (!parsed || !min || !max) {
     return false;
   }
-  return compareMinor(parsed, min) >= 0 && compareMinor(parsed, max) <= 0;
+  if (compareMinor(parsed, min) < 0 || compareMinor(parsed, max) > 0) {
+    return false;
+  }
+  return (
+    range.minors === undefined ||
+    range.minors.some((minor) => {
+      const listed = parseMinor(minor);
+      return listed !== null && compareMinor(parsed, listed) === 0;
+    })
+  );
 }
 
 /** True when `inner` is a well-formed range that lies inside `outer`. */
@@ -126,5 +147,8 @@ export function isRangeWithin(inner: VersionRange, outer: VersionRange): boolean
 }
 
 export function formatVersionRange(range: VersionRange): string {
+  if (range.minors !== undefined && range.minors.length > 1) {
+    return `${range.minors.slice(0, -1).join(", ")} or ${range.minors[range.minors.length - 1]}`;
+  }
   return range.min === range.max ? range.min : `${range.min} to ${range.max}`;
 }

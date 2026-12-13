@@ -206,10 +206,11 @@ function assertScenarioTemplate(
       `Catalog scenario ${filePath} validVersions ${formatVersionRange(range)} must lie inside the supported ${platform} window ${formatVersionRange(window)}`,
     );
   }
-  const versionViolation = getVersionRangeViolation(
-    clusterContext as unknown as Scenario["clusterContext"],
-    range,
-  );
+  // The scenario range is an interval; the window also rejects unlisted
+  // minors between its bounds, such as a minor past the last 4.x release.
+  const shown = clusterContext as unknown as Scenario["clusterContext"];
+  const versionViolation =
+    getVersionRangeViolation(shown, range) ?? getVersionRangeViolation(shown, window);
   if (versionViolation) {
     throw invalidCatalog(`Catalog scenario ${filePath}: ${versionViolation}`);
   }

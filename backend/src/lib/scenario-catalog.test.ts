@@ -202,6 +202,29 @@ describe("scenario catalog", () => {
     },
   ];
 
+  it("rejects a version between the window bounds that the window does not list", async () => {
+    await mkdir(join(tmpDir, "aro-hcp", "easy"), { recursive: true });
+    const scenario = validScenario("aro-hcp");
+    await writeFile(
+      join(tmpDir, "aro-hcp", "easy", "unlisted-minor.json"),
+      JSON.stringify({
+        ...scenario,
+        validVersions: { min: "4.20", max: "5.0" },
+        clusterContext: {
+          ...scenario.clusterContext,
+          version: "4.23.0",
+          upgradeHistory: [],
+        },
+      }),
+    );
+
+    const catalogModule = await import("./scenario-catalog");
+
+    await expect(
+      catalogModule.getCatalogScenario({ platform: "aro-hcp", difficulty: "easy" }),
+    ).rejects.toThrow(/clusterContext\.version 4\.23\.0 is outside 4\.20, 4\.21, 4\.22 or 5\.0/);
+  });
+
   it.each(invalidVersionCases)("rejects $name", async ({ mutate, message }) => {
     await mkdir(join(tmpDir, "aks", "easy"), { recursive: true });
     await writeFile(
