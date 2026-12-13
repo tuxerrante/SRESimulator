@@ -32,8 +32,8 @@ export interface PhaseMarkerFallback {
  * back as history, so one markerless reply teaches the model to keep leaving
  * them out. Restating the current phase keeps the UI where it is (the same
  * no-op an unchanged marker is) and puts a marker back into that history.
- * Only the model advances a phase. Code-only replies get the marker too; they
- * are legitimate command answers.
+ * Only the model advances a phase. A code-only reply, which the prompt asks
+ * the model not to send, gets the marker too; nothing is added to its text.
  */
 export function createPhaseMarkerFallback(
   currentPhase: InvestigationPhase,

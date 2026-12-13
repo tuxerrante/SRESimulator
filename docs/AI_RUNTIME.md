@@ -308,8 +308,14 @@ or was cut short by a spent budget carried no phase marker, streams
 `\n[PHASE:<current phase>]` before `[DONE]`. That restates the phase the
 request was made in and never advances it; only the model moves the
 investigation forward. Code-only replies are left as they are and get the
-marker too. There is no fallback for `[SCORE:...]` markers: a reply without
-them scores nothing.
+marker too.
+
+There is no fallback for `[SCORE:...]` markers or for the sentence that should
+go with a command: the backend cannot know what the player earned or what a
+command will show, and an invented score would end up on the leaderboard. A
+reply without a score marker scores nothing, so the marker rule itself says a
+reply is never just a code block: after a command, one sentence on what it
+will show, then the markers.
 
 ---
 
