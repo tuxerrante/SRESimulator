@@ -56,8 +56,11 @@ export interface AiTextRequest {
    * ignore the field.
    */
   tools?: AiToolDefinition[];
-  /** Left unset, the provider's default (`auto`) applies whenever tools are sent. */
-  toolChoice?: "none";
+  /**
+   * Left unset, the provider's default (`auto`) applies whenever tools are
+   * sent. `{ name }` forces a call to that tool (generateAiToolCall).
+   */
+  toolChoice?: "none" | { name: string };
   /** @internal Override the reasoning effort on retry. */
   _reasoningEffortOverride?: string;
   /**

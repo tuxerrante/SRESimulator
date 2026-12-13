@@ -296,19 +296,29 @@ for what the player just did, and whether the scenario is resolved. How it
 reports them depends on the provider (`getTurnFeedbackMode` in
 `backend/src/lib/ai-runtime.ts`):
 
-- **`tool`** (OpenRouter and Azure OpenAI, the default): the chat request
-  offers one function, `turn_feedback` (`backend/src/lib/turn-feedback-tool.ts`),
-  with `{ phase, scores: [{ dimension, points, reason }], resolved }`. The
-  model writes its reply and calls the tool in the same streamed response; the
+- **`hybrid`** (the default on OpenRouter and Azure OpenAI): the `markers`
+  prompt, with no tool schema in the streamed request. Only when the finished
+  reply carries no valid `[SCORE:...]` does the route make one small
+  non-streamed request (`backend/src/lib/turn-feedback-repair.ts`) with the
+  same history plus that reply, a short scoring-only system prompt and
+  `tool_choice` naming `turn_feedback`. It reserves its own budget slot first
+  (`reserveOptionalAiRequest`: minute window, viewer share, day) and is
+  skipped when any of them is spent; it runs inside the chat timeout, before
+  the phase fallback and `[DONE]`. Only its scores are used, sent as one
+  `data: {"feedback": ...}` frame; the phase and resolution stay the reply's
+  own. A failed or invalid repair leaves the turn unscored.
+- **`tool`** (`AI_TURN_FEEDBACK=tool`): the streamed request offers
+  `turn_feedback` (`backend/src/lib/turn-feedback-tool.ts`) with
+  `{ phase, scores: [{ dimension, points, reason }], resolved }`; the
   transport reassembles the call from its `delta.tool_calls` fragments and the
-  route sends its validated arguments to the browser as one
-  `data: {"feedback": ...}` frame. The reply text carries no markers.
-- **`markers`** (Vertex, whose adapter does not stream tools, or any provider
-  with `AI_TURN_FEEDBACK=markers`): the reply ends with `[PHASE:<phase>]`, one
-  or two `[SCORE:dimension:+/-points:reason]` lines and `[RESOLVED]` when
-  solved, which the frontend parses and hides.
+  route sends its validated arguments as the `feedback` frame. On the free
+  production model it scored only half the replies, so it is not the default.
+- **`markers`** (Vertex, whose adapter has no tools, or
+  `AI_TURN_FEEDBACK=markers`): the reply ends with `[PHASE:<phase>]`, one or
+  two `[SCORE:dimension:+/-points:reason]` lines and `[RESOLVED]` when solved,
+  which the frontend parses and hides. No repair.
 
-`buildSystemPrompt` puts the closing rule for either mode in the last section
+`buildSystemPrompt` puts the closing rule for each mode in the last section
 of the system prompt, after the knowledge base, for recency. Neither mode asks
 for a different phase than the current one unless the model advances it.
 
@@ -317,9 +327,10 @@ for a different phase than the current one unless the model advances it.
 carried a valid one and from inline markers otherwise, never both, so a model
 that writes markers and also calls the tool is scored once. The frontend
 (`scoreTurn` in `frontend/src/lib/chat-markers.ts`) applies it only after the
-stream ended cleanly, and keeps the call on the message so the next request
-sends the reply back as history with its call; the backend replays it as an
-assistant tool call plus the tool's `Recorded.` acknowledgement. Saved
+stream ended cleanly, and keeps the feedback on the message so the next
+request sends the reply back as history with it; in `tool` mode the backend
+replays it as an assistant tool call plus the tool's `Recorded.`
+acknowledgement, otherwise as the marker lines the reply text lacked. Saved
 transcripts with inline markers still parse the same way, and the context
 compactor reads both.
 
@@ -1059,7 +1070,7 @@ budget, and the target is not part of CI or `make check`.
 | Per-viewer share | `AI_VIEWER_DAILY_SHARE_PERCENT` (default `10`), `AI_VIEWER_DAILY_MIN` (default `10`) |
 | Session limits | `SESSION_IDLE_TIMEOUT_MS` (default `7200000`), `SESSION_AI_TURN_CAP_EASY` / `_MEDIUM` / `_HARD` (defaults `40` / `60` / `80`) |
 | Reasoning | `AI_REASONING_EFFORT` (`low` / `medium` / `high`) global default; per-route `AI_REASONING_EFFORT_<ROUTE>` (e.g. `_CHAT`, `_COMMAND`, `_SCENARIO`) overrides it. The `command` route defaults to `low`. Applies to Azure (`reasoning_effort`) and OpenRouter (`reasoning.effort`). |
-| Turn feedback | `AI_TURN_FEEDBACK`: unset uses the `turn_feedback` tool wherever the provider streams tools (OpenRouter, Azure OpenAI); `markers` forces inline `[PHASE:...]`/`[SCORE:...]` markers on every provider. See Turn feedback above. |
+| Turn feedback | `AI_TURN_FEEDBACK`: `hybrid` (default where the provider has tools: inline markers plus a score repair call), `tool` or `markers`. A provider without tools always uses `markers`. See Turn feedback above. |
 | Token budgets | `AI_MAX_CHAT_TOKENS` (default `16384`), `AI_MAX_COMMAND_TOKENS` (default `8192`) |
 | Compaction tuning | `COMPACTION_TOKEN_BUDGET`, `COMPACTION_TAIL_MESSAGES` |
 | Rate limiting | `AI_RATE_LIMIT_WINDOW_MS`, `AI_RATE_LIMIT_MAX`, `AI_BUDGET_READ_RATE_LIMIT_MAX`, `AI_LIVE_PROBE_RATE_LIMIT_MAX`, `AI_RATE_LIMIT_REDIS_URL` |

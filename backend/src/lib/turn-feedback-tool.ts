@@ -4,9 +4,12 @@ import {
   TURN_SCORE_DIMENSIONS,
   TURN_SCORE_MAX_ENTRIES,
   TURN_SCORE_MAX_POINTS,
+  extractInlinePhase,
+  extractInlineScores,
   sanitizeTurnFeedback,
+  type TurnFeedback,
 } from "../../../shared/types/turn-feedback";
-import type { AiTextMessage, AiToolDefinition } from "./ai-runtime";
+import type { AiTextMessage, AiToolDefinition, TurnFeedbackMode } from "./ai-runtime";
 
 /**
  * The tool the Dungeon Master calls once per reply with the reply's phase
@@ -49,22 +52,41 @@ export const TURN_FEEDBACK_TOOL: AiToolDefinition = {
 };
 
 /**
- * One chat history entry as the model will see it. In tool mode an assistant
- * turn whose feedback the client kept is replayed as a `turn_feedback` call,
- * so every earlier reply shows the model calling the tool; a reply that never
- * called it stays plain text. Feedback that fails validation is dropped, not
- * repaired: the client is not trusted to write the model's history.
+ * The inline marker lines for kept feedback that the reply text lacks: the
+ * score a repair call gave a reply that carried none, so the history shows
+ * the model's own markers on every scored reply.
+ */
+function missingMarkerLines(content: string, feedback: TurnFeedback): string {
+  const lines: string[] = [];
+  if (feedback.phase && !extractInlinePhase(content)) lines.push(`[PHASE:${feedback.phase}]`);
+  if (extractInlineScores(content).length === 0) {
+    for (const score of feedback.scores) {
+      const reason = score.reason.replace(/[[\]]/g, "");
+      lines.push(`[SCORE:${score.dimension}:${score.points > 0 ? "+" : ""}${score.points}:${reason}]`);
+    }
+  }
+  return lines.length > 0 ? `\n${lines.join("\n")}` : "";
+}
+
+/**
+ * One chat history entry as the model will see it, with the feedback the
+ * client kept for an assistant reply rendered in the mode's own format: in
+ * `tool` mode a `turn_feedback` call, so every earlier reply shows the model
+ * calling the tool; otherwise the marker lines the reply text is missing.
+ * Feedback that fails validation is dropped, not repaired: the client is not
+ * trusted to write the model's history.
  */
 export function toModelHistoryMessage(
   message: { role: "user" | "assistant"; content: string; feedback?: unknown },
-  withToolCalls: boolean,
+  mode: TurnFeedbackMode,
 ): AiTextMessage {
   const base: AiTextMessage = { role: message.role, content: message.content };
-  if (!withToolCalls || message.role !== "assistant" || message.feedback === undefined) {
-    return base;
-  }
+  if (message.role !== "assistant" || message.feedback === undefined) return base;
   const feedback = sanitizeTurnFeedback(message.feedback);
   if (!feedback) return base;
+  if (mode !== "tool") {
+    return { ...base, content: message.content + missingMarkerLines(message.content, feedback) };
+  }
   return {
     ...base,
     toolCall: { name: TURN_FEEDBACK_TOOL_NAME, arguments: JSON.stringify(feedback) },

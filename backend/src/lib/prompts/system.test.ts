@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import type { Scenario } from "../../../../shared/types/game";
 import { getRuntimePlatformProfile } from "../platform-profiles";
-import { buildSystemPrompt } from "./system";
+import { buildScoreRepairPrompt, buildSystemPrompt } from "./system";
 
 const FIXED_NOW = new Date("2026-03-27T14:00:00.000Z");
 
@@ -247,15 +247,31 @@ describe("buildSystemPrompt", () => {
 
     const TOOL_HEADING = "## Turn Feedback (REQUIRED in every reply)";
     const MARKER_HEADING = "## Reply Markers (REQUIRED in every reply)";
-    const HEADINGS = { tool: TOOL_HEADING, markers: MARKER_HEADING } as const;
+    const HEADINGS = { tool: TOOL_HEADING, markers: MARKER_HEADING, hybrid: MARKER_HEADING } as const;
     const LAST_WORDS = {
       tool: BARE_CODE_RULE,
       markers: "when the user correctly resolves the scenario.",
+      hybrid: "when the user correctly resolves the scenario.",
     } as const;
-    const modes = ["tool", "markers"] as const;
+    const modes = ["tool", "markers", "hybrid"] as const;
 
-    it("asks for the turn_feedback call by default, without inline markers", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+    it("defaults to the inline-marker prompt, and hybrid sends exactly that prompt", () => {
+      const markers = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile, "markers");
+      expect(buildSystemPrompt("kb", makeScenario(), "reading", classicProfile)).toBe(markers);
+      expect(buildSystemPrompt("kb", makeScenario(), "reading", classicProfile, "hybrid")).toBe(markers);
+    });
+
+    it("keeps the score repair prompt small and on the same scale", () => {
+      const repair = buildScoreRepairPrompt(makeScenario());
+      expect(repair).toContain("Incident: Worker Node NotReady.");
+      expect(repair).toContain("Call `turn_feedback` with 1-2 scores");
+      expect(repair).toContain("- Skipped to fix without investigation: safety -5");
+      expect(repair).not.toContain("[SCORE:");
+      expect(repair.length).toBeLessThan(900);
+    });
+
+    it("asks for the turn_feedback call in tool mode, without inline markers", () => {
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile, "tool");
       expect(prompt).toContain(TOOL_HEADING);
       expect(prompt).not.toContain(MARKER_HEADING);
       expect(prompt).toContain(

@@ -29,17 +29,33 @@ import type { AiTextRequest, AiToolCallEvent } from "./ai-providers/types";
 import type { AiProvider } from "./ai-config";
 
 /**
- * How a chat reply hands back its phase and scores: `tool`, as a call the
- * model makes next to its text, or `markers`, as inline lines in the text.
- * Tools are used wherever the provider's adapter streams them;
- * `AI_TURN_FEEDBACK=markers` forces the inline markers everywhere, as a
- * switch back for a model that turns out to handle tools badly.
+ * How a chat reply hands back its phase and scores (`AI_TURN_FEEDBACK`):
+ * - `markers`: inline `[PHASE:...]`/`[SCORE:...]` lines in the reply text.
+ * - `tool`: a `turn_feedback` call the model makes next to its text.
+ * - `hybrid` (the default where the provider has tools): the markers prompt,
+ *   plus one forced `turn_feedback` call only when a reply carried no valid
+ *   score (lib/turn-feedback-repair.ts).
+ * A provider whose adapter has no tools always gets `markers`.
  */
-export type TurnFeedbackMode = "tool" | "markers";
+export type TurnFeedbackMode = "tool" | "markers" | "hybrid";
 
 export function getTurnFeedbackMode(provider: AiProvider | undefined): TurnFeedbackMode {
-  if (process.env.AI_TURN_FEEDBACK?.trim().toLowerCase() === "markers") return "markers";
-  return provider && getProviderAdapter(provider)?.supportsTools ? "tool" : "markers";
+  const requested = process.env.AI_TURN_FEEDBACK?.trim().toLowerCase();
+  if (requested === "markers") return "markers";
+  if (!provider || !getProviderAdapter(provider)?.supportsTools) return "markers";
+  return requested === "tool" ? "tool" : "hybrid";
+}
+
+/**
+ * One non-streamed request forced to call `request.toolChoice.name`; null
+ * when the model did not make the call or the provider cannot force one.
+ */
+export async function generateAiToolCall(
+  request: AiTextRequest & { toolChoice: { name: string } },
+): Promise<AiToolCallEvent | null> {
+  const readiness = assertAiReadyForRuntime();
+  const provider = getProviderAdapter(readiness.provider);
+  return provider.generateToolCall ? provider.generateToolCall(request) : null;
 }
 
 export async function generateAiText(request: AiTextRequest): Promise<string> {

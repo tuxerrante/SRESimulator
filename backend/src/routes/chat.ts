@@ -19,6 +19,7 @@ import {
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
 import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
+import { needsScoreRepair, repairTurnScores } from "../lib/turn-feedback-repair";
 import { TURN_FEEDBACK_TOOL, toModelHistoryMessage } from "../lib/turn-feedback-tool";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
@@ -285,7 +286,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     );
     const systemPromptTokens = estimateTokens(systemPrompt);
 
-    const rawMessages = messages.map((m) => toModelHistoryMessage(m, withTool));
+    const rawMessages = messages.map((m) => toModelHistoryMessage(m, feedbackMode));
     const compaction = compactHistory(rawMessages, systemPromptTokens);
 
     if (compaction.compacted) {
@@ -333,10 +334,12 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     // "not valid for AKS" and made non-runnable by the frontend, and the
     // `/command` route rejects a mismatched CLI with HTTP 409.
     let streamedText = false;
-    // The first valid `turn_feedback` call of the reply, sent to the client as
-    // one `feedback` frame. A second call, or one with arguments that fail
-    // validation, is dropped: the client scores a reply once, and an invalid
-    // call scores nothing rather than a guess.
+    let replyText = "";
+    // The first valid `turn_feedback` call of the reply (streamed in tool
+    // mode, a repair in hybrid mode), sent to the client as one `feedback`
+    // frame. A second call, or one with arguments that fail validation, is
+    // dropped: the client scores a reply once, and an invalid call scores
+    // nothing rather than a guess.
     let feedback: TurnFeedback | null = null;
     const phaseFallback = createPhaseMarkerFallback(currentPhase);
     const writePhaseFallback = () => {
@@ -364,8 +367,21 @@ chatRouter.post("/", async (req: Request, res: Response) => {
         streamedText = true;
         aiTurn.markAnswered();
         phaseFallback.observe(chunk);
+        replyText += chunk;
         const data = JSON.stringify({ text: chunk });
         res.write(`data: ${data}\n\n`);
+      }
+      // Hybrid: a reply that came back without a valid score gets one forced
+      // turn_feedback call, inside the same timeout and client-close signal.
+      if (feedbackMode === "hybrid" && needsScoreRepair(replyText)) {
+        feedback = await repairTurnScores({
+          history: compaction.messages,
+          reply: replyText,
+          scenario,
+          viewerKey,
+          signal: streamController.signal,
+        });
+        if (feedback) res.write(sseFrame({ feedback }));
       }
       writePhaseFallback();
       res.write("data: [DONE]\n\n");

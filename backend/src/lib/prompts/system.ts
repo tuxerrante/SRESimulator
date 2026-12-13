@@ -39,6 +39,13 @@ Use classic ARO VM, Machine API, cluster operator, and OpenShift lifecycle langu
 Cite 1-2 links per response only from: ${references}.`;
 }
 
+const SCORE_EXAMPLES = `- Spotted the key facts: documentation +3
+- Checked dashboards first: safety +3
+- Key fact still missed: documentation -1
+- Chose to skip ahead: efficiency -1
+- Skipped to fix without investigation: safety -5
+- Correct hypothesis or resolution: accuracy +5`;
+
 const NO_BARE_CODE_RULE =
   "A reply is never just a code block: after a command, add one sentence on what it will show.";
 
@@ -50,8 +57,9 @@ const NO_BARE_CODE_RULE =
 // `tool`: phase and scores come back as a `turn_feedback` call next to the
 // text (lib/turn-feedback-tool.ts), so nothing in the reply has to be hidden.
 //
-// `markers`: for a provider without tool calling, inline lines the frontend
-// (shared/types/turn-feedback.ts) parses and hides. When the model leaves the
+// `markers` and `hybrid`: inline lines the frontend
+// (shared/types/turn-feedback.ts) parses and hides; in `hybrid` the chat
+// route repairs a reply that carried no score (lib/turn-feedback-repair.ts). When the model leaves the
 // phase line out, the chat route appends the current phase
 // (lib/phase-marker-fallback.ts).
 function buildFeedbackRule(
@@ -74,7 +82,7 @@ export function buildSystemPrompt(
   scenario: Scenario | null,
   currentPhase: InvestigationPhase,
   profile: RuntimePlatformProfile,
-  feedbackMode: TurnFeedbackMode = "tool",
+  feedbackMode: TurnFeedbackMode = "markers",
 ): string {
   const now = utcNow();
   const fragments = PLATFORM_PROMPT_FRAGMENTS[profile.id];
@@ -180,13 +188,8 @@ When the knowledge base shows example commands with angle-bracket placeholders (
 - Never give away the answer — guide discovery.
 
 ## Scoring
-${feedbackMode === "markers" ? "Dimensions: efficiency, safety, documentation, accuracy. " : ""}Examples:
-- Spotted the key facts: documentation +3
-- Checked dashboards first: safety +3
-- Key fact still missed: documentation -1
-- Chose to skip ahead: efficiency -1
-- Skipped to fix without investigation: safety -5
-- Correct hypothesis or resolution: accuracy +5
+${feedbackMode === "tool" ? "" : "Dimensions: efficiency, safety, documentation, accuracy. "}Examples:
+${SCORE_EXAMPLES}
 
 ${scenarioContext}
 
@@ -195,4 +198,15 @@ ${knowledgeBase}${finalCliDirective}
 
 ${buildFeedbackRule(currentPhase, feedbackMode)}
 `;
+}
+
+/**
+ * The system prompt of the score repair call: only what it takes to judge
+ * the player's last message, so the extra request stays small.
+ */
+export function buildScoreRepairPrompt(scenario: Scenario | null): string {
+  const incident = scenario ? `\nIncident: ${scenario.title}. ${scenario.description}` : "";
+  return `You score one turn of an SRE incident-investigation game. Phases: reading, context, facts, theory, action.${incident}
+Call \`turn_feedback\` with 1-2 scores (+ or -, at most 5) for what the player did in their last message, each with a short reason. Dimensions: efficiency, safety, documentation, accuracy. Examples:
+${SCORE_EXAMPLES}`;
 }

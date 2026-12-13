@@ -151,7 +151,7 @@ describe("toModelHistoryMessage", () => {
   const feedback = { phase: "context", scores: [score("documentation", 2, "Key facts")], resolved: false };
 
   it("replays a kept assistant verdict as a turn_feedback call in tool mode", () => {
-    expect(toModelHistoryMessage({ role: "assistant", content: "Nice.", feedback }, true)).toEqual({
+    expect(toModelHistoryMessage({ role: "assistant", content: "Nice.", feedback }, "tool")).toEqual({
       role: "assistant",
       content: "Nice.",
       toolCall: { name: "turn_feedback", arguments: JSON.stringify(feedback) },
@@ -160,18 +160,28 @@ describe("toModelHistoryMessage", () => {
 
   it("re-validates what the client sent instead of trusting it", () => {
     const tampered = { phase: "context", scores: [score("documentation", 25, "Generous")] };
-    const message = toModelHistoryMessage({ role: "assistant", content: "Nice.", feedback: tampered }, true);
+    const message = toModelHistoryMessage({ role: "assistant", content: "Nice.", feedback: tampered }, "tool");
     expect(JSON.parse(message.toolCall!.arguments)).toEqual({ phase: "context", scores: [], resolved: false });
-    expect(toModelHistoryMessage({ role: "assistant", content: "Nice.", feedback: "x" }, true))
+    expect(toModelHistoryMessage({ role: "assistant", content: "Nice.", feedback: "x" }, "tool"))
       .toEqual({ role: "assistant", content: "Nice." });
   });
 
-  it("keeps plain text for users, markers mode and replies without feedback", () => {
-    expect(toModelHistoryMessage({ role: "user", content: "hi", feedback }, true))
+  it("keeps plain text for users and replies without feedback", () => {
+    expect(toModelHistoryMessage({ role: "user", content: "hi", feedback }, "tool"))
       .toEqual({ role: "user", content: "hi" });
-    expect(toModelHistoryMessage({ role: "assistant", content: "Nice.", feedback }, false))
-      .toEqual({ role: "assistant", content: "Nice." });
-    expect(toModelHistoryMessage({ role: "assistant", content: "Nice." }, true))
+    expect(toModelHistoryMessage({ role: "assistant", content: "Nice." }, "hybrid"))
       .toEqual({ role: "assistant", content: "Nice." });
   });
+
+  it.each(["hybrid", "markers"] as const)(
+    "renders a repaired score as the marker lines the reply lacks (%s)",
+    (mode) => {
+      const repaired = { scores: [score("safety", -2, "Skipped [the] dashboard")], resolved: false };
+      expect(toModelHistoryMessage({ role: "assistant", content: "Hmm. [PHASE:facts]", feedback: repaired }, mode))
+        .toEqual({ role: "assistant", content: "Hmm. [PHASE:facts]\n[SCORE:safety:-2:Skipped the dashboard]" });
+      // A reply that already carries its markers is left as it is.
+      const marked = "Nice. [PHASE:context]\n[SCORE:documentation:+2:Key facts]";
+      expect(toModelHistoryMessage({ role: "assistant", content: marked, feedback }, mode).content).toBe(marked);
+    },
+  );
 });

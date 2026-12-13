@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { generateAiText, streamAiText } from "../ai-runtime";
+import { generateAiText, generateAiToolCall, getTurnFeedbackMode, streamAiText } from "../ai-runtime";
 import { _resetForTests } from "../token-logger";
 import { createToolCallAccumulator } from "./openai-compatible";
 import { AiToolCallEvent, type AiToolDefinition } from "./types";
@@ -10,6 +10,7 @@ const TEST_ENV_KEYS = [
   "AI_OPENROUTER_MODEL",
   "AI_OPENROUTER_BASE_URL",
   "AI_GLOBAL_BUDGET_ENABLED",
+  "AI_TURN_FEEDBACK",
 ] as const;
 const ORIGINAL_ENV = Object.fromEntries(TEST_ENV_KEYS.map((key) => [key, process.env[key]]));
 
@@ -175,6 +176,51 @@ describe("streamed tool calls (OpenAI-compatible transport)", () => {
     await generateAiText({ ...REQUEST, tools: [TOOL] });
 
     expect(sentBody(fetchMock)).not.toHaveProperty("tools");
+  });
+
+  const jsonResponse = (payload: unknown) => new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+
+  it("forces a named call on one non-streamed request and returns it", async () => {
+    const args = '{"scores":[{"dimension":"safety","points":2,"reason":"ok"}]}';
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
+      choices: [{ message: { content: null, tool_calls: [{ id: "c", type: "function", function: { name: "turn_feedback", arguments: args } }] } }],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const call = await generateAiToolCall({ ...REQUEST, tools: [TOOL], toolChoice: { name: "turn_feedback" } });
+
+    expect(call).toEqual(new AiToolCallEvent("turn_feedback", args));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = sentBody(fetchMock);
+    expect(body).not.toHaveProperty("stream");
+    expect(body.tools).toHaveLength(1);
+    expect(body.tool_choice).toEqual({ type: "function", function: { name: "turn_feedback" } });
+  });
+
+  it("returns null, and does not retry, when the forced call is not made", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
+      choices: [{ message: { content: "I would rather chat." } }],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await generateAiToolCall({ ...REQUEST, tools: [TOOL], toolChoice: { name: "turn_feedback" } }))
+      .toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [undefined, "openrouter", "hybrid"],
+    ["tool", "openrouter", "tool"],
+    ["markers", "openrouter", "markers"],
+    ["hybrid", "azure-openai", "hybrid"],
+    [undefined, "vertex", "markers"],
+    ["tool", "vertex", "markers"],
+  ] as const)("AI_TURN_FEEDBACK=%s on %s resolves to %s", (setting, provider, expected) => {
+    if (setting) process.env.AI_TURN_FEEDBACK = setting;
+    expect(getTurnFeedbackMode(provider)).toBe(expected);
   });
 
   it("asks once more, with tools off, when the reply was only a call", async () => {

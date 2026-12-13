@@ -30,6 +30,7 @@ interface ChatResponse {
     message?: {
       content?: string | Array<{ text?: string }>;
       refusal?: string | null;
+      tool_calls?: Array<{ function?: { name?: string; arguments?: string } }>;
     };
   }>;
   usage?: {
@@ -246,9 +247,13 @@ async function runOpenAiCompatibleRequest(
       : { reasoning_effort: reasoningEffort };
   }
 
-  // Tools travel only with a streamed request: callOpenAiCompatible reads the
-  // reply text alone and has no use for a call.
-  const tools = stream && request.tools?.length ? request.tools : undefined;
+  // Tools travel with a streamed request and with a forced call
+  // (callOpenAiCompatibleToolCall); callOpenAiCompatible reads the reply text
+  // alone and has no use for one.
+  const forcedTool = typeof request.toolChoice === "object" ? request.toolChoice.name : undefined;
+  const tools = (stream || forcedTool) && request.tools?.length ? request.tools : undefined;
+  let toolChoice: unknown = request.toolChoice;
+  if (forcedTool) toolChoice = { type: "function", function: { name: forcedTool } };
   const body: Record<string, unknown> = {
     ...(target.modelField ? { [target.modelField]: target.modelValue } : {}),
     messages: toWireMessages({ ...request, tools }),
@@ -267,7 +272,7 @@ async function runOpenAiCompatibleRequest(
               parameters: tool.parameters,
             },
           })),
-          ...(request.toolChoice ? { tool_choice: request.toolChoice } : {}),
+          ...(toolChoice ? { tool_choice: toolChoice } : {}),
         }
       : {}),
     [maxTokensField]: request.maxTokens,
@@ -533,21 +538,15 @@ async function* parseOpenAiCompatibleStream(
   }
 }
 
-export async function callOpenAiCompatible(
-  initialTarget: OpenAiCompatibleTarget,
+function logResponseUsage(
   request: AiTextRequest,
-): Promise<string> {
-  const { response, target, latencyStartMs } =
-    await requestOpenAiCompatibleResponse(initialTarget, request);
-  const payload = (await response.json()) as ChatResponse;
-
-  const latencyMs = Date.now() - latencyStartMs;
-  const promptTokens = payload.usage?.prompt_tokens ?? 0;
-  const completionTokens = payload.usage?.completion_tokens ?? 0;
-  const reasoningTokens = payload.usage?.completion_tokens_details?.reasoning_tokens ?? 0;
-  const cachedTokens = payload.usage?.prompt_tokens_details?.cached_tokens ?? 0;
-  const totalTokens = payload.usage?.total_tokens ?? (promptTokens + completionTokens);
-
+  target: OpenAiCompatibleTarget,
+  usage: ChatResponse["usage"],
+  latencyStartMs: number,
+): { completionTokens: number; reasoningTokens: number } {
+  const promptTokens = usage?.prompt_tokens ?? 0;
+  const completionTokens = usage?.completion_tokens ?? 0;
+  const reasoningTokens = usage?.completion_tokens_details?.reasoning_tokens ?? 0;
   if (request.route) {
     logTokenUsage({
       route: request.route,
@@ -556,14 +555,49 @@ export async function callOpenAiCompatible(
       promptTokens,
       completionTokens,
       reasoningTokens,
-      cachedTokens,
-      totalTokens,
-      latencyMs,
+      cachedTokens: usage?.prompt_tokens_details?.cached_tokens ?? 0,
+      totalTokens: usage?.total_tokens ?? (promptTokens + completionTokens),
+      latencyMs: Date.now() - latencyStartMs,
       timestamp: Date.now(),
       compacted: request.compactionMeta?.compacted ?? false,
       compactedMessageCount: request.compactionMeta?.compactedMessageCount ?? 0,
     });
   }
+  return { completionTokens, reasoningTokens };
+}
+
+/**
+ * One non-streamed request that must answer with a call to
+ * `request.toolChoice.name`. Returns that call, or null when the model did
+ * not make it: the caller decides what an absent call means, and nothing is
+ * retried here.
+ */
+export async function callOpenAiCompatibleToolCall(
+  initialTarget: OpenAiCompatibleTarget,
+  request: AiTextRequest & { toolChoice: { name: string } },
+): Promise<AiToolCallEvent | null> {
+  const { response, target, latencyStartMs } =
+    await requestOpenAiCompatibleResponse(initialTarget, request);
+  const payload = (await response.json()) as ChatResponse;
+  logResponseUsage(request, target, payload.usage, latencyStartMs);
+
+  const name = request.toolChoice.name;
+  const call = payload.choices?.[0]?.message?.tool_calls?.find(
+    (candidate) => candidate?.function?.name === name,
+  );
+  if (typeof call?.function?.arguments !== "string") return null;
+  return new AiToolCallEvent(name, call.function.arguments);
+}
+
+export async function callOpenAiCompatible(
+  initialTarget: OpenAiCompatibleTarget,
+  request: AiTextRequest,
+): Promise<string> {
+  const { response, target, latencyStartMs } =
+    await requestOpenAiCompatibleResponse(initialTarget, request);
+  const payload = (await response.json()) as ChatResponse;
+  const { completionTokens, reasoningTokens } =
+    logResponseUsage(request, target, payload.usage, latencyStartMs);
 
   const firstChoice = payload.choices?.[0];
   const messageContent = firstChoice?.message?.content;

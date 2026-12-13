@@ -747,6 +747,66 @@ describe("chargeAiBudget per-viewer daily share", () => {
   });
 });
 
+describe("reserveOptionalAiRequest", () => {
+  beforeEach(() => {
+    restoreTestEnv();
+    vi.doUnmock("./rate-limit");
+    process.env.AI_PROVIDER = "openrouter";
+    process.env.AI_GLOBAL_DAILY_MAX = "100";
+    process.env.AI_GLOBAL_MINUTE_MAX = "1000";
+    process.env.AI_VIEWER_DAILY_SHARE_PERCENT = "10";
+    process.env.AI_VIEWER_DAILY_MIN = "1";
+    delete process.env.AI_RATE_LIMIT_REDIS_URL;
+    delete process.env.AI_OPENROUTER_API_KEY;
+    delete process.env.AI_MOCK_MODE;
+  });
+
+  afterEach(() => {
+    restoreTestEnv();
+  });
+
+  it("charges the shared day and the viewer's share like any request", async () => {
+    const budget = await loadBudget();
+
+    expect(await budget.reserveOptionalAiRequest({ viewerKey: "viewer:alice" })).toBe(true);
+
+    expect((await budget.getAiBudgetSnapshot()).dailyRemaining).toBe(99);
+  });
+
+  it("refuses once the viewer's share is spent, without charging the day", async () => {
+    const budget = await loadBudget();
+    for (let i = 0; i < 10; i += 1) {
+      await budget.chargeAiBudget(createResponse() as unknown as Response, { viewerKey: "viewer:alice" });
+    }
+
+    expect(await budget.reserveOptionalAiRequest({ viewerKey: "viewer:alice" })).toBe(false);
+    expect(await budget.reserveOptionalAiRequest({ viewerKey: "viewer:bob" })).toBe(true);
+    // 10 for alice, 1 for bob: alice's refused repair never reached the day.
+    expect((await budget.getAiBudgetSnapshot()).dailyRemaining).toBe(89);
+  });
+
+  it("refuses once the shared day is spent", async () => {
+    process.env.AI_GLOBAL_DAILY_MAX = "1";
+    const budget = await loadBudget();
+    await budget.chargeAiBudget(createResponse() as unknown as Response);
+
+    expect(await budget.reserveOptionalAiRequest()).toBe(false);
+  });
+
+  it("refuses rather than fails open when the store cannot answer", async () => {
+    const budget = await loadBudgetWithBrokenStore();
+
+    expect(await budget.reserveOptionalAiRequest()).toBe(false);
+  });
+
+  it("allows the request when the limiter is off", async () => {
+    process.env.AI_PROVIDER = "azure";
+    const budget = await loadBudgetWithBrokenStore();
+
+    expect(await budget.reserveOptionalAiRequest()).toBe(true);
+  });
+});
+
 describe("chargeAiProviderRetry", () => {
   beforeEach(() => {
     restoreTestEnv();
