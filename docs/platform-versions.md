@@ -5,9 +5,11 @@ comes from one module, [`shared/platform-versions.ts`](../shared/platform-versio
 
 - `PLATFORM_VERSION_WINDOWS` lists the supported minors per platform
   explicitly (so a window that crosses a major, such as ARO HCP's, does not
-  accept minors that no lifecycle page lists), a pair of real consecutive
-  patch releases for mock and demo data, and the Kubernetes minor that release
-  ships;
+  accept minors that no lifecycle page lists), and a pair of real consecutive
+  patch releases for mock and demo data;
+- `kubernetesMinorOf` maps a cluster version to the Kubernetes minor it runs
+  (the OpenShift to Kubernetes table below), so mock node versions follow the
+  session scenario's cluster version;
 - `PLATFORM_VERSION_CHECK` records when the windows were read from upstream
   and when they are next due for review;
 - `OPENSHIFT_DOCS_URL` is the OpenShift documentation version the in-game links

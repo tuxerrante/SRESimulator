@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   PLATFORM_VERSION_WINDOWS,
   isVersionInRange,
+  kubernetesMinorOf,
 } from "../../../shared/platform-versions";
 import { PLATFORM_IDS, PLATFORM_PROFILES } from "../../../shared/types/platform";
 import { getVersionRangeViolation } from "./scenario-validation";
@@ -251,15 +252,42 @@ describe("generateMockCommandOutput", () => {
       .slice(0, 2)
       .join(".");
     const output = [
-      generateMockCommandOutput(`${cli} get nodes`, cli, platform),
-      generateMockCommandOutput(`${cli} describe pod monitor-abc12`, cli, platform),
+      generateMockCommandOutput(`${cli} get nodes`, cli, { platform }),
+      generateMockCommandOutput(`${cli} describe pod monitor-abc12`, cli, { platform }),
     ].join("\n");
 
     const imageTags = [...output.matchAll(/:v(\d+\.\d+)\b/g)].map((m) => m[1]);
     expect(imageTags.length).toBeGreaterThan(0);
     expect(new Set(imageTags)).toEqual(new Set([scenarioMinor]));
-    const kubeletMinor = platform === "aks" ? scenarioMinor : window.sampleKubernetesMinor;
+    const kubeletMinor = kubernetesMinorOf(platform, window.sampleUpgrade.to);
     expect(output).toContain(`v${kubeletMinor}.`);
+  });
+
+  it("prints kubelets that match the session scenario's cluster version", () => {
+    // A Classic catalog session on 4.20 runs Kubernetes 1.33, one minor
+    // behind the platform sample; kubelets must not run ahead of it.
+    const session = { platform: "aro-classic" as const, clusterVersion: "4.20.49" };
+    const nodes = generateMockCommandOutput("oc get nodes", "oc", session);
+    const pod = generateMockCommandOutput("oc describe pod monitor-abc12", "oc", session);
+
+    expect(nodes).toContain("v1.33.0+mock");
+    expect(nodes).not.toContain("v1.34.");
+    expect(pod).toContain("quay.io/openshift/mock-image:v4.20");
+    expect(
+      generateMockCommandOutput("kubectl get nodes", "kubectl", {
+        platform: "aks",
+        clusterVersion: "1.35.9",
+      }),
+    ).toContain("v1.35.9");
+  });
+
+  it("falls back to the platform sample when the session version is unusable", () => {
+    const sampleKubelet = kubernetesMinorOf("aro-classic", PLATFORM_VERSION_WINDOWS["aro-classic"].sampleUpgrade.to);
+    for (const clusterVersion of [undefined, "latest", "4.99.1"]) {
+      expect(
+        generateMockCommandOutput("oc get nodes", "oc", { platform: "aro-classic", clusterVersion }),
+      ).toContain(`v${sampleKubelet}.0+mock`);
+    }
   });
 
   it.each(["kubectl", "oc"] as const)(
@@ -272,7 +300,9 @@ describe("generateMockCommandOutput", () => {
         generateMockCommandOutput(`${cli} describe pod monitor-abc12`, cli),
       ].join("\n");
       const kubeletMinor =
-        cli === "kubectl" ? window.sampleUpgrade.to : window.sampleKubernetesMinor;
+        cli === "kubectl"
+          ? window.sampleUpgrade.to
+          : kubernetesMinorOf("aro-classic", window.sampleUpgrade.to)!;
 
       const nodeVersions = [...output.matchAll(/\bv(\d+\.\d+)\.\d+/g)].map((m) => m[1]);
       expect(nodeVersions.length).toBeGreaterThan(0);

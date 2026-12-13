@@ -41,8 +41,6 @@ export interface PlatformVersionWindow extends VersionRange {
   product: string;
   /** Two consecutive patch releases that exist upstream, for mock and demo data. */
   sampleUpgrade: { from: string; to: string };
-  /** Kubernetes minor the sample release ships, for node VERSION columns. */
-  sampleKubernetesMinor: string;
   /** Upstream pages the window was read from on PLATFORM_VERSION_CHECK.verifiedOn. */
   sources: readonly string[];
 }
@@ -59,7 +57,6 @@ export const PLATFORM_VERSION_WINDOWS: Record<PlatformId, PlatformVersionWindow>
     product: "OpenShift",
     minors: ["4.20", "4.21"],
     sampleUpgrade: { from: "4.21.44", to: "4.21.45" },
-    sampleKubernetesMinor: "1.34",
     sources: [
       "https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle",
       "https://access.redhat.com/support/policy/updates/openshift",
@@ -70,7 +67,6 @@ export const PLATFORM_VERSION_WINDOWS: Record<PlatformId, PlatformVersionWindow>
     product: "OpenShift",
     minors: ["4.20", "4.21", "4.22", "5.0"],
     sampleUpgrade: { from: "4.22.24", to: "4.22.25" },
-    sampleKubernetesMinor: "1.35",
     sources: [
       "https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle-hosted",
       "https://learn.microsoft.com/en-us/azure/openshift/azure-redhat-openshift-release-notes",
@@ -81,12 +77,22 @@ export const PLATFORM_VERSION_WINDOWS: Record<PlatformId, PlatformVersionWindow>
     product: "Kubernetes",
     minors: ["1.35", "1.36", "1.37"],
     sampleUpgrade: { from: "1.36.3", to: "1.36.5" },
-    sampleKubernetesMinor: "1.36",
     sources: [
       "https://learn.microsoft.com/en-us/azure/aks/supported-kubernetes-versions",
       "https://github.com/Azure/AKS/releases",
     ],
   }),
+};
+
+/**
+ * Kubernetes minor each OpenShift minor ships, from the "About this release"
+ * page of each release's notes, for node VERSION columns.
+ */
+const OPENSHIFT_KUBERNETES_MINORS: Readonly<Record<string, string>> = {
+  "4.20": "1.33",
+  "4.21": "1.34",
+  "4.22": "1.35",
+  "5.0": "1.36",
 };
 
 /** OpenShift docs version the knowledge base and the in-game links point at. */
@@ -153,6 +159,23 @@ export function isRangeWithin(
     isVersionInRange(inner.min, outer) &&
     isVersionInRange(inner.max, outer)
   );
+}
+
+/**
+ * Kubernetes minor a cluster on `version` runs: the version's own minor on
+ * AKS, the shipped Kubernetes minor on OpenShift. Null when the version does
+ * not parse or the OpenShift minor has no known mapping.
+ */
+export function kubernetesMinorOf(platform: PlatformId, version: string): string | null {
+  const parsed = parseMinor(version);
+  if (!parsed) {
+    return null;
+  }
+  const minor = `${parsed.major}.${parsed.minor}`;
+  if (PLATFORM_VERSION_WINDOWS[platform].product === "Kubernetes") {
+    return minor;
+  }
+  return OPENSHIFT_KUBERNETES_MINORS[minor] ?? null;
 }
 
 export function formatVersionRange(range: VersionRange | PlatformVersionWindow): string {

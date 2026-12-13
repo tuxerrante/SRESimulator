@@ -1,4 +1,7 @@
-import { PLATFORM_VERSION_WINDOWS } from "../../../shared/platform-versions";
+import {
+  PLATFORM_VERSION_WINDOWS,
+  kubernetesMinorOf,
+} from "../../../shared/platform-versions";
 import type { InvestigationPhase } from "../../../shared/types/chat";
 import type { Difficulty, Scenario } from "../../../shared/types/game";
 import {
@@ -17,16 +20,31 @@ function minorOf(version: string): string {
 }
 
 /**
- * Versions printed by mock cluster commands, from the session platform's
- * window so they match the mock scenario. The node VERSION column shows the
- * cluster patch on AKS and the kubelet minor on OpenShift.
+ * Versions printed by mock cluster commands. They follow the session
+ * scenario's cluster version, so kubelets never run ahead of the control
+ * plane; without a usable version they fall back to the platform's sample
+ * release. The node VERSION column shows the cluster patch on AKS and the
+ * shipped Kubernetes minor on OpenShift.
  */
-function mockCliVersions(platform: PlatformId): { node: string; imageTag: string } {
-  const { sampleUpgrade, sampleKubernetesMinor } = PLATFORM_VERSION_WINDOWS[platform];
+function mockCliVersions(
+  platform: PlatformId,
+  clusterVersion?: string,
+): { node: string; imageTag: string } {
+  const sample = PLATFORM_VERSION_WINDOWS[platform].sampleUpgrade.to;
+  const version =
+    clusterVersion !== undefined && kubernetesMinorOf(platform, clusterVersion) !== null
+      ? clusterVersion
+      : sample;
   return {
-    node: platform === "aks" ? `v${sampleUpgrade.to}` : `v${sampleKubernetesMinor}.0+mock`,
-    imageTag: `v${minorOf(sampleUpgrade.to)}`,
+    node: platform === "aks" ? `v${version}` : `v${kubernetesMinorOf(platform, version)}.0+mock`,
+    imageTag: `v${minorOf(version)}`,
   };
+}
+
+/** The session a mock command runs in, when the route knows it. */
+export interface MockCommandSession {
+  platform: PlatformId;
+  clusterVersion?: string;
 }
 
 function severityForDifficulty(difficulty: Difficulty): "Sev2" | "Sev3" | "Sev4" {
@@ -200,11 +218,11 @@ function extractDeleteTarget(trimmed: string): { resource: string; name: string 
 function mockClusterCliOutput(
   command: string,
   type: "oc" | "kubectl",
-  platform: PlatformId,
+  session: MockCommandSession,
 ): string {
   const trimmed = command.replace(/^(?:oc|kubectl)\s+/, "");
   const isKubectl = type === "kubectl";
-  const versions = mockCliVersions(platform);
+  const versions = mockCliVersions(session.platform, session.clusterVersion);
   const commandTokens = command
     .toLowerCase()
     .split(/\s+/)
@@ -388,12 +406,14 @@ function mockClusterCliOutput(
 export function generateMockCommandOutput(
   command: string,
   type: CompatibleCommandType,
-  platform?: PlatformId,
+  session?: MockCommandSession,
 ): string {
   if (type === "oc" || type === "kubectl") {
     // kubectl only exists on AKS; oc without a session platform is Classic.
-    const cliPlatform = type === "kubectl" ? "aks" : (platform ?? DEFAULT_PLATFORM_ID);
-    return mockClusterCliOutput(command, type, cliPlatform);
+    // A cluster version from another platform falls back to the sample.
+    const platform = type === "kubectl" ? "aks" : (session?.platform ?? DEFAULT_PLATFORM_ID);
+    const clusterVersion = session?.platform === platform ? session.clusterVersion : undefined;
+    return mockClusterCliOutput(command, type, { platform, clusterVersion });
   }
 
   if (type === "kql") {

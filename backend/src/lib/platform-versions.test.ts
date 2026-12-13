@@ -6,6 +6,7 @@ import {
   PLATFORM_VERSION_WINDOWS,
   isRangeWithin,
   isVersionInRange,
+  kubernetesMinorOf,
   type VersionRange,
 } from "../../../shared/platform-versions";
 import type { Scenario } from "../../../shared/types/game";
@@ -69,6 +70,20 @@ describe("platform version windows", () => {
     expect(
       getVersionRangeViolation({ version: "4.23.0", upgradeHistory: [] }, hcp),
     ).toBe("clusterContext.version 4.23.0 is outside 4.20, 4.21, 4.22 or 5.0");
+  });
+
+  it.each(PLATFORM_IDS)("%s window maps every minor to a Kubernetes minor", (platform) => {
+    for (const minor of PLATFORM_VERSION_WINDOWS[platform].minors) {
+      expect(kubernetesMinorOf(platform, `${minor}.1`), minor).toMatch(/^1\.\d+$/);
+    }
+  });
+
+  it("maps OpenShift minors to the Kubernetes minor they ship", () => {
+    expect(kubernetesMinorOf("aro-classic", "4.20.49")).toBe("1.33");
+    expect(kubernetesMinorOf("aro-hcp", "5.0.4")).toBe("1.36");
+    expect(kubernetesMinorOf("aks", "1.37.1")).toBe("1.37");
+    expect(kubernetesMinorOf("aro-classic", "4.99.0")).toBeNull();
+    expect(kubernetesMinorOf("aro-classic", "latest")).toBeNull();
   });
 
   it("schedules the next review after the verification date", () => {
