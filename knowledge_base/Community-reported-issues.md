@@ -8,7 +8,7 @@
 
 - [ARO Support Lifecycle & Release Calendar](https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle)
 - [ARO Support Policies](https://learn.microsoft.com/en-us/azure/openshift/support-policies-v4)
-- [OpenShift Container Platform Documentation](https://docs.openshift.com/container-platform/4.18/welcome/index.html)
+- [OpenShift Container Platform Documentation](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/)
 - [Red Hat Knowledge Base](https://access.redhat.com/knowledgebase)
 
 Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub issues, Red Hat Knowledge Base, and community blog posts. Each entry is documented with injection methods for reproducing in a local cluster.
@@ -91,10 +91,10 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
 
 - **Difficulty:** Medium
 - **Symptoms:** Pods cannot resolve external DNS names. `nslookup` from inside pods returns `SERVFAIL` or times out. CoreDNS pods may be running but returning errors. Cluster-internal DNS (service names) may still work.
-- **Root Cause:** CoreDNS forward plugin sends external queries upstream (node's `/etc/resolv.conf`). If upstream DNS is unreachable, misconfigured, or blocked by an EgressNetworkPolicy (especially a `deny 0.0.0.0/0` rule), all external DNS resolution fails. CoreDNS has a 6-second timeout; if a forwarded request is lost, it responds with SERVFAIL for that name/type for 40 seconds due to dnsmasq queueing.
+- **Root Cause:** CoreDNS forward plugin sends external queries upstream (node's `/etc/resolv.conf`). If upstream DNS is unreachable, misconfigured, or blocked by an EgressFirewall (especially a `Deny` rule for `0.0.0.0/0`), all external DNS resolution fails. CoreDNS has a 6-second timeout; if a forwarded request is lost, it responds with SERVFAIL for that name/type for 40 seconds due to dnsmasq queueing.
 - **Fix:**
   1. Verify upstream DNS connectivity from CoreDNS pods (both TCP and UDP)
-  2. Check EgressNetworkPolicy isn't blocking DNS traffic
+  2. Check the namespace's EgressFirewall isn't blocking DNS traffic
   3. Configure per-zone DNS forwarding in the DNS Operator
   4. Ensure firewall allows UDP/TCP port 53 outbound
 - **Diagnostic Commands:**
@@ -108,13 +108,13 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   ```
 
 - **Injection Method:**
-  1. Apply an EgressNetworkPolicy that blocks all outbound traffic:
+  1. Apply an EgressFirewall that blocks all outbound traffic (OVN-Kubernetes requires the name `default`):
 
      ```yaml
-     apiVersion: network.openshift.io/v1
-     kind: EgressNetworkPolicy
+     apiVersion: k8s.ovn.org/v1
+     kind: EgressFirewall
      metadata:
-       name: block-all-egress
+       name: default
      spec:
        egress:
          - type: Deny
@@ -128,6 +128,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
 - **References:**
   - [Red Hat Solution 3804501: Troubleshooting OCP 4 DNS](https://access.redhat.com/solutions/3804501)
   - [Red Hat Solution 7015390: CoreDNS SERVFAIL Timeouts on ARO](https://access.redhat.com/solutions/7015390)
+  - [OpenShift 4.21 Docs: EgressFirewall custom resource](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/networking-nw_egress_firewall_object)
 
 ## Security & Access Control
 
@@ -187,7 +188,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   2. Attempt to create a deployment as that user -- fails with "forbidden"
   3. Or remove an existing `edit` binding: `oc adm policy remove-role-from-user edit <user> -n <namespace>`
 - **References:**
-  - [OpenShift Docs: Using RBAC](https://docs.openshift.com/container-platform/4.18/authentication/using-rbac.html)
+  - [OpenShift Docs: Using RBAC to define and apply permissions](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/secure-post_install_using_rbac_to_define_and_apply_permissions)
 
 ## Resource Management
 
@@ -223,7 +224,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
 
 - **References:**
   - [Red Hat Solution 3449651: OOMKilled in OpenShift](https://access.redhat.com/solutions/3449651)
-  - [OpenShift Docs: Resource Configuration](https://docs.openshift.com/container-platform/4.18/nodes/clusters/nodes-cluster-resource-configure.html)
+  - [OpenShift Docs: Configure cluster-level overcommit](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/administer-nodes_cluster_resource_configure)
 
 ### CPU Throttling -- Application Slow Despite Low CPU Metrics
 
@@ -282,7 +283,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   1. Taint all worker nodes: `oc adm taint nodes <worker> maintenance=true:NoSchedule`
   2. Deploy a new application -- pods remain `Pending`
 - **References:**
-  - [OpenShift Docs: Taints and Tolerations](https://docs.openshift.com/container-platform/4.18/nodes/scheduling/nodes-scheduler-taints-tolerations.html)
+  - [OpenShift Docs: Understanding taints and tolerations](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/configure-nodes_scheduler_taints_tolerations_about__manage_workloads_using_taints_and_tolerations)
 
 ## Node Health
 
@@ -303,7 +304,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   3. The node goes `NotReady` and pods are evicted
   4. For deeper simulation: corrupt files in `/var/lib/containers/storage/overlay/`
 - **References:**
-  - [OpenShift 4.18 Docs: Troubleshooting CRI-O](https://docs.openshift.com/container-platform/4.18/support/troubleshooting/troubleshooting-crio-issues.html)
+  - [OpenShift 4.21 Docs: Troubleshoot CRI-O issues](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/troubleshoot-troubleshoot_containers_troubleshoot_crio_issues_con)
   - [Red Hat Solution 6427321: CRI-O and kubelet stuck in dead status](https://access.redhat.com/solutions/6427321)
   - [Red Hat Solution 7070514: kubelet and crio do not start after reboot](https://access.redhat.com/solutions/7070514)
 
@@ -414,7 +415,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   2. The pod starts, the probe fails with 404, kubelet kills it, and it enters CrashLoopBackOff
 
 - **References:**
-  - [OpenShift 4.18 Docs: Application Health](https://docs.openshift.com/container-platform/4.18/applications/application-health.html)
+  - [OpenShift 4.21 Docs: Application liveness, readiness, and startup probes](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/upgrade-update_monitoring_application_health)
 
 ## Control Plane
 
@@ -442,7 +443,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
 
 - **References:**
   - [Red Hat Article: ETCD performance troubleshooting](https://access.redhat.com/articles/6271341)
-  - [OpenShift 4.18 Docs: Recommended etcd practices](https://docs.openshift.com/container-platform/4.18/scalability_and_performance/recommended-performance-scale-practices/recommended-etcd-practices.html)
+  - [OpenShift 4.21 Docs: Storage practices for etcd](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/optimize-recommended_etcd_practices)
   - [OpenShift Runbooks: etcdHighFsyncDurations](https://github.com/openshift/runbooks/blob/master/alerts/cluster-etcd-operator/etcdHighFsyncDurations.md)
 
 ### etcd Insufficient Members
@@ -460,7 +461,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   3. API becomes read-only
 - **References:**
   - [OpenShift Runbooks: etcdInsufficientMembers](https://github.com/openshift/runbooks/blob/master/alerts/cluster-etcd-operator/etcdInsufficientMembers.md)
-  - [OpenShift 4.18 Docs: Quorum Restoration](https://docs.openshift.com/container-platform/4.18/backup_and_restore/control_plane_backup_and_restore/disaster_recovery/quorum-restoration.html)
+  - [OpenShift 4.21 Docs: Restoring etcd quorum for high availability clusters](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/administer-dr_restoring_etcd_quorum_ha)
 
 ### kube-apiserver Restarts Due to Webhook Misconfiguration
 

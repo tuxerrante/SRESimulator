@@ -16,8 +16,20 @@ cluster, but not every symptom should lead to management-plane remediation.
 ## Common clues
 
 - Route 503 failures caused by guest-cluster NetworkPolicy changes.
-- Node pool rollout stalls after unsupported guest configuration drift.
+- Node pool label and taint updates apply only to nodes created after the
+  change and never trigger a rolling replacement, so one pool can mix old and
+  new taints.
 - Upgrade states that appear blocked at the guest/control-plane boundary.
+
+## Upgrade model
+
+- The service applies control plane z-stream patches automatically; the
+  customer starts y-stream control plane upgrades one minor at a time.
+- A y-stream control plane upgrade needs at least one Ready, schedulable
+  worker node without blocking taints.
+- Node pools upgrade by replacing nodes, may run up to two minors behind the
+  control plane and never ahead of it, and respect PodDisruptionBudgets only
+  for the node pool's drain timeout (`0` waits until the drain completes).
 
 ## Command vocabulary
 

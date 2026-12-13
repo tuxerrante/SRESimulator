@@ -1,3 +1,5 @@
+import { OPENSHIFT_DOCS_URL } from "../platform-versions";
+
 export type PlatformId = "aro-classic" | "aro-hcp" | "aks";
 
 export type PrimaryClusterCli = "oc" | "kubectl";
@@ -78,7 +80,7 @@ export const PLATFORM_DOCUMENTATION_REFERENCES: Record<
     },
     {
       label: "OpenShift documentation",
-      url: "https://docs.openshift.com/container-platform/4.18/",
+      url: OPENSHIFT_DOCS_URL,
     },
     {
       label: "Red Hat Knowledgebase",
@@ -91,8 +93,8 @@ export const PLATFORM_DOCUMENTATION_REFERENCES: Record<
   ],
   "aro-hcp": [
     {
-      label: "ARO guest-cluster lifecycle",
-      url: "https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle",
+      label: "ARO HCP lifecycle",
+      url: "https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle-hosted",
     },
     {
       label: "ARO HCP architecture",
@@ -100,7 +102,7 @@ export const PLATFORM_DOCUMENTATION_REFERENCES: Record<
     },
     {
       label: "OpenShift guest-cluster documentation",
-      url: "https://docs.openshift.com/container-platform/4.18/",
+      url: OPENSHIFT_DOCS_URL,
     },
     {
       label: "Red Hat Knowledgebase",

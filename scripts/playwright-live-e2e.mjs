@@ -80,6 +80,12 @@ const platforms = [
   },
 ];
 
+// Mirrors PLATFORM_DOCUMENTATION_REFERENCES in shared/types/platform.ts. The
+// OpenShift docs entry is left unversioned so this script does not repeat the
+// docs version, which lives only in shared/platform-versions.ts.
+const OPENSHIFT_DOCS_PREFIX =
+  "https://docs.redhat.com/en/documentation/red_hat_openshift/";
+
 const allowedReferences = {
   aks: [
     "https://learn.microsoft.com/en-us/azure/aks/",
@@ -89,16 +95,16 @@ const allowedReferences = {
     "https://learn.microsoft.com/en-us/azure/azure-monitor/",
   ],
   "aro-hcp": [
-    "https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle",
+    "https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle-hosted",
     "https://github.com/Azure/ARO-HCP",
-    "https://docs.openshift.com/container-platform/4.18/",
+    OPENSHIFT_DOCS_PREFIX,
     "https://access.redhat.com/knowledgebase",
     "https://github.com/openshift/runbooks/tree/master/alerts",
   ],
   "aro-classic": [
     "https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle",
     "https://learn.microsoft.com/en-us/azure/openshift/support-policies-v4",
-    "https://docs.openshift.com/container-platform/4.18/",
+    OPENSHIFT_DOCS_PREFIX,
     "https://access.redhat.com/knowledgebase",
     "https://github.com/openshift/runbooks/tree/master/alerts",
   ],

@@ -1,8 +1,8 @@
 import type { PlatformId } from "./types/platform";
 
 // Versions of the simulated platforms (ARO Classic, ARO HCP, AKS) that the
-// game may show. The scenario catalog loader checks every scenario's
-// validVersions against these windows.
+// game may show: scenario catalog ranges, the generator prompt, the mock AI,
+// the README demo and the OpenShift docs links all read them from here.
 // This is game content, not an infrastructure pin: the k3s and Traefik pins
 // that run the game live in versions.env.
 //
@@ -72,6 +72,10 @@ export const PLATFORM_VERSION_WINDOWS: Record<PlatformId, PlatformVersionWindow>
     ],
   },
 };
+
+/** OpenShift docs version the knowledge base and the in-game links point at. */
+const OPENSHIFT_DOCS_VERSION = "4.21";
+export const OPENSHIFT_DOCS_URL = `https://docs.redhat.com/en/documentation/red_hat_openshift/${OPENSHIFT_DOCS_VERSION}/`;
 
 interface ParsedVersion {
   major: number;
