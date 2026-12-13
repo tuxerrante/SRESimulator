@@ -830,6 +830,33 @@ full SSE chat pipeline under concurrent load. Tests run in two modes:
 Test suites cover SSE stream integrity, session isolation, interleaving
 prevention, rate-limit enforcement, and token-metrics recording.
 
+### DM pacing eval
+
+`make test-dm-eval` (`scripts/dm-eval.mjs`) is an opt-in check of the Dungeon
+Master's pacing against a live model. It builds the real chat system prompt
+for the ARO Classic "Master Node Deleted" catalog scenario, replays a scripted
+six-turn player transcript of partial answers through the backend's OpenRouter
+runtime, and prints per turn the phase reached, whether the reply carried a
+phase marker, the number of score markers, the reply length (prose only) and
+the number of questions asked. A run passes when every reply carries a phase
+marker, all but at most one carry a score marker (scoring is the game's real-time
+feedback; one miss is allowed for a pure command reply), Reading and Context
+are both done
+within 4 player turns, and the DM asks at most one question per reply on
+average. `DM_EVAL_RUNS=N` repeats the transcript N times and reports the pass
+rate; the target fails unless every run passes.
+
+```bash
+OPENROUTER_API_KEY=... OCI_OPENROUTER_MODEL=<slug> DM_EVAL_RUNS=3 make test-dm-eval
+```
+
+The key is read from the environment and never printed; without it the target
+prints a skip message and exits 0. The model comes from `DM_EVAL_MODEL`, else
+`OCI_OPENROUTER_MODEL_CHAT`, `OCI_OPENROUTER_MODEL`, `AI_OPENROUTER_MODEL_CHAT`
+or `AI_OPENROUTER_MODEL`. `DM_EVAL_VERBOSE=1` also prints each reply. Each run
+spends six requests of the shared free-tier budget, and the target is not part
+of CI or `make check`.
+
 ---
 
 ## Environment Variable Reference
