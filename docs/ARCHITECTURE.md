@@ -421,6 +421,21 @@ Performs an active live probe against the configured provider to validate in-clu
 
 Returns per-route token usage totals and recent request entries. See [AI_RUNTIME.md — Token Observability](AI_RUNTIME.md#token-observability).
 
+### `GET /api/status`
+
+Public and unauthenticated: `{ maintenance: { active, until, message } }`, the
+state of the site-wide maintenance banner. Every page polls it every 30 s
+while visible (`MaintenanceBanner` in the root layout) and shows a red bar
+while `active`. The flag is one row in the app database (`maintenance_window`,
+or `maintenance.json` in JSON mode) holding an expiry in epoch ms and an
+optional message, so it clears itself even if nothing switches it off. Each
+pod caches the read for 15 s and keeps the last answer when a read fails, so
+polling is neither a database query per tab nor an error during the rollout it
+announces. Rate-limited like `/api/ai/budget`, in its own bucket. Written only
+by `node dist/backend/src/scripts/maintenance.js on|off|status` inside the
+backend pod, which `make oci-deploy` / `oci-refresh` run around every rollout;
+see [OCI operations](operations/oci/README.md#5-deploy).
+
 ---
 
 ## Persistence & Storage Backends
@@ -848,7 +863,8 @@ remove those blocks before Terraform will allow deletion:
 All persistence is abstracted behind three interfaces (`ISessionStore`,
 `ILeaderboardStore`, `IMetricsStore`) in `backend/src/lib/storage/types.ts`.
 The factory in `backend/src/lib/storage/index.ts` selects the implementation
-at startup based on `STORAGE_BACKEND`.
+at startup based on `STORAGE_BACKEND`. `IMaintenanceStore` (the maintenance
+banner's single row) follows the same pattern.
 
 ---
 

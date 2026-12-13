@@ -9,6 +9,7 @@ import { gameplayRouter } from "./routes/gameplay";
 import { healthRouter } from "./routes/health";
 import { aiRouter } from "./routes/ai";
 import { guideRouter } from "./routes/guide";
+import { statusRouter } from "./routes/status";
 import {
   applyHttpHardening,
   jsonBodyParserErrorHandler,
@@ -59,6 +60,7 @@ export function createApp(): express.Express {
   app.use("/api/gameplay", jsonRouteParsers.gameplay, gameplayRouter);
   app.use("/api/ai", aiRouter);
   app.use("/api/guide", guideRouter);
+  app.use("/api/status", statusRouter);
   app.use("/", healthRouter);
   app.use(jsonBodyParserErrorHandler);
 
