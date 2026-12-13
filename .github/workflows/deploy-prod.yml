@@ -116,9 +116,11 @@ jobs:
 
           if [[ "${prod_auto_deploy_enabled}" != "true" ]]; then
             echo "Production auto-deploy is disabled; skipping deploy."
-            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
-            echo "release_tag=" >> "$GITHUB_OUTPUT"
-            echo "release_sha=" >> "$GITHUB_OUTPUT"
+            {
+              echo "should_deploy=false"
+              echo "release_tag="
+              echo "release_sha="
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
@@ -131,9 +133,11 @@ jobs:
               exit 1
             fi
             release_sha="$(git rev-list -n 1 "${INPUT_RELEASE_TAG}")"
-            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-            echo "release_tag=${INPUT_RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-            echo "release_sha=${release_sha}" >> "$GITHUB_OUTPUT"
+            {
+              echo "should_deploy=true"
+              echo "release_tag=${INPUT_RELEASE_TAG}"
+              echo "release_sha=${release_sha}"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -145,9 +149,11 @@ jobs:
 
           if [[ "${#semver_tags[@]}" -eq 0 ]]; then
             echo "No semver tag on release SHA; skipping production deploy."
-            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
-            echo "release_tag=" >> "$GITHUB_OUTPUT"
-            echo "release_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+            {
+              echo "should_deploy=false"
+              echo "release_tag="
+              echo "release_sha=${HEAD_SHA}"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -160,15 +166,19 @@ jobs:
             echo "Release ${release_tag} is stale;"
             echo "latest is ${latest_semver_tag}."
             echo "Skipping stale automatic production deploy."
-            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
-            echo "release_tag=${release_tag}" >> "$GITHUB_OUTPUT"
-            echo "release_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+            {
+              echo "should_deploy=false"
+              echo "release_tag=${release_tag}"
+              echo "release_sha=${HEAD_SHA}"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-          echo "release_tag=${release_tag}" >> "$GITHUB_OUTPUT"
-          echo "release_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+          {
+            echo "should_deploy=true"
+            echo "release_tag=${release_tag}"
+            echo "release_sha=${HEAD_SHA}"
+          } >> "$GITHUB_OUTPUT"
 
   deploy:
     needs:
@@ -203,8 +213,6 @@ jobs:
         ${{
           vars.AUTH_SECRET_NAME ||
           secrets.AUTH_SECRET_NAME ||
-          vars.GITHUB_AUTH_SECRET_NAME ||
-          secrets.GITHUB_AUTH_SECRET_NAME ||
           'sre-auth-secrets'
         }}
       DB_SECRET_NAME: ${{ secrets.DB_SECRET_NAME }}

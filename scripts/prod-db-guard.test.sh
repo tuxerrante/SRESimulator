@@ -175,8 +175,10 @@ run_static_wiring_checks() {
   assert_contains 'DB_SECRET_NAME: ${{ secrets.DB_SECRET_NAME }}' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
   assert_contains 'vars.AUTH_SECRET_NAME ||' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
   assert_contains 'secrets.AUTH_SECRET_NAME ||' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains "vars.GITHUB_AUTH_SECRET_NAME ||" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains "secrets.GITHUB_AUTH_SECRET_NAME ||" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  # GitHub refuses variable and secret names that start with GITHUB_, so a
+  # vars./secrets.GITHUB_AUTH_SECRET_NAME fallback could never be set.
+  assert_not_contains "vars.GITHUB_AUTH_SECRET_NAME" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_not_contains "secrets.GITHUB_AUTH_SECRET_NAME" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
   assert_contains "'sre-auth-secrets'" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
   assert_contains "AKS_FRONTEND_PUBLIC_IP_NAME: >-" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
   assert_contains "vars.AKS_FRONTEND_PUBLIC_IP_NAME ||" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
