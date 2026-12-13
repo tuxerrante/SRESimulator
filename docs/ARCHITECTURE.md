@@ -285,7 +285,10 @@ The game enforces the SRE "Scientific Method of Investigation":
 | **Theory Building** | Form a hypothesis | _"What do you think is happening?"_ |
 | **Action** | Apply the fix (safely) | _"Is this reversible?"_ |
 
-The AI Dungeon Master enforces phase ordering and pushes back if you try to skip ahead.
+The AI Dungeon Master guides the phases in order and moves on once you surface a
+phase's key facts, with at most one follow-up question per phase. Skipping ahead
+is allowed for a small score deduction; destructive actions still need a
+justification first.
 
 ---
 

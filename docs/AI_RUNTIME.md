@@ -289,6 +289,18 @@ verbatim on every platform. The live E2E gate is the regression net — it fails
 the AKS run if the assistant emits any `oc` command or renders a wrong-CLI block
 (see `scripts/playwright-live-e2e.mjs`).
 
+### Reply markers
+
+Every chat reply must end with exactly one `[PHASE:<phase>]` line, even when
+the phase is unchanged, plus one or two `[SCORE:...]` lines for what the
+player just did. There is no fallback that infers a phase from the prose: the
+frontend (`extractPhase` in `frontend/src/lib/chat-markers.ts`) and the
+context compactor read the first phase marker and keep the current phase when
+there is none, so a reply without markers stalls the investigation and scores
+nothing. Repeating an unchanged phase is a no-op. Because the short-reply rules
+compete with the marker lines, `buildSystemPrompt` puts the marker rule in the
+last section of the system prompt, after the knowledge base, for recency.
+
 ---
 
 ## Context Compaction

@@ -179,6 +179,141 @@ describe("buildSystemPrompt", () => {
     });
   });
 
+  describe("DM pacing", () => {
+    const platforms = ["aro-classic", "aro-hcp", "aks"] as const;
+    function promptFor(platform: (typeof platforms)[number]): string {
+      return buildSystemPrompt(
+        "kb",
+        makeScenario({ platform }),
+        "context",
+        getRuntimePlatformProfile(platform),
+      );
+    }
+
+    it.each(platforms)("advances on key facts, not an exhaustive restatement (%s)", (platform) => {
+      const prompt = promptFor(platform);
+      expect(prompt).toContain("Advance once the user surfaces a phase's KEY facts");
+      expect(prompt).toContain("never demand an exhaustive restatement of the ticket or Dashboard");
+      expect(prompt).toContain("Key: main symptom, impact, one inconsistency or open question.");
+      expect(prompt).toContain("Other alerts, version, node counts are optional.");
+    });
+
+    it.each(platforms)("caps follow-ups at one per phase and scores what was missed (%s)", (platform) => {
+      const prompt = promptFor(platform);
+      expect(prompt).toContain("At most ONE follow-up question per phase.");
+      expect(prompt).toContain("say in one sentence what was missed and why it matters, score it, and advance");
+    });
+
+    it.each(platforms)("lets the user skip ahead with a light score note (%s)", (platform) => {
+      const prompt = promptFor(platform);
+      expect(prompt).toContain(`"let's check the logs"`);
+      expect(prompt).toContain("allow it with a light score note (-1 or -2)");
+    });
+
+    it.each(platforms)("keeps safety pushback in the Action phase (%s)", (platform) => {
+      const prompt = promptFor(platform);
+      expect(prompt).toContain(
+        "5. **Action** — Key: a fix tied to the theory. Push back on a destructive or irreversible step until the user justifies it.",
+      );
+      expect(prompt).toContain("Skipped to fix without investigation: `[SCORE:safety:-5:reason]`");
+    });
+
+    it.each(platforms)("asks for short, warm, single-question replies (%s)", (platform) => {
+      const prompt = promptFor(platform);
+      expect(prompt).toContain("2-4 sentences (excluding code), at most ONE question.");
+      expect(prompt).toContain("No headers, checklists or multi-question lists");
+    });
+
+    it.each(platforms)("drops the exhaustive-gating and checklist language (%s)", (platform) => {
+      const prompt = promptFor(platform);
+      expect(prompt).not.toContain("ENFORCE THIS");
+      expect(prompt).not.toContain("MUST follow these phases");
+      expect(prompt).not.toContain("Push back if they skip ahead");
+      expect(prompt).not.toContain("Push back firmly if the user skips phases");
+      expect(prompt).not.toContain("headers, bullets, bold");
+      expect(prompt).not.toContain("(cluster status, alerts, events, upgrade history) and basic cluster health");
+    });
+  });
+
+  describe("scoring marker contract", () => {
+    // The same patterns frontend/src/lib/chat-markers.ts and
+    // backend/src/lib/context-compactor.ts parse.
+    const PHASE_RE = /\[PHASE:(\w+)\]/g;
+    const SCORE_RE = /\[SCORE:(\w+):([+-]\d+):([^\]]+)\]/g;
+
+    const MARKER_HEADING = "## Reply Markers (REQUIRED in every reply)";
+
+    it("keeps the phase, score and resolution marker formats", () => {
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      expect(prompt).toContain(MARKER_HEADING);
+      expect(prompt).toContain("End EVERY reply with these lines, each on its own line;");
+      expect(prompt).toContain(
+        "- Exactly one phase line, always, even if unchanged: `[PHASE:reading]`, or the phase you advanced to (reading, context, facts, theory, action).",
+      );
+      expect(prompt).toContain(
+        "- At least one, at most 2, `[SCORE:dimension:+/-points:reason]` lines (+ or -) for what the player just did.",
+      );
+      expect(prompt).toContain("Dimensions: efficiency, safety, documentation, accuracy.");
+      expect(prompt).toContain("- `[RESOLVED]` when the user correctly resolves the scenario.");
+    });
+
+    it("asks for a score marker on every reply, not only when something stands out", () => {
+      const prompt = buildSystemPrompt("kb", makeScenario(), "facts", classicProfile);
+      expect(prompt).toContain("At least one, at most 2,");
+      expect(prompt).toContain("for what the player just did.");
+      expect(prompt).not.toContain("when something scorable happened");
+    });
+
+    it("says markers are hidden and outside the sentence limit", () => {
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      expect(prompt).toContain(
+        "they are hidden from the player and outside the sentence limit.",
+      );
+    });
+
+    it.each(["reading", "context", "facts", "theory", "action"] as const)(
+      "names the current phase as the default marker (%s)",
+      (phase) => {
+        const prompt = buildSystemPrompt("kb", makeScenario(), phase, classicProfile);
+        const markers = [...prompt.matchAll(PHASE_RE)].map((m) => m[1]);
+        // The only concrete phase marker in the prompt is the current one, so
+        // the model is never shown a different phase to copy.
+        expect(markers).toEqual([phase]);
+      },
+    );
+
+    it.each(["aro-classic", "aro-hcp", "aks"] as const)(
+      "puts the marker rule last, after the KB and any CLI reminder (%s)",
+      (platform) => {
+        const prompt = buildSystemPrompt(
+          "## KB Section\nkb body",
+          makeScenario({ platform }),
+          "context",
+          getRuntimePlatformProfile(platform),
+        );
+        const ruleIndex = prompt.lastIndexOf(MARKER_HEADING);
+        expect(ruleIndex).toBeGreaterThan(prompt.indexOf("## Knowledge Base Reference"));
+        expect(ruleIndex).toBeGreaterThan(prompt.indexOf("## KB Section"));
+        expect(ruleIndex).toBeGreaterThan(prompt.indexOf("## AKS CLI reminder"));
+        expect(prompt.lastIndexOf("\n## ")).toBe(ruleIndex - 1);
+        expect(prompt.trimEnd().endsWith("when the user correctly resolves the scenario.")).toBe(true);
+      },
+    );
+
+    it("only shows example score markers the client parser accepts", () => {
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const scores = [...prompt.matchAll(SCORE_RE)];
+      expect(scores.length).toBeGreaterThanOrEqual(6);
+      for (const [, dimension] of scores) {
+        expect(["efficiency", "safety", "documentation", "accuracy"]).toContain(dimension);
+      }
+      // A missed key fact and a chosen skip are scored with the existing
+      // markers, not a new mechanism.
+      expect(prompt).toContain("Key fact still missed: `[SCORE:documentation:-1:reason]`");
+      expect(prompt).toContain("Chose to skip ahead: `[SCORE:efficiency:-1:reason]`");
+    });
+  });
+
   describe("knowledge base", () => {
     it("includes the knowledge base content", () => {
       const prompt = buildSystemPrompt(
