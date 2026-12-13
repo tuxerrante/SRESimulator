@@ -161,6 +161,14 @@ describe("scenario catalog", () => {
       message: /must declare validVersions/,
     },
     {
+      name: "validVersions with a minors list it would not enforce",
+      mutate: (scenario) => ({
+        ...scenario,
+        validVersions: { ...scenario.validVersions, minors: [scenario.validVersions.min] },
+      }),
+      message: /validVersions accepts only min and max, not minors/,
+    },
+    {
       name: "validVersions below the platform window",
       mutate: (scenario) => ({
         ...scenario,

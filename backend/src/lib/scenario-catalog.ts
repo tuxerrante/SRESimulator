@@ -199,6 +199,14 @@ function assertScenarioTemplate(
       `Catalog scenario ${filePath} must declare validVersions with string min and max minors`,
     );
   }
+  // A scenario range is a plain interval. Any other key (such as a minors
+  // list) would be ignored, so it is refused rather than silently dropped.
+  const extraKeys = Object.keys(validVersions).filter((key) => key !== "min" && key !== "max");
+  if (extraKeys.length > 0) {
+    throw invalidCatalog(
+      `Catalog scenario ${filePath} validVersions accepts only min and max, not ${extraKeys.join(", ")}`,
+    );
+  }
   const range: VersionRange = { min: validVersions.min, max: validVersions.max };
   const window = PLATFORM_VERSION_WINDOWS[platform];
   if (!isRangeWithin(range, window)) {

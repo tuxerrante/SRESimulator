@@ -19,20 +19,23 @@ export const PLATFORM_VERSION_CHECK = {
   reviewBy: "2027-03-13",
 } as const;
 
+/**
+ * A plain interval of minors, bounds included. Scenario validVersions use
+ * this shape; only platform windows list their minors.
+ */
 export interface VersionRange {
   /** Oldest supported minor, as MAJOR.MINOR. */
   min: string;
   /** Newest supported minor, as MAJOR.MINOR. */
   max: string;
-  /**
-   * When set, the only minors accepted between min and max. A window that
-   * crosses a major (4.22 to 5.0) would otherwise accept 4.23 or 4.99.
-   */
-  minors?: readonly string[];
 }
 
 export interface PlatformVersionWindow extends VersionRange {
-  /** Every supported minor, oldest first; min and max are its ends. */
+  /**
+   * Every supported minor, oldest first; min and max are its ends. Only these
+   * are accepted, so a window that crosses a major (4.22 to 5.0) does not
+   * accept 4.23 or 4.99.
+   */
   minors: readonly string[];
   /** Name of the versioned product as a player sees it. */
   product: string;
@@ -112,9 +115,12 @@ function compareMinor(left: ParsedVersion, right: ParsedVersion): number {
 /**
  * True when `version` (MAJOR.MINOR, MAJOR.MINOR.PATCH, an optional leading
  * `v` and build suffix) has a minor inside `range`, bounds included, and is
- * one of `range.minors` when the range lists them.
+ * one of the window's minors when `range` is a platform window.
  */
-export function isVersionInRange(version: string, range: VersionRange): boolean {
+export function isVersionInRange(
+  version: string,
+  range: VersionRange | PlatformVersionWindow,
+): boolean {
   const parsed = parseMinor(version);
   const min = parseMinor(range.min);
   const max = parseMinor(range.max);
@@ -125,7 +131,7 @@ export function isVersionInRange(version: string, range: VersionRange): boolean 
     return false;
   }
   return (
-    range.minors === undefined ||
+    !("minors" in range) ||
     range.minors.some((minor) => {
       const listed = parseMinor(minor);
       return listed !== null && compareMinor(parsed, listed) === 0;
@@ -134,7 +140,10 @@ export function isVersionInRange(version: string, range: VersionRange): boolean 
 }
 
 /** True when `inner` is a well-formed range that lies inside `outer`. */
-export function isRangeWithin(inner: VersionRange, outer: VersionRange): boolean {
+export function isRangeWithin(
+  inner: VersionRange,
+  outer: VersionRange | PlatformVersionWindow,
+): boolean {
   const min = parseMinor(inner.min);
   const max = parseMinor(inner.max);
   return (
@@ -146,8 +155,8 @@ export function isRangeWithin(inner: VersionRange, outer: VersionRange): boolean
   );
 }
 
-export function formatVersionRange(range: VersionRange): string {
-  if (range.minors !== undefined && range.minors.length > 1) {
+export function formatVersionRange(range: VersionRange | PlatformVersionWindow): string {
+  if ("minors" in range && range.minors.length > 1) {
     return `${range.minors.slice(0, -1).join(", ")} or ${range.minors[range.minors.length - 1]}`;
   }
   return range.min === range.max ? range.min : `${range.min} to ${range.max}`;

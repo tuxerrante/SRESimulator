@@ -31,12 +31,14 @@ platform refresh never touches the deploy.
   the check date and its end of life (the latest channel, EUS included) falls
   after `PLATFORM_VERSION_CHECK.reviewBy`. The window then stays valid until
   the next review.
-- Every catalog scenario declares `validVersions` (`min` and `max` minors) next
+- Every catalog scenario declares `validVersions` (`min` and `max` minors,
+  nothing else: a plain interval, narrowed by the window's minors) next
   to its content. The loader refuses to start when that range leaves the
   platform window, or when `clusterContext.version` or an `upgradeHistory`
-  version leaves the scenario's range or is not one of the window's minors. The range sits in the scenario file
-  because it describes that file's failure mode: whoever edits the content
-  sees and edits the range in the same diff.
+  version leaves the scenario's range or is not one of the window's minors.
+  The range sits in the scenario file because it describes that file's
+  failure mode: whoever edits the content sees and edits the range in the
+  same diff.
 - A generated scenario must keep `clusterContext.version` and every
   `upgradeHistory` version inside the platform window. Anything else is
   rejected and the request falls back to the catalog.
