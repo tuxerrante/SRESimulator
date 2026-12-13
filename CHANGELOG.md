@@ -7,17 +7,63 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Added (Unreleased)
+## [0.7.0] - 2026-12-13
 
+### Added (0.7.0)
+
+- Each game session has an AI turn cap of 40, 60 or 80 for easy, medium and
+  hard (`SESSION_AI_TURN_CAP_*`, Helm `backend.sessionLimits.aiTurnCap.*`).
+  Only chat and command turns that reach the provider count. At the cap the
+  game ends with a closing message and the player keeps their score.
+  ([#443](https://github.com/tuxerrante/SRESimulator/pull/443))
+- A session idle for 2 hours expires (`SESSION_IDLE_TIMEOUT_MS`, Helm
+  `backend.sessionLimits.idleTimeoutMs`), on top of the 24-hour hard TTL.
+  Postgres migration `002` and MSSQL migration `008` add the turn counter and
+  last-activity columns; both are additive, and sessions in flight at deploy
+  time keep a full idle window.
+  ([#443](https://github.com/tuxerrante/SRESimulator/pull/443))
+- Each viewer gets a daily share of the shared AI budget: 10% of the effective
+  daily cap, at least 10 (`AI_VIEWER_DAILY_SHARE_PERCENT`,
+  `AI_VIEWER_DAILY_MIN`, Helm `backend.aiViewerShare.*`). A viewer past their
+  share gets simulated answers while everyone else keeps live AI. The share
+  applies only where the global budget does, which is OpenRouter by default.
+  ([#443](https://github.com/tuxerrante/SRESimulator/pull/443))
+- A red maintenance banner shows on every page, `/game` included, while the
+  OCI site is being updated. `make oci-deploy` and `make oci-refresh` switch it
+  on before `helm upgrade` and off after the public probe; a failed deploy
+  leaves it on until it expires (`OCI_MAINTENANCE_MINUTES`, default 15), and
+  `OCI_MAINTENANCE_BANNER=0` deploys without it. `make oci-maintenance-on
+  [MINUTES=] [MESSAGE=]` and `make oci-maintenance-off` switch it by hand.
+  The window lives in a `maintenance_window` table (Postgres migration `003`,
+  MSSQL migration `009`) and `GET /api/status` reports it. Pages poll it every
+  30 seconds while the tab is visible, stop after 3 minutes without input, and
+  hide the banner when its window expires. The first deploy of this release
+  runs without the banner, because the running image cannot switch it yet.
+  ([#445](https://github.com/tuxerrante/SRESimulator/pull/445))
+- A direct-edge OCI mode for DNS providers without a Cloudflare proxy.
+  `OCI_EDGE=direct` on `make oci-deploy` and `make oci-refresh` applies
+  `values-oci-direct.yaml`, which trusts the `X-Real-Ip` Traefik sets from the
+  TCP peer instead of `CF-Connecting-IP`, and turns on the Traefik `rateLimit`
+  (300 per minute, burst 150) and `inFlightReq` (50) middlewares. The chosen
+  edge is recorded so a refresh cannot fall back to Cloudflare mode, and
+  `make oci-dns-check` compares the host's A record with the box's public IP.
+  ([#435](https://github.com/tuxerrante/SRESimulator/pull/435))
+- `make oci-secrets` creates the three Secrets `make oci-deploy` needs. It
+  prompts for values without echo, generates the session and HMAC keys, skips
+  existing Secrets unless `OCI_SECRETS_REPLACE` names them, and never puts a
+  value on the command line or in an annotation.
+  ([#439](https://github.com/tuxerrante/SRESimulator/pull/439))
 - `.env.oci` (gitignored; template `.env.oci.example`) persists the `oci-*`
   inputs apart from the backend's `backend/.env.local`, which stays a fallback.
   It holds names, hosts and model ids only, is read as data for the OCI deploy
   targets alone, and loses to the environment and the command line.
+  ([#440](https://github.com/tuxerrante/SRESimulator/pull/440))
 - `make test-e2e-local` runs the `free-e2e` browser gate on a throwaway local
   k3d cluster; the CI job calls the same target (`scripts/e2e-local.sh`), so
   the two cannot drift.
+  ([#440](https://github.com/tuxerrante/SRESimulator/pull/440))
 
-### Changed (Unreleased)
+### Changed (0.7.0)
 
 - **BREAKING:** make targets are named `<scope>-<action>` and split into
   `make/*.mk`, one file per scope; `make help` lists them by section. Unprefixed
@@ -28,6 +74,45 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   `azure-infra-bootstrap`, `prod-up` / `prod-up-tag` are `azure-prod-deploy`,
   `e2e-azure-route-up` is `azure-e2e-up`, `quality-gate` is `check`, `validate`
   is `lint`. There are no aliases for the old names; 102 public targets became 68.
+  ([#440](https://github.com/tuxerrante/SRESimulator/pull/440))
+- The Dungeon Master moves to the next phase once the player names that
+  phase's key facts, instead of asking for a full recap. It asks at most one
+  follow-up per phase, then says what was missed, scores it and moves on, and
+  lets an explicit skip-ahead through with an efficiency note. Pushback on
+  destructive actions is unchanged. The opt-in `make test-dm-eval` replays
+  partial answers against the live model.
+  ([#442](https://github.com/tuxerrante/SRESimulator/pull/442))
+- The OCI box runs k3s `v1.37.3+k3s1` with Traefik `v3.7.22` and encrypts
+  Secrets at rest (`--secrets-encryption`). A running box keeps its versions
+  until it is rebuilt. Platform pins live in one root `versions.env`, read by
+  Terraform and CI, and Renovate proposes their bumps.
+  ([#438](https://github.com/tuxerrante/SRESimulator/pull/438),
+  [#437](https://github.com/tuxerrante/SRESimulator/pull/437))
+- `docs/operations/oci/README.md` is a numbered operator runbook, from accounts
+  and inputs through rebuild, Secrets, deploy, verification and costs.
+  ([#441](https://github.com/tuxerrante/SRESimulator/pull/441))
+
+### Fixed (0.7.0)
+
+- Rollouts no longer return 502s. Pods sleep in `preStop` for
+  `termination.drainSeconds` (10) before SIGTERM, the grace period is that
+  drain plus `termination.shutdownSeconds`, and rolling updates keep the old
+  pod until the new one is ready (`maxSurge: 1`, `maxUnavailable: 0`). After
+  SIGTERM the backend closes keep-alive connections, so the frontend stops
+  reusing sockets to a stopping pod.
+  ([#444](https://github.com/tuxerrante/SRESimulator/pull/444))
+- OpenRouter requests carry the reasoning effort as `reasoning.effort`, so free
+  reasoning models answer instead of spending the whole token budget on
+  reasoning and falling back to simulated output. A provider that rejects the
+  field gets one retry without it.
+  ([#432](https://github.com/tuxerrante/SRESimulator/pull/432))
+- The OCI bootstrap waits for a registered node before `kubectl wait`, so a
+  first boot no longer stops before it copies the operator kubeconfig.
+  ([#430](https://github.com/tuxerrante/SRESimulator/pull/430))
+- Terraform ignores changes to the OCI instance `metadata`, so editing the
+  cloud-init template no longer plans a replacement of the box. A deliberate
+  rebuild is `make oci-infra-rebuild`.
+  ([#436](https://github.com/tuxerrante/SRESimulator/pull/436))
 
 ## [0.6.0] - 2026-12-11
 
