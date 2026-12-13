@@ -113,7 +113,17 @@ value() { sed -n "s/^$1=//p" <<<"$versions"; }
 
 # Every Renovate-bumpable key sits directly under its annotation, so a single
 # regex custom manager matches the pair.
-for key in K3S_VERSION TRAEFIK_IMAGE_TAG K8S_MONITORING_CHART ALLOY_IMAGE_TAG; do
+for key in NEON_BACKUP_PG_IMAGE_TAG NEON_BACKUP_RCLONE_IMAGE_TAG; do
+  [[ "$(value "$key")" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-alpine)?@sha256:[0-9a-f]{64}$ ]] ||
+    fail "$key must be <tag>@sha256:<64 hex>"
+done
+[[ "$(value AGE_VERSION)" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+  fail "AGE_VERSION must be vX.Y.Z"
+[[ "$(value AGE_LINUX_ARM64_SHA256)" =~ ^[0-9a-f]{64}$ ]] ||
+  fail "AGE_LINUX_ARM64_SHA256 must be 64 lowercase hex characters"
+
+for key in K3S_VERSION TRAEFIK_IMAGE_TAG K8S_MONITORING_CHART ALLOY_IMAGE_TAG \
+    NEON_BACKUP_PG_IMAGE_TAG NEON_BACKUP_RCLONE_IMAGE_TAG AGE_VERSION; do
   above="$(awk -v key="$key" 'index($0, key "=") == 1 { print prev; exit } { prev = $0 }' "$VERSIONS_FILE")"
   [[ "$above" == '# renovate: datasource='* ]] ||
     fail "$key must be directly preceded by a '# renovate: datasource=...' line"
@@ -142,6 +152,11 @@ assert_job_contains terraform-validate \
 # The observability pins reach Helm only through scripts/oci-observability.sh.
 assert_contains 'pin K8S_MONITORING_CHART' "$ROOT_DIR/scripts/oci-observability.sh"
 assert_contains 'pin ALLOY_IMAGE_TAG' "$ROOT_DIR/scripts/oci-observability.sh"
+assert_job_contains terraform-validate \
+  'bash scripts/check-age-release-digest.sh'
+for key in NEON_BACKUP_PG_IMAGE_TAG NEON_BACKUP_RCLONE_IMAGE_TAG AGE_VERSION AGE_LINUX_ARM64_SHA256; do
+  assert_contains "$key" "$ROOT_DIR/scripts/oci-backup.sh"
+done
 # The pins have to be read before the cluster that uses K3S_IMAGE.
 load_line="$(grep -nF -- 'bash scripts/platform-versions.sh' "$GATE_SCRIPT" | head -1 | cut -d: -f1)"
 image_line="$(grep -nF -- '--image "${K3S_IMAGE}"' "$GATE_SCRIPT" | head -1 | cut -d: -f1)"

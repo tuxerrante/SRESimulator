@@ -1032,6 +1032,12 @@ jobs:
       - name: Verify the k3s installer digest pinned in versions.env
         run: bash scripts/check-k3s-installer-digest.sh
 
+      # Same for AGE_LINUX_ARM64_SHA256: the Neon backup job checks the age
+      # tarball every night, so a bump without the new digest would fail the
+      # first backup after the merge. Network only, no credentials.
+      - name: Verify the age release digest pinned in versions.env
+        run: bash scripts/check-age-release-digest.sh
+
       # Both roots are validated and unit-tested with no cloud credentials:
       # -backend=false skips remote state entirely and every tftest.hcl uses
       # mock_provider. Applying either root stays a manual, operator-run
