@@ -257,7 +257,7 @@ jobs:
         run: make install
 
       - name: Validate (lint + typecheck)
-        run: make validate
+        run: make lint
 
       - name: Check unused exports (hygiene, non-blocking)
         continue-on-error: true
@@ -351,7 +351,7 @@ jobs:
         uses: ./.github/actions/setup-bun-toolchain
 
       - name: Install backend dependencies
-        run: make install-backend
+        run: make install WORKSPACES=backend
 
       - name: Setup Helm
         # v5.0.0
@@ -412,7 +412,7 @@ jobs:
         uses: ./.github/actions/setup-bun-toolchain
 
       - name: Install backend dependencies
-        run: make install-backend
+        run: make install WORKSPACES=backend
 
       - name: Setup Helm
         # v5.0.0
@@ -516,7 +516,7 @@ jobs:
         uses: ./.github/actions/setup-bun-toolchain
 
       - name: Install backend dependencies
-        run: make install-backend
+        run: make install WORKSPACES=backend
 
       - name: Setup Helm
         # v5.0.0

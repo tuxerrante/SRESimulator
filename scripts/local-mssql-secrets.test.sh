@@ -45,7 +45,7 @@ run_static_wiring_checks() {
   # The compose file only forwards the variable; a `:?` guard there would
   # block `docker compose up postgres`, so the make target enforces it.
   assert_contains 'MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-}' "$ROOT_DIR/docker-compose.yml"
-  assert_contains 'dev-db-mssql: require-mssql-sa-password' "$ROOT_DIR/make/dev.mk"
+  assert_contains 'MSSQL_SA_PASSWORD is required for local SQL Edge flows.' "$ROOT_DIR/make/dev.mk"
   assert_contains "export MSSQL_SA_PASSWORD MSSQL_DATABASE_URL" "$ROOT_DIR/make/dev.mk"
   assert_contains 'sql.connect(process.env.DATABASE_URL)' "$ROOT_DIR/make/dev.mk"
   assert_contains "Optional local SQL Edge secret for \`make dev-db-mssql\` / \`make test-mssql\`." "$ROOT_DIR/backend/.env.local.example"

@@ -9,7 +9,7 @@ The root `Makefile` (with the `make/*.mk` files it includes) is the single sourc
 
 ## Validation (run from worktree root)
 
-- `make validate` — all linters + type checking
+- `make lint` — all linters + type checking
 - `make test` — backend + frontend unit tests with coverage
 - `make test-integration` — integration tests
 - `make pre-commit` — pre-commit hooks on all files
@@ -17,7 +17,7 @@ The root `Makefile` (with the `make/*.mk` files it includes) is the single sourc
 ## Deployment
 
 - `make e2e-azure-route-refresh` — rebuild + helm upgrade into existing e2e namespace
-- `make e2e-azure-route` — full create from scratch
+- `make e2e-azure-route-up` — full create from scratch
 - `make e2e-azure-route-down` — teardown
 - `make prod-up` / `make prod-down` — production namespace
 

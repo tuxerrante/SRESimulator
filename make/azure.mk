@@ -94,15 +94,11 @@ AKS_LOGIN_MISSING_VARS := $(strip \
   $(if $(strip $(AKS_RG)),,AKS_RG) \
   $(if $(strip $(AKS_CLUSTER)),,AKS_CLUSTER))
 
-CLUSTER_LOGIN_MISSING_VARS := $(strip \
-  $(if $(filter aks,$(CLUSTER_FLAVOR)),$(AKS_LOGIN_MISSING_VARS),$(ARO_LOGIN_MISSING_VARS)))
-
-.PHONY: env-check cluster-capacity-report aro-login aks-login e2e-azure-route e2e-azure-route-up \
-        e2e-azure-route-refresh e2e-azure-route-down prod-up prod-up-tag prod-down prod-status \
-        geneva-suppression-check public-exposure-audit db-mode-check db-port-forward-check \
-        db-inspect db-inspect-live db-admin-stats db-admin-stats-live prod-up-final tf-bootstrap \
-        tf-pull-secret tf-preflight tf-init tf-init-local tf-init-isolated tf-validate tf-fmt \
-        tf-test tf-plan tf-apply tf-destroy tf-kubeconfig tf-output
+.PHONY: env-check cluster-capacity-report aro-login aks-login e2e-azure-route-up \
+        e2e-azure-route-refresh e2e-azure-route-down prod-up prod-down prod-status \
+        geneva-suppression-check prod-check public-exposure-audit db-mode-check \
+        db-port-forward-check db-inspect tf-bootstrap tf-pull-secret tf-preflight tf-init \
+        tf-init-isolated tf-plan tf-apply tf-destroy tf-kubeconfig tf-output
 
 env-check: ## Show source of required e2e vars (values hidden)
 	@echo "E2E variable source check (values hidden):"
@@ -178,23 +174,21 @@ aks-login: ## Authenticate Azure CLI if needed and pull kubeconfig for the confi
 	cluster_login; \
 	print_cluster_login_summary
 
-e2e-azure-route: e2e-azure-route-up ## Create temporary Azure OpenAI-backed route for manual UI testing
-
-e2e-azure-route-up: env-check ## Deploy frontend/backend to the selected cluster and print a temporary UI URL
-	@set -eo pipefail; \
-	if [ -n "$(E2E_MISSING_VARS)" ]; then \
+# Recipe fragments shared by the e2e targets. Each one expands inside a single
+# `\`-continued shell line, so it ends without `; \` and the caller adds it.
+define e2e_require_vars
+if [ -n "$(E2E_MISSING_VARS)" ]; then \
 		echo "Missing required env vars. Export: $(E2E_REQUIRED_VARS) (or set them in $(E2E_ENV_FILE))."; \
 		exit 1; \
 	fi; \
 	export TURNSTILE_TEST_MODE="$(TURNSTILE_TEST_MODE)"; \
-	export LOCAL_TEST_VERIFICATION_ENABLED="$(LOCAL_TEST_VERIFICATION_ENABLED)"; \
-	. scripts/select-deploy.sh; \
-	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ -z "$(AKS_EXPOSURE_MODE_EXPLICIT)" ]; then \
-		export AKS_EXPOSURE_MODE="$(AKS_E2E_EXPOSURE_MODE)"; \
-	fi; \
-	TS=$$(date +%Y%m%d-%H%M%S); \
-	NS="$(E2E_NAMESPACE_PREFIX)-$$TS"; \
-	if [ "$(CLUSTER_FLAVOR)" = "aks" ]; then \
+	export LOCAL_TEST_VERIFICATION_ENABLED="$(LOCAL_TEST_VERIFICATION_ENABLED)"
+endef
+
+# Picks TAG and PROBE_TOKEN from TS: GHCR latest (or a dev tag) on AKS,
+# an e2e<timestamp> tag built in-cluster on ARO.
+define e2e_image_tag
+if [ "$(CLUSTER_FLAVOR)" = "aks" ]; then \
 		TAG="$${TAG:-latest}"; \
 		if aks_e2e_push_dev_images_enabled && [ "$$TAG" = "latest" ]; then \
 			SHORT_SHA="$${GIT_SHORT_SHA:-$$(git rev-parse --short=12 HEAD 2>/dev/null || printf manual)}"; \
@@ -211,9 +205,13 @@ e2e-azure-route-up: env-check ## Deploy frontend/backend to the selected cluster
 	PROBE_TOKEN="probe-$$TS"; \
 	if [ -n "$${TURNSTILE_TEST_MODE:-}" ]; then \
 		export LOCAL_TEST_VERIFICATION_ENABLED="$${LOCAL_TEST_VERIFICATION_ENABLED:-true}"; \
-	fi; \
-	KEEP_PORT_FORWARD=""; \
-	stop_port_forward() { \
+	fi
+endef
+
+# Defines stop_port_forward, which kills PORT_FORWARD_PID only when it is
+# still the frontend port-forward of the namespace held in shell var $(1).
+define e2e_stop_port_forward
+stop_port_forward() { \
 		if [ -z "$${PORT_FORWARD_PID:-}" ]; then \
 			return 0; \
 		fi; \
@@ -228,13 +226,27 @@ e2e-azure-route-up: env-check ## Deploy frontend/backend to the selected cluster
 		PORT_FORWARD_CMD="$$(ps -p "$$PORT_FORWARD_PID" -o args= 2>/dev/null || true)"; \
 		if printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Eq '(^|[[:space:]])(kubectl|oc)([[:space:]]|$$)' && \
 		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Eq '(^|[[:space:]])port-forward([[:space:]]|$$)' && \
-		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Fq -- "-n $$NS" && \
+		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Fq -- "-n $$$(1)" && \
 		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Fq -- "svc/$(E2E_RELEASE)-frontend"; then \
 			kill "$$PORT_FORWARD_PID" >/dev/null 2>&1 || true; \
 		else \
 			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
 		fi; \
-	}; \
+	}
+endef
+
+e2e-azure-route-up: env-check ## Deploy frontend/backend to the selected cluster and print a temporary UI URL
+	@set -eo pipefail; \
+	$(e2e_require_vars); \
+	. scripts/select-deploy.sh; \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ -z "$(AKS_EXPOSURE_MODE_EXPLICIT)" ]; then \
+		export AKS_EXPOSURE_MODE="$(AKS_E2E_EXPOSURE_MODE)"; \
+	fi; \
+	TS=$$(date +%Y%m%d-%H%M%S); \
+	NS="$(E2E_NAMESPACE_PREFIX)-$$TS"; \
+	$(e2e_image_tag); \
+	KEEP_PORT_FORWARD=""; \
+	$(call e2e_stop_port_forward,NS); \
 	cleanup_port_forward() { \
 		if [ "$$KEEP_PORT_FORWARD" = "true" ]; then \
 			return 0; \
@@ -276,12 +288,7 @@ e2e-azure-route-up: env-check ## Deploy frontend/backend to the selected cluster
 
 e2e-azure-route-refresh: env-check ## Refresh the selected e2e namespace (NS=... or $(E2E_METADATA_FILE))
 	@set -eo pipefail; \
-	if [ -n "$(E2E_MISSING_VARS)" ]; then \
-		echo "Missing required env vars. Export: $(E2E_REQUIRED_VARS) (or set them in $(E2E_ENV_FILE))."; \
-		exit 1; \
-	fi; \
-	export TURNSTILE_TEST_MODE="$(TURNSTILE_TEST_MODE)"; \
-	export LOCAL_TEST_VERIFICATION_ENABLED="$(LOCAL_TEST_VERIFICATION_ENABLED)"; \
+	$(e2e_require_vars); \
 	if [ -n "$${NS:-}" ]; then \
 		TARGET_NS="$$NS"; \
 		if [ -f "$(E2E_METADATA_FILE)" ]; then \
@@ -314,46 +321,8 @@ e2e-azure-route-refresh: env-check ## Refresh the selected e2e namespace (NS=...
 	fi; \
 	. scripts/select-deploy.sh; \
 	TS=$$(date +%Y%m%d-%H%M%S); \
-	if [ "$(CLUSTER_FLAVOR)" = "aks" ]; then \
-		TAG="$${TAG:-latest}"; \
-		if aks_e2e_push_dev_images_enabled && [ "$$TAG" = "latest" ]; then \
-			SHORT_SHA="$${GIT_SHORT_SHA:-$$(git rev-parse --short=12 HEAD 2>/dev/null || printf manual)}"; \
-			TAG="$${AKS_E2E_DEV_IMAGE_TAG:-e2e-$$TS-$$SHORT_SHA-$(AKS_E2E_DEV_IMAGE_TAG_SUFFIX)}"; \
-			echo "AKS E2E dev-image fallback enabled; using GHCR tag $$TAG"; \
-		fi; \
-	else \
-		TAG="e2e$$TS"; \
-	fi; \
-	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ "$$TAG" = "latest" ]; then \
-		echo "WARNING: TAG=latest uses GHCR latest, which only updates on semver tag publish."; \
-		echo "Publish a fresh semver release tag before e2e when you need the newest main changes."; \
-	fi; \
-	PROBE_TOKEN="probe-$$TS"; \
-	if [ -n "$${TURNSTILE_TEST_MODE:-}" ]; then \
-		export LOCAL_TEST_VERIFICATION_ENABLED="$${LOCAL_TEST_VERIFICATION_ENABLED:-true}"; \
-	fi; \
-	stop_port_forward() { \
-		if [ -z "$${PORT_FORWARD_PID:-}" ]; then \
-			return 0; \
-		fi; \
-		if ! printf '%s\n' "$$PORT_FORWARD_PID" | grep -Eq '^[0-9]+$$'; then \
-			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
-			return 0; \
-		fi; \
-		if ! ps -p "$$PORT_FORWARD_PID" >/dev/null 2>&1; then \
-			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
-			return 0; \
-		fi; \
-		PORT_FORWARD_CMD="$$(ps -p "$$PORT_FORWARD_PID" -o args= 2>/dev/null || true)"; \
-		if printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Eq '(^|[[:space:]])(kubectl|oc)([[:space:]]|$$)' && \
-		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Eq '(^|[[:space:]])port-forward([[:space:]]|$$)' && \
-		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Fq -- "-n $$TARGET_NS" && \
-		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Fq -- "svc/$(E2E_RELEASE)-frontend"; then \
-			kill "$$PORT_FORWARD_PID" >/dev/null 2>&1 || true; \
-		else \
-			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
-		fi; \
-	}; \
+	$(e2e_image_tag); \
+	$(call e2e_stop_port_forward,TARGET_NS); \
 	echo "Refreshing namespace: $$TARGET_NS (image tag $$TAG)"; \
 	stop_port_forward; \
 	cluster_login; \
@@ -405,28 +374,7 @@ e2e-azure-route-down: ## Delete temporary Azure OpenAI e2e namespace (uses NS=..
 		echo "Use 'make prod-down' (with confirmation) to delete it."; \
 		exit 1; \
 	fi; \
-	stop_port_forward() { \
-		if [ -z "$${PORT_FORWARD_PID:-}" ]; then \
-			return 0; \
-		fi; \
-		if ! printf '%s\n' "$$PORT_FORWARD_PID" | grep -Eq '^[0-9]+$$'; then \
-			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
-			return 0; \
-		fi; \
-		if ! ps -p "$$PORT_FORWARD_PID" >/dev/null 2>&1; then \
-			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
-			return 0; \
-		fi; \
-		PORT_FORWARD_CMD="$$(ps -p "$$PORT_FORWARD_PID" -o args= 2>/dev/null || true)"; \
-		if printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Eq '(^|[[:space:]])(kubectl|oc)([[:space:]]|$$)' && \
-		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Eq '(^|[[:space:]])port-forward([[:space:]]|$$)' && \
-		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Fq -- "-n $$TARGET_NS" && \
-		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Fq -- "svc/$(E2E_RELEASE)-frontend"; then \
-			kill "$$PORT_FORWARD_PID" >/dev/null 2>&1 || true; \
-		else \
-			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
-		fi; \
-	}; \
+	$(call e2e_stop_port_forward,TARGET_NS); \
 	stop_port_forward; \
 	. scripts/select-deploy.sh; \
 	echo "Deleting namespace $$TARGET_NS"; \
@@ -438,47 +386,25 @@ e2e-azure-route-down: ## Delete temporary Azure OpenAI e2e namespace (uses NS=..
 # ──────────────────────────────────────────────
 # Production namespace (stable deployment, shared cluster + AOAI)
 # ──────────────────────────────────────────────
-prod-up: env-check ## Deploy to the stable production namespace on the selected cluster
+# Without TAG, AKS deploys GHCR latest and ARO builds prod<timestamp> in-cluster.
+# TAG, when set, must be a vX.Y.Z release (deploy-prod.yml always sets it).
+prod-up: env-check ## Deploy to the production namespace; TAG=vX.Y.Z pins a semver release
 	@set -e; \
-	. scripts/select-deploy.sh; \
-	require_prod_db_secret_name; \
-	NS="$(PROD_NAMESPACE)"; \
-	if [ "$(CLUSTER_FLAVOR)" = "aks" ]; then TAG="$${TAG:-latest}"; else TAG="prod$$(date +%Y%m%d-%H%M%S)"; fi; \
-	PROBE_TOKEN="probe-prod-$$(date +%s)"; \
-	echo "Deploying to PRODUCTION namespace: $$NS"; \
-	cluster_login; \
-	ensure_namespace "$$NS"; \
-	require_db_secret_exists_in_namespace "$$NS"; \
-	aoai_fetch_creds; \
-	create_or_update_aoai_secret "$$NS"; \
-	prepare_release_images "$$NS" "$$TAG"; \
-	helm_deploy_sre "$$NS" "$$TAG" "$$PROBE_TOKEN"; \
-	wait_for_rollout "$$NS"; \
-	probe_readiness "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
-	$(MAKE) public-exposure-audit NS="$$NS"; \
-	$(MAKE) db-mode-check NS="$$NS"; \
-	$(MAKE) db-port-forward-check NS="$$NS"; \
-	mkdir -p "$$(dirname "$(PROD_METADATA_FILE)")"; \
-	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nCLUSTER_FLAVOR=%s\nDEPLOYED_AKS_EXPOSURE_MODE=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$(CLUSTER_FLAVOR)" "$(if $(filter aks,$(CLUSTER_FLAVOR)),$(AKS_EXPOSURE_MODE),)" > "$(PROD_METADATA_FILE)"; \
-	echo "Production deployment ready."; \
-	echo "URL: $$DEPLOY_SCHEME://$$DEPLOY_HOST"; \
-	echo "Metadata saved to $(PROD_METADATA_FILE)"
-
-prod-up-tag: env-check ## Deploy to production namespace with explicit semver TAG (e.g. TAG=v0.1.0)
-	@set -e; \
-	if [ -z "$${TAG:-}" ]; then \
-		echo "TAG is required. Example: make prod-up-tag TAG=v0.1.0"; \
-		exit 1; \
-	fi; \
-	if [[ ! "$$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$$ ]]; then \
+	if [ -n "$${TAG:-}" ] && [[ ! "$$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$$ ]]; then \
 		echo "TAG must follow semver with v prefix (example: v0.1.0)."; \
 		exit 1; \
 	fi; \
 	. scripts/select-deploy.sh; \
 	require_prod_db_secret_name; \
 	NS="$(PROD_NAMESPACE)"; \
-	PROBE_TOKEN="probe-prod-$$(echo "$$TAG" | tr -cd '[:alnum:]-')-$$(date +%s)"; \
-	echo "Deploying semver release $$TAG to PRODUCTION namespace: $$NS"; \
+	if [ -n "$${TAG:-}" ]; then \
+		PROBE_TOKEN="probe-prod-$$(echo "$$TAG" | tr -cd '[:alnum:]-')-$$(date +%s)"; \
+		echo "Deploying semver release $$TAG to PRODUCTION namespace: $$NS"; \
+	else \
+		if [ "$(CLUSTER_FLAVOR)" = "aks" ]; then TAG=latest; else TAG="prod$$(date +%Y%m%d-%H%M%S)"; fi; \
+		PROBE_TOKEN="probe-prod-$$(date +%s)"; \
+		echo "Deploying to PRODUCTION namespace: $$NS"; \
+	fi; \
 	cluster_login; \
 	ensure_namespace "$$NS"; \
 	require_db_secret_exists_in_namespace "$$NS"; \
@@ -488,9 +414,7 @@ prod-up-tag: env-check ## Deploy to production namespace with explicit semver TA
 	helm_deploy_sre "$$NS" "$$TAG" "$$PROBE_TOKEN"; \
 	wait_for_rollout "$$NS"; \
 	probe_readiness "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
-	$(MAKE) public-exposure-audit NS="$$NS"; \
-	$(MAKE) db-mode-check NS="$$NS"; \
-	$(MAKE) db-port-forward-check NS="$$NS"; \
+	$(MAKE) prod-check NS="$$NS"; \
 	mkdir -p "$$(dirname "$(PROD_METADATA_FILE)")"; \
 	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nCLUSTER_FLAVOR=%s\nDEPLOYED_AKS_EXPOSURE_MODE=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$(CLUSTER_FLAVOR)" "$(if $(filter aks,$(CLUSTER_FLAVOR)),$(AKS_EXPOSURE_MODE),)" > "$(PROD_METADATA_FILE)"; \
 	echo "Production deployment ready."; \
@@ -564,6 +488,8 @@ geneva-suppression-check: ## Require explicit confirmation that Geneva suppressi
 		echo "Set GENEVA_SUPPRESSION_RULE_ACTIVE=true after verifying Geneva suppression is active for the target ARO cluster/resource group (ARO_CLUSTER, ARO_RG)."; \
 		exit 1; \
 	fi
+
+prod-check: public-exposure-audit db-mode-check db-port-forward-check ## Post-deploy checks: public edge, private backend, Azure SQL wiring and path (NS=...)
 
 public-exposure-audit: ## Verify frontend edge exists and backend remains private ClusterIP
 	@set -e; \
@@ -701,53 +627,7 @@ db-port-forward-check: ## Verify backend-to-DB path through local oc port-forwar
 	fi; \
 	echo "Port-forward DB check passed."
 
-db-inspect: install-backend ## Inspect DB rows from deployed backend (set SQL='...' for custom query)
-	@set -e; \
-	. scripts/select-deploy.sh; \
-	NS="$${NS:-$(PROD_NAMESPACE)}"; \
-	RELEASE="$${RELEASE:-$(E2E_RELEASE)}"; \
-	DEPLOY="$${DEPLOY:-$$RELEASE-backend}"; \
-	LIMIT="$${LIMIT:-10}"; \
-	QUERY="$${SQL:-}"; \
-	REPORT_NAME="$${REPORT:-}"; \
-	ERR_FILE="$$(mktemp /tmp/sre-db-inspect-kube.err.XXXXXX)"; \
-	trap 'rm -f "$$ERR_FILE"' EXIT INT TERM; \
-	if ! "$$KUBE_CLI" -n "$$NS" get deployment "$$DEPLOY" >/dev/null 2>"$$ERR_FILE"; then \
-		echo "Cannot access deployment $$NS/$$DEPLOY."; \
-		cat "$$ERR_FILE"; \
-		exit 1; \
-	fi; \
-	DB_SECRET_NAME=$$("$$KUBE_CLI" -n "$$NS" get deployment "$$DEPLOY" -o jsonpath="{.spec.template.spec.containers[0].env[?(@.name=='DATABASE_URL')].valueFrom.secretKeyRef.name}"); \
-	DB_SECRET_KEY=$$("$$KUBE_CLI" -n "$$NS" get deployment "$$DEPLOY" -o jsonpath="{.spec.template.spec.containers[0].env[?(@.name=='DATABASE_URL')].valueFrom.secretKeyRef.key}"); \
-	if [ -z "$$DB_SECRET_NAME" ] || [ -z "$$DB_SECRET_KEY" ]; then \
-		echo "DATABASE_URL secret ref not found on deployment $$NS/$$DEPLOY."; \
-		echo "Make sure this release uses database.enabled=true."; \
-		exit 1; \
-	fi; \
-	if ! "$$KUBE_CLI" -n "$$NS" get secret "$$DB_SECRET_NAME" >/dev/null 2>"$$ERR_FILE"; then \
-		echo "Cannot access secret $$NS/$$DB_SECRET_NAME."; \
-		cat "$$ERR_FILE"; \
-		exit 1; \
-	fi; \
-	ENCODED_DB_URL=$$("$$KUBE_CLI" -n "$$NS" get secret "$$DB_SECRET_NAME" -o jsonpath="{.data['$$DB_SECRET_KEY']}"); \
-	if [ -z "$$ENCODED_DB_URL" ]; then \
-		echo "Could not read key '$$DB_SECRET_KEY' from secret '$$DB_SECRET_NAME'."; \
-		exit 1; \
-	fi; \
-	DB_URL=$$(printf '%s' "$$ENCODED_DB_URL" | base64 --decode 2>/dev/null || printf '%s' "$$ENCODED_DB_URL" | base64 -D 2>/dev/null || true); \
-	if [ -z "$$DB_URL" ]; then \
-		echo "Failed to decode DATABASE_URL from secret '$$DB_SECRET_NAME'."; \
-		exit 1; \
-	fi; \
-	echo "Inspecting DB for $$NS/$$DEPLOY (secret: $$DB_SECRET_NAME, key: $$DB_SECRET_KEY)"; \
-	NODE_PATH="$(CURDIR)/$(BACKEND_DIR)/node_modules" \
-	DATABASE_URL="$$DB_URL" \
-	LIMIT="$$LIMIT" \
-	REPORT="$$REPORT_NAME" \
-	SQL="$$QUERY" \
-	node scripts/db-inspect.cjs
-
-db-inspect-live: ## Inspect DB rows from inside the deployed backend pod (bypasses local SQL firewall)
+db-inspect: ## Query the Azure SQL DB from inside the backend pod (SQL='...' or REPORT=player-completion)
 	@set -e; \
 	. scripts/select-deploy.sh; \
 	NS="$${NS:-$(PROD_NAMESPACE)}"; \
@@ -781,23 +661,6 @@ db-inspect-live: ## Inspect DB rows from inside the deployed backend pod (bypass
 	"$$KUBE_CLI" -n "$$NS" exec -i "deploy/$$DEPLOY" -- \
 		env LIMIT="$$LIMIT" REPORT="$$REPORT_NAME" SQL="$$QUERY" node - < scripts/db-inspect.cjs
 
-db-admin-stats: ## Show player-only attempt/completion stats by difficulty
-	@REPORT=player-completion SQL= $(MAKE) db-inspect NS="$(NS)" RELEASE="$(RELEASE)" DEPLOY="$(DEPLOY)" LIMIT="$(LIMIT)"
-
-db-admin-stats-live: ## Show player-only attempt/completion stats by difficulty inside backend pod
-	@REPORT=player-completion SQL= $(MAKE) db-inspect-live NS="$(NS)" RELEASE="$(RELEASE)" DEPLOY="$(DEPLOY)" LIMIT="$(LIMIT)"
-
-prod-up-final: geneva-suppression-check env-check ## Deploy final env then run exposure + DB fallback checks
-	@set -e; \
-	if [ -z "$(DB_SECRET_NAME)" ]; then \
-		echo "DB_SECRET_NAME is required for final deployment with STORAGE_BACKEND=mssql."; \
-		exit 1; \
-	fi; \
-	$(MAKE) prod-up DB_SECRET_NAME="$(DB_SECRET_NAME)"; \
-	$(MAKE) public-exposure-audit NS="$(PROD_NAMESPACE)"; \
-	$(MAKE) db-mode-check NS="$(PROD_NAMESPACE)"; \
-	$(MAKE) db-port-forward-check NS="$(PROD_NAMESPACE)"
-
 # ──────────────────────────────────────────────
 # Infrastructure (delegates to infra/Makefile)
 # ──────────────────────────────────────────────
@@ -813,20 +676,8 @@ tf-preflight: ## Run Azure preflight checks for final isolated environment
 tf-init: ## Terraform init (see infra/Makefile for options)
 	$(MAKE) -C infra tf-init
 
-tf-init-local: ## Terraform init without remote backend (validation/testing only)
-	$(MAKE) -C infra tf-init-local
-
 tf-init-isolated: ## Terraform init with per-owner isolated state key
 	$(MAKE) -C infra tf-init-isolated
-
-tf-validate: ## Validate Terraform configuration
-	$(MAKE) -C infra tf-validate
-
-tf-fmt: ## Format Terraform files
-	$(MAKE) -C infra tf-fmt
-
-tf-test: ## Run Terraform unit tests (no credentials needed)
-	$(MAKE) -C infra tf-test
 
 tf-plan: ## Terraform plan
 	$(MAKE) -C infra tf-plan

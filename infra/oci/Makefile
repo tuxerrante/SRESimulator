@@ -1,4 +1,4 @@
-.PHONY: help tf-oci-bootstrap tf-oci-init tf-oci-init-local tf-oci-validate tf-oci-fmt tf-oci-test tf-oci-plan tf-oci-plan-replace tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output tf-oci-output-public-ip
+.PHONY: help tf-oci-bootstrap tf-oci-init tf-oci-init-local tf-oci-validate tf-oci-test tf-oci-plan tf-oci-plan-replace tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output tf-oci-output-public-ip
 
 OWNER_ALIAS ?=
 CONFIRM_APPLY ?=
@@ -514,9 +514,6 @@ tf-oci-init-local: ## Initialize Terraform without a remote backend (validation/
 
 tf-oci-validate: ## Validate the OCI Terraform configuration
 	terraform validate
-
-tf-oci-fmt: ## Format the OCI Terraform files
-	terraform fmt -recursive
 
 tf-oci-test: ## Run Terraform native tests (requires TF >= 1.10, no credentials needed)
 	@TF_VER=$$(terraform version -json 2>/dev/null | sed -n 's/.*"terraform_version":[[:space:]]*"\([^"]*\)".*/\1/p'); \

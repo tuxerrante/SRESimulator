@@ -242,9 +242,9 @@ output "post_apply_checklist" {
     ║     • e2e namespaces are disposable and auto-cleaned.                ║
     ║                                                                      ║
     ║  6. FINAL DEPLOY + CHECKS (with Azure SQL enabled)                   ║
-    ║     • DB_SECRET_NAME=sre-sql-creds make prod-up-final                ║
-    ║     • make public-exposure-audit NS="${var.prod_namespace}"           ║
-    ║     • make db-port-forward-check NS="${var.prod_namespace}"           ║
+    ║     • make geneva-suppression-check &&                               ║
+    ║         DB_SECRET_NAME=sre-sql-creds make prod-up                    ║
+    ║     • Re-run the checks: make prod-check NS="${var.prod_namespace}"  ║
     ║                                                                      ║
     EOT
     ,

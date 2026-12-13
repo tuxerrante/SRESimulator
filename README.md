@@ -70,7 +70,7 @@ you would like to support my work on it, you can do that here:
 ## Maintenance
 
 - Preview cleanup of generated artifacts in worktrees older than 14 days:
-  `make cleanup-worktrees-dry-run`
+  `make cleanup-worktrees DRY_RUN=1`
 - Remove cached modules, coverage, and build output from old worktrees:
   `make cleanup-worktrees`
 - Install a weekly macOS `launchd` job (Sunday at 04:00 local time) that runs

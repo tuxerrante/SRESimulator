@@ -19,9 +19,8 @@ Use the root `Makefile` instead of ad-hoc shell commands.
 - `make e2e-azure-route-down`
   Removes the current E2E namespace recorded in `data/e2e-azure-route.env`.
 - `make prod-up`
-  Deploys the stable namespace using `TAG=latest` on AKS.
-- `make prod-up-tag TAG=vX.Y.Z`
-  Deploys a semver-tagged image to the stable namespace when the tagged GHCR artifacts exist.
+  Deploys the stable namespace using `TAG=latest` on AKS. With `TAG=vX.Y.Z` it
+  deploys that semver-tagged image when the tagged GHCR artifacts exist.
 - `make prod-status`
   Shows pods, deployments, and the active public exposure objects for the stable namespace.
 - `make public-exposure-audit`
@@ -402,7 +401,7 @@ For impactful gameplay changes, run the full deployed platform-session probe:
 2. Verify required local settings:
    `make env-check`
 3. Deploy the temporary environment:
-   `make e2e-azure-route`
+   `make e2e-azure-route-up`
 4. Load local secrets into the shell without printing them and source the
    route metadata from `data/e2e-azure-route.env`.
 5. Run deployed integration coverage with:

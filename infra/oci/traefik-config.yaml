@@ -182,7 +182,7 @@ spec:
     #
     # The value sits on its own line because the substituted
     # `tag: <tag>@sha256:<64 hex>` is 90 characters, and `yamllint --strict`
-    # (`make lint-yaml`) has an 80-column rule that exempts a line holding a
+    # (`make lint`) has an 80-column rule that exempts a line holding a
     # single unbreakable word but not a `key: value` pair that happens to be
     # long; the rendered manifest keeps that shape. Splitting the digest itself
     # was the alternative and is worse: a YAML line-continuation inside the

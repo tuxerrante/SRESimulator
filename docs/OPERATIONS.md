@@ -39,7 +39,7 @@ For provider options, environment variables, and runtime behavior, use:
 
 | Command | Description |
 | --- | --- |
-| `make validate` | Lint + typecheck validation |
+| `make lint` | Lint + typecheck validation |
 | `make test` | Unit tests with coverage |
 | `make test-integration` | Integration tests |
 | `make test-e2e-live` | Authenticated live Playwright flows for all platforms |

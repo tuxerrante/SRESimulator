@@ -17,35 +17,24 @@ LIVE_E2E_AUTH_SESSION_SECRET ?=
 LIVE_E2E_ARTIFACT_DIR ?= data/playwright-live-e2e
 LIVE_E2E_VIEWER_PREFIX ?= live-e2e
 
-.PHONY: fmt fmt-check lint lint-ts lint-backend lint-yaml lint-md lint-unused-exports typecheck \
-        typecheck-backend validate security audit lockfile-lint gitleaks grype test test-shell \
-        test-integration quality-gate playwright-install test-e2e-live test-postgres test-mssql \
-        require-mssql-database-url require-postgres-database-url smoke-backend-mssql \
-        smoke-backend-postgres pre-commit all
+.PHONY: fmt lint lint-unused-exports security test test-shell test-integration test-infra \
+        quality-gate playwright-install test-e2e-live test-postgres test-mssql smoke-backend-mssql \
+        smoke-backend-postgres pre-commit
 
-fmt: ## Auto-fix formatting (eslint, markdownlint)
+# terraform fmt -recursive from infra/ covers the nested infra/oci/ root too.
+fmt: ## Auto-fix formatting: eslint, markdownlint, terraform fmt (both roots)
 	cd $(FRONTEND_DIR) && npx eslint --fix .
 	cd $(BACKEND_DIR) && npx eslint --fix .
 	npx markdownlint --fix '**/*.md' --ignore '**/node_modules/**'
+	$(MAKE) -C infra tf-fmt
 
-fmt-check: ## Check formatting without modifying files
+lint: ## Lint and type-check: eslint, yamllint, markdownlint, tsc (frontend + backend)
 	cd $(FRONTEND_DIR) && npx eslint .
 	cd $(BACKEND_DIR) && npx eslint .
-	npx markdownlint '**/*.md' --ignore '**/node_modules/**'
-
-lint: lint-ts lint-backend lint-yaml lint-md ## Run all linters
-
-lint-ts: ## Lint frontend TypeScript/React with eslint
-	cd $(FRONTEND_DIR) && npx eslint .
-
-lint-backend: ## Lint backend TypeScript with eslint
-	cd $(BACKEND_DIR) && npx eslint .
-
-lint-yaml: ## Lint YAML files with yamllint
 	find . \( -path './helm' -o -path './helm/*' -o -path '*/node_modules' -o -path '*/node_modules/*' \) -prune -o -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 | xargs -0 -r yamllint --strict
-
-lint-md: ## Lint Markdown files with markdownlint
 	npx markdownlint-cli '**/*.md' --ignore '**/node_modules/**'
+	cd $(FRONTEND_DIR) && rm -rf .next && npx tsc --noEmit
+	cd $(BACKEND_DIR) && npx tsc --noEmit
 
 lint-unused-exports: ## Check for unused TypeScript exports (backend + shared)
 	cd $(BACKEND_DIR) && npx ts-unused-exports tsconfig.json \
@@ -55,30 +44,13 @@ lint-unused-exports: ## Check for unused TypeScript exports (backend + shared)
 		--showLineNumber \
 		--exitWithCount
 
-typecheck: ## Run frontend TypeScript type checking
-	cd $(FRONTEND_DIR) && rm -rf .next && npx tsc --noEmit
-
-typecheck-backend: ## Run backend TypeScript type checking
-	cd $(BACKEND_DIR) && npx tsc --noEmit
-
-validate: lint typecheck typecheck-backend ## Run all linters + type checking
-
-security: audit lockfile-lint gitleaks grype ## Run all security checks
-
-# Both workspaces. The backend has its own bun.lock and its own dependency tree
-# -- express, vitest, the storage drivers -- and none of it was audited, because
-# this target named one directory and the directory it named was the frontend.
-# Written above the target rather than inside the recipe: make echoes recipe
-# lines, comments included, so an in-recipe note prints four lines of prose on
-# every run.
-audit: ## Audit both Bun workspaces (frontend + backend); severity via BUN_AUDIT_FAIL_LEVEL
+# bun audit runs once per workspace: the backend has its own bun.lock and its
+# own dependency tree (express, vitest, the storage drivers). Notes like this
+# sit above the target because make echoes recipe lines, comments included.
+security: ## Security scans: bun audit (both workspaces), lockfile check, gitleaks, grype
 	node scripts/frontend-audit-check.mjs --root . --workspace-dir $(FRONTEND_DIR) --audit-level $(BUN_AUDIT_FAIL_LEVEL)
 	node scripts/frontend-audit-check.mjs --root . --workspace-dir $(BACKEND_DIR) --audit-level $(BUN_AUDIT_FAIL_LEVEL)
-
-lockfile-lint: ## Validate lockfile integrity (registry & HTTPS)
 	node scripts/bun-lockfile-check.mjs frontend/bun.lock backend/bun.lock
-
-gitleaks: ## Scan repository for hardcoded secrets
 	@set -e; \
 	if command -v gitleaks >/dev/null 2>&1; then \
 		gitleaks detect --no-git --source . --config .gitleaks.toml --redact; \
@@ -88,8 +60,6 @@ gitleaks: ## Scan repository for hardcoded secrets
 		echo "gitleaks scanner requires either gitleaks CLI or docker."; \
 		exit 1; \
 	fi
-
-grype: ## Scan frontend/backend dependencies with Grype (high/critical)
 	@set -eo pipefail; \
 	FRONTEND_LOG="$$(mktemp "$${TMPDIR:-/tmp}/grype-frontend.XXXXXX")"; \
 	BACKEND_LOG="$$(mktemp "$${TMPDIR:-/tmp}/grype-backend.XXXXXX")"; \
@@ -156,7 +126,18 @@ test-shell: ## Run shell regression tests
 test-integration: test-shell ## Run backend integration tests (full API game flow, mock mode)
 	cd $(BACKEND_DIR) && npm run test:integration
 
-quality-gate: validate test test-integration ## Run all required local PR quality gates
+# Both Terraform roots with no cloud credentials: no backend, mock providers.
+# One goal per line: as one sub-make's goal list, `make -j` would run init,
+# validate and test of a root at the same time.
+test-infra: ## Terraform init without a backend, validate and test, for the Azure and OCI roots
+	$(MAKE) -C infra tf-init-local
+	$(MAKE) -C infra tf-validate
+	$(MAKE) -C infra tf-test
+	$(MAKE) -C infra/oci tf-oci-init-local
+	$(MAKE) -C infra/oci tf-oci-validate
+	$(MAKE) -C infra/oci tf-oci-test
+
+quality-gate: lint test test-integration ## The full local PR gate (pre-push hook): lint, unit and integration tests
 
 playwright-install: ## Install Chromium used by live Playwright validation
 	cd $(FRONTEND_DIR) && npx playwright install --with-deps chromium
@@ -191,23 +172,47 @@ test-mssql: dev-db-mssql ## Run MSSQL integration tests against local SQL Edge c
 		DATABASE_URL="$$DATABASE_URL" \
 		npx vitest run -c vitest.integration.config.ts
 
-require-mssql-database-url:
+# Shared tail of the smoke targets: start the backend on storage $(1) in mock
+# AI mode and wait for /api/scores to answer 200. $(2) labels the result.
+define smoke_backend_serve
+echo "Starting backend with STORAGE_BACKEND=$(1) on port $$PORT"; \
+STORAGE_BACKEND=$(1) \
+DATABASE_URL="$$DATABASE_URL" \
+AI_MOCK_MODE=true \
+AI_STRICT_STARTUP=true \
+PORT="$$PORT" \
+npm --prefix "$(BACKEND_DIR)" run dev >"$$LOG_FILE" 2>&1 & \
+PID=$$!; \
+trap 'kill $$PID >/dev/null 2>&1 || true; pkill -P $$PID >/dev/null 2>&1 || true; rm -f "$$RESPONSE_FILE"' EXIT INT TERM; \
+READY=0; \
+i=0; \
+while [ $$i -lt 40 ]; do \
+	CODE=$$(curl -s -o "$$RESPONSE_FILE" -w '%{http_code}' "http://127.0.0.1:$$PORT/api/scores?difficulty=easy" || true); \
+	if [ "$$CODE" = "200" ]; then \
+		READY=1; \
+		break; \
+	fi; \
+	i=$$((i + 1)); \
+	sleep 1; \
+done; \
+if [ "$$READY" -ne 1 ]; then \
+	echo "DB smoke check failed (expected 200 from /api/scores, got $$CODE)."; \
+	echo "Backend log: $$LOG_FILE"; \
+	exit 1; \
+fi; \
+echo "DB smoke check passed (backend + $(2) path is healthy)."; \
+kill $$PID >/dev/null 2>&1 || true; \
+pkill -P $$PID >/dev/null 2>&1 || true; \
+rm -f "$$RESPONSE_FILE"
+endef
+
+smoke-backend-mssql: ## Start the backend on MSSQL and check a DB-backed route answers
 	@if [ -n "$${MSSQL_DATABASE_URL:-}" ] || [ -n "$${MSSQL_SA_PASSWORD:-}" ]; then \
 		exit 0; \
 	fi; \
 	echo "Set MSSQL_DATABASE_URL or MSSQL_SA_PASSWORD before running this target."; \
 	echo "Use an operator-provided value from your shell or an untracked env file such as $(BACKEND_DIR)/.env.local."; \
 	exit 1
-
-require-postgres-database-url:
-	@if [ -n "$${POSTGRES_DATABASE_URL:-}" ]; then \
-		exit 0; \
-	fi; \
-	echo "Set POSTGRES_DATABASE_URL before running this target."; \
-	echo "Use an operator-provided value from your shell or an untracked env file such as $(BACKEND_DIR)/.env.local."; \
-	exit 1
-
-smoke-backend-mssql: require-mssql-database-url ## Start backend with MSSQL and verify DB-backed route responds
 	@set -e; \
 	PORT="$${PORT:-18081}"; \
 	LOG_FILE="$${LOG_FILE:-/tmp/sre-backend-mssql-smoke.log}"; \
@@ -227,37 +232,15 @@ smoke-backend-mssql: require-mssql-database-url ## Start backend with MSSQL and 
 		echo "Run 'make dev-db-mssql' locally or provide a reachable MSSQL endpoint."; \
 		exit 1; \
 	fi; \
-	echo "Starting backend with STORAGE_BACKEND=mssql on port $$PORT"; \
-	STORAGE_BACKEND=mssql \
-	DATABASE_URL="$$DATABASE_URL" \
-	AI_MOCK_MODE=true \
-	AI_STRICT_STARTUP=true \
-	PORT="$$PORT" \
-	npm --prefix "$(BACKEND_DIR)" run dev >"$$LOG_FILE" 2>&1 & \
-	PID=$$!; \
-	trap 'kill $$PID >/dev/null 2>&1 || true; pkill -P $$PID >/dev/null 2>&1 || true; rm -f "$$RESPONSE_FILE"' EXIT INT TERM; \
-	READY=0; \
-	i=0; \
-	while [ $$i -lt 40 ]; do \
-		CODE=$$(curl -s -o "$$RESPONSE_FILE" -w '%{http_code}' "http://127.0.0.1:$$PORT/api/scores?difficulty=easy" || true); \
-		if [ "$$CODE" = "200" ]; then \
-			READY=1; \
-			break; \
-		fi; \
-		i=$$((i + 1)); \
-		sleep 1; \
-	done; \
-	if [ "$$READY" -ne 1 ]; then \
-		echo "DB smoke check failed (expected 200 from /api/scores, got $$CODE)."; \
-		echo "Backend log: $$LOG_FILE"; \
-		exit 1; \
-	fi; \
-	echo "DB smoke check passed (backend + MSSQL path is healthy)."; \
-	kill $$PID >/dev/null 2>&1 || true; \
-	pkill -P $$PID >/dev/null 2>&1 || true; \
-	rm -f "$$RESPONSE_FILE"
+	$(call smoke_backend_serve,mssql,MSSQL)
 
-smoke-backend-postgres: require-postgres-database-url ## Start backend with Postgres and verify DB-backed route responds
+smoke-backend-postgres: ## Start the backend on Postgres and check a DB-backed route answers
+	@if [ -n "$${POSTGRES_DATABASE_URL:-}" ]; then \
+		exit 0; \
+	fi; \
+	echo "Set POSTGRES_DATABASE_URL before running this target."; \
+	echo "Use an operator-provided value from your shell or an untracked env file such as $(BACKEND_DIR)/.env.local."; \
+	exit 1
 	@set -e; \
 	PORT="$${PORT:-18082}"; \
 	LOG_FILE="$${LOG_FILE:-/tmp/sre-backend-postgres-smoke.log}"; \
@@ -275,37 +258,7 @@ smoke-backend-postgres: require-postgres-database-url ## Start backend with Post
 		echo "Start a local postgres container or provide a reachable Postgres endpoint."; \
 		exit 1; \
 	fi; \
-	echo "Starting backend with STORAGE_BACKEND=postgres on port $$PORT"; \
-	STORAGE_BACKEND=postgres \
-	DATABASE_URL="$$DATABASE_URL" \
-	AI_MOCK_MODE=true \
-	AI_STRICT_STARTUP=true \
-	PORT="$$PORT" \
-	npm --prefix "$(BACKEND_DIR)" run dev >"$$LOG_FILE" 2>&1 & \
-	PID=$$!; \
-	trap 'kill $$PID >/dev/null 2>&1 || true; pkill -P $$PID >/dev/null 2>&1 || true; rm -f "$$RESPONSE_FILE"' EXIT INT TERM; \
-	READY=0; \
-	i=0; \
-	while [ $$i -lt 40 ]; do \
-		CODE=$$(curl -s -o "$$RESPONSE_FILE" -w '%{http_code}' "http://127.0.0.1:$$PORT/api/scores?difficulty=easy" || true); \
-		if [ "$$CODE" = "200" ]; then \
-			READY=1; \
-			break; \
-		fi; \
-		i=$$((i + 1)); \
-		sleep 1; \
-	done; \
-	if [ "$$READY" -ne 1 ]; then \
-		echo "DB smoke check failed (expected 200 from /api/scores, got $$CODE)."; \
-		echo "Backend log: $$LOG_FILE"; \
-		exit 1; \
-	fi; \
-	echo "DB smoke check passed (backend + Postgres path is healthy)."; \
-	kill $$PID >/dev/null 2>&1 || true; \
-	pkill -P $$PID >/dev/null 2>&1 || true; \
-	rm -f "$$RESPONSE_FILE"
+	$(call smoke_backend_serve,postgres,Postgres)
 
 pre-commit: ## Run pre-commit hooks on all files
 	pre-commit run --all-files
-
-all: validate security build ## Full CI pipeline: lint + typecheck + security + build

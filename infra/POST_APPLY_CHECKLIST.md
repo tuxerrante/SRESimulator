@@ -121,9 +121,8 @@ CLUSTER_FLAVOR=aks make prod-up
 For the final environment run (DB enabled + mandatory checks), use:
 
 ```bash
-DB_SECRET_NAME=sre-sql-creds \
-CLUSTER_FLAVOR=aks \
-make prod-up-final
+export DB_SECRET_NAME=sre-sql-creds CLUSTER_FLAVOR=aks
+make geneva-suppression-check && make prod-up   # two commands, so the deploy waits for the check
 ```
 
 ### Check production status

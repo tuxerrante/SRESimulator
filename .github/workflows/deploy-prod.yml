@@ -379,15 +379,9 @@ jobs:
         if: steps.verify_release.outputs.should_deploy == 'true'
         run: |
           set -euo pipefail
-          make prod-up-tag \
+          make prod-up \
             CLUSTER_FLAVOR="${PROD_CLUSTER_FLAVOR}" \
             TAG="${RELEASE_TAG}"
-          make public-exposure-audit \
-            CLUSTER_FLAVOR="${PROD_CLUSTER_FLAVOR}" \
-            NS="${PROD_NAMESPACE:-sre-simulator}"
-          make db-mode-check \
-            CLUSTER_FLAVOR="${PROD_CLUSTER_FLAVOR}" \
-            NS="${PROD_NAMESPACE:-sre-simulator}"
-          make db-port-forward-check \
+          make prod-check \
             CLUSTER_FLAVOR="${PROD_CLUSTER_FLAVOR}" \
             NS="${PROD_NAMESPACE:-sre-simulator}"

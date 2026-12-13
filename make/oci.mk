@@ -49,9 +49,9 @@ export OCI_EDGE OCI_INGRESS_HOST OCI_PUBLIC_IP OCI_SKIP_PUBLIC_PROBE OCI_SECRETS
 export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQUIRED_PLATFORM OCI_KUBE_API_SERVER OCI_KUBE_CONTEXT
 export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_SECRET_KEY OCI_OPENROUTER_MODEL OCI_AUTH_SECRET_NAME OCI_OPENROUTER_MODEL_CHAT OCI_OPENROUTER_MODEL_COMMAND OCI_OPENROUTER_MODEL_SCENARIO OCI_OPENROUTER_MODEL_PROBE
 
-.PHONY: oci-secrets oci-up oci-refresh oci-down oci-dns-check oci-status tf-oci-bootstrap tf-oci-init \
-        tf-oci-init-local tf-oci-validate tf-oci-fmt tf-oci-test tf-oci-plan tf-oci-plan-replace \
-        tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output
+.PHONY: oci-secrets oci-up oci-refresh oci-down oci-dns-check oci-status tf-oci-bootstrap \
+        tf-oci-init tf-oci-plan tf-oci-plan-replace tf-oci-apply tf-oci-destroy tf-oci-kubeconfig \
+        tf-oci-ssh tf-oci-output
 
 # ──────────────────────────────────────────────
 # OCI free-tier route (single-node k3s, GHCR release images, Traefik ingress)
@@ -204,18 +204,6 @@ tf-oci-bootstrap: ## Create the OCI Object Storage bucket for Terraform state (o
 
 tf-oci-init: ## Terraform init for the OCI root (see infra/oci/Makefile)
 	$(MAKE) -C infra/oci tf-oci-init
-
-tf-oci-init-local: ## Terraform init for the OCI root without remote backend
-	$(MAKE) -C infra/oci tf-oci-init-local
-
-tf-oci-validate: ## Validate the OCI Terraform configuration
-	$(MAKE) -C infra/oci tf-oci-validate
-
-tf-oci-fmt: ## Format the OCI Terraform files
-	$(MAKE) -C infra/oci tf-oci-fmt
-
-tf-oci-test: ## Run OCI Terraform unit tests (no credentials needed)
-	$(MAKE) -C infra/oci tf-oci-test
 
 tf-oci-plan: ## Terraform plan for the OCI free-tier box
 	$(MAKE) -C infra/oci tf-oci-plan

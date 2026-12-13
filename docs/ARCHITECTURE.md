@@ -752,11 +752,16 @@ migrations automatically on first connect.
 For the guarded final deployment flow (Geneva suppression + exposure/DB checks):
 
 ```bash
-DB_SECRET_NAME=sre-sql-creds \
-GENEVA_SUPPRESSION_RULE_ACTIVE=true \
-CLUSTER_FLAVOR=aks \
-make prod-up-final
+export DB_SECRET_NAME=sre-sql-creds GENEVA_SUPPRESSION_RULE_ACTIVE=true CLUSTER_FLAVOR=aks
+make geneva-suppression-check && make prod-up
 ```
+
+Two commands joined by `&&`, not two goals of one `make`: under `make -j`
+(or a `-j` inherited through `MAKEFLAGS`) independent goals run at once, and
+the deploy would not wait for the Geneva check.
+
+`prod-up` runs `make prod-check` (exposure audit, DB mode, DB port-forward)
+after the rollout.
 
 #### Step 5 — Validate persistence across pod restarts
 
@@ -790,8 +795,8 @@ make db-mode-check NS=sre-simulator
 ```
 
 This checks that the backend deployment is configured with
-`STORAGE_BACKEND=mssql` and a `DATABASE_URL` secret reference. Production and
-final deploy flows already run this check, followed by `make db-port-forward-check`,
+`STORAGE_BACKEND=mssql` and a `DATABASE_URL` secret reference. `make prod-up`
+already runs this check and `make db-port-forward-check` through `make prod-check`,
 so the repo has both deployment-time and startup-time protection against
 accidentally serving production traffic on the JSON backend.
 
@@ -802,23 +807,16 @@ reachability smoke test:
 make db-port-forward-check NS=sre-simulator
 ```
 
-For read-only inspection of live Azure SQL contents, use the local helper first:
+For read-only inspection of live Azure SQL contents, run the inspector inside
+the deployed backend pod. It uses the pod's own connection, so neither the
+Azure SQL firewall nor the Secret's contents reach this machine:
 
 ```bash
 make db-inspect NS=sre-simulator
 # quick player-only completion stats by difficulty
-make db-admin-stats NS=sre-simulator
-```
-
-If your local machine cannot reach Azure SQL directly because of firewall
-rules, run the same inspector inside the deployed backend pod instead:
-
-```bash
-make db-inspect-live NS=sre-simulator
-# quick player-only completion stats by difficulty
-make db-admin-stats-live NS=sre-simulator
+make db-inspect NS=sre-simulator REPORT=player-completion
 # or with a custom read-only query:
-NS=sre-simulator SQL="SELECT TOP 5 * FROM leaderboard_entries ORDER BY created_at DESC" make db-inspect-live
+NS=sre-simulator SQL="SELECT TOP 5 * FROM leaderboard_entries ORDER BY created_at DESC" make db-inspect
 ```
 
 For custom queries, prefer single quotes around the outer `SQL=...` value when
