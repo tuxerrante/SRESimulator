@@ -50,19 +50,31 @@ export function usePolledJson<T>(
     const isIdle = () =>
       pauseWhenIdleMs !== undefined && Date.now() - lastInputAtMs >= pauseWhenIdleMs;
 
+    // Reads can overlap (a slow one still pending when the next poll fires), so
+    // each settles only if no later-started read has settled first: a delayed
+    // "inactive" must not overwrite a newer "active" mid-rollout.
+    let startedReads = 0;
+    let settledRead = 0;
+    const settles = (read: number) => {
+      if (cancelled || read < settledRead) return false;
+      settledRead = read;
+      return true;
+    };
+
     const refresh = async () => {
       const nowMs = Date.now();
       if (nowMs - lastReadAtMs < minRefreshMs) {
         return;
       }
       lastReadAtMs = nowMs;
+      const read = ++startedReads;
       try {
         const body = (await fetchJsonObject(url, { cache: "no-store" }, errorMessage)) as unknown as T;
-        if (!cancelled) {
+        if (settles(read)) {
           setValue(body);
         }
       } catch {
-        if (!cancelled && !keepLastOnError) {
+        if (settles(read) && !keepLastOnError) {
           setValue(null);
         }
       }
