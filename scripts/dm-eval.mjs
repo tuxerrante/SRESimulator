@@ -7,7 +7,8 @@
 // turn the phase reached, whether the reply the UI receives carried a
 // [PHASE:...] marker (phase_marker, after the chat route's fallback) and
 // whether the model wrote one itself (model_marker), how many [SCORE:...]
-// markers it carried, the reply length and how many questions the DM asked.
+// markers it carried, whether the model replied with nothing but code
+// (code_only), the reply length and how many questions the DM asked.
 // It needs a live key, so it is never wired into CI.
 //
 // Inputs (environment only; the key is never printed):
@@ -20,8 +21,8 @@
 // A run passes when every reply the UI receives carries a [PHASE:...] marker,
 // all but at most one reply carry a [SCORE:...] marker, Reading and
 // Context are both done (phase reaches facts or later) within 4 player turns,
-// and the DM asks at most 1 question per reply on average. model_marker is
-// reported, not gated. Exit 0 on skip or when every run passes, 1 otherwise.
+// and the DM asks at most 1 question per reply on average. model_marker and
+// code_only are reported, not gated. Exit 0 on skip or when every run passes, 1 otherwise.
 //
 // Run from backend/ with `node --import tsx ../scripts/dm-eval.mjs`: tsx loads
 // the backend TypeScript sources directly.
@@ -39,7 +40,8 @@ const PHASES = ["reading", "context", "facts", "theory", "action"];
 const MAX_TURNS_FOR_CONTEXT = 4;
 const MAX_AVG_QUESTIONS = 1;
 // Scoring is the game's real-time feedback, and the prompt asks for a score
-// marker on every reply. One miss is allowed for a pure command reply.
+// marker on every reply. One miss is tolerated as model variance; code_only
+// shows whether it was a bare command reply.
 const MAX_UNSCORED_REPLIES = 1;
 const SCORE_DIMENSIONS = ["efficiency", "safety", "documentation", "accuracy"];
 
@@ -179,13 +181,15 @@ async function main() {
         turn,
         phaseMarker: markerPhase !== null,
         modelMarker,
+        // A bare command: code and nothing the player can read around it.
+        codeOnly: prose === "" && /`/.test(modelReply),
         scoreCount: scores.length,
         questions: countQuestions(prose),
       };
       rows.push(row);
       console.log(
         `run ${run} turn ${turn}: phase=${phase} phase_marker=${row.phaseMarker ? "yes" : "no"} ` +
-          `model_marker=${row.modelMarker ? "yes" : "no"} ` +
+          `model_marker=${row.modelMarker ? "yes" : "no"} code_only=${row.codeOnly ? "yes" : "no"} ` +
           `score_markers=${row.scoreCount} chars=${prose.length} words=${prose.split(/\s+/).filter(Boolean).length} ` +
           `questions=${row.questions} scores=[${scores.join(" ")}]`,
       );
@@ -217,9 +221,14 @@ async function main() {
       console.log(`run ${run}: ${label} ${ok ? "PASS" : "FAIL"}`);
     }
     // Raw model compliance, reported but not gated: the route's fallback
-    // covers a missing phase marker.
+    // covers a missing phase marker, and a code-only reply already shows up as
+    // an unscored turn when it drops the score.
     console.log(
       `run ${run}: replies whose model output had a phase marker: ${rows.filter((row) => row.modelMarker).length}/${rows.length}`,
+    );
+    const codeOnlyTurns = rows.filter((row) => row.codeOnly).map((row) => row.turn);
+    console.log(
+      `run ${run}: code-only replies: ${codeOnlyTurns.length}/${rows.length} (turns: ${codeOnlyTurns.join(",") || "none"})`,
     );
     const passed = checks.every(([, ok]) => ok);
     console.log(`run ${run}: ${passed ? "PASS" : "FAIL"}`);

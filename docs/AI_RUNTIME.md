@@ -976,14 +976,15 @@ six-turn player transcript of partial answers through the backend's OpenRouter
 runtime, and prints per turn the phase reached, whether the reply the UI
 receives carried a phase marker (`phase_marker`, after the chat route's
 fallback) and whether the model wrote one itself (`model_marker`), the number
-of score markers, the reply length (prose only) and the number of questions
+of score markers, whether the model replied with nothing but code
+(`code_only`), the reply length (prose only) and the number of questions
 asked. A run passes when every reply the UI receives carries a phase marker,
 all but at most one carry a score marker (scoring is the game's real-time
-feedback; one miss is allowed for a pure command reply), Reading and Context
-are both done
-within 4 player turns, and the DM asks at most one question per reply on
-average; `model_marker` is reported, not gated. `DM_EVAL_RUNS=N` repeats the transcript N times and reports the pass
-rate; the target fails unless every run passes.
+feedback; one miss is tolerated as model variance), Reading and Context are
+both done within 4 player turns, and the DM asks at most one question per
+reply on average; `model_marker` and `code_only` are reported, not gated.
+`DM_EVAL_RUNS=N` repeats the transcript N times and reports the pass rate;
+the target fails unless every run passes.
 
 ```bash
 OPENROUTER_API_KEY=... OCI_OPENROUTER_MODEL=<slug> DM_EVAL_RUNS=3 make test-dm-eval
