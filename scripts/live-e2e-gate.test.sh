@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKFLOW="$ROOT_DIR/.github/workflows/ci.yml"
 MAKEFILE="$ROOT_DIR/make/quality.mk"
+GATE_SCRIPT="$ROOT_DIR/scripts/e2e-local.sh"
 CI_K3D_VALUES="$ROOT_DIR/helm/sre-simulator/values-ci-k3d.yaml"
 
 fail() {
@@ -46,16 +47,25 @@ done
 assert_contains "free-e2e:" "$WORKFLOW"
 assert_contains 'FREE_E2E_RESULT: ${{ needs.free-e2e.result }}' "$WORKFLOW"
 assert_contains 'failed_jobs+=("free-e2e (${FREE_E2E_RESULT})")' "$WORKFLOW"
-assert_contains "values-oci.yaml" "$WORKFLOW"
-assert_contains "values-ci-k3d.yaml" "$WORKFLOW"
+# The job's cluster, deploy and browser steps live in scripts/e2e-local.sh,
+# which the job runs through `make test-e2e-local` -- the same target a laptop
+# runs -- so everything below that used to be read off the job block is read
+# off that script.
+assert_contains "values-oci.yaml" "$GATE_SCRIPT"
+assert_contains "values-ci-k3d.yaml" "$GATE_SCRIPT"
+assert_contains $'test-e2e-local: ## ' "$MAKEFILE"
+assert_contains $'\tbash scripts/e2e-local.sh' "$MAKEFILE"
 
 # The gate host must stay a *.localhost name in both the workflow and the
 # overlay it deploys. Only loopback and *.localhost are browser secure
 # contexts; off one, Chromium hides crypto.randomUUID and crypto.subtle, which
 # the chat and the anonymous fingerprint call unguarded, and the suite then
 # times out with no 5xx, no failed request and no console error.
-assert_contains "E2E_HOST: sre-simulator.localhost" "$WORKFLOW"
-assert_contains 'LIVE_E2E_BASE_URL: http://${{ env.E2E_HOST }}' "$WORKFLOW"
+assert_contains 'LIVE_E2E_BASE_URL="http://${E2E_HOST}"' "$GATE_SCRIPT"
+assert_contains 'readonly E2E_HOST=sre-simulator.localhost' "$GATE_SCRIPT"
+# One definition: a workflow-level host would be ignored by the script and
+# silently disagree with the chart.
+assert_not_contains "E2E_HOST:" "$WORKFLOW"
 assert_contains "host: sre-simulator.localhost" "$CI_K3D_VALUES"
 
 # values-oci.yaml is a live Neon + OpenRouter profile. The gate holds neither
@@ -78,8 +88,9 @@ done
 # so: a second copy as --set flags in the workflow would drift from it.
 [[ "$(grep -Ec '^ +existingSecretName: free-e2e-runtime$' "$CI_K3D_VALUES")" -eq 2 ]] || \
   fail "values-ci-k3d.yaml must point both auth blocks at free-e2e-runtime"
-assert_contains "free-e2e-runtime \\" "$WORKFLOW"
+assert_contains "free-e2e-runtime \\" "$GATE_SCRIPT"
 assert_not_contains "auth.existingSecretName=" "$WORKFLOW"
+assert_not_contains "auth.existingSecretName=" "$GATE_SCRIPT"
 # k3d has no Cloudflare in front, so nothing sets CF-Connecting-IP: with
 # proxy trust left on, every AI call 400s and anonymous Easy 503s.
 [[ "$(grep -Ec '^  trustProxyHeaders: false$' "$CI_K3D_VALUES")" -eq 2 ]] || \
@@ -203,8 +214,20 @@ while [[ ${#pending[@]} -gt 0 ]]; do
     [[ -n "$nested_dir" ]] && pending+=("$nested_dir")
   done < <(collect_local_uses <"$action_file")
 done
-grep -Fq -- "make test-e2e-live" <<<"$free_e2e_block" || \
-  fail "free-e2e must run the browser suite via make test-e2e-live"
+grep -Fq -- "run: make test-e2e-local" <<<"$free_e2e_block" || \
+  fail "free-e2e must run the gate via make test-e2e-local"
+assert_contains "make --no-print-directory test-e2e-live" "$GATE_SCRIPT"
+
+# The script runs with the job's permissions, so it is held to the same
+# credential-free rule as the block and its actions. `secrets.` would be a
+# workflow expression and cannot work here, so finding it means someone
+# pasted a step back in; a cloud login or a read of GITHUB_ENV/GITHUB_TOKEN
+# would carry something in from outside the run.
+for forbidden in "secrets." "azure/login" "az login" "GITHUB_TOKEN" "GITHUB_ENV"; do
+  if grep -Fq -- "$forbidden" "$GATE_SCRIPT"; then
+    fail "scripts/e2e-local.sh must stay credential-free but references '$forbidden'"
+  fi
+done
 
 # Why this assertion exists: actions/checkout's default is to write the
 # workflow GITHUB_TOKEN into .git/config, and free-e2e must not carry it. The
@@ -239,8 +262,7 @@ for required in \
   "--set backend.allowDeployedJsonStorageForTests=false" \
   "[storage] backend=postgres ready" \
   "SELECT name FROM _migrations ORDER BY name"; do
-  grep -Fq -- "$required" <<<"$free_e2e_block" || \
-    fail "free-e2e's Postgres phase must assert on '$required'"
+  assert_contains "$required" "$GATE_SCRIPT"
 done
 
 assert_contains "test-e2e-install:" "$MAKEFILE"

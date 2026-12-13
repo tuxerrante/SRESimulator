@@ -13,6 +13,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   inputs apart from the backend's `backend/.env.local`, which stays a fallback.
   It holds names, hosts and model ids only, is read as data for the OCI deploy
   targets alone, and loses to the environment and the command line.
+- `make test-e2e-local` runs the `free-e2e` browser gate on a throwaway local
+  k3d cluster; the CI job calls the same target (`scripts/e2e-local.sh`), so
+  the two cannot drift.
 
 ### Changed (Unreleased)
 
@@ -24,7 +27,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   `tf-oci-plan-replace` is `oci-infra-rebuild`, `tf-bootstrap` is
   `azure-infra-bootstrap`, `prod-up` / `prod-up-tag` are `azure-prod-deploy`,
   `e2e-azure-route-up` is `azure-e2e-up`, `quality-gate` is `check`, `validate`
-  is `lint`. There are no aliases for the old names; 102 public targets became 67.
+  is `lint`. There are no aliases for the old names; 102 public targets became 68.
 
 ## [0.6.0] - 2026-12-11
 

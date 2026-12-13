@@ -122,21 +122,24 @@ assert_contains 'TRAEFIK_IMAGE_TAG_PLACEHOLDER' \
   "$ROOT_DIR/infra/oci/traefik-config.yaml"
 # Scoped per job: one job's copy of a step must not satisfy another's.
 load_step='bash scripts/platform-versions.sh >> "$GITHUB_ENV"'
-for job in free-e2e oci-shape-e2e; do
-  assert_job_contains "$job" "$load_step"
-done
-assert_job_contains free-e2e '[[ -z "${K3S_IMAGE:-}" ]]'
-assert_job_contains free-e2e '--image "${K3S_IMAGE}"'
+assert_job_contains oci-shape-e2e "$load_step"
+# free-e2e runs scripts/e2e-local.sh through make, and the script reads the
+# pins itself so a local run gets the same k3s image.
+GATE_SCRIPT="$ROOT_DIR/scripts/e2e-local.sh"
+assert_job_contains free-e2e 'run: make test-e2e-local'
+assert_contains 'bash scripts/platform-versions.sh' "$GATE_SCRIPT"
+assert_contains '[[ -z "${K3S_IMAGE:-}" ]]' "$GATE_SCRIPT"
+assert_contains '--image "${K3S_IMAGE}"' "$GATE_SCRIPT"
 assert_job_contains oci-shape-e2e '[[ -z "${TRAEFIK_IMAGE_TAG:-}" ]]'
 assert_job_contains oci-shape-e2e \
   'TRAEFIK_IMAGE_TAG_PLACEHOLDER/${TRAEFIK_IMAGE_TAG}'
 assert_job_contains terraform-validate \
   'bash scripts/check-k3s-installer-digest.sh'
-# The load step has to run before the cluster that reads K3S_IMAGE.
-load_line="$(job_block free-e2e | grep -nF -- "$load_step" | head -1 | cut -d: -f1)"
-image_line="$(job_block free-e2e | grep -nF -- '--image "${K3S_IMAGE}"' | head -1 | cut -d: -f1)"
+# The pins have to be read before the cluster that uses K3S_IMAGE.
+load_line="$(grep -nF -- 'bash scripts/platform-versions.sh' "$GATE_SCRIPT" | head -1 | cut -d: -f1)"
+image_line="$(grep -nF -- '--image "${K3S_IMAGE}"' "$GATE_SCRIPT" | head -1 | cut -d: -f1)"
 [ "$load_line" -lt "$image_line" ] ||
-  fail "free-e2e must load versions.env before creating the k3d cluster"
+  fail "scripts/e2e-local.sh must load versions.env before creating the k3d cluster"
 if grep -Eq '^[[:space:]]+K3S_IMAGE:' "$WORKFLOW"; then
   fail "K3S_IMAGE must come from scripts/platform-versions.sh, not a job env"
 fi

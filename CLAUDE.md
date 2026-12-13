@@ -78,6 +78,10 @@ The game enforces the "Scientific Method of Investigation" as defined in the ARO
   `values-oci.yaml` + `values-ci-k3d.yaml` and mock AI / JSON storage, then runs
   `make test-e2e-live` through the bundled Traefik ingress on
   `http://sre-simulator.localhost`.
+- The job's cluster, deploy and browser steps are `scripts/e2e-local.sh`, run
+  through `make test-e2e-local`; the same target reproduces the gate locally
+  (docker, k3d, helm, kubectl; unique cluster name per run, `KEEP=1` keeps
+  it). Change the gate there, not in `ci.yml`, so the two cannot drift.
 - The host must stay a `*.localhost` name. Only loopback and `*.localhost` are
   browser **secure contexts**, and outside one Chromium hides
   `crypto.randomUUID` and `crypto.subtle`, which `hooks/useChat.ts` and
@@ -86,8 +90,9 @@ The game enforces the "Scientific Method of Investigation" as defined in the ARO
 - Because it is credential-free it also gates fork PRs and Dependabot PRs, and
   no manual environment approval is ever needed. Keep it that way:
   `scripts/live-e2e-gate.test.sh` fails if the job block — or any local
-  composite action it `uses:` — grows a `secrets.` or `azure/login`
-  reference, or if the block grows an `environment:` key.
+  composite action it `uses:`, or `scripts/e2e-local.sh` — grows a
+  `secrets.` or `azure/login` reference, or if the block grows an
+  `environment:` key.
 - k3d, not kind, because it is the same k3s distribution as the OCI box. That
   makes the gate a regression test for the **chart-side** half of
   `values-oci.yaml`: the Ingress object, `className: traefik`, the Traefik

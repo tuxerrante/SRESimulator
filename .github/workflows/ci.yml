@@ -1741,17 +1741,10 @@ jobs:
     env:
       E2E_RELEASE: sre-simulator
       E2E_NAMESPACE: sre-free-e2e
-      K3D_CLUSTER: sre-free-e2e
+      E2E_K3D_CLUSTER: sre-free-e2e
       K3D_VERSION: v5.9.0
       K3D_SHA256: >-
         06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
-      # *.localhost, not *.localtest.me: both resolve to loopback, but only
-      # *.localhost is a browser "secure context". Off a secure context
-      # Chromium hides crypto.randomUUID and crypto.subtle, which the chat
-      # (hooks/useChat.ts) and the anonymous fingerprint
-      # (lib/auth/fingerprint.ts) call unguarded - the suite then fails with
-      # no 5xx, no failed request and no console error.
-      E2E_HOST: sre-simulator.localhost
     steps:
       - name: Harden runner
         # v2.21.0
@@ -1771,17 +1764,12 @@ jobs:
           # never reaches the image build. The exposure is host-side: this
           # job runs the PR's own code directly on the runner, starting at
           # `make install` (which executes the PR's dependency lifecycle
-          # scripts) and again at `make test-e2e-live`, and any of it could
+          # scripts) and again at `make test-e2e-local`, and any of it could
           # read the file off the workspace. The job is advertised as
           # credential-free, nothing in it needs git credentials, and
           # harden-runner is on `egress-policy: audit`, which records egress
           # rather than blocking it.
           persist-credentials: false
-
-      - name: Load platform versions
-        # K3S_IMAGE (rancher/k3s for K3S_VERSION) for the k3d cluster below,
-        # so the browser gate runs the k3s release the OCI box installs.
-        run: bash scripts/platform-versions.sh >> "$GITHUB_ENV"
 
       - name: Setup Bun toolchain
         uses: ./.github/actions/setup-bun-toolchain
@@ -1850,370 +1838,15 @@ jobs:
           sudo mv /tmp/k3d /usr/local/bin/k3d
           k3d version
 
-      - name: Create k3d cluster
-        run: |
-          set -euo pipefail
-          if [[ -z "${K3S_IMAGE:-}" ]]; then
-            echo "::error::K3S_IMAGE is not set; versions.env was not loaded."
-            exit 1
-          fi
-          # --port 80:80@loadbalancer publishes Traefik on the runner's port
-          # 80, and Chromium maps *.localhost to loopback internally, so the
-          # browser reaches the ingress with no /etc/hosts edit and no
-          # port-forward. The readiness poll below sends an explicit Host
-          # header to 127.0.0.1 and so needs no name resolution at all.
-          # metrics-server is disabled to match the single-node OCI install,
-          # where there is no HPA to feed.
-          k3d cluster create "${K3D_CLUSTER}" \
-            --agents 0 \
-            --image "${K3S_IMAGE}" \
-            --port "80:80@loadbalancer" \
-            --k3s-arg "--disable=metrics-server@server:0" \
-            --wait \
-            --timeout 180s
-          kubectl cluster-info
-          kubectl wait --for=condition=Ready nodes --all --timeout=120s
-
-      - name: Import images into k3d
-        run: |
-          set -euo pipefail
-          # Save to a finished tarball first. Letting k3d save and import in
-          # one go races on Docker 29 (containerd image store): ctr reads a
-          # half-written tar, fails with "short read", and k3d still exits 0.
-          tarball="${RUNNER_TEMP}/k3d-images.tar"
-          docker save -o "${tarball}" \
-            sre-simulator-frontend:pr \
-            sre-simulator-backend:pr
-          k3d image import "${tarball}" --cluster "${K3D_CLUSTER}"
-          # k3d reports success even when ctr fails, so check the node.
-          node_images="$(
-            docker exec "k3d-${K3D_CLUSTER}-server-0" crictl images
-          )"
-          for image in sre-simulator-frontend sre-simulator-backend; do
-            if ! grep -q "${image}" <<<"${node_images}"; then
-              echo "::error::${image}:pr is missing on the k3d node."
-              exit 1
-            fi
-          done
-
-      - name: Wait for bundled Traefik
-        run: |
-          set -euo pipefail
-          # Traefik arrives via a HelmChart CR, so the Deployment does not
-          # exist immediately after the cluster reports ready.
-          for _ in $(seq 1 60); do
-            if kubectl -n kube-system get deploy/traefik \
-              >/dev/null 2>&1; then
-              break
-            fi
-            sleep 5
-          done
-          kubectl -n kube-system rollout status deploy/traefik --timeout=180s
-
-      - name: Deploy chart (OCI profile, mock AI, JSON storage)
-        run: |
-          set -euo pipefail
-          session_secret="$(openssl rand -hex 32)"
-          anti_abuse_secret="$(openssl rand -hex 32)"
-          echo "::add-mask::${session_secret}"
-          echo "::add-mask::${anti_abuse_secret}"
-          echo "LIVE_E2E_AUTH_SESSION_SECRET=${session_secret}" \
-            >> "$GITHUB_ENV"
-
-          kubectl create namespace "${E2E_NAMESPACE}"
-          kubectl -n "${E2E_NAMESPACE}" create secret generic \
-            free-e2e-runtime \
-            --from-literal=auth-session-secret="${session_secret}" \
-            --from-literal=anti-abuse-hmac-secret="${anti_abuse_secret}" \
-            --from-literal=turnstile-secret-key=free-e2e-test-secret \
-            --dry-run=client -o yaml |
-            kubectl apply -f -
-
-          # values-ci-k3d.yaml swaps the profile's Neon + OpenRouter for the
-          # test-only JSON + mock-AI pair and points both auth blocks at the
-          # free-e2e-runtime Secret above, so only the per-run images are set
-          # here.
-          helm upgrade --install "${E2E_RELEASE}" ./helm/sre-simulator \
-            --namespace "${E2E_NAMESPACE}" \
-            --values ./helm/sre-simulator/values.yaml \
-            --values ./helm/sre-simulator/values-oci.yaml \
-            --values ./helm/sre-simulator/values-ci-k3d.yaml \
-            --set-string "fullnameOverride=${E2E_RELEASE}" \
-            --set-string "frontend.image.repository=sre-simulator-frontend" \
-            --set-string "frontend.image.tag=pr" \
-            --set frontend.image.pullPolicy=Never \
-            --set-string "backend.image.repository=sre-simulator-backend" \
-            --set-string "backend.image.tag=pr" \
-            --set backend.image.pullPolicy=Never \
-            --wait --timeout 10m
-
-      - name: Assert the OCI profile's storage actually bound
-        run: |
-          set -euo pipefail
-          # values-oci.yaml sets storage.storageClass: local-path, and this
-          # gate exists to be the regression test for that file. Keep the PVC
-          # enabled: with storage.enabled=false the backend runs on an
-          # emptyDir and the profile's storage setting is never exercised.
-          #
-          # helm --wait does not wait on a PVC, and local-path binds
-          # WaitForFirstConsumer, so this reads the bound state rather than
-          # assuming the deploy implies it.
-          phase="$(kubectl -n "${E2E_NAMESPACE}" get pvc \
-            "${E2E_RELEASE}-data" -o jsonpath='{.status.phase}' || true)"
-          class="$(kubectl -n "${E2E_NAMESPACE}" get pvc \
-            "${E2E_RELEASE}-data" -o jsonpath='{.spec.storageClassName}' \
-            || true)"
-          echo "PVC ${E2E_RELEASE}-data: phase=${phase} class=${class}"
-          if [[ "${phase}" != "Bound" ]]; then
-            echo "::error::OCI profile PVC is ${phase:-absent}, not Bound."
-            exit 1
-          fi
-          if [[ "${class}" != "local-path" ]]; then
-            echo "::error::PVC class is '${class}', expected local-path."
-            exit 1
-          fi
-
-      - name: Wait for ingress to answer
-        run: |
-          set -euo pipefail
-          ready=0
-          for _ in $(seq 1 60); do
-            if curl -fsS -H "Host: ${E2E_HOST}" http://127.0.0.1/ \
-              >/dev/null; then
-              ready=1
-              break
-            fi
-            sleep 5
-          done
-          if [[ "${ready}" -ne 1 ]]; then
-            echo "::error::Ingress did not answer on http://${E2E_HOST}/"
-            exit 1
-          fi
-
-      - name: Install Playwright Chromium
-        run: make test-e2e-install
-
-      - name: Run browser E2E
+      # Everything from here to the cluster's deletion is the same script a
+      # laptop runs as `make test-e2e-local`, so the two cannot drift. It
+      # reads K3S_IMAGE from versions.env itself, generates every secret it
+      # uses, and deletes the cluster on exit. Only the image build stays
+      # above, to keep the free-e2e-* GHA layer cache.
+      - name: Run the browser gate (make test-e2e-local)
         env:
-          # Derived from E2E_HOST so the gate host has exactly one definition
-          # in this workflow. It has to stay a *.localhost name; see the
-          # E2E_HOST comment above.
-          LIVE_E2E_BASE_URL: http://${{ env.E2E_HOST }}
-        run: make test-e2e-live
-
-      - name: Helm test
-        run: |
-          set -euo pipefail
-          helm test "${E2E_RELEASE}" \
-            --namespace "${E2E_NAMESPACE}" \
-            --logs \
-            --timeout 4m
-
-      - name: Start Postgres in the cluster
-        run: |
-          set -euo pipefail
-          # values-oci.yaml's real database is Neon, which is external and
-          # needs a credential no PR run may hold, so an in-cluster
-          # postgres:17-alpine stands in for it. What this phase gates is the
-          # chart-side wiring - database.driver reaching STORAGE_BACKEND, the
-          # DATABASE_URL secret, and initStorage() running its migrations
-          # from inside the pod. integration-test-postgres covers none of
-          # that: it drives the stores directly and never boots the chart.
-          pg_password="$(openssl rand -hex 16)"
-          echo "::add-mask::${pg_password}"
-          # Built in two steps on purpose. A single line would not fit, and
-          # folding it in YAML would join the halves with a space, silently
-          # corrupting the URL.
-          pg_url="postgres://sresimulator:${pg_password}"
-          pg_url="${pg_url}@free-e2e-postgres:5432/sresimulator"
-          kubectl -n "${E2E_NAMESPACE}" create secret generic \
-            free-e2e-postgres \
-            --from-literal=postgres-password="${pg_password}" \
-            --from-literal=connection-string="${pg_url}" \
-            --dry-run=client -o yaml |
-            kubectl apply -f -
-          kubectl -n "${E2E_NAMESPACE}" apply -f - <<'MANIFEST'
-          apiVersion: apps/v1
-          kind: Deployment
-          metadata:
-            name: free-e2e-postgres
-          spec:
-            replicas: 1
-            selector:
-              matchLabels:
-                app: free-e2e-postgres
-            template:
-              metadata:
-                labels:
-                  app: free-e2e-postgres
-              spec:
-                containers:
-                  - name: postgres
-                    image: postgres:17-alpine
-                    env:
-                      - name: POSTGRES_USER
-                        value: sresimulator
-                      - name: POSTGRES_DB
-                        value: sresimulator
-                      - name: PGDATA
-                        value: /var/lib/postgresql/data/pgdata
-                      - name: POSTGRES_PASSWORD
-                        valueFrom:
-                          secretKeyRef:
-                            name: free-e2e-postgres
-                            key: postgres-password
-                    ports:
-                      - containerPort: 5432
-                    readinessProbe:
-                      exec:
-                        command:
-                          - pg_isready
-                          - -U
-                          - sresimulator
-                          - -d
-                          - sresimulator
-                      initialDelaySeconds: 5
-                      periodSeconds: 5
-                    volumeMounts:
-                      - name: data
-                        mountPath: /var/lib/postgresql/data
-                volumes:
-                  - name: data
-                    emptyDir: {}
-          ---
-          apiVersion: v1
-          kind: Service
-          metadata:
-            name: free-e2e-postgres
-          spec:
-            selector:
-              app: free-e2e-postgres
-            ports:
-              - port: 5432
-                targetPort: 5432
-          MANIFEST
-          kubectl -n "${E2E_NAMESPACE}" rollout status \
-            deploy/free-e2e-postgres --timeout=180s
-
-      - name: Redeploy on the Postgres backend
-        run: |
-          set -euo pipefail
-          # --reuse-values keeps the entire flag set the first deploy already
-          # proved, so the storage backend is the only difference between the
-          # two releases. allowDeployedJsonStorageForTests goes back to false
-          # deliberately: with a real database attached, a silent fall back
-          # to the JSON stores would make every assertion below vacuous.
-          #
-          # This phase has to stay after the PVC assertion, not before it:
-          # templates/pvc.yaml renders only when database.enabled is false,
-          # so the redeploy deletes the claim. Measured on k3d - the release
-          # goes from 8 rendered resources to 7 and the backend loses its
-          # /data mount, which is the chart working as intended and not
-          # something to wait on here.
-          helm upgrade "${E2E_RELEASE}" ./helm/sre-simulator \
-            --namespace "${E2E_NAMESPACE}" \
-            --reuse-values \
-            --set database.enabled=true \
-            --set-string database.driver=postgres \
-            --set-string database.existingSecretName=free-e2e-postgres \
-            --set backend.allowDeployedJsonStorageForTests=false \
-            --wait --timeout 5m
-
-      - name: Assert the backend really is on Postgres
-        run: |
-          set -euo pipefail
-          # Read what changed state, not what describes it. A Deployment spec
-          # carrying STORAGE_BACKEND=postgres proves only that helm rendered
-          # it; these read the running pod's own log and then the database it
-          # wrote to.
-          # Pick the pod explicitly. `kubectl logs deployment/...` chooses an
-          # arbitrary pod when more than one matches, and the JSON-storage
-          # pod is still terminating right after the upgrade, so the
-          # deployment form can replay the previous release's log and report
-          # success whatever the new pod did. Proven by control: with the
-          # backend reverted to JSON storage the deployment form still
-          # passed every assertion below.
-          backend_pod="$(kubectl -n "${E2E_NAMESPACE}" get pod \
-            -l app.kubernetes.io/component=backend \
-            --field-selector=status.phase=Running \
-            --sort-by=.metadata.creationTimestamp \
-            -o jsonpath='{.items[-1:].metadata.name}')"
-          echo "backend pod: ${backend_pod}"
-          log="$(kubectl -n "${E2E_NAMESPACE}" logs "${backend_pod}" \
-            --tail=400)"
-          for line in \
-            "[storage] Postgres connection verified" \
-            "[storage] migrations complete" \
-            "[storage] backend=postgres ready"; do
-            if ! grep -qF "${line}" <<<"${log}"; then
-              echo "::error::backend log is missing: ${line}"
-              tail -50 <<<"${log}"
-              exit 1
-            fi
-          done
-
-          pg_pod="$(kubectl -n "${E2E_NAMESPACE}" get pod \
-            -l app=free-e2e-postgres \
-            -o jsonpath='{.items[0].metadata.name}')"
-          run_sql() {
-            kubectl -n "${E2E_NAMESPACE}" exec "${pg_pod}" -- \
-              psql -U sresimulator -d sresimulator -tAc "$1"
-          }
-
-          # _migrations is written by the backend's own pool, so a row here
-          # is the one thing in this phase that proves a write reached the
-          # database rather than only that the app said it had.
-          applied="$(run_sql "SELECT name FROM _migrations ORDER BY name")"
-          echo "applied migrations: ${applied}"
-          if ! grep -qF "001_init.sql" <<<"${applied}"; then
-            echo "::error::the backend recorded no migration"
-            exit 1
-          fi
-
-          for table in sessions leaderboard_entries gameplay_metrics \
-            players anonymous_trial_claims; do
-            sql="SELECT to_regclass('public.${table}') IS NOT NULL"
-            if [[ "$(run_sql "${sql}")" != "t" ]]; then
-              echo "::error::table ${table} is absent after migration"
-              exit 1
-            fi
-          done
-
-      - name: Helm test (Postgres backend)
-        run: |
-          set -euo pipefail
-          helm test "${E2E_RELEASE}" \
-            --namespace "${E2E_NAMESPACE}" \
-            --logs \
-            --timeout 4m
-
-      - name: Collect diagnostics
-        if: failure()
-        run: |
-          set -uo pipefail
-          echo "--- ingress ---"
-          kubectl -n "${E2E_NAMESPACE}" get ingress -o wide || true
-          echo "--- workloads ---"
-          kubectl -n "${E2E_NAMESPACE}" get \
-            deploy,pod,svc,endpoints -o wide || true
-          echo "--- pod detail ---"
-          kubectl -n "${E2E_NAMESPACE}" describe pods || true
-          echo "--- frontend logs ---"
-          kubectl -n "${E2E_NAMESPACE}" logs \
-            "deployment/${E2E_RELEASE}-frontend" --tail=200 || true
-          echo "--- backend logs ---"
-          kubectl -n "${E2E_NAMESPACE}" logs \
-            "deployment/${E2E_RELEASE}-backend" --tail=200 || true
-          echo "--- traefik logs ---"
-          kubectl -n kube-system logs deploy/traefik --tail=200 || true
-          echo "--- postgres logs ---"
-          kubectl -n "${E2E_NAMESPACE}" logs \
-            deploy/free-e2e-postgres --tail=100 || true
-          # `helm test --logs` prints only the test container, which never
-          # starts when the wait-for-network-policy init container times out.
-          echo "--- helm test pod logs (all containers) ---"
-          kubectl -n "${E2E_NAMESPACE}" logs "${E2E_RELEASE}-test" \
-            --all-containers=true --tail=200 || true
+          E2E_SKIP_BUILD: "1"
+        run: make test-e2e-local
 
       - name: Upload E2E artifacts
         if: always()
@@ -2225,10 +1858,6 @@ jobs:
           path: data/playwright-live-e2e*
           if-no-files-found: ignore
           retention-days: 7
-
-      - name: Delete k3d cluster
-        if: always()
-        run: k3d cluster delete "${K3D_CLUSTER}" || true
 
   ci-gate:
     if: always()

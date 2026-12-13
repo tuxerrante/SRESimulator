@@ -18,8 +18,8 @@ LIVE_E2E_ARTIFACT_DIR ?= data/playwright-live-e2e
 LIVE_E2E_VIEWER_PREFIX ?= live-e2e
 
 .PHONY: fmt lint lint-unused-exports lint-hooks security test test-shell test-integration test-infra \
-        test-e2e-install test-e2e-live test-postgres test-mssql test-smoke-mssql test-smoke-postgres \
-        check
+        test-e2e-install test-e2e-live test-e2e-local test-postgres test-mssql test-smoke-mssql \
+        test-smoke-postgres check
 
 # terraform fmt -recursive from infra/ covers the nested infra/oci/ root too.
 fmt: ## Auto-fix formatting: eslint, markdownlint, terraform fmt (both roots)
@@ -157,6 +157,11 @@ test-e2e-live: ## Run parallel live browser users across every platform path
 		LIVE_E2E_ARTIFACT_DIR="$(LIVE_E2E_ARTIFACT_DIR)" \
 		LIVE_E2E_VIEWER_PREFIX="$(LIVE_E2E_VIEWER_PREFIX)" \
 		node scripts/playwright-live-e2e.mjs
+
+# The free-e2e CI job runs this same target, so a local run and the gate
+# cannot drift. Needs docker, k3d, helm, kubectl and `make install`.
+test-e2e-local: ## Run the free-e2e browser gate on a throwaway local k3d cluster (KEEP=1 keeps it)
+	bash scripts/e2e-local.sh
 
 test-postgres: dev-db ## Run the store contract suite against the local Postgres container
 	cd $(BACKEND_DIR) && STORAGE_BACKEND=postgres \

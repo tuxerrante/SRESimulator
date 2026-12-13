@@ -162,6 +162,8 @@ without exception:
 
 - Every pull request, Dependabot and forks included, must pass `free-e2e`
   (k3d, mock AI, no credentials) as reported by the required `ci-gate` check.
+- `make test-e2e-local` runs the same gate on your machine (docker, k3d, helm,
+  kubectl; `KEEP=1` keeps the cluster). The CI job calls that target too.
 - A pull request whose gate is pending or failing, or skipped for any reason
   other than the inert-diff classification, is not merge-ready.
 
