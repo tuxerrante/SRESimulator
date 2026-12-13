@@ -3,6 +3,32 @@ import type { AiRoute } from "../token-logger";
 export interface AiTextMessage {
   role: "user" | "assistant";
   content: string;
+  /**
+   * A tool call this assistant turn made alongside its text. A transport that
+   * offers tools replays it as the provider's own tool-call message plus the
+   * tool's acknowledgement, so the history shows the model calling the tool
+   * the way it is asked to. Ignored when the request offers no tools.
+   */
+  toolCall?: AiToolCallRecord;
+}
+
+export interface AiToolCallRecord {
+  name: string;
+  /** The call's JSON arguments, as a string. */
+  arguments: string;
+}
+
+/** A function the model may call, in the OpenAI `tools` shape. */
+export interface AiToolDefinition {
+  name: string;
+  description: string;
+  /** JSON Schema for the arguments. */
+  parameters: Record<string, unknown>;
+  /**
+   * The tool result the transport sends back for a call to this tool, in
+   * history and in the follow-up request after a reply that was only a call.
+   */
+  ack: string;
 }
 
 export interface AiCompactionMeta {
@@ -24,6 +50,14 @@ export interface AiTextRequest {
    * share, so retries cannot carry a viewer past it unnoticed.
    */
   budgetViewerKey?: string;
+  /**
+   * Functions the model may call. Only the streaming OpenAI-compatible
+   * transport sends them (see `AiProviderAdapter.supportsTools`); the others
+   * ignore the field.
+   */
+  tools?: AiToolDefinition[];
+  /** Left unset, the provider's default (`auto`) applies whenever tools are sent. */
+  toolChoice?: "none";
   /** @internal Override the reasoning effort on retry. */
   _reasoningEffortOverride?: string;
   /**
@@ -80,6 +114,19 @@ export class AiReasoningExhaustedError extends Error {
 
 export class AiReasoningRetryEvent {
   readonly type = "reasoning-retry" as const;
+}
+
+/**
+ * A complete tool call the model made, yielded by a streaming transport once
+ * the stream has finished. The arguments are the raw JSON string, unvalidated:
+ * the caller owns the tool's schema.
+ */
+export class AiToolCallEvent {
+  readonly type = "tool-call" as const;
+  constructor(
+    readonly name: string,
+    readonly args: string,
+  ) {}
 }
 
 /**

@@ -162,10 +162,10 @@ function controlledAzureStreamResponse(
   };
 }
 
-async function collectStream(
-  stream: AsyncGenerator<string | AiReasoningRetryEvent, void, void>,
-): Promise<Array<string | AiReasoningRetryEvent>> {
-  const chunks: Array<string | AiReasoningRetryEvent> = [];
+async function collectStream<T>(
+  stream: AsyncGenerator<T, void, void>,
+): Promise<T[]> {
+  const chunks: T[] = [];
   for await (const chunk of stream) {
     chunks.push(chunk);
   }

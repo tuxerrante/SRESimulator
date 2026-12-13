@@ -16,14 +16,31 @@ export {
   AiReasoningExhaustedError,
   AiReasoningRetryEvent,
   AiThrottledError,
+  AiToolCallEvent,
 } from "./ai-providers/types";
 export type {
   AiCompactionMeta,
   AiTextMessage,
   AiTextRequest,
+  AiToolDefinition,
 } from "./ai-providers/types";
 
-import type { AiTextRequest } from "./ai-providers/types";
+import type { AiTextRequest, AiToolCallEvent } from "./ai-providers/types";
+import type { AiProvider } from "./ai-config";
+
+/**
+ * How a chat reply hands back its phase and scores: `tool`, as a call the
+ * model makes next to its text, or `markers`, as inline lines in the text.
+ * Tools are used wherever the provider's adapter streams them;
+ * `AI_TURN_FEEDBACK=markers` forces the inline markers everywhere, as a
+ * switch back for a model that turns out to handle tools badly.
+ */
+export type TurnFeedbackMode = "tool" | "markers";
+
+export function getTurnFeedbackMode(provider: AiProvider | undefined): TurnFeedbackMode {
+  if (process.env.AI_TURN_FEEDBACK?.trim().toLowerCase() === "markers") return "markers";
+  return provider && getProviderAdapter(provider)?.supportsTools ? "tool" : "markers";
+}
 
 export async function generateAiText(request: AiTextRequest): Promise<string> {
   const readiness = assertAiReadyForRuntime();
@@ -84,7 +101,7 @@ export function warmupAiModel(route: AiRoute = "command"): void {
 
 export async function* streamAiText(
   request: AiTextRequest
-): AsyncGenerator<string | AiReasoningRetryEvent, void, void> {
+): AsyncGenerator<string | AiReasoningRetryEvent | AiToolCallEvent, void, void> {
   const readiness = assertAiReadyForRuntime();
   const provider = getProviderAdapter(readiness.provider);
   try {

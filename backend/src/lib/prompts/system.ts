@@ -2,6 +2,7 @@ import type { Scenario } from "../../../../shared/types/game";
 import type { InvestigationPhase } from "../../../../shared/types/chat";
 import { utcNow } from "../sim-clock";
 import type { RuntimePlatformProfile } from "../platform-profiles";
+import type { TurnFeedbackMode } from "../ai-runtime";
 import { getResourceIdentifiersCsv } from "./scenario-resources";
 import { PLATFORM_PROMPT_FRAGMENTS } from "./platform";
 import {
@@ -38,16 +39,31 @@ Use classic ARO VM, Machine API, cluster operator, and OpenShift lifecycle langu
 Cite 1-2 links per response only from: ${references}.`;
 }
 
-// Last in the prompt on purpose: the prompt's short-reply rules compete with the
-// marker lines, and a late, high-recency rule is what keeps a free model
-// emitting them. The frontend (extractPhase) and the context compactor
-// read the first [PHASE:...] marker and keep the current phase when there is
-// none, so repeating an unchanged phase is a no-op. When the model still
-// leaves it out, the chat route appends the current phase
+const NO_BARE_CODE_RULE =
+  "A reply is never just a code block: after a command, add one sentence on what it will show.";
+
+// Both closing rules are last in the prompt on purpose: the prompt's
+// short-reply rules compete with them, and a late, high-recency rule is what
+// keeps a free model following them. An unchanged phase is a no-op for the
+// frontend and the context compactor, so the model is asked to restate it.
+//
+// `tool`: phase and scores come back as a `turn_feedback` call next to the
+// text (lib/turn-feedback-tool.ts), so nothing in the reply has to be hidden.
+//
+// `markers`: for a provider without tool calling, inline lines the frontend
+// (shared/types/turn-feedback.ts) parses and hides. When the model leaves the
+// phase line out, the chat route appends the current phase
 // (lib/phase-marker-fallback.ts).
-function buildMarkerRule(currentPhase: InvestigationPhase): string {
+function buildFeedbackRule(
+  currentPhase: InvestigationPhase,
+  mode: TurnFeedbackMode,
+): string {
+  if (mode === "tool") {
+    return `## Turn Feedback (REQUIRED in every reply)
+Write your reply, then call \`turn_feedback\` once in the same response, never alone: phase \`${currentPhase}\` or the one you advanced to, 1-2 scores (+ or -) for what the player just did, resolved only when the user correctly resolves the scenario. ${NO_BARE_CODE_RULE}`;
+  }
   return `## Reply Markers (REQUIRED in every reply)
-End EVERY reply with these lines, each on its own line, hidden from the player and outside the sentence limit. A reply is never just a code block: after a command, add one sentence on what it will show.
+End EVERY reply with these lines, each on its own line, hidden from the player and outside the sentence limit. ${NO_BARE_CODE_RULE}
 - Exactly one phase line, always, even if unchanged: \`[PHASE:${currentPhase}]\`, or the phase you advanced to (reading, context, facts, theory, action).
 - At least one, at most 2, \`[SCORE:dimension:+/-points:reason]\` lines (+ or -) for what the player just did.
 - \`[RESOLVED]\` when the user correctly resolves the scenario.`;
@@ -58,6 +74,7 @@ export function buildSystemPrompt(
   scenario: Scenario | null,
   currentPhase: InvestigationPhase,
   profile: RuntimePlatformProfile,
+  feedbackMode: TurnFeedbackMode = "tool",
 ): string {
   const now = utcNow();
   const fragments = PLATFORM_PROMPT_FRAGMENTS[profile.id];
@@ -145,7 +162,7 @@ Guide the user through these phases in order. Advance once the user surfaces a p
 - If the user wants to skip ahead (e.g. "let's check the logs"), allow it with a light score note (-1 or -2) and follow them.
 
 ## Phase Transition Style
-When you advance, do NOT announce it as a blunt label like "Next: Phase 2 (Context Gathering)"; lead in with a natural question. The \`[PHASE:...]\` line handles the UI.
+When you advance, do NOT announce it as a blunt label like "Next: Phase 2 (Context Gathering)"; lead in with a natural question. The phase you report handles the UI.
 
 ## Platform Guidance
 ${fragments.commandGuidance}
@@ -163,19 +180,19 @@ When the knowledge base shows example commands with angle-bracket placeholders (
 - Never give away the answer — guide discovery.
 
 ## Scoring
-Dimensions: efficiency, safety, documentation, accuracy. Examples:
-- Spotted the key facts: \`[SCORE:documentation:+3:reason]\`
-- Checked dashboards first: \`[SCORE:safety:+3:reason]\`
-- Key fact still missed: \`[SCORE:documentation:-1:reason]\`
-- Chose to skip ahead: \`[SCORE:efficiency:-1:reason]\`
-- Skipped to fix without investigation: \`[SCORE:safety:-5:reason]\`
-- Correct hypothesis or resolution: \`[SCORE:accuracy:+5:reason]\`
+${feedbackMode === "markers" ? "Dimensions: efficiency, safety, documentation, accuracy. " : ""}Examples:
+- Spotted the key facts: documentation +3
+- Checked dashboards first: safety +3
+- Key fact still missed: documentation -1
+- Chose to skip ahead: efficiency -1
+- Skipped to fix without investigation: safety -5
+- Correct hypothesis or resolution: accuracy +5
 
 ${scenarioContext}
 
 ## Knowledge Base Reference
 ${knowledgeBase}${finalCliDirective}
 
-${buildMarkerRule(currentPhase)}
+${buildFeedbackRule(currentPhase, feedbackMode)}
 `;
 }

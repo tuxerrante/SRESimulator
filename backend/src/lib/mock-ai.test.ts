@@ -10,7 +10,9 @@ import {
   generateMockScenario,
   generateMockChatResponse,
   generateMockCommandOutput,
+  generateMockTurnFeedback,
 } from "./mock-ai";
+import { sanitizeTurnFeedback } from "../../../shared/types/turn-feedback";
 
 describe("generateMockScenario", () => {
   it("returns a valid scenario for each difficulty", () => {
@@ -81,19 +83,32 @@ describe("generateMockScenario", () => {
 });
 
 describe("generateMockChatResponse", () => {
-  it("includes phase and score markers", () => {
-    const response = generateMockChatResponse("context");
-    expect(response).toContain("[PHASE:context]");
-    expect(response).toContain("[SCORE:efficiency:+1:");
+  it("carries no inline markers: phase and score travel as turn feedback", () => {
+    const response = generateMockChatResponse();
     expect(response).toContain("Mock AI mode is enabled");
+    expect(response).not.toMatch(/\[(PHASE|SCORE)[^\]]*\]|\[RESOLVED\]/);
+  });
+});
+
+describe("generateMockTurnFeedback", () => {
+  it("restates the phase and scores the mock turn in the tool's validated shape", () => {
+    const feedback = generateMockTurnFeedback("context");
+    expect(feedback).toEqual({
+      phase: "context",
+      scores: [{ dimension: "efficiency", points: 1, reason: "Validated mock AI chat path" }],
+      resolved: false,
+    });
+    // The same validator a live tool call goes through accepts it unchanged.
+    expect(sanitizeTurnFeedback(feedback)).toEqual(feedback);
   });
 
   it("falls back to reading when phase is falsy", () => {
-    const response = generateMockChatResponse(
-      "" as unknown as "reading"
-    );
-    expect(response).toContain("[PHASE:reading]");
+    const feedback = generateMockTurnFeedback("" as unknown as "reading");
+    expect(feedback.phase).toBe("reading");
   });
+});
+
+describe("generateMockChatResponse per platform", () => {
 
   it.each([
     ["aks", "```kubectl", "kubectl get nodes", "azure/aks/"],
@@ -102,7 +117,7 @@ describe("generateMockChatResponse", () => {
   ] as const)(
     "includes a safe command and reference for %s",
     (platform, fence, command, reference) => {
-      const response = generateMockChatResponse("facts", platform);
+      const response = generateMockChatResponse(platform);
       expect(response).toContain(fence);
       expect(response).toContain(command);
       expect(response).toContain(reference);

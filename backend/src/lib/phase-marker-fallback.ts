@@ -8,7 +8,8 @@ const VALID_PHASES: readonly InvestigationPhase[] = [
   "action",
 ];
 
-// The pattern frontend/src/lib/chat-markers.ts and the context compactor read.
+// The pattern shared/types/turn-feedback.ts reads for the frontend and the
+// context compactor.
 const PHASE_MARKER = /\[PHASE:\w+\]/;
 // A marker is short, so a tail this long always holds the part of one that a
 // chunk boundary cut off.

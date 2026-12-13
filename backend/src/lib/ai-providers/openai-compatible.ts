@@ -19,6 +19,7 @@ import {
   AiQuotaExhaustedError,
   AiReasoningExhaustedError,
   AiThrottledError,
+  AiToolCallEvent,
   type AiTextRequest,
   type OpenAiCompatibleTarget,
 } from "./types";
@@ -44,12 +45,102 @@ interface ChatResponse {
   };
 }
 
+/**
+ * One streamed fragment of a tool call. The first fragment of a call carries
+ * its `id` and `function.name`; the arguments JSON arrives as string pieces
+ * spread over any number of later fragments, matched up by `index`.
+ */
+interface ToolCallDelta {
+  index?: number;
+  id?: string;
+  function?: { name?: string; arguments?: string };
+}
+
 interface StreamChoice {
   finish_reason?: string | null;
   delta?: {
     content?: string | Array<{ text?: string }>;
     refusal?: string | null;
+    tool_calls?: ToolCallDelta[];
   };
+}
+
+// More slots than this is not a real response; it bounds what a malformed
+// `index` can allocate.
+const MAX_TOOL_CALL_SLOTS = 8;
+
+/**
+ * Reassembles streamed tool calls. A fragment without an `index` (some
+ * OpenAI-compatible upstreams leave it out) belongs to the call its `id`
+ * names, or to the newest call when it has neither. Exported for its tests.
+ */
+// ts-unused-exports:disable-next-line
+export function createToolCallAccumulator() {
+  const calls: Array<{ id?: string; name: string; args: string } | undefined> = [];
+  return {
+    add(deltas: ToolCallDelta[] | undefined): void {
+      if (!Array.isArray(deltas)) return;
+      for (const delta of deltas) {
+        if (typeof delta !== "object" || delta === null) continue;
+        let slot: number;
+        if (typeof delta.index === "number") {
+          slot = delta.index;
+        } else if (typeof delta.id === "string") {
+          const known = calls.findIndex((call) => call?.id === delta.id);
+          slot = known >= 0 ? known : calls.length;
+        } else {
+          slot = Math.max(0, calls.length - 1);
+        }
+        if (!Number.isInteger(slot) || slot < 0 || slot >= MAX_TOOL_CALL_SLOTS) continue;
+        const call = (calls[slot] ??= { name: "", args: "" });
+        if (typeof delta.id === "string" && !call.id) call.id = delta.id;
+        if (typeof delta.function?.name === "string" && !call.name) {
+          call.name = delta.function.name;
+        }
+        if (typeof delta.function?.arguments === "string") {
+          call.args += delta.function.arguments;
+        }
+      }
+    },
+    /** The calls with a name, in index order, restricted to `allowed` names. */
+    complete(allowed: ReadonlySet<string>): AiToolCallEvent[] {
+      return calls
+        .filter((call): call is { id?: string; name: string; args: string } =>
+          call !== undefined && allowed.has(call.name))
+        .map((call) => new AiToolCallEvent(call.name, call.args));
+    },
+  };
+}
+
+/**
+ * The wire messages for a request. When the request offers tools, an
+ * assistant turn that recorded a call to one of them goes out as the
+ * provider's tool-call message followed by that tool's acknowledgement.
+ */
+function toWireMessages(request: AiTextRequest): Array<Record<string, unknown>> {
+  const acks = new Map((request.tools ?? []).map((tool) => [tool.name, tool.ack]));
+  const wire: Array<Record<string, unknown>> = [
+    { role: "system", content: request.system },
+  ];
+  request.messages.forEach((message, index) => {
+    const ack = message.toolCall ? acks.get(message.toolCall.name) : undefined;
+    if (message.role !== "assistant" || !message.toolCall || ack === undefined) {
+      wire.push({ role: message.role, content: message.content });
+      return;
+    }
+    const id = `call_${index}`;
+    wire.push({
+      role: "assistant",
+      content: message.content || null,
+      tool_calls: [{
+        id,
+        type: "function",
+        function: { name: message.toolCall.name, arguments: message.toolCall.arguments },
+      }],
+    });
+    wire.push({ role: "tool", tool_call_id: id, content: ack });
+  });
+  return wire;
 }
 
 interface ChatStreamChunk {
@@ -155,18 +246,30 @@ async function runOpenAiCompatibleRequest(
       : { reasoning_effort: reasoningEffort };
   }
 
+  // Tools travel only with a streamed request: callOpenAiCompatible reads the
+  // reply text alone and has no use for a call.
+  const tools = stream && request.tools?.length ? request.tools : undefined;
   const body: Record<string, unknown> = {
     ...(target.modelField ? { [target.modelField]: target.modelValue } : {}),
-    messages: [
-      { role: "system", content: request.system },
-      ...request.messages.map((message) => ({
-        role: message.role,
-        content: message.content,
-      })),
-    ],
+    messages: toWireMessages({ ...request, tools }),
     ...(omitTemperature ? {} : { temperature: 0 }),
     ...effortBody,
     ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
+    // OpenRouter validates the tool schema on every request that carries
+    // tool messages, so the tools go out again with `tool_choice: "none"`.
+    ...(tools
+      ? {
+          tools: tools.map((tool) => ({
+            type: "function",
+            function: {
+              name: tool.name,
+              description: tool.description,
+              parameters: tool.parameters,
+            },
+          })),
+          ...(request.toolChoice ? { tool_choice: request.toolChoice } : {}),
+        }
+      : {}),
     [maxTokensField]: request.maxTokens,
   };
 
@@ -490,14 +593,16 @@ export async function callOpenAiCompatible(
 export async function* streamOpenAiCompatible(
   initialTarget: OpenAiCompatibleTarget,
   request: AiTextRequest,
-): AsyncGenerator<string, void, void> {
+): AsyncGenerator<string | AiToolCallEvent, void, void> {
   const { response, target, latencyStartMs, sentReasoningEffort } =
     await requestOpenAiCompatibleResponse(initialTarget, request, true);
   let finishReason: string | null | undefined;
   let usage: ChatResponse["usage"];
   let sawText = false;
+  let sawVisibleText = false;
   let refusal = "";
   let midStreamError: ChatStreamChunk["error"] | undefined;
+  const toolCalls = createToolCallAccumulator();
 
   for await (const chunk of parseOpenAiCompatibleStream(response, target.providerLabel, request.signal)) {
     if (chunk.usage) {
@@ -511,9 +616,11 @@ export async function* streamOpenAiCompatible(
     if (!firstChoice) continue;
 
     finishReason = firstChoice.finish_reason ?? finishReason;
+    toolCalls.add(firstChoice.delta?.tool_calls);
     const textChunk = extractOpenAiCompatibleTextContent(firstChoice.delta?.content);
     if (textChunk) {
       sawText = true;
+      if (textChunk.trim()) sawVisibleText = true;
       yield textChunk;
     }
 
@@ -597,6 +704,34 @@ export async function* streamOpenAiCompatible(
     return;
   }
 
+  // A call to a tool the request did not offer is dropped, so nothing below
+  // can replay it as history the provider would reject.
+  const calls = toolCalls.complete(new Set((request.tools ?? []).map((tool) => tool.name)));
+
+  // Whether a model writes its reply and calls a tool in the same response is
+  // up to the model. One that answered with the call alone gets the call's
+  // acknowledgement back and is asked again, with tools switched off, for the
+  // text the player is waiting on. It costs one more request, on those turns
+  // only, and that request is charged like any other resend (see
+  // runOpenAiCompatibleRequest).
+  if (calls.length > 0 && !sawVisibleText && request.toolChoice !== "none") {
+    yield* calls;
+    const [call] = calls;
+    console.warn(
+      `[ai-runtime] ${target.providerLabel} answered route=${request.route ?? "none"} with a tool call and no text; asking once more for the text`,
+    );
+    yield* streamOpenAiCompatible(target, {
+      ...request,
+      toolChoice: "none",
+      messages: [
+        ...request.messages,
+        { role: "assistant", content: "", toolCall: { name: call.name, arguments: call.args } },
+      ],
+    });
+    return;
+  }
+
+  yield* calls;
   if (sawText) return;
 
   const refusalText = refusal.trim();

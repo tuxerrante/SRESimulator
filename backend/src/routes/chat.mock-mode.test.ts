@@ -153,10 +153,20 @@ describe("POST /api/chat mock mode", () => {
 
     const parsed = JSON.parse(lines[0].slice(6));
     expect(parsed.text).toContain("Mock AI mode is enabled");
-    expect(parsed.text).toContain("[PHASE:reading]");
+    // The mock answers in the live tool's shape, so the browser gate covers
+    // the feedback frame the frontend scores from, not inline markers.
+    expect(parsed.text).not.toMatch(/\[(PHASE|SCORE)[^\]]*\]/);
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[1].slice(6))).toEqual({
+      feedback: {
+        phase: "reading",
+        scores: [{ dimension: "efficiency", points: 1, reason: "Validated mock AI chat path" }],
+        resolved: false,
+      },
+    });
   });
 
-  it("reflects the current phase in the response", async () => {
+  it("reflects the current phase in the feedback frame", async () => {
     const app = createApp();
     const res = await postSSE(app, "/api/chat", {
       sessionToken: "session-123",
@@ -165,7 +175,7 @@ describe("POST /api/chat mock mode", () => {
       currentPhase: "context",
     });
 
-    expect(res.rawBody).toContain("[PHASE:context]");
+    expect(res.rawBody).toContain('"feedback":{"phase":"context"');
   });
 
   it("rejects malformed scenario payloads", async () => {

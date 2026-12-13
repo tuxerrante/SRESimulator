@@ -307,7 +307,7 @@ You start at **0/100** and earn points through good investigation practices.
 
 ### How scoring works
 
-**AI-driven scoring:** The Dungeon Master evaluates your approach in real-time and awards/deducts points after each interaction using `[SCORE:dimension:+/-points:reason]` markers embedded in responses. These are parsed by the frontend and hidden from the user.
+**AI-driven scoring:** The Dungeon Master evaluates your approach in real time and awards or deducts points after each reply by calling a `turn_feedback` tool next to its text, so the score never travels inside the reply. A provider without tool calling falls back to `[SCORE:dimension:+/-points:reason]` markers that the frontend parses and hides. See [Turn feedback](AI_RUNTIME.md#turn-feedback-phase-and-score).
 
 **Automatic scoring:** The system also tracks behavior directly:
 
