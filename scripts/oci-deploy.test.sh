@@ -60,6 +60,23 @@ case "$*" in
     esac ;;
   "wait --for=delete "*)
     [ "${FAKE_WAIT_OK:-true}" = true ] || exit 1 ;;
+  # The maintenance banner: `get deployment` answers FAKE_BACKEND_DEPLOYED;
+  # `exec` logs its argv bracketed one per word to FAKE_EXEC_LOG, so empty and
+  # spaced arguments stay visible, and answers like the backend's script.
+  *" get deployment "*)
+    [ "${FAKE_BACKEND_DEPLOYED:-true}" = true ] || exit 1 ;;
+  *" exec deployment/"*)
+    for arg in "$@"; do printf '[%s]' "$arg"; done >>"${FAKE_EXEC_LOG:?}"
+    printf '\n' >>"$FAKE_EXEC_LOG"
+    case " $* " in
+      *"/maintenance.js on "*)
+        rc="${FAKE_EXEC_ON_RC:-0}"
+        [ "$rc" != 0 ] || echo "[maintenance] on until 2026-12-13T12:15:00.000Z (15 min, default)" ;;
+      *) rc="${FAKE_EXEC_OFF_RC:-0}"
+        [ "$rc" != 0 ] || echo "[maintenance] off" ;;
+    esac
+    [ "$rc" = 0 ] || echo "[maintenance] simulated failure" >&2
+    exit "$rc" ;;
   "get namespace "*|"create namespace "*|"delete namespace "*|*"apply"*) ;;
 esac
 EOF
@@ -79,6 +96,7 @@ EOF
 cat >"$BIN/helm" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"${FAKE_HELM_ARGS:?}"
+printf 'helm %s\n' "$1" >>"${FAKE_EXEC_LOG:?}"
 prev=""
 for arg in "$@"; do
   if [ "$prev" = "--values" ] && [ -f "$arg" ]; then cat "$arg" >>"${FAKE_HELM_VALUES:?}"; fi
@@ -107,7 +125,12 @@ cat >"$BIN/curl" <<'EOF'
 printf '%s\n' "$*" >>"${FAKE_CURL_LOG:?}"
 printf '200'
 EOF
-chmod +x "$BIN/kubectl" "$BIN/docker" "$BIN/helm" "$BIN/dig" "$BIN/terraform" "$BIN/curl"
+# sleep: only the maintenance banner's lead wait. Logs instead of waiting.
+cat >"$BIN/sleep" <<'EOF'
+#!/usr/bin/env bash
+printf 'sleep %s\n' "$*" >>"${FAKE_EXEC_LOG:?}"
+EOF
+chmod +x "$BIN/kubectl" "$BIN/docker" "$BIN/helm" "$BIN/dig" "$BIN/terraform" "$BIN/curl" "$BIN/sleep"
 
 export PATH="$BIN:$PATH"
 export KUBECONFIG="$TMP_DIR/kubeconfig"
@@ -117,6 +140,7 @@ export FAKE_HELM_ARGS="$TMP_DIR/helm-args.txt"
 export FAKE_HELM_VALUES="$TMP_DIR/helm-values.yaml"
 export FAKE_TF_LOG="$TMP_DIR/terraform.log"
 export FAKE_CURL_LOG="$TMP_DIR/curl.log"
+export FAKE_EXEC_LOG="$TMP_DIR/exec.log"
 
 # Each case runs in a fresh subshell that sources the helpers, as the Make
 # recipes do.
@@ -125,6 +149,7 @@ run_case() { # <output-file> <shell snippet>
   : >"$FAKE_LOG"
   : >"$FAKE_HELM_ARGS"
   : >"$FAKE_HELM_VALUES"
+  : >"$FAKE_EXEC_LOG"
   set +e
   (
     cd "$ROOT_DIR"
@@ -433,6 +458,85 @@ FAKE_DIG="$BOX_IP\n" FAKE_TF_IP="" run_case "$TMP_DIR/out" 'OCI_EDGE=direct oci_
 [ "$CASE_RC" -ne 0 ] || fail "unreadable Terraform state must fail"
 assert_contains "Cannot read public_ip" "$TMP_DIR/out"
 
+# --- maintenance banner -------------------------------------------------------
+
+ON_ARGV='[--context][sre-simulator-oci][-n][sre-simulator][exec][deployment/sre-simulator-backend][-c][backend][--][node][dist/backend/src/scripts/maintenance.js][on]'
+
+# On: the pinned context, the backend container, the image's own script, the
+# default expiry and copy as empty arguments, then the lead wait.
+# shellcheck disable=SC2016
+run_case "$TMP_DIR/out" 'oci_maintenance_begin sre-simulator; echo "on=$OCI_MAINTENANCE_ON until=$OCI_MAINTENANCE_UNTIL"'
+[ "$CASE_RC" -eq 0 ] || fail "oci_maintenance_begin must succeed: $(cat "$TMP_DIR/out")"
+assert_contains "${ON_ARGV}[][]" "$FAKE_EXEC_LOG"
+assert_contains "sleep 45" "$FAKE_EXEC_LOG"
+assert_contains "on=1 until=2026-12-13T12:15:00.000Z" "$TMP_DIR/out"
+
+# A message with spaces, quotes and $ reaches the script as one argument.
+# shellcheck disable=SC2016
+OCI_MAINTENANCE_MINUTES=30 OCI_MAINTENANCE_MESSAGE='DB "upgrade" $HOME; id' OCI_MAINTENANCE_LEAD_SECONDS=0 \
+  run_case "$TMP_DIR/out" 'oci_maintenance_begin sre-simulator'
+# shellcheck disable=SC2016
+assert_contains "${ON_ARGV}[30][DB \"upgrade\" \$HOME; id]" "$FAKE_EXEC_LOG"
+assert_not_contains "sleep" "$FAKE_EXEC_LOG"
+
+# A first deploy has no backend to ask: skipped with a message, nothing run.
+# shellcheck disable=SC2016
+FAKE_BACKEND_DEPLOYED=false run_case "$TMP_DIR/out" 'oci_maintenance_begin sre-simulator; echo "on=$OCI_MAINTENANCE_ON"'
+[ "$CASE_RC" -eq 0 ] || fail "a missing backend must not stop the deploy"
+assert_contains "No backend Deployment sre-simulator/sre-simulator-backend yet" "$TMP_DIR/out"
+assert_contains "on=0" "$TMP_DIR/out"
+[ ! -s "$FAKE_EXEC_LOG" ] || fail "nothing may be exec'd or awaited without a backend: $(cat "$FAKE_EXEC_LOG")"
+
+# A backend that predates the banner (exit 3) or any other failure: deploy on.
+# shellcheck disable=SC2016
+FAKE_EXEC_ON_RC=3 run_case "$TMP_DIR/out" 'oci_maintenance_begin sre-simulator; echo "on=$OCI_MAINTENANCE_ON"'
+[ "$CASE_RC" -eq 0 ] || fail "a failed switch-on must not stop the deploy"
+assert_contains "not switched on (exit 3); deploying without it" "$TMP_DIR/out"
+assert_contains "on=0" "$TMP_DIR/out"
+assert_not_contains "sleep" "$FAKE_EXEC_LOG"
+
+OCI_MAINTENANCE_BANNER=0 run_case "$TMP_DIR/out" 'oci_maintenance_begin sre-simulator'
+assert_contains "skipped (OCI_MAINTENANCE_BANNER=0)" "$TMP_DIR/out"
+assert_not_contains "get deployment" "$FAKE_LOG"
+
+for bad in OCI_MAINTENANCE_BANNER=yes OCI_MAINTENANCE_LEAD_SECONDS=1m OCI_MAINTENANCE_MINUTES=-5; do
+  run_case "$TMP_DIR/out" "$bad require_oci_maintenance_settings"
+  [ "$CASE_RC" -ne 0 ] || fail "$bad must be refused"
+done
+
+# A rollout that dies with the banner on leaves it on, says so, and keeps the
+# deploy's failure status.
+run_case "$TMP_DIR/out" 'set -e; oci_maintenance_begin sre-simulator; false'
+[ "$CASE_RC" -ne 0 ] || fail "the deploy's failure must survive the exit trap"
+assert_contains "still on; it clears itself at 2026-12-13T12:15:00.000Z" "$TMP_DIR/out"
+assert_contains "make oci-maintenance-off" "$TMP_DIR/out"
+
+# A finished rollout switches it off, and the trap stays quiet.
+run_case "$TMP_DIR/out" 'set -e; oci_maintenance_begin sre-simulator; oci_maintenance_end sre-simulator'
+[ "$CASE_RC" -eq 0 ] || fail "begin + end must succeed: $(cat "$TMP_DIR/out")"
+assert_contains "[node][dist/backend/src/scripts/maintenance.js][off]" "$FAKE_EXEC_LOG"
+assert_not_contains "still on" "$TMP_DIR/out"
+
+# A failed switch-off is reported, not fatal: the release is already out.
+FAKE_EXEC_OFF_RC=1 run_case "$TMP_DIR/out" 'set -e; oci_maintenance_begin sre-simulator; oci_maintenance_end sre-simulator; echo done'
+[ "$CASE_RC" -eq 0 ] || fail "a failed switch-off must not fail the deploy"
+assert_contains "still on; it clears itself at" "$TMP_DIR/out"
+assert_contains "done" "$TMP_DIR/out"
+
+# End without a begin that switched it on does nothing.
+run_case "$TMP_DIR/out" 'oci_maintenance_end sre-simulator'
+[ ! -s "$FAKE_EXEC_LOG" ] || fail "end must not run without a banner on"
+
+# Inside helm_deploy_sre: after the preflight, so a refused deploy shows no
+# banner, and before helm.
+FAKE_SECRETS="neon-db openrouter" run_case "$TMP_DIR/out" "$DEPLOY"
+[ "$CASE_RC" -ne 0 ] || fail "a missing auth secret must stop the deploy"
+[ ! -s "$FAKE_EXEC_LOG" ] || fail "a refused deploy must not switch the banner on"
+FAKE_SECRETS="$ALL_SECRETS" run_case "$TMP_DIR/out" "$DEPLOY"
+[ "$CASE_RC" -eq 0 ] || fail "deploy must succeed: $(cat "$TMP_DIR/out")"
+order="$(cut -c1-60 "$FAKE_EXEC_LOG" | sed -e 's/^\[--context.*/exec/' | tr '\n' ' ')"
+[ "$order" = "exec sleep 45 helm upgrade " ] || fail "expected on, lead, helm; got: $order"
+
 # --- recipes ----------------------------------------------------------------
 # The helpers above are only safe if the recipes call them in the right order.
 # Drive oci-down itself through make with the fake CLIs.
@@ -440,6 +544,7 @@ assert_contains "Cannot read public_ip" "$TMP_DIR/out"
 run_make() { # <output-file> <stdin> <make args...>
   local out=$1 input=$2; shift 2
   : >"$FAKE_LOG"
+  : >"$FAKE_EXEC_LOG"
   set +e
   # OCI_ENV_FILE: an operator's own .env.oci must not leak into these cases.
   printf '%s\n' "$input" | make -s -C "$ROOT_DIR" "$@" OCI_METADATA_FILE="$TMP_DIR/oci-route.env" \
@@ -561,6 +666,65 @@ refresh_direct ""
 [ "$CASE_RC" -eq 0 ] || fail "oci-refresh must pass its public probe: $(cat "$TMP_DIR/out")"
 assert_contains "Probe status: 200" "$TMP_DIR/out"
 assert_contains "https://sre.example.org/api/ai/probe" "$FAKE_CURL_LOG"
+# The banner frames the rollout: on and the lead wait before helm, off only
+# after the rollout wait and the probe.
+order="$(sed -E 's/^\[--context.*maintenance\.js\]\[(on|off)\].*/\1/' "$FAKE_EXEC_LOG" | tr '\n' ' ')"
+[ "$order" = "on sleep 45 helm upgrade off " ] || fail "expected on, lead, helm, off; got: $order"
+assert_not_contains "still on" "$TMP_DIR/out"
+
+# A failed public probe leaves the banner on and says when it clears.
+cat >"$BIN/curl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${FAKE_CURL_LOG:?}"
+printf '503'
+EOF
+refresh_direct ""
+[ "$CASE_RC" -ne 0 ] || fail "a failed public probe must fail oci-refresh"
+assert_contains "still on; it clears itself at 2026-12-13T12:15:00.000Z" "$TMP_DIR/out"
+assert_not_contains "[off]" "$FAKE_EXEC_LOG"
+cat >"$BIN/curl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${FAKE_CURL_LOG:?}"
+printf '200'
+EOF
+
+# The opt-out, and a typo in it refused before anything is deployed.
+OCI_MAINTENANCE_BANNER=0 refresh_direct ""
+[ "$CASE_RC" -eq 0 ] || fail "OCI_MAINTENANCE_BANNER=0 must deploy: $(cat "$TMP_DIR/out")"
+assert_not_contains "maintenance.js" "$FAKE_EXEC_LOG"
+OCI_MAINTENANCE_BANNER=yes refresh_direct ""
+[ "$CASE_RC" -ne 0 ] || fail "OCI_MAINTENANCE_BANNER=yes must be refused"
+assert_contains "OCI_MAINTENANCE_BANNER must be 0 or 1, got 'yes'" "$TMP_DIR/out"
+assert_not_contains "get nodes" "$FAKE_LOG"
+
+# The manual targets: same context guard, the message as one argument, read
+# from the environment rather than spliced into the recipe.
+FAKE_SERVER="https://127.0.0.1:6443" FAKE_CONTEXT="rancher-desktop" \
+  run_make "$TMP_DIR/out" "" oci-maintenance-on
+[ "$CASE_RC" -ne 0 ] || fail "oci-maintenance-on must refuse a non-OCI context"
+[ ! -s "$FAKE_EXEC_LOG" ] || fail "nothing may run on a non-OCI context"
+
+FAKE_SERVER="https://127.0.0.1:6443" \
+  run_make "$TMP_DIR/out" "" oci-maintenance-on MINUTES=40 MESSAGE='Moving to "v2"; back soon'
+[ "$CASE_RC" -eq 0 ] || fail "oci-maintenance-on must succeed: $(cat "$TMP_DIR/out")"
+assert_contains "${ON_ARGV}[40][Moving to \"v2\"; back soon]" "$FAKE_EXEC_LOG"
+assert_contains "[maintenance] on until" "$TMP_DIR/out"
+
+# A `$` survives when the message comes through the environment.
+# shellcheck disable=SC2016
+FAKE_SERVER="https://127.0.0.1:6443" MESSAGE='Costs $(FOO) and $HOME' \
+  run_make "$TMP_DIR/out" "" oci-maintenance-on
+# shellcheck disable=SC2016
+assert_contains "${ON_ARGV}[][Costs \$(FOO) and \$HOME]" "$FAKE_EXEC_LOG"
+
+FAKE_SERVER="https://127.0.0.1:6443" run_make "$TMP_DIR/out" "" oci-maintenance-off
+[ "$CASE_RC" -eq 0 ] || fail "oci-maintenance-off must succeed: $(cat "$TMP_DIR/out")"
+assert_contains "maintenance.js][off]" "$FAKE_EXEC_LOG"
+
+FAKE_SERVER="https://127.0.0.1:6443" FAKE_BACKEND_DEPLOYED=false \
+  run_make "$TMP_DIR/out" "" oci-maintenance-off
+[ "$CASE_RC" -ne 0 ] || fail "oci-maintenance-off must fail without a backend to ask"
+assert_contains "No backend Deployment" "$TMP_DIR/out"
 
 # A typo is refused before anything is deployed.
 refresh_direct yes

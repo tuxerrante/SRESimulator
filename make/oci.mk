@@ -19,7 +19,8 @@
 # hands azure-prod-deploy its own DB_SECRET_NAME. Precedence: command line,
 # environment, .env.oci, backend/.env.local, the defaults below.
 OCI_ENV_FILE ?= .env.oci
-override OCI_ENV_GOALS := oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status
+override OCI_ENV_GOALS := oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status \
+  oci-maintenance-on oci-maintenance-off
 # `\#` stays a backslash inside a function call from GNU make 4.3 on, and `#`
 # starts a comment there before it; a variable holding `#` works in both.
 override OCI_HASH := \#
@@ -98,11 +99,20 @@ OCI_MISSING_VARS = $(strip \
   $(if $(strip $(OCI_OPENROUTER_SECRET_NAME)),,OCI_OPENROUTER_SECRET_NAME) \
   $(if $(strip $(OCI_OPENROUTER_MODEL)),,OCI_OPENROUTER_MODEL))
 
+# Maintenance banner around oci-deploy / oci-refresh; see scripts/oci-deploy.sh.
+# Empty means the defaults there: on, 15 minutes, a 45-second lead.
+OCI_MAINTENANCE_BANNER ?=
+OCI_MAINTENANCE_MINUTES ?=
+OCI_MAINTENANCE_MESSAGE ?=
+OCI_MAINTENANCE_LEAD_SECONDS ?=
+
 export OCI_EDGE OCI_INGRESS_HOST OCI_PUBLIC_IP OCI_SKIP_PUBLIC_PROBE OCI_SECRETS_REPLACE
+export OCI_MAINTENANCE_BANNER OCI_MAINTENANCE_MINUTES OCI_MAINTENANCE_MESSAGE OCI_MAINTENANCE_LEAD_SECONDS
 export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQUIRED_PLATFORM OCI_KUBE_API_SERVER OCI_KUBE_CONTEXT
 export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_SECRET_KEY OCI_OPENROUTER_MODEL OCI_AUTH_SECRET_NAME OCI_OPENROUTER_MODEL_CHAT OCI_OPENROUTER_MODEL_COMMAND OCI_OPENROUTER_MODEL_SCENARIO OCI_OPENROUTER_MODEL_PROBE
 
-.PHONY: oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status oci-infra-bootstrap \
+.PHONY: oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status oci-maintenance-on \
+        oci-maintenance-off oci-infra-bootstrap \
         oci-infra-init oci-infra-plan oci-infra-rebuild oci-infra-apply oci-infra-destroy \
         oci-infra-output oci-ssh oci-kubeconfig
 
@@ -121,7 +131,7 @@ oci-deploy: ## Deploy released GHCR images to the OCI k3s box and print the publ
 	fi; \
 	export CLUSTER_FLAVOR=oci; \
 	. scripts/select-deploy.sh; \
-	require_oci_edge; require_oci_skip_public_probe; \
+	require_oci_edge; require_oci_skip_public_probe; require_oci_maintenance_settings; \
 	NS="$(OCI_NAMESPACE)"; \
 	TAG="$${TAG:-$(OCI_IMAGE_TAG)}"; \
 	PROBE_TOKEN="$$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"; \
@@ -134,6 +144,7 @@ oci-deploy: ## Deploy released GHCR images to the OCI k3s box and print the publ
 	mkdir -p "$$(dirname "$(OCI_METADATA_FILE)")"; \
 	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nEDGE=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$$OCI_EDGE" "oci" > "$(OCI_METADATA_FILE)"; \
 	oci_public_probe "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
+	oci_maintenance_end "$$NS"; \
 	echo "OCI deployment is ready."; \
 	echo "URL: $$DEPLOY_SCHEME://$$DEPLOY_HOST"; \
 	echo "Metadata saved to $(OCI_METADATA_FILE)"
@@ -155,7 +166,7 @@ oci-refresh: ## Redeploy the OCI namespace at TAG=... (defaults to the recorded 
 		RECORDED_EDGE="$$(sed -n 's/^EDGE=//p' "$(OCI_METADATA_FILE)")"; \
 	fi; \
 	$(if $(strip $(OCI_EDGE)),,OCI_EDGE="$${RECORDED_EDGE:-cloudflare}";) \
-	require_oci_edge; require_oci_skip_public_probe; \
+	require_oci_edge; require_oci_skip_public_probe; require_oci_maintenance_settings; \
 	TAG="$${TAG:-$${RECORDED_TAG:-$(OCI_IMAGE_TAG)}}"; \
 	PROBE_TOKEN="$$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"; \
 	echo "Refreshing namespace $$NS at tag $$TAG (edge $$OCI_EDGE)"; \
@@ -166,9 +177,29 @@ oci-refresh: ## Redeploy the OCI namespace at TAG=... (defaults to the recorded 
 	mkdir -p "$$(dirname "$(OCI_METADATA_FILE)")"; \
 	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nEDGE=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$$OCI_EDGE" "oci" > "$(OCI_METADATA_FILE)"; \
 	oci_public_probe "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
+	oci_maintenance_end "$$NS"; \
 	echo "OCI deployment refreshed."; \
 	echo "URL: $$DEPLOY_SCHEME://$$DEPLOY_HOST"; \
 	echo "Metadata saved to $(OCI_METADATA_FILE)"
+
+# MINUTES and MESSAGE reach the script as arguments, never as recipe or shell
+# text, so a message may hold quotes; the script refuses anything but one
+# printable line of up to 200 characters. make expands `$` in a command-line
+# value, so a message with `$` goes through the environment instead:
+# MESSAGE='...' make oci-maintenance-on.
+oci-maintenance-on: ## Show the red maintenance banner now (MINUTES=15 MESSAGE='...'); it clears itself after MINUTES
+	@set -eo pipefail; \
+	export CLUSTER_FLAVOR=oci; \
+	. scripts/select-deploy.sh; \
+	cluster_login; \
+	oci_maintenance "$(OCI_NAMESPACE)" on "$${MINUTES:-}" "$${MESSAGE:-}"
+
+oci-maintenance-off: ## Hide the maintenance banner now
+	@set -eo pipefail; \
+	export CLUSTER_FLAVOR=oci; \
+	. scripts/select-deploy.sh; \
+	cluster_login; \
+	oci_maintenance "$(OCI_NAMESPACE)" off
 
 oci-down: ## Delete the OCI namespace (REQUIRES CONFIRMATION – type namespace name)
 	@set -e; \
