@@ -7,7 +7,7 @@
     "min": "1.35",
     "max": "1.36"
   },
-  "description": "An outbound networking change has broken DNS resolution from CoreDNS, creating broad but diagnosable service lookup failures across the cluster.",
+  "description": "An egress change on the firewall path stopped DNS traffic from reaching the custom DNS servers configured on the virtual network, so CoreDNS upstream forwarding times out and service lookups fail across the cluster.",
   "incidentTicket": {
     "id": "IcM-260107",
     "severity": "Sev3",
@@ -25,9 +25,9 @@
     "nodeCount": 9,
     "status": "Degraded",
     "recentEvents": [
-      "{{minutesAgo:150}} - coredns: upstream queries timing out toward external resolver",
+      "{{minutesAgo:150}} - coredns: upstream queries timing out toward the custom virtual network DNS server",
       "{{minutesAgo:62}} - kubelet: readiness probes failing for services that depend on DNS resolution",
-      "{{minutesAgo:14}} - cluster network team notes egress path change before error burst"
+      "{{minutesAgo:14}} - cluster network team notes a firewall rule change on the egress path before the error burst"
     ],
     "alerts": [
       {
