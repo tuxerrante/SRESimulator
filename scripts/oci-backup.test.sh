@@ -331,6 +331,17 @@ for target in "FAKE_DOCKER_ENDPOINT=unix:///var/run/docker.sock" "DOCKER_HOST=tc
   assert_work_dir_removed
 done
 
+# DOCKER_CONTEXT wins over DOCKER_HOST in docker, so a local DOCKER_HOST does
+# not excuse a remote DOCKER_CONTEXT: the named context is inspected too.
+reset_fakes
+env DOCKER_HOST=unix:///var/run/docker.sock DOCKER_CONTEXT=prod-box \
+  FAKE_DOCKER_ENDPOINT=ssh://sre@203.0.113.7 TMPDIR="$WORK_TMP" \
+  bash "$ROOT_DIR/scripts/oci-backup.sh" restore-drill >"$TMP_DIR/out" 2>&1 \
+  && fail "a remote DOCKER_CONTEXT next to a local DOCKER_HOST must be refused"
+assert_contains "restores only into a local throwaway container" "$TMP_DIR/out"
+assert_contains "docker context inspect --format {{.Endpoints.docker.Host}} prod-box" "$FAKE_LOG"
+assert_not_contains "op " "$FAKE_LOG"
+
 # The R2 endpoint may be plain http only on loopback (a local stand-in).
 reset_fakes
 OCI_BACKUP_R2_ENDPOINT=http://10.0.0.9:9000 run_backup "$TMP_DIR/out" restore-drill
@@ -344,5 +355,90 @@ OCI_BACKUP_OP_R2_READ_ITEM="op://vault/item with space" run_backup "$TMP_DIR/out
 [ "$CASE_RC" -ne 0 ] || fail "a reference with spaces must be refused"
 assert_contains "must be an op://vault/item/field reference" "$TMP_DIR/out"
 assert_not_contains "op read" "$FAKE_LOG"
+
+# --- restore drill: the archive header step -------------------------------------
+
+# Fakes that let the drill reach its header step. age writes FAKE_AGE_BYTES of
+# "plaintext". docker answers `pg_restore --list` with a header naming
+# FAKE_DUMP_SERVER; like the real one it stops reading stdin once it has the
+# table of contents, so a bare `pg_restore --list` on the pipe reads nothing,
+# while `sh -c 'cat >...'` takes the whole stream first. Starting the drill
+# server prints a marker and fails, which ends each case there.
+BIN2="$TMP_DIR/bin2"
+mkdir -p "$BIN2"
+cat >"$BIN2/op" <<'EOF'
+#!/usr/bin/env bash
+printf 'op %s\n' "$*" >>"${FAKE_LOG:?}"
+case "${@: -1}" in
+  */password) printf 'AGE-SECRET-KEY-1FAKE' ;;
+  *) printf 'fake-credential' ;;
+esac
+EOF
+cat >"$BIN2/rclone" <<'EOF'
+#!/usr/bin/env bash
+printf 'rclone %s\n' "$1" >>"${FAKE_LOG:?}"
+case "$1" in
+  lsf) echo "neon-20261213T031700Z.pgdump.age" ;;
+  copyto) printf 'ciphertext' >"$3" ;;
+esac
+EOF
+cat >"$BIN2/age" <<'EOF'
+#!/usr/bin/env bash
+printf 'age %s\n' "$1" >>"${FAKE_LOG:?}"
+head -c "${FAKE_AGE_BYTES:-100}" /dev/zero
+EOF
+cat >"$BIN2/docker" <<'EOF'
+#!/usr/bin/env bash
+printf 'docker %s\n' "$*" >>"${FAKE_LOG:?}"
+toc() {
+  printf ';\n;     dbname: app\n;     Dumped from database version: %s\n;     Dumped by pg_dump version: 18.7\n' \
+    "${FAKE_DUMP_SERVER:-18.1}"
+}
+case "$*" in
+  "context inspect"*) echo "unix:///var/run/docker.sock" ;;
+  *"sh -c cat >/tmp/archive && pg_restore --list /tmp/archive") cat >/dev/null; toc ;;
+  *" pg_restore --list") toc ;;
+  "run -d "*) echo "drill server start reached" >&2; exit 9 ;;
+  "rm -f -v "*) ;;
+  *) echo "unexpected docker call: $*" >&2; exit 2 ;;
+esac
+EOF
+chmod +x "$BIN2"/*
+
+run_drill() { # <output-file> [env assignment]...
+  local out=$1
+  shift
+  set +e
+  env PATH="$BIN2:$PATH" "$@" TMPDIR="$WORK_TMP" \
+    bash "$ROOT_DIR/scripts/oci-backup.sh" restore-drill >"$out" 2>&1
+  CASE_RC=$?
+  set -e
+}
+
+# A dump far larger than a pipe buffer passes the header step: the container
+# drains the stream, so age never gets SIGPIPE.
+reset_fakes
+run_drill "$TMP_DIR/out" FAKE_AGE_BYTES=4194304
+[ "$CASE_RC" -ne 0 ] || fail "the fake server start must stop the drill"
+assert_not_contains "cannot decrypt or read" "$TMP_DIR/out"
+assert_contains "database app, server 18.1, pg_dump 18.7" "$TMP_DIR/out"
+assert_contains "drill server start reached" "$TMP_DIR/out"
+assert_not_contains "AGE-SECRET-KEY" "$FAKE_LOG"
+assert_not_contains "AGE-SECRET-KEY" "$TMP_DIR/out"
+assert_work_dir_removed
+
+# A dump from Postgres 16 or older is refused with the reason, before any
+# server starts.
+reset_fakes
+run_drill "$TMP_DIR/out" FAKE_DUMP_SERVER=16.4
+[ "$CASE_RC" -ne 0 ] || fail "a Postgres 16 dump must be refused"
+assert_contains "the dump comes from Postgres 16; the drill restores dumps from Postgres 17 or newer" "$TMP_DIR/out"
+assert_not_contains "docker run -d" "$FAKE_LOG"
+
+# Postgres 17 is still restored, into a server of its own major.
+reset_fakes
+run_drill "$TMP_DIR/out" FAKE_DUMP_SERVER=17.6
+assert_contains "the server is docker.io/library/postgres:17-alpine" "$TMP_DIR/out"
+assert_contains "drill server start reached" "$TMP_DIR/out"
 
 echo "oci backup checks passed."

@@ -645,9 +645,13 @@ the dump predates, and ends with the time taken per phase. It refuses a
 and takes no database URL, so it cannot restore into production.
 
 The pinned postgres image restores into a server of its own major. A dump
-from an older Neon major restores into `postgres:<major>-alpine`, by tag; one
-from a newer major means `NEON_BACKUP_PG_IMAGE_TAG` is behind, and the
-nightly `pg_dump` fails with `server version mismatch` before then.
+from Neon Postgres 17 restores into `postgres:17-alpine`, by tag. The drill
+refuses a dump from 16 or older, because the pinned `pg_restore` writes SQL
+those servers reject. A dump from a newer major means
+`NEON_BACKUP_PG_IMAGE_TAG` is behind, and the nightly `pg_dump` fails with
+`server version mismatch` before then. The drill checks `DOCKER_HOST` and
+the docker context (`DOCKER_CONTEXT` or the current one), and both must be
+this machine.
 
 Run the drill after the first backup and after every bump of
 `NEON_BACKUP_PG_IMAGE_TAG` or `AGE_VERSION`, and write the total time down:

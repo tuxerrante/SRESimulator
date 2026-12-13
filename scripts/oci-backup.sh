@@ -34,6 +34,7 @@ BK_MANIFEST="$BK_ROOT_DIR/infra/oci/neon-backup.yaml"
 BK_MIGRATIONS_DIR="$BK_ROOT_DIR/backend/src/lib/storage/migrations-pg"
 BK_VERSIONS_FILE="${VERSIONS_FILE:-$BK_ROOT_DIR/versions.env}"
 BK_RUN_TIMEOUT_SECONDS="${OCI_BACKUP_RUN_TIMEOUT_SECONDS:-1200}"
+BK_DRILL_MIN_MAJOR=17
 
 die() {
   echo "error: $*" >&2
@@ -378,17 +379,23 @@ cmd_status() {
 # could be a shared or production host, so it is refused before anything is
 # downloaded or decrypted. Nothing here calls kubectl, and no database URL is
 # taken from the environment.
+#
+# Which endpoint docker uses depends on how DOCKER_HOST, DOCKER_CONTEXT and the
+# current context combine, so every one that is set must be local: DOCKER_HOST
+# itself, and the context named by DOCKER_CONTEXT (or the current one).
 require_local_docker() {
-  local host="${DOCKER_HOST:-}"
-  if [ -z "$host" ]; then
-    host="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" \
-      || die "cannot read the current docker context; is docker installed?"
-  fi
-  case "$host" in
-    unix://*|npipe://*) return 0 ;;
-    tcp://127.0.0.1:*|tcp://localhost:*|"tcp://[::1]:"*) return 0 ;;
-  esac
-  die "the drill restores only into a local throwaway container, but docker targets '$host'; nothing was downloaded."
+  local endpoints=() host
+  if [ -n "${DOCKER_HOST:-}" ]; then endpoints+=("$DOCKER_HOST"); fi
+  host="$(docker context inspect --format '{{.Endpoints.docker.Host}}' ${DOCKER_CONTEXT:+"$DOCKER_CONTEXT"} 2>/dev/null)" \
+    || die "cannot read docker context '${DOCKER_CONTEXT:-current}'; is docker installed?"
+  endpoints+=("$host")
+  for host in "${endpoints[@]}"; do
+    case "$host" in
+      unix://*|npipe://*) ;;
+      tcp://127.0.0.1:*|tcp://localhost:*|"tcp://[::1]:"*) ;;
+      *) die "the drill restores only into a local throwaway container, but docker targets '$host'; nothing was downloaded." ;;
+    esac
+  done
 }
 
 # Usage: op_read <reference> <what>
@@ -460,7 +467,12 @@ cmd_restore_drill() {
   BK_IDENTITY="$(op_read "$OCI_BACKUP_OP_AGE_KEY" "the age identity")"
   [[ "$BK_IDENTITY" == AGE-SECRET-KEY-* ]] || die "the age identity does not start with AGE-SECRET-KEY-"
   toc="$BK_WORK_DIR/toc.txt"
-  decrypt | docker run --rm -i --network none "$(pg_image)" pg_restore --list >"$toc" \
+  # The container takes the whole archive before pg_restore reads its header:
+  # `pg_restore --list` stops after the table of contents, and on a large dump
+  # that would close the pipe on age mid-stream and fail a good backup.
+  # shellcheck disable=SC2016 # expanded by the container's shell
+  decrypt | docker run --rm -i --network none "$(pg_image)" \
+      sh -c 'cat >/tmp/archive && pg_restore --list /tmp/archive' >"$toc" \
     || die "cannot decrypt or read $object"
   dumped_from="$(sed -n 's/^;[[:space:]]*Dumped from database version: //p' "$toc")"
   dumped_by="$(sed -n 's/^;[[:space:]]*Dumped by pg_dump version: //p' "$toc")"
@@ -468,6 +480,12 @@ cmd_restore_drill() {
   echo "   database $dbname, server $dumped_from, pg_dump $dumped_by"
   major="${dumped_from%%.*}"
   [[ "$major" =~ ^[0-9]+$ ]] || die "cannot read the server version from the archive header"
+  # pg_restore from the pinned image writes SQL (SET transaction_timeout, for
+  # one) that a Postgres 16 or older server rejects, and --exit-on-error stops
+  # there.
+  if [ "$major" -lt "$BK_DRILL_MIN_MAJOR" ]; then
+    die "the dump comes from Postgres $major; the drill restores dumps from Postgres $BK_DRILL_MIN_MAJOR or newer. Upgrade the Neon project, or restore by hand with a pg_restore of major $major."
+  fi
   server_image="$(pg_image)"
   if [ "$major" != "$(pg_image_major)" ]; then
     server_image="docker.io/library/postgres:${major}-alpine"
