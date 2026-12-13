@@ -169,7 +169,9 @@ API server rewritten to `https://127.0.0.1:6443` and the context named
 make oci-kubeconfig
 ```
 
-Port 6443 is closed at the NSG, so the API is reached through an SSH tunnel.
+Port 6443 is closed at the NSG, so the API is reached through an SSH tunnel;
+it replaces Tailscale, and there is no tailnet node on the box
+([why, and when to revisit](../../../infra/oci/README.md#operator-access-an-ssh-tunnel-not-tailscale)).
 Open it in a second terminal and leave it running:
 
 ```bash

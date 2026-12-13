@@ -103,6 +103,30 @@ cap is an availability *and* a billing risk. Cloudflare's proxy is the actual
 mitigation. Layered on top: Traefik `rateLimit` / `inFlightReq` middlewares,
 the application's own rate limiter, and Turnstile.
 
+### Operator access: an SSH tunnel, not Tailscale
+
+The Kubernetes API is reached through an SSH tunnel to the box
+(`make oci-kubeconfig` writes a kubeconfig for `https://127.0.0.1:6443`, and
+`ssh -N -L 6443:127.0.0.1:6443` carries it), with port 22 open in the NSG to
+the operator's own `/32` only and 6443 closed. The tunnel replaces Tailscale:
+there is no tailnet node on the box.
+
+- **Fewer moving parts.** sshd is already on the box and already the
+  break-glass path; the tunnel adds no daemon, no package and no second
+  identity to rotate.
+- **No third-party control plane.** A tailnet puts the coordination server
+  and its ACLs in the path to the API. With the tunnel the trust boundary is
+  the NSG rule and one SSH key.
+- **The cost, accepted.** Tailscale would need no inbound port at all; the
+  tunnel keeps port 22 open to one address. 6443 is closed to the internet
+  either way.
+
+Revisit it when the `/32` stops being stable (a home or mobile address that
+changes often enough that editing `ssh_allowed_cidrs` and re-applying becomes
+routine), when a second operator needs access (each would need their own
+address in the NSG and a key on the box), or when something other than a
+person, such as CI, has to reach the API.
+
 ### Why there is no IPv6
 
 This root is IPv4-only, and that is a decision rather than an omission.
