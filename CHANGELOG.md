@@ -7,6 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added (Unreleased)
+
+- `make oci-observability-secret`, `-deploy`, `-template`, `-status` and
+  `-down` ship the OCI box's k3s metrics and pod logs to Grafana Cloud with
+  `grafana/k8s-monitoring` (chart and Alloy image pinned in `versions.env`).
+  Metrics are allowlisted to about 500 series; logs are the app namespace plus
+  errors from `kube-system`, with provider error bodies, scenario titles,
+  session-token prefixes and IP addresses redacted on the node. The write token
+  reaches the cluster only from stdin. `make test-oci-observability` proves the
+  redaction in a real Alloy.
+
 ## [0.7.0] - 2026-12-13
 
 ### Added (0.7.0)

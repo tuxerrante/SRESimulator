@@ -2,7 +2,7 @@
 
 Operator runbook for the single-node k3s box on an OCI Always Free A1.Flex
 instance: build the box, reach its cluster, create the Secrets, deploy,
-verify, check costs. The Terraform root that builds the box, and why it is
+verify, check costs, ship metrics and logs. The Terraform root that builds the box, and why it is
 shaped the way it is, is described in
 [infra/oci/README.md](../../../infra/oci/README.md). The cloud-neutral runbook
 is [docs/OPERATIONS.md](../../OPERATIONS.md).
@@ -338,6 +338,116 @@ OpenRouter spend per key and model is on the
 [activity page](https://openrouter.ai/activity). Neon usage against the plan
 limits is in the Neon console ([plans](https://neon.com/pricing)).
 
+### 8. Ship metrics and logs to Grafana Cloud
+
+[grafana/k8s-monitoring](https://github.com/grafana/k8s-monitoring-helm)
+runs one Alloy pod on the box that scrapes the kubelet, cAdvisor,
+kube-state-metrics and node-exporter, tails pod logs, and pushes both to the
+Grafana Cloud stack, so dashboards and alerts outlive the box. Its settings
+are [helm/k8s-monitoring/values-oci.yaml](../../../helm/k8s-monitoring/values-oci.yaml);
+the chart and the Alloy image are pinned in
+[versions.env](../../../versions.env) (`K8S_MONITORING_CHART`,
+`ALLOY_IMAGE_TAG`).
+
+Once per stack, in Grafana Cloud: an access policy with only `metrics:write`
+and `logs:write` and a token for it, kept in the password manager. From the
+stack's Prometheus and Loki details pages, put the remote-write URL, the push
+URL and each numeric user (instance ID) into `.env.oci` as
+`OCI_GRAFANA_PROM_URL`, `OCI_GRAFANA_PROM_USER`, `OCI_GRAFANA_LOKI_URL` and
+`OCI_GRAFANA_LOKI_USER`. They are not secret, but they name the stack, so they
+stay out of the repository.
+
+The token reaches the cluster only through stdin. With the 1Password CLI:
+
+```bash
+op read 'op://<vault>/<item>/credential' | make oci-observability-secret
+make oci-observability-deploy
+make oci-observability-status
+```
+
+`oci-observability-secret` also prompts without echo when stdin is a
+terminal. It refuses an empty or multi-line value before touching the cluster,
+then creates Secret `grafana-cloud-write` (key `token`) in namespace
+`monitoring`, or replaces it with `kubectl replace` when it exists, and prints
+the key names. Rotation is the same command with the new token; Alloy reads
+the Secret again within a minute, so nothing restarts.
+`oci-observability-deploy` checks the context and the Secret, writes the
+endpoints into a values file of its own, runs `helm upgrade --install` and
+waits for the Alloy DaemonSet. `make oci-observability-template` renders the
+same release locally, without a cluster, to read or diff before a deploy.
+
+Verify in the stack's Explore, a few minutes after the deploy. Metrics:
+
+```promql
+count({cluster="sre-simulator-oci"})
+up{cluster="sre-simulator-oci"}
+```
+
+The first should read 400 to 600 ([Series budget](#series-budget)); every
+`up` series should be 1. Logs, then a check that no address got through:
+
+```logql
+{cluster="sre-simulator-oci", namespace="sre-simulator"} |= "[token-usage]"
+{cluster="sre-simulator-oci"} |~ `\b[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b`
+```
+
+The first lists a line per AI call; the second must return nothing. If data
+is missing, the Alloy log says why (a 401 is the token, a 404 the URL):
+
+```bash
+kubectl -n monitoring logs ds/grafana-k8s-monitoring-alloy -c alloy --since=15m \
+  | grep -E 'level=(error|warn)' | tail -20
+```
+
+#### Series budget
+
+The Free tier counts at most 10k active series. Every source runs with an
+explicit allowlist instead of the chart's default one, and labels nothing
+groups by (`id`, `name`, `uid`, `pod_ip`, `host_ip`, `provider_id`, kernel and
+runtime versions, among others) are dropped before the write-ahead log, so
+they never become distinct series.
+
+Measured on a k3d cluster with this values file, 12 pods and 13 containers on
+one 10-vCPU node: 459 series. kube-state-metrics 240, node-exporter 142 (80
+of them `node_cpu_seconds_total`, 8 modes per CPU), cAdvisor 61, kubelet 9,
+the chart's own telemetry 7. The box has 2 vCPUs, which turns those 80 into
+16, and runs about as many pods (frontend, backend, CoreDNS, local-path,
+Traefik, the four monitoring pods, completed `helm-install` jobs), so it sits
+near 400. Each further pod adds about 20 (some 16 from kube-state-metrics, 5
+per container from cAdvisor), and a rollout briefly doubles the app's pods,
+so expect 400 to 600: under a tenth of the cap. To see what grows, in
+Explore:
+
+```promql
+topk(10, count by (__name__) ({cluster="sre-simulator-oci"}))
+```
+
+#### What leaves the box
+
+All of the app namespace's pod logs, and only error and warning lines from
+`kube-system` and `monitoring` (klog `E`/`W`/`F` lines, or a line with
+`error`, `warn`, `fatal`, `panic` or `failed` as a word). The backend logs no
+chat text, scenario text or client IP on purpose: `[token-usage]` lines carry
+route, model, token counts and latency, and request logging is off. Three
+paths can still carry player data, so Alloy rewrites them on the node:
+
+- A provider error body echoed into `[token-usage] ... error="..."`,
+  `[ai-runtime] ... stream ended early` or the scenario route's fallback log.
+  OpenRouter's moderation error carries the flagged player text in
+  `metadata.flagged_input`, and `metadata.raw` can carry the upstream
+  provider's body, so everything from `metadata` (or a bare `flagged_input`)
+  to the end of the line becomes `<redacted>`.
+- `scenarioTitle` and the session-token prefix in the scenario route's
+  telemetry warning become `<redacted>`.
+- Every IPv4 and IPv6 address, in any namespace, becomes `<ipv4>` or
+  `<ipv6>`.
+
+`[token-usage]` usage lines match none of these and arrive unchanged, so
+dashboards can parse them. `make test-oci-observability` renders the chart and
+runs its pod-log pipeline in the pinned Alloy over
+[scripts/fixtures/oci-observability-logs.tsv](../../../scripts/fixtures/oci-observability-logs.tsv):
+a line that should be redacted, kept or dropped and is not fails it.
+
 ## Profile and runtime auth
 
 `helm/sre-simulator/values-oci.yaml` deploys the backend on Neon Postgres
@@ -386,6 +496,8 @@ answer 403 `github_required`.
 | `OCI_MAINTENANCE_MINUTES` | no | How long the deploy's banner lasts if nothing switches it off; default 15, at most 240 |
 | `OCI_MAINTENANCE_MESSAGE` | no | Extra line under the deploy banner's default copy; one line, at most 200 characters |
 | `OCI_MAINTENANCE_LEAD_SECONDS` | no | Wait between switching the banner on and `helm upgrade`; default 45, `0` skips it |
+| `OCI_GRAFANA_PROM_URL`, `OCI_GRAFANA_LOKI_URL` | for `oci-observability-deploy` | The Grafana Cloud stack's Prometheus remote-write and Loki push URLs; `https://` |
+| `OCI_GRAFANA_PROM_USER`, `OCI_GRAFANA_LOKI_USER` | for `oci-observability-deploy` | The numeric user (instance ID) of each |
 
 [.env.oci.example](../../../.env.oci.example) lists every key above except
 the per-run switches `TAG`, `OCI_SKIP_PUBLIC_PROBE`, `OCI_SECRETS_REPLACE` and
@@ -393,7 +505,8 @@ the per-run switches `TAG`, `OCI_SKIP_PUBLIC_PROBE`, `OCI_SECRETS_REPLACE` and
 any other key in `.env.oci` is refused, and a malformed line is refused by
 number. `.env.oci` is gitignored. make reads it as `KEY=VALUE` data only when
 `oci-secrets`, `oci-deploy`, `oci-refresh`, `oci-down`, `oci-dns-check`,
-`oci-status` or `oci-maintenance-on`/`-off` runs, and binds its values to those targets alone: a typo in it
+`oci-status`, `oci-maintenance-on`/`-off` or an `oci-observability-*` target
+runs, and binds its values to those targets alone: a typo in it
 never blocks `oci-infra-*`, and `make azure-prod-deploy oci-status` still
 hands Azure its own `DB_SECRET_NAME`. Precedence, highest first: the command
 line, the environment, `.env.oci` (`OCI_ENV_FILE=` points elsewhere), then
@@ -485,6 +598,11 @@ order.
 | `make oci-dns-check` | Direct edge only (skips on the Cloudflare edge, recorded or default). Resolves the A record of `OCI_INGRESS_HOST` and fails unless it is exactly the box's public IP, naming the address to set |
 | `make oci-status` | Lists pods, the Ingress, Traefik middlewares and the recorded deployment |
 | `make oci-down` | Asks for the namespace name, then deletes it. Neon and OpenRouter are external and untouched |
+| `make oci-observability-secret` | Reads the Grafana Cloud write token from stdin (or a no-echo prompt), refuses an empty or multi-line one before touching the cluster, then checks the context and creates or replaces Secret `grafana-cloud-write` in `monitoring`; prints the key names |
+| `make oci-observability-deploy` | Checks the endpoints, the context and the Secret, then installs or upgrades `grafana/k8s-monitoring` at the `versions.env` pin with `helm/k8s-monitoring/values-oci.yaml` and waits for the Alloy DaemonSet |
+| `make oci-observability-template` | Renders that release locally, with placeholders when `.env.oci` has no endpoints; no cluster |
+| `make oci-observability-status` | Shows the release, the `monitoring` pods and the token Secret's key names |
+| `make oci-observability-down` | Asks for the release name, then uninstalls it; the Secret and namespace stay |
 
 The box is aarch64: a tag whose manifest has no `linux/arm64` entry is refused
 before Helm, because it would otherwise crashloop with `exec format error`.
@@ -516,6 +634,11 @@ before Helm, because it would otherwise crashloop with `exec format error`.
   trusts `CF-Connecting-IP`; `make oci-refresh OCI_EDGE=direct`.
 - **Roll back**: `helm -n sre-simulator rollback sre-simulator`, or
   `make oci-refresh TAG=<previous-tag>`.
+- **Nothing in Grafana Cloud**: `make oci-observability-status`, then the
+  Alloy log command in [step 8](#8-ship-metrics-and-logs-to-grafana-cloud).
+  A 401 means the token or a user ID is wrong (rerun
+  `make oci-observability-secret`, or fix `.env.oci` and redeploy); a 404 or
+  DNS error means a URL is.
 - **Maintenance banner still up after a failed deploy**: expected; it clears
   at the time the deploy printed. Once the site is healthy,
   `make oci-maintenance-off`.
