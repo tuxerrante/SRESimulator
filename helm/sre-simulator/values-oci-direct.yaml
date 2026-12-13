@@ -9,7 +9,7 @@
 #     --values ./helm/sre-simulator/values-oci-direct.yaml \
 #     --set exposure.host=<the hostname you actually own>
 #
-# `make oci-up OCI_EDGE=direct` adds this file. It pairs with
+# `make oci-deploy OCI_EDGE=direct` adds this file. It pairs with
 # restrict_ingress_to_cloudflare = false in infra/oci, which opens 80/443 to
 # the internet; with the Cloudflare-only NSG nothing reaches the box.
 #

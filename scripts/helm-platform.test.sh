@@ -447,14 +447,13 @@ helm_test_timeout_minutes="$(grep -Eo 'helm test [^|]*--timeout ([0-9]+)m' \
 [ -n "${helm_test_timeout_minutes}" ] || \
   fail "Could not read the helm test timeout from .github/workflows/helm-integration.yml."
 
-# ci.yml's free-e2e gate is the second caller, and it is the one that runs on
-# k3s, where the kube-router race this wait absorbs actually happens. Its
-# invocation spans several lines, so the flag is read out of the step block
-# rather than off the `helm test` line.
-free_e2e_timeout_minutes="$(awk '/^      - name: Helm test$/,/^      - name: Collect diagnostics$/' \
-  "${ROOT_DIR}/.github/workflows/ci.yml" | grep -Eo -- '--timeout [0-9]+m' | grep -Eo '[0-9]+' | head -1 || true)"
+# The free-e2e gate (scripts/e2e-local.sh, run by ci.yml's free-e2e job) is
+# the second caller, and it is the one that runs on k3s, where the
+# kube-router race this wait absorbs actually happens.
+free_e2e_timeout_minutes="$(grep -Eo 'helm test [^|]*--timeout [0-9]+m' \
+  "${ROOT_DIR}/scripts/e2e-local.sh" | grep -Eo '[0-9]+m$' | tr -d m | sort -n | head -1 || true)"
 [ -n "${free_e2e_timeout_minutes}" ] || \
-  fail "Could not read the free-e2e helm test timeout from .github/workflows/ci.yml."
+  fail "Could not read the free-e2e helm test timeout from scripts/e2e-local.sh."
 
 if [ "${free_e2e_timeout_minutes}" -lt "${helm_test_timeout_minutes}" ]; then
   helm_test_timeout_minutes="${free_e2e_timeout_minutes}"

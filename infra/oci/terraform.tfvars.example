@@ -24,7 +24,7 @@ ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIREPLACETHISWITHYOUROWNPUB
 ssh_allowed_cidrs = ["203.0.113.10/32"]
 
 # Leave this empty. The API is reached over an SSH tunnel:
-#   make tf-oci-kubeconfig
+#   make oci-kubeconfig
 # Setting it to 0.0.0.0/0 is rejected outright by a variable validation.
 k8s_api_allowed_cidrs = []
 

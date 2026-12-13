@@ -39,24 +39,25 @@ no second instance. The variable validations refuse to exceed it unless
 
 ## Usage
 
+From the repository root:
+
 ```sh
-cd infra/oci
-cp terraform.tfvars.example terraform.tfvars   # then edit
-make tf-oci-init-local                          # validation/testing only, no remote state
-# ...or, for remote state, pass the same OWNER_ALIAS used for every later target:
-make tf-oci-init  OWNER_ALIAS=jdoe
-make tf-oci-validate tf-oci-test
-make tf-oci-plan  OWNER_ALIAS=jdoe
-make tf-oci-apply OWNER_ALIAS=jdoe CONFIRM_APPLY=jdoe
+cp infra/oci/terraform.tfvars.example infra/oci/terraform.tfvars   # then edit
+make test-infra                         # init without a backend, validate, test (both roots)
+# for remote state, pass the same OWNER_ALIAS to every target from init on:
+make oci-infra-init  OWNER_ALIAS=jdoe
+make oci-infra-plan  OWNER_ALIAS=jdoe
+make oci-infra-apply OWNER_ALIAS=jdoe CONFIRM_APPLY=jdoe
 ```
 
-`tf-oci-apply` prints a post-apply checklist covering the steps Terraform
+`oci-infra-apply` prints a post-apply checklist covering the steps Terraform
 deliberately does not perform: the Cloudflare record, the origin-reachability
 check, and the client-IP verification that `requireAnonymousClientIp` (on in
 `values-oci.yaml`) depends on.
 
-The same targets exist at the repository root (`make tf-oci-plan`, …) and
-simply delegate here.
+Each `oci-infra-*` target, `oci-ssh` and `oci-kubeconfig` runs the
+same-named short goal of this directory's Makefile (`make -C infra/oci help`:
+`init`, `plan`, `rebuild`, …), which holds every guard described below.
 
 ### Expect "Out of host capacity"
 
@@ -285,8 +286,8 @@ cd infra/oci
 echo 'local.cloud_init' | terraform console -var-file=terraform.tfvars
 ```
 
-`console` evaluates against a backend, so it needs a real `tf-oci-init`;
-`tf-oci-init-local` uses `-backend=false` and console then stops with
+`console` evaluates against a backend, so it needs a real `oci-infra-init`;
+`make test-infra` initializes with `-backend=false` and console then stops with
 "Backend initialization required". If you only want to read the script, use the
 same `backend_override.tf` selecting the local backend that the CI render step
 drops in — `.gitignore` covers `infra/oci/*_override.tf`, so it cannot be
@@ -305,14 +306,14 @@ the key is in `ssh_authorized_keys` and in `user_data`. The operator account
 is fixed to `sre` (`local.operator_username` in `compute.tf`).
 
 A merged template change therefore reaches the box only when you rebuild it on
-purpose. `tf-oci-plan-replace` is `tf-oci-plan` with
+purpose. `oci-infra-rebuild` is `oci-infra-plan` with
 `-replace=oci_core_instance.k3s`, so it loads the same backend credentials and
 checksum setting from `.oci-backend.env` and passes the same guards; read the
 plan, then apply it with the usual target:
 
 ```sh
-make tf-oci-plan-replace OWNER_ALIAS=jdoe
-make tf-oci-apply        OWNER_ALIAS=jdoe CONFIRM_APPLY=jdoe
+make oci-infra-rebuild OWNER_ALIAS=jdoe
+make oci-infra-apply   OWNER_ALIAS=jdoe CONFIRM_APPLY=jdoe
 ```
 
 The plan should replace only the instance and update `oci_core_public_ip.k3s`
@@ -450,7 +451,7 @@ Terraform asks the AWS SDK to compute — `x-amz-checksum-sha256` plus
 It does not leave the request checksum-free. Measured against Terraform 1.16.3
 with a logging stub endpoint, `PutObject` still carries the SDK's own default
 full-object `x-amz-checksum-crc32` with the flag set. Removing that one is the
-SDK's business rather than the backend block's, so the `tf-oci-*` targets
+SDK's business rather than the backend block's, so the `oci-infra-*` targets
 export `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`, which was verified on
 the same stub to drop the header entirely. A bare `terraform init` run by hand
 should export it too.
@@ -490,7 +491,7 @@ but a bare `terraform init` run by hand has to export them itself — and has to
 pass `-backend-config=key=<alias>-free-sre-simulator.tfstate` as well.
 `backend.tf` carries **no default key**, so a manual init that omits it stops
 with `The attribute "key" is required by the backend` rather than quietly
-picking a shared object. Prefer `make tf-oci-init`, which derives the key.
+picking a shared object. Prefer `make oci-infra-init`, which derives the key.
 
 ### `.oci-backend.env` is data, not makefile text
 
@@ -513,7 +514,7 @@ This matters beyond tidiness: `-include` *executes* the file as makefile
 text, at parse time, with make's privileges. A state file an operator edits
 by hand is the one channel into these targets with no other validation on it.
 
-**`tf-oci-init` and `tf-oci-plan` both require `OWNER_ALIAS`, and refuse
+**`oci-infra-init` and `oci-infra-plan` both require `OWNER_ALIAS`, and refuse
 without it.** The object key is derived from it —
 `<alias>-free-sre-simulator.tfstate` — and `init` is the one target that writes
 that key into `.terraform/`, which every later target then reads back. There is
@@ -523,14 +524,14 @@ on the same state object and the second `apply` proposed destroying the first
 one's box. Documenting that hazard was not enough, because the omission is
 silent at the moment it matters.
 
-`tf-oci-plan`, `tf-oci-apply` and `tf-oci-destroy` additionally refuse when
-the alias on the command line disagrees with the key `init` recorded in
+`oci-infra-plan`, `oci-infra-apply` and `oci-infra-destroy` additionally refuse
+when the alias on the command line disagrees with the key `init` recorded in
 `.terraform/`. Terraform reads the recorded key, not the flag, so without that
-check `tf-oci-init OWNER_ALIAS=jdoe` followed by `tf-oci-plan
+check `oci-infra-init OWNER_ALIAS=jdoe` followed by `oci-infra-plan
 OWNER_ALIAS=alice` would plan alice's resources against jdoe's state — and the
 apply of a plan computed that way reads as a destroy.
 
-One escape hatch remains, and it is explicit: `make tf-oci-init-local`
+One escape hatch remains, and it is explicit: `make test-infra`
 (`terraform init -backend=false`) for validation and `terraform test`, which
 need no state at all.
 

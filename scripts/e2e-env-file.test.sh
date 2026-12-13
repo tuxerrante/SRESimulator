@@ -42,9 +42,9 @@ AOAI_DEPLOYMENT=gpt-4o-mini
 EOF
 
   if ! env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" \
-    make -s -C "$ROOT_DIR" env-check BACKEND_DIR="$backend_dir" >"$output_file" 2>&1; then
+    make -s -C "$ROOT_DIR" azure-env-check BACKEND_DIR="$backend_dir" >"$output_file" 2>&1; then
     cat "$output_file" >&2 || true
-    fail "env-check should fall back to backend/.env when .env.local is absent"
+    fail "azure-env-check should fall back to backend/.env when .env.local is absent"
   fi
 
   assert_contains "E2E env file: $backend_dir/.env (fallback from $backend_dir/.env.local)" "$output_file"
@@ -61,9 +61,9 @@ run_missing_env_diagnostic_check() {
   mkdir -p "$backend_dir"
 
   if env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" \
-    make -s -C "$ROOT_DIR" env-check BACKEND_DIR="$backend_dir" >"$output_file" 2>&1; then
+    make -s -C "$ROOT_DIR" azure-env-check BACKEND_DIR="$backend_dir" >"$output_file" 2>&1; then
     cat "$output_file" >&2 || true
-    fail "env-check should fail when neither backend/.env.local nor backend/.env exists"
+    fail "azure-env-check should fail when neither backend/.env.local nor backend/.env exists"
   fi
 
   assert_contains "E2E env file: $backend_dir/.env.local (missing; fallback $backend_dir/.env also missing)" "$output_file"

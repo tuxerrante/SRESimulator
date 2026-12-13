@@ -55,9 +55,9 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [pre-push]
-      - id: quality-gate
-        name: Run required local quality gate
-        entry: make quality-gate
+      - id: check
+        name: Run the full local PR gate (make check)
+        entry: make check
         language: system
         always_run: true
         pass_filenames: false

@@ -2,7 +2,7 @@ terraform {
   # OCI Object Storage through its S3-compatible endpoint.
   #
   # Partial config: bucket, endpoint and credentials are supplied at init time
-  # by `make tf-oci-init`, which reads .oci-backend.env. See README.md.
+  # by `make oci-infra-init`, which reads .oci-backend.env. See README.md.
   #
   # skip_s3_checksum drops the SHA256 checksum Terraform asks the AWS SDK to
   # compute -- x-amz-checksum-sha256 plus x-amz-sdk-checksum-algorithm -- which
@@ -13,7 +13,7 @@ terraform {
   # carries the SDK's own default full-object x-amz-checksum-crc32. If OCI
   # rejects that one too, the remedy is the SDK's own switch rather than
   # anything in this file -- AWS_REQUEST_CHECKSUM_CALCULATION=when_required
-  # removes the header entirely, verified on the same stub, and tf-oci-* export
+  # removes the header entirely, verified on the same stub, and oci-infra-* export
   # it for exactly that reason.
   #
   # Credentials here are OCI *Customer Secret Keys* (an access-key/secret pair

@@ -11,10 +11,10 @@ alwaysApply: true
 2. Push: `git push -u origin HEAD`
 3. Open PR: `gh pr create` with summary and test plan.
 4. After creating a new worktree, bootstrap required local gitignored env files from the host checkout **when present**:
-   - `backend/.env.local` (for `make env-check` / `make e2e-azure-route`)
+   - `backend/.env.local` (for `make azure-env-check` / `make azure-e2e-up`)
    - `infra/.tf-backend.env` (for Terraform backend targets)
    - `data/e2e-azure-route.env` only when intentionally reusing an existing e2e namespace
-5. Verify env bootstrap with `make env-check` before running e2e/prod targets.
+5. Verify env bootstrap with `make azure-env-check` before running e2e/prod targets.
 6. Never commit copied gitignored env files.
 
 ## CI Monitoring
@@ -48,16 +48,16 @@ Treat a PR as impactful when it changes any of:
 
 Required gate for impactful PRs:
 1. Ensure required vars are available in `backend/.env.local`.
-2. Run `make e2e-azure-route` from the task worktree.
+2. Run `make azure-e2e-up` from the task worktree.
 3. Confirm probe readiness (`Probe status: 200`) and capture namespace + URL in the PR comment or final handoff.
-4. Keep the temporary namespace until reviewer signoff, then clean up with `make e2e-azure-route-down` (or `NS=<namespace> make e2e-azure-route-down`).
+4. Keep the temporary namespace until reviewer signoff, then clean up with `make azure-e2e-down` (or `NS=<namespace> make azure-e2e-down`).
 
 ## Checklist (complete ALL before finishing)
 
-- [ ] `make validate` passes
+- [ ] `make lint` passes
 - [ ] `make test` passes
 - [ ] `make test-integration` passes
-- [ ] For impactful PRs: `make e2e-azure-route` passes with probe status 200
+- [ ] For impactful PRs: `make azure-e2e-up` passes with probe status 200
 - [ ] PR created with summary
 - [ ] CI checks green (or confirmed unrelated failure)
 - [ ] PR URL and status reported to user

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MAKEFILE="$ROOT_DIR/Makefile"
+MAKEFILE="$ROOT_DIR/make/quality.mk"
 WORKFLOW="$ROOT_DIR/.github/workflows/ci.yml"
 
 fail() {

@@ -41,4 +41,4 @@ jobs:
         run: make install
 
       - name: Run pre-commit hooks
-        run: make pre-commit
+        run: make lint-hooks

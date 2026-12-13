@@ -350,7 +350,7 @@ OCI_SECRETS_REPLACE="sre-simulator-auth" run_secrets "$TMP_DIR/out"
 [ "$CASE_RC" -eq 0 ] || fail "replacing the auth Secret must succeed: $(cat "$TMP_DIR/out")"
 [ "$(value_of sre-simulator-auth github-client-id)" = "$GH_ID-new" ] || fail "github-client-id must take the new answer"
 [ "$(value_of sre-simulator-auth github-client-secret)" = "$GH_PRIVATE-new" ] || fail "github-client-secret must take the new answer"
-# Without Deployments (before the first oci-up) nothing restarts.
+# Without Deployments (before the first oci-deploy) nothing restarts.
 assert_not_contains "rollout" "$FAKE_LOG"
 assert_contains "No Deployment of release 'sre-simulator' reads these Secrets yet" "$TMP_DIR/out"
 assert_contains "holds GitHub OAuth keys: run make oci-refresh" "$TMP_DIR/out"
@@ -487,7 +487,7 @@ existing sre-simulator-auth "turnstile-site-key=$TS_SITE"
 answers "$OR_ANSWER-new"
 set +e
 OCI_SECRETS_TTY="$ANSWERS" TMPDIR="$WORK_TMP" \
-  make -s -C "$ROOT_DIR" oci-secrets E2E_ENV_FILE=/dev/null \
+  make -s -C "$ROOT_DIR" oci-secrets E2E_ENV_FILE=/dev/null OCI_ENV_FILE=/dev/null \
   DB_SECRET_NAME=pg OCI_NAMESPACE=game OCI_SECRETS_REPLACE=openrouter >"$TMP_DIR/out" 2>&1
 CASE_RC=$?
 set -e
@@ -498,7 +498,7 @@ assert_values_hidden "$TMP_DIR/out"
 
 reset_fakes
 set +e
-FAKE_CONTEXT=aks-prod make -s -C "$ROOT_DIR" oci-secrets E2E_ENV_FILE=/dev/null >"$TMP_DIR/out" 2>&1
+FAKE_CONTEXT=aks-prod make -s -C "$ROOT_DIR" oci-secrets E2E_ENV_FILE=/dev/null OCI_ENV_FILE=/dev/null >"$TMP_DIR/out" 2>&1
 CASE_RC=$?
 set -e
 [ "$CASE_RC" -ne 0 ] || fail "make oci-secrets must refuse a non-OCI context"

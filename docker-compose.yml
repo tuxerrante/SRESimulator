@@ -33,7 +33,7 @@ services:
       ACCEPT_EULA: "Y"
       # Not a `:?` guard: compose interpolates every service, so it would
       # block `docker compose up postgres` too. `make dev-db-mssql` refuses
-      # to start without it (require-mssql-sa-password).
+      # to start without it.
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-}
     ports:
       - "1433:1433"

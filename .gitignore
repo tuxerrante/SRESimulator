@@ -5,6 +5,7 @@ node_modules/
 .env
 .env.*
 !.env.example
+!.env.oci.example
 !backend/.env.local.example
 
 # OS files

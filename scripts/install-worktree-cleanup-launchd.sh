@@ -17,7 +17,7 @@ usage() {
   cat <<'EOF'
 Usage: install-worktree-cleanup-launchd.sh [--repo-root <path>] [--output <plist-path>] [--log-dir <path>]
 
-Write a launchd plist that runs `make cleanup-worktrees` weekly from the repo root.
+Write a launchd plist that runs `make dev-worktrees-clean` weekly from the repo root.
 EOF
 }
 
@@ -106,7 +106,7 @@ cat >"$OUTPUT_PATH" <<EOF
   <key>ProgramArguments</key>
   <array>
     <string>${escaped_make_bin}</string>
-    <string>cleanup-worktrees</string>
+    <string>dev-worktrees-clean</string>
   </array>
   <key>WorkingDirectory</key>
   <string>${escaped_repo_root}</string>

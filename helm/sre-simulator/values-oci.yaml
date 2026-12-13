@@ -26,11 +26,11 @@
 #   All four auth keys are required: without the HMAC secret anonymous Easy
 #   returns 503, and without Turnstile it cannot pass verification. GitHub
 #   login is optional (github-client-id + github-client-secret in the same
-#   Secret); `make oci-up` turns it on only when both keys are present.
+#   Secret); `make oci-deploy` turns it on only when both keys are present.
 #
 # ai.openrouter.model is left empty on purpose: free slugs churn, so the model
 # is a deploy-time input. Without one the backend exits at startup (strict
-# startup is the chart default), so `make oci-up` (scripts/oci-deploy.sh)
+# startup is the chart default), so `make oci-deploy` (scripts/oci-deploy.sh)
 # requires OCI_OPENROUTER_MODEL and passes it as ai.openrouter.model, together
 # with the Secret names it has checked.
 

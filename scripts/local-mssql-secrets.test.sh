@@ -29,22 +29,25 @@ run_missing_secret_guards() {
   assert_contains "MSSQL_SA_PASSWORD is required for local SQL Edge flows." "$TMP_DIR/dev-db-missing.txt"
   assert_contains "backend/.env.local" "$TMP_DIR/dev-db-missing.txt"
 
-  if MSSQL_SA_PASSWORD= MSSQL_DATABASE_URL= make -C "$ROOT_DIR" smoke-backend-mssql >"$TMP_DIR/smoke-missing.txt" 2>&1; then
-    fail "smoke-backend-mssql should fail without an explicit MSSQL secret source"
+  if MSSQL_SA_PASSWORD= MSSQL_DATABASE_URL= make -C "$ROOT_DIR" test-smoke-mssql >"$TMP_DIR/smoke-missing.txt" 2>&1; then
+    fail "test-smoke-mssql should fail without an explicit MSSQL secret source"
   fi
   assert_contains "Set MSSQL_DATABASE_URL or MSSQL_SA_PASSWORD before running this target." "$TMP_DIR/smoke-missing.txt"
   assert_contains "backend/.env.local" "$TMP_DIR/smoke-missing.txt"
 }
 
 run_static_wiring_checks() {
-  assert_not_contains "DevPass@123!" "$ROOT_DIR/Makefile"
+  local mk
+  for mk in "$ROOT_DIR/Makefile" "$ROOT_DIR"/make/*.mk; do
+    assert_not_contains "DevPass@123!" "$mk"
+  done
   assert_not_contains "DevPass@123!" "$ROOT_DIR/docker-compose.yml"
   # The compose file only forwards the variable; a `:?` guard there would
   # block `docker compose up postgres`, so the make target enforces it.
   assert_contains 'MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-}' "$ROOT_DIR/docker-compose.yml"
-  assert_contains 'dev-db-mssql: require-mssql-sa-password' "$ROOT_DIR/Makefile"
-  assert_contains "export MSSQL_SA_PASSWORD MSSQL_DATABASE_URL" "$ROOT_DIR/Makefile"
-  assert_contains 'sql.connect(process.env.DATABASE_URL)' "$ROOT_DIR/Makefile"
+  assert_contains 'MSSQL_SA_PASSWORD is required for local SQL Edge flows.' "$ROOT_DIR/make/dev.mk"
+  assert_contains "export MSSQL_SA_PASSWORD MSSQL_DATABASE_URL" "$ROOT_DIR/make/dev.mk"
+  assert_contains 'sql.connect(process.env.DATABASE_URL)' "$ROOT_DIR/make/dev.mk"
   assert_contains "Optional local SQL Edge secret for \`make dev-db-mssql\` / \`make test-mssql\`." "$ROOT_DIR/backend/.env.local.example"
 }
 
@@ -63,7 +66,7 @@ run_dry_run_escaping_checks() {
   assert_not_contains "Abc'Def" "$TMP_DIR/dev-db-quote.txt"
 
   MSSQL_DATABASE_URL='Server=localhost;Database=sresimulator;User Id=sa;Password=Abc$Def;TrustServerCertificate=true' \
-    make -C "$ROOT_DIR" -n smoke-backend-mssql >"$TMP_DIR/smoke-dollar.txt" 2>&1
+    make -C "$ROOT_DIR" -n test-smoke-mssql >"$TMP_DIR/smoke-dollar.txt" 2>&1
   assert_contains 'RESPONSE_FILE="$(mktemp "${TMPDIR:-/tmp}/sre-db-smoke-response.XXXXXX")"' "$TMP_DIR/smoke-dollar.txt"
   assert_contains 'DATABASE_URL="${MSSQL_DATABASE_URL:-}"' "$TMP_DIR/smoke-dollar.txt"
   assert_contains 'sql.connect(process.env.DATABASE_URL)' "$TMP_DIR/smoke-dollar.txt"

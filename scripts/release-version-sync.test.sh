@@ -233,11 +233,11 @@ EOF
 }
 
 run_static_wiring_checks() {
-  assert_file_contains "$ROOT_DIR/Makefile" 'release-prepare: ## Update semver surfaces for a release tag'
-  assert_file_contains "$ROOT_DIR/Makefile" 'verify-release-version: ## Verify semver surfaces for a release tag'
-  assert_file_contains "$ROOT_DIR/Makefile" 'node scripts/release-version-sync.mjs prepare --tag "$$TAG"'
-  assert_file_contains "$ROOT_DIR/Makefile" 'node scripts/release-version-sync.mjs verify --tag "$$TAG"'
-  assert_file_contains "$ROOT_DIR/Makefile" 'bash scripts/release-version-sync.test.sh'
+  assert_file_contains "$ROOT_DIR/make/release.mk" 'release-prepare: ## Update semver surfaces for a release tag'
+  assert_file_contains "$ROOT_DIR/make/release.mk" 'release-verify: ## Verify semver surfaces for a release tag'
+  assert_file_contains "$ROOT_DIR/make/release.mk" 'node scripts/release-version-sync.mjs prepare --tag "$$TAG"'
+  assert_file_contains "$ROOT_DIR/make/release.mk" 'node scripts/release-version-sync.mjs verify --tag "$$TAG"'
+  assert_file_contains "$ROOT_DIR/make/quality.mk" 'bash scripts/release-version-sync.test.sh'
   assert_file_contains "$ROOT_DIR/.github/workflows/ci.yml" 'RELEASE_TAG: ${{ github.ref_name }}'
   assert_file_contains "$ROOT_DIR/.github/workflows/ci.yml" 'node scripts/release-version-sync.mjs verify --tag "${RELEASE_TAG}"'
   assert_file_contains "$ROOT_DIR/.github/workflows/release.yml" 'node-version: 24'

@@ -6,30 +6,29 @@ runbook is [docs/OPERATIONS.md](../../OPERATIONS.md).
 
 ## Root Make Targets
 
-Use the root `Makefile` instead of ad-hoc shell commands.
+Use the root `Makefile` instead of ad-hoc shell commands. Every Azure target is
+`azure-*` and lives in `make/azure.mk`.
 
-- `make env-check`
+- `make azure-env-check`
   Verifies the required local env/bootstrap values are present before any live deploy target runs.
-- `make aks-login`
+- `make azure-aks-login`
   Refreshes the AKS kube context used by the deployment helpers.
-- `make e2e-azure-route-up`
+- `make azure-e2e-up`
   Creates a fresh E2E namespace, deploys the app, and records metadata in `data/e2e-azure-route.env`.
-- `make e2e-azure-route-refresh`
+- `make azure-e2e-refresh`
   Refreshes the current E2E namespace from `NS=...` or `data/e2e-azure-route.env`.
-- `make e2e-azure-route-down`
+- `make azure-e2e-down`
   Removes the current E2E namespace recorded in `data/e2e-azure-route.env`.
-- `make prod-up`
-  Deploys the stable namespace using `TAG=latest` on AKS.
-- `make prod-up-tag TAG=vX.Y.Z`
-  Deploys a semver-tagged image to the stable namespace when the tagged GHCR artifacts exist.
-- `make prod-status`
+- `make azure-prod-deploy`
+  Deploys the stable namespace using `TAG=latest` on AKS. With `TAG=vX.Y.Z` it
+  deploys that semver-tagged image when the tagged GHCR artifacts exist.
+- `make azure-prod-status`
   Shows pods, deployments, and the active public exposure objects for the stable namespace.
-- `make public-exposure-audit`
-  Confirms the frontend edge exists and the backend remains internal-only.
-- `make db-mode-check`
-  Verifies the deployed backend is in Azure SQL mode.
-- `make db-port-forward-check`
-  Verifies the database can be reached from the deployed namespace path.
+- `make azure-prod-check NS=...`
+  Confirms the frontend edge exists and the backend remains internal-only,
+  that the deployed backend is in Azure SQL mode, and that the database can be
+  reached from the deployed namespace path. `azure-prod-deploy` runs it after
+  every rollout.
 
 ## Local Env And Bootstrap
 
@@ -39,7 +38,7 @@ Live deploy targets load their configuration from:
 2. `backend/.env` as a fallback
 3. explicit shell overrides when provided
 
-`make env-check` should be the first live-deploy step because it confirms the variables needed by the chosen cluster flavor. For AKS E2E this includes:
+`make azure-env-check` should be the first live-deploy step because it confirms the variables needed by the chosen cluster flavor. For AKS E2E this includes:
 
 - `AZURE_SUBSCRIPTION_ID`
 - `AKS_RG`
@@ -78,13 +77,13 @@ must be done:
    terraform -chdir=infra output -raw aoai_command_deployment_name
    ```
 
-2. **Point the app at it (deploy).** `make prod-up` reads `AOAI_DEPLOYMENT_COMMAND`
+2. **Point the app at it (deploy).** `make azure-prod-deploy` reads `AOAI_DEPLOYMENT_COMMAND`
    and passes it to Helm as `ai.azureOpenai.routeDeployments.command`. Set it to
    the deployment name from step 1 (the `env_file_snippet` Terraform output
    emits both `AOAI_DEPLOYMENT_COMMAND` and `AI_AZURE_OPENAI_DEPLOYMENT_COMMAND`
    ready to paste into `backend/.env.local`).
 
-`make env-check` prints a non-fatal warning when `AOAI_DEPLOYMENT_COMMAND` is
+`make azure-env-check` prints a non-fatal warning when `AOAI_DEPLOYMENT_COMMAND` is
 unset so the silent fallback to the heavy model is visible before deploy.
 
 ## AKS Exposure Modes
@@ -137,7 +136,7 @@ This keeps the shared public IP reusable while preventing accidental takeover of
 
 AKS deploys consume GHCR images directly. The current helper behavior is important:
 
-- By default, `scripts/aks-deploy.sh` consumes GHCR images directly during `make e2e-azure-route-up` and `make e2e-azure-route-refresh`.
+- By default, `scripts/aks-deploy.sh` consumes GHCR images directly during `make azure-e2e-up` and `make azure-e2e-refresh`.
 - `TAG=latest` uses whatever GHCR currently serves as `latest`.
 - `TAG=vX.Y.Z` requires those semver-tagged GHCR images to exist first.
 - If `AKS_E2E_PUSH_DEV_IMAGES=true`, the E2E targets switch to a dev-only GHCR publish path before Helm runs.
@@ -195,17 +194,17 @@ Safety rules enforced by the helper:
 Examples:
 
 ```bash
-AKS_E2E_PUSH_DEV_IMAGES=true make e2e-azure-route-up
+AKS_E2E_PUSH_DEV_IMAGES=true make azure-e2e-up
 
 AKS_E2E_PUSH_DEV_IMAGES=true \
 NS=sre-manual-e2e-20260731-153322 \
-make e2e-azure-route-refresh
+make azure-e2e-refresh
 
 AKS_E2E_PUSH_DEV_IMAGES=true \
 AKS_E2E_DEV_IMAGE_TAG=e2e-20260731-225500-preview \
 AKS_E2E_DEV_IMAGE_TAG_SUFFIX=preview \
 NS=sre-manual-e2e-20260731-153322 \
-make e2e-azure-route-refresh
+make azure-e2e-refresh
 ```
 
 If the machine does not have `docker` or `podman`, the Make target now fails early with a clear prerequisite error instead of silently reusing stale `latest`.
@@ -214,12 +213,12 @@ If the machine does not have `docker` or `podman`, the Make target now fails ear
 
 Use this order for a real AKS E2E refresh:
 
-1. `make env-check`
+1. `make azure-env-check`
 2. Confirm the GHCR tags you plan to deploy actually exist.
    If you are using the local dev-image fallback, this means confirming the freshly pushed dev tag rather than `latest`.
 3. Confirm the stable public host still returns healthy responses.
 4. Reuse the current namespace when possible:
-   `NS=<existing-namespace> make e2e-azure-route-refresh`
+   `NS=<existing-namespace> make azure-e2e-refresh`
    The refresh target requires a non-empty `PROD_NAMESPACE` and refuses to
    operate on it.
 5. For deterministic anonymous browser validation, pass both
@@ -306,8 +305,8 @@ Rollback order for direct E2E hostname work:
 
 For namespace-only rollback:
 
-- `make e2e-azure-route-down NS=<namespace>` when you intentionally want to remove the temporary E2E namespace
-- do not use `prod-down` for E2E cleanup
+- `make azure-e2e-down NS=<namespace>` when you intentionally want to remove the temporary E2E namespace
+- do not use `azure-prod-down` for E2E cleanup
 
 ## Current Release Caveat
 
@@ -323,7 +322,7 @@ provides burst room for concurrent E2E namespaces without raising the
 one-node steady-state floor.
 
 Prefer changing `aks_node_count_min` and `aks_node_count_max` in Terraform and
-reviewing `make tf-plan`. For read-only inspection or an emergency live
+reviewing `make azure-infra-plan`. For read-only inspection or an emergency live
 adjustment, use parameterized Azure CLI commands and never paste subscription
 IDs, resource names, or command output into public documentation:
 
@@ -346,7 +345,7 @@ az aks nodepool update \
 ```
 
 The update command changes live state and can create Terraform drift. Reflect
-the same bounds in Terraform and run `make tf-plan` before the next apply.
+the same bounds in Terraform and run `make azure-infra-plan` before the next apply.
 
 Node utilisation alone is a misleading capacity signal. AKS reserves part of
 each node before workloads run, while the kubelet, container runtime and page
@@ -359,15 +358,15 @@ because a new E2E namespace has to fit in what pod requests have not already
 reserved. Requested and used resources can differ substantially, so the
 cluster can refuse to schedule a pull request while looking almost idle.
 
-`make cluster-capacity-report` reports that headroom, estimates how many more
+`make azure-capacity-report` reports that headroom, estimates how many more
 E2E namespaces still fit, and lists requested versus actually used resources
 per namespace so over-requesting is visible. It is strictly read-only; the
 test suite fails if any mutating `kubectl` verb ever appears in it.
 
 ```bash
-make cluster-capacity-report                      # fails below the thresholds
-CAPACITY_STRICT=false make cluster-capacity-report # report only
-MIN_FREE_CPU_PERCENT=25 make cluster-capacity-report
+make azure-capacity-report                      # fails below the thresholds
+CAPACITY_STRICT=false make azure-capacity-report # report only
+MIN_FREE_CPU_PERCENT=25 make azure-capacity-report
 ```
 
 Run it by hand before adding load. An in-cluster Prometheus and Grafana
@@ -400,9 +399,9 @@ For impactful gameplay changes, run the full deployed platform-session probe:
    `backend/.env.local`, `infra/.tf-backend.env`, and (only when intentionally
    reusing a namespace) `data/e2e-azure-route.env`.
 2. Verify required local settings:
-   `make env-check`
+   `make azure-env-check`
 3. Deploy the temporary environment:
-   `make e2e-azure-route`
+   `make azure-e2e-up`
 4. Load local secrets into the shell without printing them and source the
    route metadata from `data/e2e-azure-route.env`.
 5. Run deployed integration coverage with:
@@ -410,4 +409,4 @@ For impactful gameplay changes, run the full deployed platform-session probe:
 6. Confirm the platform-session suite covers `aro-classic`, `aro-hcp`, and
    `aks`, including score submission and platform-filtered analytics.
 7. Keep the temporary namespace until reviewer signoff, then tear it down with
-   `NS="$NS" make e2e-azure-route-down`.
+   `NS="$NS" make azure-e2e-down`.

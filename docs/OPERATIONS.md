@@ -39,7 +39,7 @@ For provider options, environment variables, and runtime behavior, use:
 
 | Command | Description |
 | --- | --- |
-| `make validate` | Lint + typecheck validation |
+| `make lint` | Lint + typecheck validation |
 | `make test` | Unit tests with coverage |
 | `make test-integration` | Integration tests |
 | `make test-e2e-live` | Authenticated live Playwright flows for all platforms |
@@ -59,9 +59,10 @@ deploys the real chart with `values.yaml` + `values-oci.yaml` +
 `http://sre-simulator.localhost`. It consumes no cloud credentials, no
 repository secret and no GitHub Environment, so it also gates fork PRs and
 Dependabot PRs, and `scripts/live-e2e-gate.test.sh` asserts that property by
-scanning the job block for `secrets.`, `environment:` and `azure/login`, and
-every local composite action the block `uses:` for the first and third. Both
-images are rebuilt inside the job: `docker-build` neither pushes nor exports
+scanning the job block for `secrets.`, `environment:` and `azure/login`, every
+local composite action the block `uses:` for the first and third, and
+`scripts/e2e-local.sh` for the first two plus a cloud login or a read of
+`GITHUB_TOKEN`/`GITHUB_ENV`. Both images are rebuilt inside the job: `docker-build` neither pushes nor exports
 its images, and publishing them from a PR-head workflow would need exactly the
 registry credentials this gate does without.
 
@@ -92,7 +93,8 @@ the chart's database wiring but not Neon itself.
 
 ### The gate host must be a `*.localhost` name
 
-`E2E_HOST` and `exposure.host` are `sre-simulator.localhost`, and changing that
+`E2E_HOST` in `scripts/e2e-local.sh` and `exposure.host` in
+`values-ci-k3d.yaml` are `sre-simulator.localhost`, and changing that
 to another loopback alias will break the suite in a way that is very hard to
 read. Only loopback addresses and `*.localhost` names are browser **secure
 contexts**. Outside one, Chromium hides `crypto.randomUUID` and
@@ -107,10 +109,32 @@ Chromium probe on both macOS and Linux: `sre-simulator.localtest.me` reports
 
 Production is unaffected — the OCI path is HTTPS, hence a secure context.
 
+### Reproducing the gate locally
+
+The job builds both images (with a GHA layer cache) and then runs
+`make test-e2e-local`, which is `scripts/e2e-local.sh`: k3d cluster, image
+import, chart deploy, PVC and ingress checks, the browser suite, `helm test`,
+the Postgres redeploy and its assertions, diagnostics on failure, and the
+cluster's deletion. The same target runs it on a laptop:
+
+```bash
+make install          # once: the browser suite needs frontend/node_modules
+make test-e2e-local   # KEEP=1 keeps the cluster and prints its kubeconfig
+```
+
+It needs docker, k3d, helm, kubectl, node and openssl, and names whichever are
+missing before it starts. Each run creates a cluster with a unique name
+(`sre-e2e-<random>`, or `E2E_K3D_CLUSTER`) and writes its kubeconfig to a
+temporary file, so `~/.kube/config` and its current context are untouched.
+Traefik is published on host port 80, because the browser must reach
+`http://sre-simulator.localhost` with no port; the script refuses to start
+when that port is taken. The session, HMAC and Postgres secrets are generated
+per run and live only in the throwaway cluster.
+
 Local invocation against an existing environment:
 
 ```bash
-make playwright-install
+make test-e2e-install
 LIVE_E2E_BASE_URL=https://e2e.example.test \
 LIVE_E2E_AUTH_SESSION_SECRET=<session-signing-secret> \
 make test-e2e-live
@@ -124,7 +148,7 @@ For release/tag policy and CI/CD gating:
 
 - [docs/RELEASES.md](RELEASES.md)
 
-For the OCI k3s box (`make oci-secrets`, `oci-up`, `oci-refresh`, `oci-status`, `oci-down`),
+For the OCI k3s box (`make oci-secrets`, `oci-deploy`, `oci-refresh`, `oci-status`, `oci-down`),
 see [docs/operations/oci/README.md](operations/oci/README.md).
 
 For Azure deploys, public URL/DNS and the post-apply checklist, see

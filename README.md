@@ -54,7 +54,7 @@ make dev
 Open `http://localhost:3000` in your browser.
 
 `make install` uses Bun as the dependency installer and also installs commit and push hooks. Every push runs
-`make quality-gate` (lint, type checks, unit tests, and backend integration
+`make check` (lint, type checks, unit tests, and backend integration
 tests) before Git sends it to the remote.
 
 ## Support this project
@@ -70,14 +70,14 @@ you would like to support my work on it, you can do that here:
 ## Maintenance
 
 - Preview cleanup of generated artifacts in worktrees older than 14 days:
-  `make cleanup-worktrees-dry-run`
+  `make dev-worktrees-clean DRY_RUN=1`
 - Remove cached modules, coverage, and build output from old worktrees:
-  `make cleanup-worktrees`
+  `make dev-worktrees-clean`
 - Install a weekly macOS `launchd` job (Sunday at 04:00 local time) that runs
   the same cleanup automatically:
-  `make install-weekly-worktree-cleanup`
+  `make dev-worktrees-schedule`
 - Remove the weekly cleanup job:
-  `make uninstall-weekly-worktree-cleanup`
+  `make dev-worktrees-unschedule`
 
 ## Deployment targets
 

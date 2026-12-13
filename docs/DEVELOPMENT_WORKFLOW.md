@@ -162,6 +162,8 @@ without exception:
 
 - Every pull request, Dependabot and forks included, must pass `free-e2e`
   (k3d, mock AI, no credentials) as reported by the required `ci-gate` check.
+- `make test-e2e-local` runs the same gate on your machine (docker, k3d, helm,
+  kubectl; `KEEP=1` keeps the cluster). The CI job calls that target too.
 - A pull request whose gate is pending or failing, or skipped for any reason
   other than the inert-diff classification, is not merge-ready.
 
@@ -243,13 +245,13 @@ a dev image from a checkout that is actually on the merged commit:
 git checkout main && git pull --ff-only
 
 # Option A - a release tag containing the merged commit already exists:
-make e2e-azure-route-refresh TAG=vX.Y.Z
+make azure-e2e-refresh TAG=vX.Y.Z
 
 # Option B - no release yet: publish a dev-only image from this checkout.
-AKS_E2E_PUSH_DEV_IMAGES=true make e2e-azure-route-refresh
+AKS_E2E_PUSH_DEV_IMAGES=true make azure-e2e-refresh
 ```
 
-`make e2e-azure-route-refresh` with no arguments and no published tag
+`make azure-e2e-refresh` with no arguments and no published tag
 redeploys the old `latest` image and proves nothing about the merged commit.
 The Makefile does print a warning when `TAG=latest` on AKS, so the failure mode
 is visible — but the command still succeeds, so read the warning.

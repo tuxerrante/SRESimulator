@@ -146,7 +146,7 @@ run_logged_out_flow() {
     ARO_API_SERVER="$ARO_API_SERVER" \
     KUBEADMIN_PASSWORD="$KUBEADMIN_PASSWORD" \
     OC_USER="$OC_USER" \
-    make -C "$ROOT_DIR" aro-login \
+    make -C "$ROOT_DIR" azure-aro-login \
       AZURE_SUBSCRIPTION_ID="$AZ_SUB_ID" \
       ARO_RG=example-aro-rg \
       ARO_CLUSTER=example-aro-cluster >"$TMP_DIR/logged-out.txt" 2>&1; then
@@ -182,7 +182,7 @@ run_logged_in_flow() {
     ARO_API_SERVER="$ARO_API_SERVER" \
     KUBEADMIN_PASSWORD="$KUBEADMIN_PASSWORD" \
     OC_USER="$OC_USER" \
-    make -C "$ROOT_DIR" aro-login \
+    make -C "$ROOT_DIR" azure-aro-login \
       AZURE_SUBSCRIPTION_ID="$AZ_SUB_ID" \
       ARO_RG=example-aro-rg \
       ARO_CLUSTER=example-aro-cluster >"$TMP_DIR/logged-in.txt" 2>&1; then

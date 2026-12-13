@@ -26,7 +26,7 @@ Before tagging:
   - `frontend/src/lib/release.ts` (`APP_VERSION`)
 - Update `CHANGELOG.md` with a section for the target version.
 - Run:
-  - `make validate`
+  - `make lint`
   - `make test`
   - `make test-integration`
 

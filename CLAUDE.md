@@ -6,11 +6,11 @@ For the living implementation view, prefer:
 
 - `docs/ARCHITECTURE.md`
 - `docs/AI_RUNTIME.md`
-- `Makefile`
+- `Makefile` and `make/*.mk` (`make help` groups the targets by file)
 
 For explicit deploy/operator tasks, also use `docs/OPERATIONS.md`.
 Azure-specific work (AKS E2E refreshes, shared-edge hostnames, dev-only GHCR fallback tags, rollback planning) is in `docs/operations/azure/README.md`.
-OCI k3s deploys (`make oci-up` and siblings, their inputs and recovery) are in `docs/operations/oci/README.md`.
+OCI k3s deploys (`make oci-deploy` and siblings, their inputs and recovery) are in `docs/operations/oci/README.md`.
 
 ## 1. Mission & Philosophy
 
@@ -78,6 +78,10 @@ The game enforces the "Scientific Method of Investigation" as defined in the ARO
   `values-oci.yaml` + `values-ci-k3d.yaml` and mock AI / JSON storage, then runs
   `make test-e2e-live` through the bundled Traefik ingress on
   `http://sre-simulator.localhost`.
+- The job's cluster, deploy and browser steps are `scripts/e2e-local.sh`, run
+  through `make test-e2e-local`; the same target reproduces the gate locally
+  (docker, k3d, helm, kubectl; unique cluster name per run, `KEEP=1` keeps
+  it). Change the gate there, not in `ci.yml`, so the two cannot drift.
 - The host must stay a `*.localhost` name. Only loopback and `*.localhost` are
   browser **secure contexts**, and outside one Chromium hides
   `crypto.randomUUID` and `crypto.subtle`, which `hooks/useChat.ts` and
@@ -86,8 +90,9 @@ The game enforces the "Scientific Method of Investigation" as defined in the ARO
 - Because it is credential-free it also gates fork PRs and Dependabot PRs, and
   no manual environment approval is ever needed. Keep it that way:
   `scripts/live-e2e-gate.test.sh` fails if the job block — or any local
-  composite action it `uses:` — grows a `secrets.` or `azure/login`
-  reference, or if the block grows an `environment:` key.
+  composite action it `uses:`, or `scripts/e2e-local.sh` — grows a
+  `secrets.` or `azure/login` reference, or if the block grows an
+  `environment:` key.
 - k3d, not kind, because it is the same k3s distribution as the OCI box. That
   makes the gate a regression test for the **chart-side** half of
   `values-oci.yaml`: the Ingress object, `className: traefik`, the Traefik
@@ -99,7 +104,7 @@ The game enforces the "Scientific Method of Investigation" as defined in the ARO
   exists.
 - `values-oci.yaml` is the production profile: Neon Postgres
   (`database.driver: postgres`, Secret `neon-db`), live OpenRouter
-  (Secret `openrouter`, base model supplied at deploy time by `make oci-up`),
+  (Secret `openrouter`, base model supplied at deploy time by `make oci-deploy`),
   runtime auth from Secret `sre-simulator-auth` (HMAC, session and Turnstile
   keys required, GitHub OAuth optional) and proxy trust keyed on
   `CF-Connecting-IP`. `values-ci-k3d.yaml` swaps storage and AI for the
