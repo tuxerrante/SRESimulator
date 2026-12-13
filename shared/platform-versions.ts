@@ -9,7 +9,9 @@ import type { PlatformId } from "./types/platform";
 // A minor is in a window when it is installable or upgradable on the day of
 // the check and its end of life (the latest channel, EUS included) falls after
 // PLATFORM_VERSION_CHECK.reviewBy, so the window stays valid until the next
-// review.
+// review. docs/platform-versions.md records the evidence for every value and
+// the per-scenario ranges; scripts/game-platform-versions.test.sh fails when
+// a platform version is hard-coded anywhere else.
 
 /** When the windows were read from the upstream pages, and when to re-read them. */
 export const PLATFORM_VERSION_CHECK = {

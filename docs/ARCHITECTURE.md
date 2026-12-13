@@ -394,7 +394,10 @@ either selects a repo-owned scenario from `scenarios/<platform>/<difficulty>/`
 or calls the configured AI provider with the shared methodology and the
 platform-scoped knowledge file set to produce a realistic incident ticket and cluster
 context. In `AI_MOCK_MODE=true`, it returns a deterministic platform-aware mock
-scenario.
+scenario. Every cluster and upgrade version in all three paths comes from the
+platform windows in `shared/platform-versions.ts`: catalog scenarios declare a
+`validVersions` range inside their window and a generated scenario outside the
+window falls back to the catalog (see [platform-versions.md](platform-versions.md)).
 
 ### `POST /api/chat`
 

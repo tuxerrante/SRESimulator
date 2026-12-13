@@ -112,6 +112,13 @@ describe("scenario catalog version ranges", () => {
     }
   });
 
+  it("records every catalog scenario in docs/platform-versions.md", async () => {
+    const record = await readFile(join(REPO_ROOT, "docs", "platform-versions.md"), "utf8");
+    for (const { scenario } of await readCatalogScenarios()) {
+      expect(record, scenario.id).toContain(`\`${scenario.id}\``);
+    }
+  });
+
   it("loads the repository catalog through the validating loader", async () => {
     process.env.SCENARIO_CATALOG_DIR = SCENARIO_ROOT;
     vi.resetModules();
