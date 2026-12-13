@@ -94,9 +94,10 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
 - **Root Cause:** CoreDNS (the `dns-default` DaemonSet, on the pod network with `dnsPolicy: Default`) answers the cluster domain itself and forwards every other name to the upstreams in the node's `/etc/resolv.conf`. On ARO each node runs dnsmasq, which forwards to the DNS servers the virtual network hands out by DHCP: a custom DNS server when one is set on the VNet. A network security group on the master and worker subnets, or a firewall on their egress route, that stops UDP and TCP port 53 to that server makes every forwarded query time out, while names in the cluster domain keep resolving because CoreDNS never forwards them.
 - **Fix:**
   1. Read the upstream the nodes forward to: `oc debug node/<node> -- chroot /host cat /etc/resolv.conf.dnsmasq`
-  2. Find the denying rule from Azure: `az network watcher test-ip-flow -g <cluster-resource-group> --vm <node-vm> --direction Outbound --protocol UDP --local <node-ip>:* --remote <dns-ip>:53` (repeat with `--protocol TCP`); the result names the rule that denies the flow
-  3. Allow UDP and TCP port 53 from the master and worker subnets to the DNS server in the cluster's preconfigured NSG or the firewall policy, and remove the deny rule
-  4. Keep NSG deny rules away from traffic between the master and worker subnets, which breaks the cluster outright
+  2. Check the NSGs with IP flow verify: `az network watcher test-ip-flow -g <cluster-resource-group> --vm <node-vm> --direction Outbound --protocol UDP --local <node-ip>:* --remote <dns-ip>:53` (repeat with `--protocol TCP`). A denied result names the NSG rule. IP flow verify only evaluates NSG and Virtual Network Manager admin rules, so an allowed result does not clear a firewall on the egress path
+  3. Check the egress path: `az network nic show-effective-route-table -g <cluster-resource-group> -n <node-nic>` and find the route that matches `<dns-ip>`. A `VirtualAppliance` next hop means the queries cross Azure Firewall or another appliance; in the firewall's network rule log (`AZFWNetworkRule`, collected only once a diagnostic setting sends it to Log Analytics) a `Deny` for `<dns-ip>` on port 53 names the policy, rule collection and rule
+  4. Allow UDP and TCP port 53 from the master and worker subnets to the DNS server in the cluster's preconfigured NSG or the firewall policy, and remove the deny rule
+  5. Keep NSG deny rules away from traffic between the master and worker subnets, which breaks the cluster outright
 - **Diagnostic Commands:**
 
   ```bash
@@ -108,6 +109,14 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   oc exec <pod> -- nslookup example.com
   # The upstream the node's dnsmasq forwards to
   oc debug node/<node> -- chroot /host cat /etc/resolv.conf.dnsmasq
+  ```
+
+  When the effective route to the DNS server goes through Azure Firewall, its network rule log shows the verdict:
+
+  ```kusto
+  AZFWNetworkRule
+  | where DestinationIp == "<dns-ip>" and DestinationPort == 53
+  | summarize count() by Action, Protocol, Policy, RuleCollection, Rule
   ```
 
 - **Injection Method:** (lab cluster only)
@@ -128,7 +137,9 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   - [Red Hat Solution 7015390: CoreDNS SERVFAIL Timeouts on ARO](https://access.redhat.com/solutions/7015390)
   - [Azure Red Hat OpenShift: Configure a custom DNS resolver](https://learn.microsoft.com/en-us/azure/openshift/howto-custom-dns)
   - [Azure Red Hat OpenShift: Bring your own NSG](https://learn.microsoft.com/en-us/azure/openshift/howto-bring-nsg)
-  - [Azure Network Watcher: IP flow verify](https://learn.microsoft.com/en-us/azure/network-watcher/diagnose-vm-network-traffic-filtering-problem-cli)
+  - [Azure Network Watcher: IP flow verify overview](https://learn.microsoft.com/en-us/azure/network-watcher/ip-flow-verify-overview)
+  - [Azure Virtual Network: Diagnose a VM routing problem (effective routes)](https://learn.microsoft.com/en-us/azure/virtual-network/diagnose-network-routing-problem)
+  - [Azure Firewall: Monitor Azure Firewall (structured logs)](https://learn.microsoft.com/en-us/azure/firewall/monitor-firewall)
   - [CoreDNS forward plugin](https://coredns.io/plugins/forward/)
 
 ## Security & Access Control
