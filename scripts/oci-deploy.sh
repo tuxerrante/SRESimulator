@@ -33,6 +33,11 @@ OCI_KUBE_CONTEXT="${OCI_KUBE_CONTEXT:-sre-simulator-oci}"
 # clients on the address Traefik sees instead.
 OCI_EDGE="${OCI_EDGE:-cloudflare}"
 OCI_DIRECT_VALUES_FILE="./helm/sre-simulator/values-oci-direct.yaml"
+# Keys the release reads from its Secrets. helm_deploy_sre checks them before
+# Helm runs, and scripts/oci-secrets.sh creates them.
+OCI_DB_SECRET_KEY=connection-string
+OCI_AUTH_REQUIRED_KEYS=(auth-session-secret anti-abuse-hmac-secret turnstile-site-key turnstile-secret-key)
+OCI_AUTH_GITHUB_KEYS=(github-client-id github-client-secret)
 
 require_oci_edge() {
   case "$OCI_EDGE" in
@@ -240,8 +245,8 @@ helm_deploy_sre() {
   # database.secretConnectionStringKey). A Secret without it fails
   # the pod with CreateContainerConfigError, which helm --wait reports only as
   # a timeout.
-  if ! secret_has_key "$ns" "$DB_SECRET_NAME" connection-string; then
-    echo "DB secret '${DB_SECRET_NAME}' has no 'connection-string' key (a postgres:// URL)." >&2
+  if ! secret_has_key "$ns" "$DB_SECRET_NAME" "$OCI_DB_SECRET_KEY"; then
+    echo "DB secret '${DB_SECRET_NAME}' has no '${OCI_DB_SECRET_KEY}' key (a postgres:// URL)." >&2
     return 1
   fi
 
@@ -260,8 +265,7 @@ helm_deploy_sre() {
   local openrouter_key="${OCI_OPENROUTER_SECRET_KEY:-api-key}"
   if ! secret_exists_in_namespace "$ns" "$OCI_OPENROUTER_SECRET_NAME"; then
     echo "OpenRouter secret '${OCI_OPENROUTER_SECRET_NAME}' was not found in namespace '${ns}'." >&2
-    echo "Create it first, reading the key from stdin so it stays out of shell history:" >&2
-    echo "  read -rs KEY && printf '%s' \"\$KEY\" | kubectl -n ${ns} create secret generic ${OCI_OPENROUTER_SECRET_NAME} --from-file=${openrouter_key}=/dev/stdin" >&2
+    echo "Create it with make oci-secrets, then rerun." >&2
     return 1
   fi
   if ! secret_has_key "$ns" "$OCI_OPENROUTER_SECRET_NAME" "$openrouter_key"; then
@@ -276,10 +280,10 @@ helm_deploy_sre() {
   local auth_secret="${OCI_AUTH_SECRET_NAME:-sre-simulator-auth}" auth_key
   if ! secret_exists_in_namespace "$ns" "$auth_secret"; then
     echo "Auth secret '${auth_secret}' was not found in namespace '${ns}'." >&2
-    echo "Create it as docs/operations/oci/README.md shows, then rerun." >&2
+    echo "Create it with make oci-secrets, then rerun." >&2
     return 1
   fi
-  for auth_key in auth-session-secret anti-abuse-hmac-secret turnstile-site-key turnstile-secret-key; do
+  for auth_key in "${OCI_AUTH_REQUIRED_KEYS[@]}"; do
     if ! secret_has_key "$ns" "$auth_secret" "$auth_key"; then
       echo "Auth secret '${auth_secret}' has no '${auth_key}' key." >&2
       return 1
@@ -292,8 +296,11 @@ helm_deploy_sre() {
   # GitHub login is optional, and off in the profile. Both OAuth keys turn it
   # on; one alone is a half-finished setup, so say so instead of guessing.
   local github_keys=0
-  secret_has_key "$ns" "$auth_secret" github-client-id && github_keys=$((github_keys + 1))
-  secret_has_key "$ns" "$auth_secret" github-client-secret && github_keys=$((github_keys + 1))
+  for auth_key in "${OCI_AUTH_GITHUB_KEYS[@]}"; do
+    if secret_has_key "$ns" "$auth_secret" "$auth_key"; then
+      github_keys=$((github_keys + 1))
+    fi
+  done
   case "$github_keys" in
     2)
       auth_flags+=(--set frontend.auth.githubOAuthEnabled=true)
@@ -340,7 +347,7 @@ helm_deploy_sre() {
       --values "$values_file" \
       --set-string ai.liveProbeToken="$probe_token" \
       --set "database.existingSecretName=$DB_SECRET_NAME" \
-      --set-string database.secretConnectionStringKey=connection-string \
+      --set-string "database.secretConnectionStringKey=$OCI_DB_SECRET_KEY" \
       "${ai_flags[@]}" \
       "${auth_flags[@]}" \
       --wait --timeout 15m >/dev/null; then

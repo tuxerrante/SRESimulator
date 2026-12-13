@@ -4,7 +4,7 @@
        typecheck typecheck-backend validate \
        security audit lockfile-lint gitleaks grype require-mssql-sa-password require-mssql-database-url require-postgres-database-url \
        test test-shell test-integration test-e2e-live playwright-install test-mssql test-postgres dev-db dev-db-mssql smoke-backend-mssql smoke-backend-postgres smoke-local-vertex release-prepare verify-release-version env-check cluster-capacity-report aro-login aks-login e2e-azure-route e2e-azure-route-up e2e-azure-route-refresh e2e-azure-route-down \
-       oci-up oci-refresh oci-down oci-status oci-dns-check \
+       oci-secrets oci-up oci-refresh oci-down oci-status oci-dns-check \
        prod-up prod-up-tag prod-down prod-status public-exposure-audit db-mode-check db-port-forward-check db-inspect db-inspect-live db-admin-stats db-admin-stats-live geneva-suppression-check prod-up-final \
        build dev start capture-readme-hero \
        docker-build-frontend docker-build-backend docker-build \
@@ -121,6 +121,9 @@ OCI_OPENROUTER_SECRET_NAME ?=
 OCI_OPENROUTER_SECRET_KEY ?= api-key
 OCI_OPENROUTER_MODEL ?=
 OCI_AUTH_SECRET_NAME ?= sre-simulator-auth
+# Secret names (space or comma separated) that oci-secrets replaces instead of
+# skipping when they already exist.
+OCI_SECRETS_REPLACE ?=
 OCI_KUBE_API_SERVER ?= https://127.0.0.1:6443
 OCI_KUBE_CONTEXT ?= sre-simulator-oci
 OCI_OPENROUTER_MODEL_CHAT ?=
@@ -149,7 +152,7 @@ export AKS_SKIP_GATEWAY_BOOTSTRAP AKS_LOCAL_PORT_FORWARD_PORT
 export AKS_E2E_PUSH_DEV_IMAGES AKS_E2E_IMAGE_CACHE AKS_E2E_DEV_IMAGE_TAG AKS_E2E_DEV_IMAGE_TAG_SUFFIX AKS_E2E_DEV_IMAGE_PLATFORM
 export AOAI_RG AOAI_ACCOUNT AOAI_DEPLOYMENT
 export AOAI_DEPLOYMENT_CHAT AOAI_DEPLOYMENT_COMMAND AOAI_DEPLOYMENT_SCENARIO AOAI_DEPLOYMENT_PROBE
-export OCI_EDGE OCI_INGRESS_HOST OCI_PUBLIC_IP OCI_SKIP_PUBLIC_PROBE
+export OCI_EDGE OCI_INGRESS_HOST OCI_PUBLIC_IP OCI_SKIP_PUBLIC_PROBE OCI_SECRETS_REPLACE
 export E2E_RELEASE BUN_VERSION
 export PROD_NAMESPACE DB_SECRET_NAME DB_SECRET_SOURCE_NAMESPACE
 export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQUIRED_PLATFORM OCI_KUBE_API_SERVER OCI_KUBE_CONTEXT
@@ -372,6 +375,7 @@ test-shell: ## Run shell regression tests
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/aro-login.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/aks-deploy.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/oci-deploy.test.sh
+	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/oci-secrets.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/cleanup-old-worktrees.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash infra/scripts/cluster-capacity-report.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/docker-image-slimming.test.sh
@@ -981,6 +985,9 @@ e2e-azure-route-down: ## Delete temporary Azure OpenAI e2e namespace (uses NS=..
 # On the OCI box there is no separate e2e namespace: OCI_NAMESPACE is the
 # production namespace, so oci-down borrows prod-down's confirmation token
 # rather than e2e-azure-route-down's "refuse if it equals PROD_NAMESPACE".
+oci-secrets: ## Create the Secrets oci-up needs, prompting for values (OCI_SECRETS_REPLACE=<name> replaces one)
+	@bash scripts/oci-secrets.sh
+
 oci-up: ## Deploy released GHCR images to the OCI k3s box and print the public URL
 	@set -eo pipefail; \
 	if [ -n "$(OCI_MISSING_VARS)" ]; then \
