@@ -405,9 +405,12 @@ require_oci_skip_public_probe() {
 #                                    deploy dies, so make it outlast a rollout
 #   OCI_MAINTENANCE_MESSAGE          optional extra line under the default copy
 #   OCI_MAINTENANCE_LEAD_SECONDS     wait after switching it on before helm
-#                                    runs, default 45: the frontend polls every
-#                                    30 s and the backend caches 15 s, so open
-#                                    tabs show it before any pod is replaced
+#                                    runs, default 45: one frontend poll plus
+#                                    one backend cache lifetime, so open tabs
+#                                    show it before any pod is replaced. The
+#                                    timing contract is in
+#                                    shared/types/maintenance.ts; a backend
+#                                    test fails if this default drops below it
 OCI_MAINTENANCE_SCRIPT=dist/backend/src/scripts/maintenance.js
 
 # Checked at the start of the deploy targets, like OCI_SKIP_PUBLIC_PROBE.

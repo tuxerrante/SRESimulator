@@ -66,7 +66,7 @@ describe("GET /api/status", () => {
       expect(response.status).toBe(200);
       expect(response.headers.get("cache-control")).toBe("no-store");
       await expect(response.json()).resolves.toEqual({
-        maintenance: { active: false, until: null, message: null },
+        maintenance: { active: false, until: null, remainingMs: null, message: null },
       });
     });
   });
@@ -76,13 +76,14 @@ describe("GET /api/status", () => {
     await withStatusServer(async (url, storage) => {
       await storage.getMaintenanceStore().set({ untilMs, message: "Upgrading the database" });
       const response = await fetch(url);
-      await expect(response.json()).resolves.toEqual({
-        maintenance: {
-          active: true,
-          until: new Date(untilMs).toISOString(),
-          message: "Upgrading the database",
-        },
+      const body = (await response.json()) as { maintenance: Record<string, unknown> };
+      expect(body.maintenance).toMatchObject({
+        active: true,
+        until: new Date(untilMs).toISOString(),
+        message: "Upgrading the database",
       });
+      expect(body.maintenance.remainingMs).toBeGreaterThan(9 * 60_000);
+      expect(body.maintenance.remainingMs).toBeLessThanOrEqual(10 * 60_000);
     });
   });
 

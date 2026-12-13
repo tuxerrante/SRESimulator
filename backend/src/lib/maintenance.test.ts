@@ -1,4 +1,10 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  MAINTENANCE_STATUS_CACHE_TTL_MS,
+  MAINTENANCE_STATUS_POLL_INTERVAL_MS,
+} from "../../../shared/types/maintenance";
 import type { MaintenanceWindow } from "./storage";
 import {
   DEFAULT_MAINTENANCE_MINUTES,
@@ -67,9 +73,10 @@ describe("describeMaintenance", () => {
     expect(describeMaintenance({ untilMs: NOW + 1, message: "m" }, NOW)).toEqual({
       active: true,
       until: new Date(NOW + 1).toISOString(),
+      remainingMs: 1,
       message: "m",
     });
-    const inactive = { active: false, until: null, message: null };
+    const inactive = { active: false, until: null, remainingMs: null, message: null };
     expect(describeMaintenance({ untilMs: NOW, message: "m" }, NOW)).toEqual(inactive);
     expect(describeMaintenance(null, NOW)).toEqual(inactive);
   });
@@ -121,7 +128,24 @@ describe("getMaintenanceStatus", () => {
     await expect(getMaintenanceStatus(NOW)).resolves.toEqual({
       active: false,
       until: null,
+      remainingMs: null,
       message: null,
     });
+  });
+});
+
+describe("maintenance timing contract", () => {
+  it("gives open tabs one poll plus one cache lifetime before a rollout rolls anything", async () => {
+    const script = await readFile(
+      path.resolve(__dirname, "..", "..", "..", "scripts", "oci-deploy.sh"),
+      "utf-8",
+    );
+    const defaults = [...script.matchAll(/OCI_MAINTENANCE_LEAD_SECONDS:-(\d+)/g)].map((m) => Number(m[1]));
+
+    expect(defaults.length).toBeGreaterThan(0);
+    expect(new Set(defaults).size).toBe(1);
+    expect(defaults[0] * 1000).toBeGreaterThanOrEqual(
+      MAINTENANCE_STATUS_CACHE_TTL_MS + MAINTENANCE_STATUS_POLL_INTERVAL_MS,
+    );
   });
 });

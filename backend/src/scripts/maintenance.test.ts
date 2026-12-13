@@ -60,7 +60,7 @@ describe("scripts/maintenance", () => {
     const off = await runScript(["off"], env);
     expect(off).toMatchObject({ code: 0, stdout: "[maintenance] off\n" });
     const after = await runScript(["status"], env);
-    expect(JSON.parse(after.stdout)).toEqual({ active: false, until: null, message: null });
+    expect(JSON.parse(after.stdout)).toEqual({ active: false, until: null, remainingMs: null, message: null });
   }, 30_000);
 
   it("refuses bad input with the usage line and writes nothing", async () => {

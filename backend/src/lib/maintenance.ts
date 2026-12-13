@@ -1,4 +1,8 @@
 import { getMaintenanceStore, type MaintenanceWindow } from "./storage";
+import {
+  MAINTENANCE_STATUS_CACHE_TTL_MS,
+  type MaintenanceStatus,
+} from "../../../shared/types/maintenance";
 
 /**
  * Long enough for a normal rollout (helm upgrade, both rollout waits and the
@@ -8,21 +12,6 @@ import { getMaintenanceStore, type MaintenanceWindow } from "./storage";
 export const DEFAULT_MAINTENANCE_MINUTES = 15;
 const MAX_MAINTENANCE_MINUTES = 240;
 export const MAX_MAINTENANCE_MESSAGE_LENGTH = 200;
-
-/**
- * How long one pod reuses what it read. Every visible tab polls the status
- * every 30 seconds, so without this each poll would be a database query, and
- * on Neon that alone keeps compute from ever suspending while a tab is open.
- */
-const STATUS_CACHE_TTL_MS = 15_000;
-
-/** Shape of `GET /api/status` `maintenance`. Public, so nothing beyond the banner. */
-export interface MaintenanceStatus {
-  active: boolean;
-  /** ISO time the banner expires on its own; null when inactive. */
-  until: string | null;
-  message: string | null;
-}
 
 export type MaintenanceCommand =
   | { action: "on"; minutes: number; message: string | null }
@@ -83,11 +72,12 @@ export function describeMaintenance(
   nowMs: number,
 ): MaintenanceStatus {
   if (!window || !Number.isFinite(window.untilMs) || window.untilMs <= nowMs) {
-    return { active: false, until: null, message: null };
+    return { active: false, until: null, remainingMs: null, message: null };
   }
   return {
     active: true,
     until: new Date(window.untilMs).toISOString(),
+    remainingMs: window.untilMs - nowMs,
     message: window.message,
   };
 }
@@ -96,7 +86,7 @@ let cached: { window: MaintenanceWindow | null; readAtMs: number } | null = null
 let inflight: Promise<MaintenanceWindow | null> | null = null;
 
 async function readWindow(nowMs: number): Promise<MaintenanceWindow | null> {
-  if (cached && nowMs - cached.readAtMs < STATUS_CACHE_TTL_MS) {
+  if (cached && nowMs - cached.readAtMs < MAINTENANCE_STATUS_CACHE_TTL_MS) {
     return cached.window;
   }
   try {

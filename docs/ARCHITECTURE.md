@@ -423,15 +423,20 @@ Returns per-route token usage totals and recent request entries. See [AI_RUNTIME
 
 ### `GET /api/status`
 
-Public and unauthenticated: `{ maintenance: { active, until, message } }`, the
-state of the site-wide maintenance banner. Every page polls it every 30 s
-while visible (`MaintenanceBanner` in the root layout) and shows a red bar
-while `active`. The flag is one row in the app database (`maintenance_window`,
-or `maintenance.json` in JSON mode) holding an expiry in epoch ms and an
-optional message, so it clears itself even if nothing switches it off. Each
-pod caches the read for 15 s and keeps the last answer when a read fails, so
-polling is neither a database query per tab nor an error during the rollout it
-announces. Rate-limited like `/api/ai/budget`, in its own bucket. Written only
+Public and unauthenticated:
+`{ maintenance: { active, until, remainingMs, message } }`, the state of the
+site-wide maintenance banner. Every page polls it every 30 s while visible
+and in use (`MaintenanceBanner` in the root layout) and shows a red bar while
+`active`, taking it down after `remainingMs` even if later reads fail. A tab
+with no input for 3 minutes stops polling until the next input, so an open tab
+nobody uses lets Neon suspend. The flag is one row in the app database
+(`maintenance_window`, or `maintenance.json` in JSON mode) holding an expiry
+in epoch ms and an optional message, so it clears itself even if nothing
+switches it off. Each pod caches the read for 15 s and keeps the last answer
+when a read fails, so polling is neither a database query per tab nor an error
+during the rollout it announces. The poll, cache and idle timings, and their
+relation to the deploy's lead wait, live in `shared/types/maintenance.ts`.
+Rate-limited like `/api/ai/budget`, in its own bucket. Written only
 by `node dist/backend/src/scripts/maintenance.js on|off|status` inside the
 backend pod, which `make oci-deploy` / `oci-refresh` run around every rollout;
 see [OCI operations](operations/oci/README.md#5-deploy).

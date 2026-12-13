@@ -1,29 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { TriangleAlert, X } from "lucide-react";
 import { usePolledJson } from "@/hooks/usePolledJson";
-
-/** Shape of `GET /api/status` `maintenance`. Every field is server-computed and public. */
-export interface MaintenanceStatus {
-  active: boolean;
-  until: string | null;
-  message: string | null;
-}
+import {
+  MAINTENANCE_STATUS_IDLE_AFTER_MS,
+  MAINTENANCE_STATUS_POLL_INTERVAL_MS,
+  type MaintenanceStatus,
+} from "@shared/types/maintenance";
 
 interface StatusResponse {
   maintenance?: MaintenanceStatus;
 }
 
 /**
- * Twice a minute. `make oci-deploy` waits one poll period plus the backend's
- * 15-second cache after switching the banner on before it rolls anything
- * (OCI_MAINTENANCE_LEAD_SECONDS), so a faster poll would only cost reads and a
- * slower one would make that wait longer. The backend caches the answer per
- * pod, so this is not a database read per tab.
+ * The poll period and the idle pause are part of the timing contract with the
+ * backend cache and the deploy's lead wait; see @shared/types/maintenance.
  */
-const STATUS_POLL_INTERVAL_MS = 30_000;
 const STATUS_MIN_REFRESH_MS = 10_000;
+/** setTimeout's ceiling; windows are capped at 240 minutes anyway. */
+const MAX_TIMER_MS = 2_147_483_647;
 
 /**
  * Not "your game is saved": game state lives in this tab, and reloading /game
@@ -40,19 +36,46 @@ export const MAINTENANCE_DEFAULT_COPY =
  * dismissed for the current window instead; a new window shows again.
  *
  * A failed read keeps the last answer: during a rollout the status request is
- * the one most likely to fail, and that is no evidence the rollout ended.
+ * the one most likely to fail, and that is no evidence the rollout ended. The
+ * window's own expiry still applies, timed from the server's `remainingMs` at
+ * the last successful read, so a banner kept up by failing reads comes down
+ * when its window ends whatever the client clock says.
  */
 export function MaintenanceBanner() {
   const status = usePolledJson<StatusResponse>("/api/status", {
-    intervalMs: STATUS_POLL_INTERVAL_MS,
+    intervalMs: MAINTENANCE_STATUS_POLL_INTERVAL_MS,
     minRefreshMs: STATUS_MIN_REFRESH_MS,
     errorMessage: "Failed to load site status",
     keepLastOnError: true,
+    pauseWhenIdleMs: MAINTENANCE_STATUS_IDLE_AFTER_MS,
   });
   const [dismissedUntil, setDismissedUntil] = useState<string | null>(null);
+  // The read whose window ran out; the next successful read replaces `status`.
+  const [expired, setExpired] = useState<StatusResponse | null>(null);
+
+  useEffect(() => {
+    const current = status?.maintenance;
+    if (!current?.active) return;
+    const remainingMs =
+      typeof current.remainingMs === "number"
+        ? current.remainingMs
+        : current.until !== null
+          ? Date.parse(current.until) - Date.now()
+          : Number.NaN;
+    if (!Number.isFinite(remainingMs)) return;
+    const timerId = window.setTimeout(
+      () => setExpired(status),
+      Math.min(Math.max(remainingMs, 0), MAX_TIMER_MS),
+    );
+    return () => window.clearTimeout(timerId);
+  }, [status]);
 
   const maintenance = status?.maintenance;
-  if (!maintenance?.active || (maintenance.until !== null && dismissedUntil === maintenance.until)) {
+  if (
+    !maintenance?.active ||
+    expired === status ||
+    (maintenance.until !== null && dismissedUntil === maintenance.until)
+  ) {
     return null;
   }
 

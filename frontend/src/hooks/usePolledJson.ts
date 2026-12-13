@@ -16,7 +16,16 @@ interface PollOptions {
    * failed read is not evidence the state ended.
    */
   keepLastOnError?: boolean;
+  /**
+   * Stop polling once the visitor has given no input (pointer, key, wheel,
+   * touch, scroll, or returning to the tab) for this long, and poll again on
+   * the next one. For an endpoint whose read reaches the database, so an open
+   * tab nobody is using does not keep it awake.
+   */
+  pauseWhenIdleMs?: number;
 }
+
+const INPUT_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"] as const;
 
 /**
  * Reads a public JSON endpoint at mount, every `intervalMs` while the tab is
@@ -30,13 +39,16 @@ interface PollOptions {
  */
 export function usePolledJson<T>(
   url: string,
-  { intervalMs, minRefreshMs, errorMessage, keepLastOnError = false }: PollOptions,
+  { intervalMs, minRefreshMs, errorMessage, keepLastOnError = false, pauseWhenIdleMs }: PollOptions,
 ): T | null {
   const [value, setValue] = useState<T | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     let lastReadAtMs = 0;
+    let lastInputAtMs = Date.now();
+    const isIdle = () =>
+      pauseWhenIdleMs !== undefined && Date.now() - lastInputAtMs >= pauseWhenIdleMs;
 
     const refresh = async () => {
       const nowMs = Date.now();
@@ -57,21 +69,41 @@ export function usePolledJson<T>(
     };
 
     const refreshIfVisible = () => {
-      if (document.visibilityState !== "hidden") {
+      if (document.visibilityState !== "hidden" && !isIdle()) {
         void refresh();
       }
     };
 
+    // An idle tab catches up on its first input instead of waiting a period.
+    const onInput = () => {
+      const wasIdle = isIdle();
+      lastInputAtMs = Date.now();
+      if (wasIdle) refreshIfVisible();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "hidden") lastInputAtMs = Date.now();
+      refreshIfVisible();
+    };
+
     void refresh();
     const intervalId = window.setInterval(refreshIfVisible, intervalMs);
-    document.addEventListener("visibilitychange", refreshIfVisible);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    if (pauseWhenIdleMs !== undefined) {
+      for (const type of INPUT_EVENTS) {
+        // Capture, so scrolling inside a panel counts: scroll does not bubble.
+        window.addEventListener(type, onInput, { passive: true, capture: true });
+      }
+    }
 
     return () => {
       cancelled = true;
       window.clearInterval(intervalId);
-      document.removeEventListener("visibilitychange", refreshIfVisible);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      for (const type of INPUT_EVENTS) {
+        window.removeEventListener(type, onInput, { capture: true });
+      }
     };
-  }, [url, intervalMs, minRefreshMs, errorMessage, keepLastOnError]);
+  }, [url, intervalMs, minRefreshMs, errorMessage, keepLastOnError, pauseWhenIdleMs]);
 
   return value;
 }
