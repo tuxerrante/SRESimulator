@@ -9,6 +9,10 @@ spec:
   {{- if not .Values.frontend.autoscaling.enabled }}
   replicas: {{ .Values.frontend.replicas }}
   {{- end }}
+  {{- with .Values.frontend.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "sre-simulator.frontend.selectorLabels" . | nindent 6 }}
@@ -24,10 +28,14 @@ spec:
       securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- include "sre-simulator.terminationGracePeriod" .Values.frontend.termination | nindent 6 }}
       containers:
         - name: frontend
           image: "{{ .Values.frontend.image.repository }}:{{ .Values.frontend.image.tag }}"
           imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
+          {{- with include "sre-simulator.preStopDrain" .Values.frontend.termination }}
+          {{- . | nindent 10 }}
+          {{- end }}
           {{- with .Values.frontend.containerSecurityContext }}
           securityContext:
             {{- toYaml . | nindent 12 }}

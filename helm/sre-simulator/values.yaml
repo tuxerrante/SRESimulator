@@ -5,6 +5,26 @@ frontend:
     tag: latest
     pullPolicy: IfNotPresent
   replicas: 2
+  # Surge first: the old pod is not taken out of service until its
+  # replacement is Ready. For one to three replicas this equals the Kubernetes
+  # default (25% rounds up to a surge of 1 and down to an unavailability of
+  # 0); stated so a replica-count change cannot take a pod out before its
+  # replacement serves.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  # How a pod leaves service; see sre-simulator.terminationGracePeriod in
+  # templates/_helpers.tpl. drainSeconds is the preStop sleep that keeps the
+  # pod serving until Traefik and kube-proxy stop routing to it.
+  # shutdownSeconds is what the server gets after SIGTERM to finish in-flight
+  # requests; it matches backend.aiChatTimeoutMs, because a chat request is
+  # proxied through this pod for as long as the backend works on it.
+  # terminationGracePeriodSeconds renders as their sum.
+  termination:
+    drainSeconds: 10
+    shutdownSeconds: 30
   port: 3000
   service:
     # Default stays internal. AKS enables this block and binds the service to
@@ -82,6 +102,29 @@ backend:
     tag: latest
     pullPolicy: IfNotPresent
   replicas: 1
+  # Surge first, as for the frontend.
+  #
+  # With JSON storage on a ReadWriteOnce PVC (database.enabled false,
+  # storage.enabled true) the new pod mounts the claim while the old one still
+  # holds it. That works on a single node (k3s, k3d), since ReadWriteOnce is
+  # per node, but on a multi-node cluster the new pod can land on another node,
+  # stall on Multi-Attach and hold the rollout until progressDeadlineSeconds.
+  # Such a profile sets type: Recreate (and rollingUpdate: null) and accepts
+  # the downtime.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  # See frontend.termination. After SIGTERM the backend keeps accepting
+  # requests for its keep-alive drain (keepAliveTimeout 5 s + 1 s, see
+  # backend/src/index.ts) and only then waits for the requests in flight, so
+  # a chat accepted at the end of that drain may run the full
+  # aiChatTimeoutMs. shutdownSeconds = 6 (drain) + 30 (aiChatTimeoutMs) + 4
+  # (storage shutdown and margin); raise it with aiChatTimeoutMs.
+  termination:
+    drainSeconds: 10
+    shutdownSeconds: 40
   port: 8080
   autoscaling:
     enabled: false
