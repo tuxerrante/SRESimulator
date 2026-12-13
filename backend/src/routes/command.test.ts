@@ -287,6 +287,12 @@ describe("commandRouter", () => {
         exitCode: 0,
         mode: "mock",
       });
+      // The session platform selects the mock's version window.
+      expect(mocks.generateMockCommandOutput).toHaveBeenCalledWith(
+        "oc get pods",
+        "oc",
+        "aro-classic",
+      );
       expect(mocks.sessionGet).toHaveBeenCalledTimes(1);
       expect(mocks.sessionGet).toHaveBeenCalledWith(sessionToken);
     } finally {

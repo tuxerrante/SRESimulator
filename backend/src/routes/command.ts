@@ -97,10 +97,13 @@ class CommandMissingOutputError extends Error {
 function buildMockCommandResponse(
   command: string,
   type: CompatibleCommandType,
-  options?: { degradedReason?: string },
+  options?: { degradedReason?: string; platform?: PlatformId },
 ) {
   const degradedReason = options?.degradedReason;
-  let output = stripTerminalCommandEcho(generateMockCommandOutput(command, type), command);
+  let output = stripTerminalCommandEcho(
+    generateMockCommandOutput(command, type, options?.platform),
+    command,
+  );
   if (degradedReason) {
     output += `\nError: ${degradedReason}`;
   }
@@ -209,7 +212,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     const readiness = getAiReadiness();
     if (readiness.mockMode) {
       await touchSession(session);
-      res.json(buildMockCommandResponse(commandResolved, type));
+      res.json(buildMockCommandResponse(commandResolved, type, { platform: session.platform }));
       return;
     }
     if (!readiness.ready) {
@@ -344,7 +347,10 @@ commandRouter.post("/", async (req: Request, res: Response) => {
         fallbackCommandRaw,
         fallbackScenario,
       );
-      return buildMockCommandResponse(fallbackCommand, fallbackType, { degradedReason });
+      return buildMockCommandResponse(fallbackCommand, fallbackType, {
+        degradedReason,
+        platform: requestPlatform ?? undefined,
+      });
     };
 
     if (

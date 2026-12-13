@@ -12,18 +12,22 @@ import { utcOffsetMinutes, utcDaysAgo } from "./sim-clock";
 
 const REGION = "westus3";
 
-const AKS_VERSIONS = PLATFORM_VERSION_WINDOWS.aks;
-const OPENSHIFT_VERSIONS = PLATFORM_VERSION_WINDOWS["aro-classic"];
-
 function minorOf(version: string): string {
   return version.split(".").slice(0, 2).join(".");
 }
 
-/** Node VERSION column: AKS shows the cluster patch, OpenShift its kubelet minor. */
-const AKS_NODE_VERSION = `v${AKS_VERSIONS.sampleUpgrade.to}`;
-const OPENSHIFT_NODE_VERSION = `v${OPENSHIFT_VERSIONS.sampleKubernetesMinor}.0+mock`;
-const AKS_IMAGE_TAG = `v${minorOf(AKS_VERSIONS.sampleUpgrade.to)}`;
-const OPENSHIFT_IMAGE_TAG = `v${minorOf(OPENSHIFT_VERSIONS.sampleUpgrade.to)}`;
+/**
+ * Versions printed by mock cluster commands, from the session platform's
+ * window so they match the mock scenario. The node VERSION column shows the
+ * cluster patch on AKS and the kubelet minor on OpenShift.
+ */
+function mockCliVersions(platform: PlatformId): { node: string; imageTag: string } {
+  const { sampleUpgrade, sampleKubernetesMinor } = PLATFORM_VERSION_WINDOWS[platform];
+  return {
+    node: platform === "aks" ? `v${sampleUpgrade.to}` : `v${sampleKubernetesMinor}.0+mock`,
+    imageTag: `v${minorOf(sampleUpgrade.to)}`,
+  };
+}
 
 function severityForDifficulty(difficulty: Difficulty): "Sev2" | "Sev3" | "Sev4" {
   if (difficulty === "hard") return "Sev2";
@@ -193,9 +197,14 @@ function extractDeleteTarget(trimmed: string): { resource: string; name: string 
   };
 }
 
-function mockClusterCliOutput(command: string, type: "oc" | "kubectl"): string {
+function mockClusterCliOutput(
+  command: string,
+  type: "oc" | "kubectl",
+  platform: PlatformId,
+): string {
   const trimmed = command.replace(/^(?:oc|kubectl)\s+/, "");
   const isKubectl = type === "kubectl";
+  const versions = mockCliVersions(platform);
   const commandTokens = command
     .toLowerCase()
     .split(/\s+/)
@@ -281,7 +290,7 @@ function mockClusterCliOutput(command: string, type: "oc" | "kubectl"): string {
       `IP:           ${isKubectl ? "10.244.0.15" : "10.128.0.15"}`,
       `Containers:`,
       `  main:`,
-      `    Image:          ${isKubectl ? `mcr.microsoft.com/oss/kubernetes/mock-image:${AKS_IMAGE_TAG}` : `quay.io/openshift/mock-image:${OPENSHIFT_IMAGE_TAG}`}`,
+      `    Image:          ${isKubectl ? `mcr.microsoft.com/oss/kubernetes/mock-image:${versions.imageTag}` : `quay.io/openshift/mock-image:${versions.imageTag}`}`,
       `    State:          Running`,
       `      Started:      ${utcOffsetMinutes(-60)}`,
       `    Ready:          True`,
@@ -351,7 +360,7 @@ function mockClusterCliOutput(command: string, type: "oc" | "kubectl"): string {
   if (/^get\s+events/i.test(trimmed)) {
     return [
       `LAST SEEN   TYPE      REASON    OBJECT               MESSAGE`,
-      `${utcOffsetMinutes(-10)}   Normal    Pulling   pod/monitor-abc12    Pulling image "${isKubectl ? `mcr.microsoft.com/oss/kubernetes/mock:${AKS_IMAGE_TAG}` : `quay.io/openshift/mock:${OPENSHIFT_IMAGE_TAG}`}"`,
+      `${utcOffsetMinutes(-10)}   Normal    Pulling   pod/monitor-abc12    Pulling image "${isKubectl ? `mcr.microsoft.com/oss/kubernetes/mock:${versions.imageTag}` : `quay.io/openshift/mock:${versions.imageTag}`}"`,
       `${utcOffsetMinutes(-8)}    Normal    Pulled    pod/monitor-abc12    Successfully pulled image`,
       `${utcOffsetMinutes(-5)}    Warning   Unhealthy pod/monitor-abc12    Readiness probe failed: connection refused`,
       `${utcOffsetMinutes(-2)}    Normal    Scheduled pod/api-server-xyz   Successfully assigned pod`,
@@ -362,14 +371,14 @@ function mockClusterCliOutput(command: string, type: "oc" | "kubectl"): string {
     "NAME                                   STATUS   ROLES    AGE   VERSION",
     ...(isKubectl
       ? [
-          `aks-systempool-000001                  Ready    <none>   90d   ${AKS_NODE_VERSION}`,
-          `aks-systempool-000002                  Ready    <none>   90d   ${AKS_NODE_VERSION}`,
-          `aks-userpool-000001                    Ready    <none>   90d   ${AKS_NODE_VERSION}`,
+          `aks-systempool-000001                  Ready    <none>   90d   ${versions.node}`,
+          `aks-systempool-000002                  Ready    <none>   90d   ${versions.node}`,
+          `aks-userpool-000001                    Ready    <none>   90d   ${versions.node}`,
         ]
       : [
-          `master-0                               Ready    master   90d   ${OPENSHIFT_NODE_VERSION}`,
-          `master-1                               Ready    master   90d   ${OPENSHIFT_NODE_VERSION}`,
-          `worker-0                               Ready    worker   90d   ${OPENSHIFT_NODE_VERSION}`,
+          `master-0                               Ready    master   90d   ${versions.node}`,
+          `master-1                               Ready    master   90d   ${versions.node}`,
+          `worker-0                               Ready    worker   90d   ${versions.node}`,
         ]),
     "",
     `# mock command received: ${command}`,
@@ -379,9 +388,12 @@ function mockClusterCliOutput(command: string, type: "oc" | "kubectl"): string {
 export function generateMockCommandOutput(
   command: string,
   type: CompatibleCommandType,
+  platform?: PlatformId,
 ): string {
   if (type === "oc" || type === "kubectl") {
-    return mockClusterCliOutput(command, type);
+    // kubectl only exists on AKS; oc without a session platform is Classic.
+    const cliPlatform = type === "kubectl" ? "aks" : (platform ?? DEFAULT_PLATFORM_ID);
+    return mockClusterCliOutput(command, type, cliPlatform);
   }
 
   if (type === "kql") {

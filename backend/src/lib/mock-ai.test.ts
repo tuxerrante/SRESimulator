@@ -3,7 +3,7 @@ import {
   PLATFORM_VERSION_WINDOWS,
   isVersionInRange,
 } from "../../../shared/platform-versions";
-import { PLATFORM_IDS } from "../../../shared/types/platform";
+import { PLATFORM_IDS, PLATFORM_PROFILES } from "../../../shared/types/platform";
 import { getVersionRangeViolation } from "./scenario-validation";
 import {
   generateMockScenario,
@@ -241,6 +241,25 @@ describe("generateMockCommandOutput", () => {
     const output = generateMockCommandOutput("kubectl get nodes", "kubectl");
     expect(output).toContain("aks-systempool-000001");
     expect(output).toContain(`v${PLATFORM_VERSION_WINDOWS.aks.sampleUpgrade.to}`);
+  });
+
+  it.each(PLATFORM_IDS)("prints %s cluster versions that match its mock scenario", (platform) => {
+    const cli = PLATFORM_PROFILES[platform].primaryCli;
+    const window = PLATFORM_VERSION_WINDOWS[platform];
+    const scenarioMinor = generateMockScenario("easy", platform)
+      .clusterContext.version.split(".")
+      .slice(0, 2)
+      .join(".");
+    const output = [
+      generateMockCommandOutput(`${cli} get nodes`, cli, platform),
+      generateMockCommandOutput(`${cli} describe pod monitor-abc12`, cli, platform),
+    ].join("\n");
+
+    const imageTags = [...output.matchAll(/:v(\d+\.\d+)\b/g)].map((m) => m[1]);
+    expect(imageTags.length).toBeGreaterThan(0);
+    expect(new Set(imageTags)).toEqual(new Set([scenarioMinor]));
+    const kubeletMinor = platform === "aks" ? scenarioMinor : window.sampleKubernetesMinor;
+    expect(output).toContain(`v${kubeletMinor}.`);
   });
 
   it.each(["kubectl", "oc"] as const)(
