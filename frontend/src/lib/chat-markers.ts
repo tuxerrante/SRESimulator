@@ -1,37 +1,24 @@
-import type { InvestigationPhase } from "@shared/types/chat";
 import type { ScoringEvent } from "@shared/types/scoring";
+import {
+  resolveTurnFeedback,
+  toScoringEvent,
+  type ResolvedTurnFeedback,
+  type TurnFeedback,
+} from "@shared/types/turn-feedback";
 
-const VALID_PHASES: InvestigationPhase[] = [
-  "reading", "context", "facts", "theory", "action",
-];
-
-const VALID_DIMENSIONS = ["efficiency", "safety", "documentation", "accuracy"];
-
-export function extractPhase(content: string): InvestigationPhase | null {
-  const match = content.match(/\[PHASE:(\w+)\]/);
-  if (!match) return null;
-  const phase = match[1] as InvestigationPhase;
-  return VALID_PHASES.includes(phase) ? phase : null;
+export interface TurnScoring extends Omit<ResolvedTurnFeedback, "scores"> {
+  events: ScoringEvent[];
 }
 
-export function extractScoreMarkers(content: string): ScoringEvent[] {
-  const events: ScoringEvent[] = [];
-  const matches = content.matchAll(/\[SCORE:(\w+):([+-]\d+):([^\]]+)\]/g);
-  for (const m of matches) {
-    const dimension = m[1];
-    if (!VALID_DIMENSIONS.includes(dimension)) continue;
-    const points = parseInt(m[2], 10);
-    events.push({
-      type: points >= 0 ? "bonus" : "penalty",
-      dimension: dimension as ScoringEvent["dimension"],
-      points: Math.abs(points),
-      reason: m[3],
-      timestamp: Date.now(),
-    });
-  }
-  return events;
-}
-
-export function extractResolved(content: string): boolean {
-  return content.includes("[RESOLVED]");
+/**
+ * What one finished reply does to the game: the phase it leaves, the scoring
+ * events it adds and whether it resolves the scenario. The reply's
+ * `turn_feedback` call wins over inline `[PHASE:...]`/`[SCORE:...]` markers
+ * in its text (a provider without tool calling, or an older transcript), so a
+ * reply is scored once.
+ */
+export function scoreTurn(content: string, feedback: TurnFeedback | null): TurnScoring {
+  const { scores, ...verdict } = resolveTurnFeedback(content, feedback);
+  const now = Date.now();
+  return { ...verdict, events: scores.map((score) => toScoringEvent(score, now)) };
 }

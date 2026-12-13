@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { extractPhase, extractScoreMarkers, extractResolved } from "./chat-markers";
+import { scoreTurn } from "./chat-markers";
 import type { InvestigationPhase } from "@shared/types/chat";
+import type { TurnFeedback } from "@shared/types/turn-feedback";
 
 const VALID_PHASES: InvestigationPhase[] = [
   "reading",
@@ -10,64 +11,86 @@ const VALID_PHASES: InvestigationPhase[] = [
   "action",
 ];
 
-describe("extractPhase", () => {
+describe("scoreTurn with inline markers (no tool call)", () => {
   it("extracts a valid phase marker", () => {
-    expect(extractPhase("Some text [PHASE:context] more text")).toBe("context");
+    expect(scoreTurn("Some text [PHASE:context] more text", null).phase).toBe("context");
   });
 
   it("returns null when no phase marker exists", () => {
-    expect(extractPhase("No phase here")).toBeNull();
+    expect(scoreTurn("No phase here", null).phase).toBeNull();
   });
 
   it("returns null for invalid phase value", () => {
-    expect(extractPhase("[PHASE:invalid]")).toBeNull();
+    expect(scoreTurn("[PHASE:invalid]", null).phase).toBeNull();
   });
 
   it.each(VALID_PHASES)("recognizes phase: %s", (phase) => {
-    expect(extractPhase(`[PHASE:${phase}]`)).toBe(phase);
+    expect(scoreTurn(`[PHASE:${phase}]`, null).phase).toBe(phase);
   });
-});
 
-describe("extractScoreMarkers", () => {
   it("extracts bonus score events", () => {
-    const events = extractScoreMarkers("[SCORE:efficiency:+5:Good work]");
+    const { events, scoreSource } = scoreTurn("[SCORE:efficiency:+5:Good work]", null);
+    expect(scoreSource).toBe("inline");
     expect(events).toHaveLength(1);
-    expect(events[0].type).toBe("bonus");
-    expect(events[0].dimension).toBe("efficiency");
-    expect(events[0].points).toBe(5);
-    expect(events[0].reason).toBe("Good work");
+    expect(events[0]).toMatchObject({
+      type: "bonus",
+      dimension: "efficiency",
+      points: 5,
+      reason: "Good work",
+    });
   });
 
   it("extracts penalty score events", () => {
-    const events = extractScoreMarkers("[SCORE:safety:-3:Unsafe action]");
+    const { events } = scoreTurn("[SCORE:safety:-3:Unsafe action]", null);
     expect(events).toHaveLength(1);
     expect(events[0].type).toBe("penalty");
     expect(events[0].points).toBe(3);
   });
 
   it("extracts multiple score events", () => {
-    const content =
-      "[SCORE:efficiency:+2:Fast] some text [SCORE:safety:-1:Risky]";
-    const events = extractScoreMarkers(content);
-    expect(events).toHaveLength(2);
+    const content = "[SCORE:efficiency:+2:Fast] some text [SCORE:safety:-1:Risky]";
+    expect(scoreTurn(content, null).events).toHaveLength(2);
   });
 
   it("ignores invalid dimension names", () => {
-    const events = extractScoreMarkers("[SCORE:bogus:+5:Nope]");
-    expect(events).toHaveLength(0);
+    expect(scoreTurn("[SCORE:bogus:+5:Nope]", null).events).toHaveLength(0);
   });
 
-  it("returns empty array when no markers exist", () => {
-    expect(extractScoreMarkers("No markers here")).toEqual([]);
+  it("returns no events and source none when no markers exist", () => {
+    expect(scoreTurn("No markers here", null)).toMatchObject({ events: [], scoreSource: "none" });
+  });
+
+  it("reads the [RESOLVED] marker", () => {
+    expect(scoreTurn("The issue is [RESOLVED] now", null).resolved).toBe(true);
+    expect(scoreTurn("Still investigating", null).resolved).toBe(false);
   });
 });
 
-describe("extractResolved", () => {
-  it("returns true when [RESOLVED] marker present", () => {
-    expect(extractResolved("The issue is [RESOLVED] now")).toBe(true);
+describe("scoreTurn with a turn_feedback call", () => {
+  const feedback: TurnFeedback = {
+    phase: "facts",
+    scores: [
+      { dimension: "safety", points: 3, reason: "Dashboard first" },
+      { dimension: "efficiency", points: -1, reason: "Skipped ahead" },
+    ],
+    resolved: true,
+  };
+
+  it("turns the call into signed-to-typed scoring events", () => {
+    const turn = scoreTurn("Plain reply text.", feedback);
+    expect(turn.phase).toBe("facts");
+    expect(turn.resolved).toBe(true);
+    expect(turn.scoreSource).toBe("tool");
+    expect(turn.events).toMatchObject([
+      { type: "bonus", dimension: "safety", points: 3, reason: "Dashboard first" },
+      { type: "penalty", dimension: "efficiency", points: 1, reason: "Skipped ahead" },
+    ]);
   });
 
-  it("returns false when no marker present", () => {
-    expect(extractResolved("Still investigating")).toBe(false);
+  it("ignores inline score markers in the same reply, so nothing counts twice", () => {
+    const turn = scoreTurn("Text [PHASE:context] [SCORE:accuracy:+5:dup]", feedback);
+    expect(turn.events).toHaveLength(2);
+    expect(turn.events.map((event) => event.dimension)).not.toContain("accuracy");
+    expect(turn.phase).toBe("facts");
   });
 });

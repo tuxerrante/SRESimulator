@@ -7,6 +7,7 @@ import {
 } from "@shared/types/platform";
 import type { TerminalEntry } from "@shared/types/terminal";
 import type { Score, ScoringEvent } from "@shared/types/scoring";
+import type { TurnFeedback } from "@shared/types/turn-feedback";
 import { getViewerAccessPolicy } from "@shared/auth/access";
 import type { GithubViewer, ViewerAccessPolicy } from "@shared/auth/viewer";
 
@@ -77,6 +78,7 @@ interface GameState {
 
   addMessage: (message: ChatMessage) => void;
   updateLastAssistantMessage: (content: string) => void;
+  setLastAssistantFeedback: (feedback: TurnFeedback) => void;
   setStreaming: (streaming: boolean) => void;
 
   setPhase: (phase: InvestigationPhase) => void;
@@ -232,6 +234,16 @@ export const useGameStore = create<GameState>((set) => ({
       const lastIdx = messages.length - 1;
       if (lastIdx >= 0 && messages[lastIdx].role === "assistant") {
         messages[lastIdx] = { ...messages[lastIdx], content };
+      }
+      return { messages };
+    }),
+
+  setLastAssistantFeedback: (feedback) =>
+    set((state) => {
+      const messages = [...state.messages];
+      const lastIdx = messages.length - 1;
+      if (lastIdx >= 0 && messages[lastIdx].role === "assistant") {
+        messages[lastIdx] = { ...messages[lastIdx], feedback };
       }
       return { messages };
     }),

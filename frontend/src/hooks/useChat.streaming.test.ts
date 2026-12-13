@@ -106,6 +106,145 @@ describe("useChat streaming", () => {
     expect(state.isStreaming).toBe(false);
   });
 
+  describe("turn_feedback frames", () => {
+    const feedback = {
+      phase: "facts",
+      scores: [
+        { dimension: "safety", points: 3, reason: "Dashboard first" },
+        { dimension: "efficiency", points: -1, reason: "Skipped ahead" },
+      ],
+      resolved: false,
+    };
+
+    function stubFetch(...responses: string[][]) {
+      const fetchMock = vi.fn();
+      for (const chunks of responses) {
+        fetchMock.mockResolvedValueOnce(createStreamResponse(chunks));
+      }
+      Object.defineProperty(globalThis, "fetch", { configurable: true, value: fetchMock });
+      return fetchMock;
+    }
+
+    it("records the call's scores once, ignoring inline markers in the same reply", async () => {
+      stubFetch([
+        'data: {"text":"Nice. [PHASE:context] [SCORE:accuracy:+5:inline copy]"}\n\n',
+        `data: ${JSON.stringify({ feedback })}\n\n`,
+        "data: [DONE]\n\n",
+      ]);
+
+      const { result } = renderHook(() => useChat());
+      await act(async () => {
+        await result.current.sendMessage("I checked the dashboard first");
+      });
+
+      const state = useGameStore.getState();
+      expect(state.scoringEvents).toHaveLength(2);
+      expect(state.scoringEvents).toMatchObject([
+        { type: "bonus", dimension: "safety", points: 3, reason: "Dashboard first" },
+        { type: "penalty", dimension: "efficiency", points: 1, reason: "Skipped ahead" },
+      ]);
+      // Each dimension floors at 0, so the -1 efficiency costs nothing yet.
+      expect(state.score.total).toBe(3);
+      expect(state.currentPhase).toBe("facts");
+      expect(state.messages[1]?.feedback).toEqual(feedback);
+      expect(state.status).not.toBe("completed");
+    });
+
+    it("sends the kept call back with the reply as history", async () => {
+      const fetchMock = stubFetch(
+        ['data: {"text":"Nice."}\n\n', `data: ${JSON.stringify({ feedback })}\n\n`, "data: [DONE]\n\n"],
+        ['data: {"text":"Next."}\n\n', "data: [DONE]\n\n"],
+      );
+
+      const { result } = renderHook(() => useChat());
+      await act(async () => {
+        await result.current.sendMessage("first");
+      });
+      await act(async () => {
+        await result.current.sendMessage("second");
+      });
+
+      const body = JSON.parse(String((fetchMock.mock.calls[1] as [string, RequestInit])[1].body));
+      expect(body.messages).toEqual([
+        { role: "user", content: "first" },
+        { role: "assistant", content: "Nice.", feedback },
+        { role: "user", content: "second" },
+      ]);
+      // The second reply had no call and no markers: no score, no feedback.
+      const state = useGameStore.getState();
+      expect(state.scoringEvents).toHaveLength(2);
+      expect(state.messages[3]?.feedback).toBeUndefined();
+    });
+
+    it("applies only the first feedback frame of a reply", async () => {
+      stubFetch([
+        'data: {"text":"Nice."}\n\n',
+        `data: ${JSON.stringify({ feedback })}\n\n`,
+        `data: ${JSON.stringify({ feedback: { phase: "action", scores: [{ dimension: "accuracy", points: 5, reason: "dup" }] } })}\n\n`,
+        "data: [DONE]\n\n",
+      ]);
+
+      const { result } = renderHook(() => useChat());
+      await act(async () => {
+        await result.current.sendMessage("hello");
+      });
+
+      const state = useGameStore.getState();
+      expect(state.scoringEvents).toHaveLength(2);
+      expect(state.currentPhase).toBe("facts");
+    });
+
+    it("falls back to inline markers when the frame fails validation", async () => {
+      stubFetch([
+        'data: {"text":"Nice. [SCORE:documentation:+2:Key facts]"}\n\n',
+        `data: ${JSON.stringify({ feedback: { scores: [{ dimension: "luck", points: 9 }] } })}\n\n`,
+        "data: [DONE]\n\n",
+      ]);
+
+      const { result } = renderHook(() => useChat());
+      await act(async () => {
+        await result.current.sendMessage("hello");
+      });
+
+      const state = useGameStore.getState();
+      expect(state.scoringEvents).toMatchObject([
+        { type: "bonus", dimension: "documentation", points: 2, reason: "Key facts" },
+      ]);
+    });
+
+    it("ends the game when the call reports the scenario resolved", async () => {
+      stubFetch([
+        'data: {"text":"Well done."}\n\n',
+        `data: ${JSON.stringify({ feedback: { ...feedback, resolved: true } })}\n\n`,
+        "data: [DONE]\n\n",
+      ]);
+
+      const { result } = renderHook(() => useChat());
+      await act(async () => {
+        await result.current.sendMessage("Recreated the machine");
+      });
+
+      expect(useGameStore.getState().status).toBe("completed");
+    });
+
+    it("records nothing when the stream fails after the frame", async () => {
+      stubFetch([
+        'data: {"text":"Nice."}\n\n',
+        `data: ${JSON.stringify({ feedback })}\n\n`,
+        'data: {"error":"Chat stream failed"}\n\n',
+      ]);
+
+      const { result } = renderHook(() => useChat());
+      await act(async () => {
+        await result.current.sendMessage("hello");
+      });
+
+      const state = useGameStore.getState();
+      expect(state.scoringEvents).toHaveLength(0);
+      expect(state.messages[1]?.feedback).toBeUndefined();
+    });
+  });
+
   it("surfaces malformed SSE payloads as chat errors", async () => {
     Object.defineProperty(globalThis, "fetch", {
       configurable: true,
