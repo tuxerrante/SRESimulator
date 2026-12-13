@@ -308,8 +308,14 @@ or was cut short by a spent budget carried no phase marker, streams
 `\n[PHASE:<current phase>]` before `[DONE]`. That restates the phase the
 request was made in and never advances it; only the model moves the
 investigation forward. Code-only replies are left as they are and get the
-marker too. There is no fallback for `[SCORE:...]` markers: a reply without
-them scores nothing.
+marker too.
+
+There is no fallback for `[SCORE:...]` markers or for the sentence that should
+go with a command: the backend cannot know what the player earned or what a
+command will show, and an invented score would end up on the leaderboard. A
+reply without a score marker scores nothing, so the marker rule itself says a
+reply is never just a code block: after a command, one sentence on what it
+will show, then the markers.
 
 ---
 
@@ -970,14 +976,15 @@ six-turn player transcript of partial answers through the backend's OpenRouter
 runtime, and prints per turn the phase reached, whether the reply the UI
 receives carried a phase marker (`phase_marker`, after the chat route's
 fallback) and whether the model wrote one itself (`model_marker`), the number
-of score markers, the reply length (prose only) and the number of questions
+of score markers, whether the model replied with nothing but code
+(`code_only`), the reply length (prose only) and the number of questions
 asked. A run passes when every reply the UI receives carries a phase marker,
 all but at most one carry a score marker (scoring is the game's real-time
-feedback; one miss is allowed for a pure command reply), Reading and Context
-are both done
-within 4 player turns, and the DM asks at most one question per reply on
-average; `model_marker` is reported, not gated. `DM_EVAL_RUNS=N` repeats the transcript N times and reports the pass
-rate; the target fails unless every run passes.
+feedback; one miss is tolerated as model variance), Reading and Context are
+both done within 4 player turns, and the DM asks at most one question per
+reply on average; `model_marker` and `code_only` are reported, not gated.
+`DM_EVAL_RUNS=N` repeats the transcript N times and reports the pass rate;
+the target fails unless every run passes.
 
 ```bash
 OPENROUTER_API_KEY=... OCI_OPENROUTER_MODEL=<slug> DM_EVAL_RUNS=3 make test-dm-eval

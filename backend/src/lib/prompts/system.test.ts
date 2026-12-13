@@ -106,7 +106,7 @@ describe("buildSystemPrompt", () => {
     it("tells the AI that [PHASE:...] markers handle UI state", () => {
       const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
       expect(prompt).toContain("[PHASE:...]");
-      expect(prompt).toContain("handles the UI state change");
+      expect(prompt).toContain("The `[PHASE:...]` line handles the UI.");
     });
   });
 
@@ -246,7 +246,7 @@ describe("buildSystemPrompt", () => {
     it("keeps the phase, score and resolution marker formats", () => {
       const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
       expect(prompt).toContain(MARKER_HEADING);
-      expect(prompt).toContain("End EVERY reply with these lines, each on its own line;");
+      expect(prompt).toContain("End EVERY reply with these lines, each on its own line,");
       expect(prompt).toContain(
         "- Exactly one phase line, always, even if unchanged: `[PHASE:reading]`, or the phase you advanced to (reading, context, facts, theory, action).",
       );
@@ -267,9 +267,27 @@ describe("buildSystemPrompt", () => {
     it("says markers are hidden and outside the sentence limit", () => {
       const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
       expect(prompt).toContain(
-        "they are hidden from the player and outside the sentence limit.",
+        "hidden from the player and outside the sentence limit.",
       );
     });
+
+    it.each(["aro-classic", "aro-hcp", "aks"] as const)(
+      "never allows a bare code block, in the last section (%s)",
+      (platform) => {
+        const prompt = buildSystemPrompt(
+          "kb",
+          makeScenario({ platform }),
+          "facts",
+          getRuntimePlatformProfile(platform),
+        );
+        const rule =
+          "A reply is never just a code block: after a command, add one sentence on what it will show.";
+        // In the marker rule, so the explanation and the markers are asked for
+        // together, at the end of the prompt where recency is highest.
+        expect(prompt.indexOf(rule)).toBeGreaterThan(prompt.lastIndexOf(MARKER_HEADING));
+        expect(prompt.split(rule)).toHaveLength(2);
+      },
+    );
 
     it.each(["reading", "context", "facts", "theory", "action"] as const)(
       "names the current phase as the default marker (%s)",
