@@ -124,7 +124,7 @@ For release/tag policy and CI/CD gating:
 
 - [docs/RELEASES.md](RELEASES.md)
 
-For the OCI k3s box (`make oci-up`, `oci-refresh`, `oci-status`, `oci-down`),
+For the OCI k3s box (`make oci-secrets`, `oci-up`, `oci-refresh`, `oci-status`, `oci-down`),
 see [docs/operations/oci/README.md](operations/oci/README.md).
 
 For Azure deploys, public URL/DNS and the post-apply checklist, see

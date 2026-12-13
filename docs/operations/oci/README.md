@@ -142,41 +142,59 @@ server it found.
 | `OCI_EDGE` | no | `cloudflare` (default) or `direct`; see [Direct edge](#direct-edge-no-cloudflare) |
 | `OCI_PUBLIC_IP` | no | Box address for `oci-dns-check`; default `public_ip` from the `infra/oci` Terraform state |
 | `OCI_SKIP_PUBLIC_PROBE` | no | `1` ends `oci-up` / `oci-refresh` after the in-cluster rollout wait, without the public probe; for the direct-edge switch while the NSG still admits only Cloudflare |
+| `OCI_SECRETS_REPLACE` | no | Secret names, space or comma separated, that `oci-secrets` replaces instead of skipping when they exist |
 
 Set them in the environment or in the `E2E_ENV_FILE`. All three Secrets must
 exist in the namespace before a deploy; the targets check them and every
 required key before Helm runs and name the missing one.
 
 Create a Turnstile widget first (Cloudflare dashboard, Turnstile, Add widget,
-hostname `OCI_INGRESS_HOST`); it gives the site key and the secret key.
-
-Read each value from stdin, or generate it, so it never lands in shell history
-or `ps`:
+hostname `OCI_INGRESS_HOST`); it gives the site key and the secret key. For
+GitHub login, create the OAuth app too ([below](#optional-github-login)).
+Then create the Secrets:
 
 ```bash
-kubectl create namespace sre-simulator
-read -rs DB_URL && printf '%s' "$DB_URL" | kubectl -n sre-simulator \
-  create secret generic neon-db --from-file=connection-string=/dev/stdin
-read -rs OR_KEY && printf '%s' "$OR_KEY" | kubectl -n sre-simulator \
-  create secret generic openrouter --from-file=api-key=/dev/stdin
-unset DB_URL OR_KEY
-
-read -rs TS_SITE && read -rs TS_SECRET && kubectl -n sre-simulator \
-  create secret generic sre-simulator-auth \
-  --from-file=auth-session-secret=<(openssl rand -hex 32 | tr -d '\n') \
-  --from-file=anti-abuse-hmac-secret=<(openssl rand -hex 32 | tr -d '\n') \
-  --from-file=turnstile-site-key=<(printf '%s' "$TS_SITE") \
-  --from-file=turnstile-secret-key=<(printf '%s' "$TS_SECRET")
-unset TS_SITE TS_SECRET
+make oci-secrets
 ```
+
+It passes the same context guard as `oci-up` and pins every later kubectl
+call to that context, checks which Secrets exist (any error but NotFound
+stops it before the first question) and creates the namespace if it is
+missing. For each Secret that does not exist yet it
+prompts on the terminal, without echo, for the Neon connection string, the
+OpenRouter key, both Turnstile keys and the optional GitHub OAuth client ID
+and secret (leave both empty for no GitHub login); it generates
+`auth-session-secret` and `anti-abuse-hmac-secret`. An empty answer aborts
+before anything is written. It ends by printing each Secret's key names,
+never the values.
+
+A Secret that exists is skipped unless `OCI_SECRETS_REPLACE` names it, for
+example `make oci-secrets OCI_SECRETS_REPLACE=openrouter`. A replace rewrites
+the keys the target asks for or generates and keeps every other key, such as
+`github-callback-url` and `turnstile-expected-hostname`; empty GitHub answers
+keep the current OAuth keys.
+
+After writing a Secret, created or replaced, it restarts the Deployments that
+read it, since pods load Secret values only at start: the backend for the DB
+and OpenRouter Secrets, frontend and backend together for the auth Secret. It
+finds them by the chart's `app.kubernetes.io/instance` (`E2E_RELEASE`) and
+`app.kubernetes.io/component` labels. Before the first `oci-up` there is
+nothing to restart.
+
+Values reach kubectl only as files in a private temp dir that is removed on
+exit, never as arguments, and a replace goes through `kubectl replace`, not
+`apply`, so no last-applied annotation keeps a copy. `scripts/oci-secrets.sh`
+holds the exact commands.
 
 ### Optional: GitHub login
 
 Create an OAuth app (GitHub, Settings, Developer settings, OAuth Apps, New
 OAuth App) with homepage `https://<OCI_INGRESS_HOST>` and authorization
 callback URL `https://<OCI_INGRESS_HOST>/api/auth/github/callback`. The app
-asks for `read:user user:email`. Add its client ID and a new client secret to
-the existing Secret, then rerun `make oci-up`:
+asks for `read:user user:email`. `make oci-secrets` asks for its client ID
+and a new client secret when it creates the auth Secret. To add them to an
+existing Secret without regenerating its keys, patch it, then rerun
+`make oci-up`:
 
 ```bash
 read -rs GH_ID && read -rs GH_SECRET && \
@@ -188,12 +206,14 @@ unset GH_ID GH_SECRET
 ```
 
 Rotating `auth-session-secret` signs every player out; rotating
-`anti-abuse-hmac-secret` resets the anonymous daily runs.
+`anti-abuse-hmac-secret` resets the anonymous daily runs. Replacing
+`sre-simulator-auth` with `oci-secrets` regenerates both.
 
 ## Targets
 
 | Target | What it does |
 | --- | --- |
+| `make oci-secrets` | Checks the context, then creates the DB, OpenRouter and auth Secrets that do not exist yet, prompting for their values; replaces those named in `OCI_SECRETS_REPLACE`, keeping their other keys; restarts the Deployments that read a written Secret; prints the key names |
 | `make oci-up` | Checks the context, the arm64 manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml` (+ `values-oci-direct.yaml` when `OCI_EDGE=direct`); waits for rollout and the readiness probe; records the deployment in `data/oci-route.env` |
 | `make oci-refresh TAG=...` | Same, defaulting `TAG` and `OCI_EDGE` to the recorded ones |
 | `make oci-dns-check` | Direct edge only (skips on the Cloudflare edge, recorded or default). Resolves the A record of `OCI_INGRESS_HOST` (`dig`, else `host`, `nslookup` or `getent`) and fails unless it is exactly the box's public IP, naming the address to set at the DNS provider |
@@ -209,7 +229,9 @@ before Helm, because it would otherwise schedule and crashloop with
 - **Context refused**: export the right `KUBECONFIG`, or set
   `OCI_KUBE_API_SERVER` if the tunnel uses another local port.
 - **Cannot reach the k3s API**: the tunnel is down; reopen it.
-- **Secret not found / key missing**: create it as above and rerun.
+- **Secret not found / key missing**: `make oci-secrets` (with
+  `OCI_SECRETS_REPLACE=<name>` for a Secret that exists but lacks a key), then
+  rerun.
 - **Helm `--wait` timeout**: `make oci-status`, then
   `kubectl -n sre-simulator describe pod -l app.kubernetes.io/component=backend`,
   then the backend log: a bad `connection-string` fails `initStorage()`, and
