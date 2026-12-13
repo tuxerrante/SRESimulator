@@ -3,6 +3,7 @@ import { getAiReadiness } from "./lib/ai-config";
 import { initStorage, shutdownStorage, getStorageBackend } from "./lib/storage";
 import { assertCatalogCoverage, isCatalogScenarioSource } from "./lib/scenario-catalog";
 import { createApp } from "./app";
+import { createDrainableServer } from "./lib/drainable-server";
 
 async function main() {
   const aiReadiness = getAiReadiness();
@@ -24,14 +25,30 @@ async function main() {
   const app = createApp();
   const PORT = parseInt(process.env.PORT || "8080", 10);
 
-  const server = app.listen(PORT, "0.0.0.0", () => {
+  // See createDrainableServer: after SIGTERM every response closes its
+  // connection, so the frontend's pooled connections to this pod end with the
+  // response they carry rather than being destroyed under a request.
+  const { server, startDraining } = createDrainableServer(app);
+  server.listen(PORT, "0.0.0.0", () => {
     console.log(`Backend listening on port ${PORT}`);
   });
 
   let shuttingDown = false;
-  const shutdown = async () => {
+  const shutdown = async (signal: NodeJS.Signals) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    if (signal === "SIGTERM") {
+      startDraining();
+      // Long enough for every pooled socket to carry one more request and be
+      // closed by its response, or to pass its idle timeout and be dropped by
+      // the client; closing then destroys no socket a request is on its way to.
+      // The server still accepts requests until then, so the chart's
+      // backend.termination.shutdownSeconds budgets this delay plus a full
+      // chat request.
+      const drainMs = server.keepAliveTimeout + 1_000;
+      console.log(`[shutdown] closing keep-alive connections for ${drainMs} ms...`);
+      await new Promise((resolve) => setTimeout(resolve, drainMs));
+    }
     console.log("[shutdown] closing server...");
     await new Promise<void>((resolve, reject) => {
       server.close((err?: Error) => {
@@ -46,8 +63,8 @@ async function main() {
     process.exit(0);
   };
 
-  const onSignal = () => {
-    shutdown().catch((err) => {
+  const onSignal = (signal: NodeJS.Signals) => {
+    shutdown(signal).catch((err) => {
       console.error("[shutdown] fatal error:", err);
       process.exit(1);
     });
