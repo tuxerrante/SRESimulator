@@ -9,6 +9,11 @@ import type { TerminalEntry } from "@shared/types/terminal";
 import type { Score, ScoringEvent } from "@shared/types/scoring";
 import { getViewerAccessPolicy } from "@shared/auth/access";
 import type { GithubViewer, ViewerAccessPolicy } from "@shared/auth/viewer";
+import {
+  MAX_SCORING_EVENTS,
+  computeScore,
+  normalizeScoringEvent,
+} from "@shared/types/scoring";
 
 const NICKNAME_KEY = "sre-nickname";
 const PLATFORM_KEY = "sre-platform";
@@ -256,24 +261,17 @@ export const useGameStore = create<GameState>((set) => ({
 
   setExecuting: (isExecuting) => set({ isExecuting }),
 
+  // Only events the server will accept are kept, and none past the
+  // submission bound, so the score shown here is the score the leaderboard
+  // recomputes from the submitted list.
   addScoringEvent: (event) =>
     set((state) => {
-      const newEvents = [...state.scoringEvents, event];
-      return { scoringEvents: newEvents };
+      if (state.scoringEvents.length >= MAX_SCORING_EVENTS) return state;
+      const normalized = normalizeScoringEvent(event);
+      if (!normalized) return state;
+      return { scoringEvents: [...state.scoringEvents, normalized] };
     }),
 
   recalculateScore: () =>
-    set((state) => {
-      const score: Score = { ...initialScore };
-      for (const event of state.scoringEvents) {
-        const delta = event.type === "bonus" ? event.points : -event.points;
-        score[event.dimension] = Math.max(
-          0,
-          Math.min(25, score[event.dimension] + delta)
-        );
-      }
-      score.total =
-        score.efficiency + score.safety + score.documentation + score.accuracy;
-      return { score };
-    }),
+    set((state) => ({ score: computeScore(state.scoringEvents) })),
 }));

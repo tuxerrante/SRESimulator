@@ -17,8 +17,6 @@ export interface GameplayTelemetryEvent {
   scoringEvents?: unknown[];
   chatMessageCount?: number;
   durationMs?: number;
-  scoreTotal?: number;
-  grade?: string;
   metadata?: Record<string, unknown>;
 }
 

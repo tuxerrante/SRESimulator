@@ -8,6 +8,11 @@ import { getSessionIdleTimeoutMs } from "../lib/session-limits";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import type { GameplayLifecycleState } from "../../../shared/types/gameplay";
 import { PLATFORM_IDS, type PlatformId } from "../../../shared/types/platform";
+import {
+  computeScore,
+  scoreToGrade,
+  validateScoringEvents,
+} from "../../../shared/types/scoring";
 
 export const gameplayRouter = Router();
 
@@ -17,8 +22,6 @@ const GAMEPLAY_ADMIN_AUTH_KEY = "auth";
 const GAMEPLAY_ADMIN_ANON_KEY = "anon";
 const MAX_COMMANDS = 50;
 const MAX_COMMAND_LENGTH = 200;
-const MAX_SCORING_EVENTS = 50;
-const MAX_SCORING_EVENTS_JSON_LENGTH = 2000;
 const MAX_METADATA_KEYS = 20;
 const MAX_METADATA_JSON_LENGTH = 2000;
 const DANGEROUS_METADATA_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -39,8 +42,6 @@ interface GameplayEventBody {
   scoringEvents?: unknown;
   chatMessageCount?: unknown;
   durationMs?: unknown;
-  scoreTotal?: unknown;
-  grade?: unknown;
   metadata?: unknown;
 }
 
@@ -75,27 +76,6 @@ function sanitizeCommands(value: unknown): string[] {
     .map((item) => item.trim())
     .map((item) => item.slice(0, MAX_COMMAND_LENGTH))
     .filter(Boolean);
-}
-
-function sanitizeScoringEvents(value: unknown): unknown[] {
-  if (!Array.isArray(value)) return [];
-  const events = value
-    .slice(0, MAX_SCORING_EVENTS)
-    .filter((item) => typeof item === "object" && item !== null);
-
-  const sanitized: unknown[] = [];
-  let totalLength = 2;
-
-  for (const event of events) {
-    const serialized = JSON.stringify(event);
-    if (!serialized) continue;
-    const nextLength = totalLength + serialized.length + (sanitized.length > 0 ? 1 : 0);
-    if (nextLength > MAX_SCORING_EVENTS_JSON_LENGTH) break;
-    sanitized.push(event);
-    totalLength = nextLength;
-  }
-
-  return sanitized;
 }
 
 function sanitizeMetadata(value: unknown): Record<string, unknown> {
@@ -194,6 +174,19 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
       return;
     }
 
+    // Omitted means no events yet; anything else must pass as a whole. The
+    // leaderboard replays this list, so a cut list would cost the player
+    // points they earned.
+    const scoring = validateScoringEvents(body.scoringEvents ?? []);
+    if (!scoring.ok) {
+      res.status(400).json({
+        error: scoring.error.message,
+        code: scoring.error.code === "too_many" ? "too_many" : "invalid_request",
+        fields: [scoring.error],
+      });
+      return;
+    }
+
     // Read past the idle timeout (the hard TTL still applies) so an idle
     // session can still have its recorded completion acknowledged below: the
     // score screen waits for that ack before it submits, and scoring is
@@ -228,6 +221,10 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
       return;
     }
 
+    const completed = body.lifecycleState === "completed";
+    // Derived from the events, never taken from the client.
+    const scoreTotal = completed ? computeScore(scoring.events).total : undefined;
+
     await getMetricsStore().recordGameplay({
       sessionToken: body.sessionToken,
       platform: session.platform,
@@ -240,12 +237,12 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
       lifecycleState: body.lifecycleState,
       commandCount: sanitizeNumber(body.commandCount),
       commandsExecuted: sanitizeCommands(body.commandsExecuted),
-      scoringEvents: sanitizeScoringEvents(body.scoringEvents),
+      scoringEvents: scoring.events,
       chatMessageCount: sanitizeNumber(body.chatMessageCount),
       durationMs: sanitizeNumber(body.durationMs),
-      scoreTotal: sanitizeNumber(body.scoreTotal),
-      grade: sanitizeString(body.grade, 5),
-      completed: body.lifecycleState === "completed",
+      scoreTotal,
+      grade: scoreTotal === undefined ? undefined : scoreToGrade(scoreTotal),
+      completed,
       metadata: sanitizeMetadata(body.metadata),
     });
 

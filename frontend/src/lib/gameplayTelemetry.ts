@@ -1,7 +1,12 @@
 import type { InvestigationPhase } from "@shared/types/chat";
 import type { GameStatus, Scenario } from "@shared/types/game";
 import type { GameplayLifecycleState, GameplayTelemetryEvent } from "@shared/types/gameplay";
-import { scoreToGrade, type Score, type ScoringEvent } from "@shared/types/scoring";
+import {
+  scoreToGrade,
+  validateScoringEvents,
+  type Score,
+  type ScoringEvent,
+} from "@shared/types/scoring";
 import type { TerminalEntry } from "@shared/types/terminal";
 
 export interface GameplayTelemetryStateSnapshot {
@@ -65,11 +70,6 @@ export function buildGameplayTelemetryPayload(
       scenarioTitle: state.scenario.title,
     },
   };
-
-  if (lifecycleState === "completed") {
-    payload.scoreTotal = state.score.total;
-    payload.grade = scoreToGrade(state.score.total);
-  }
 
   return payload;
 }
@@ -155,6 +155,16 @@ export async function sendGameplayTelemetryEvent(
   payload: GameplayTelemetryEvent,
   options: SendGameplayTelemetryOptions = {},
 ): Promise<boolean> {
+  // The server rejects the whole event when its scoring list is invalid, so
+  // a list that fails the same check is not worth sending.
+  if (payload.scoringEvents !== undefined) {
+    const scoring = validateScoringEvents(payload.scoringEvents);
+    if (!scoring.ok) {
+      console.error("Gameplay telemetry not sent: invalid scoring events", scoring.error);
+      return false;
+    }
+  }
+
   const body = JSON.stringify(payload);
   const preferBeacon = options.preferBeacon ?? true;
 

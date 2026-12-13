@@ -3,6 +3,16 @@ import express from "express";
 import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
+import {
+  MAX_SCORING_EVENTS,
+  MAX_SCORING_REASON_LENGTH,
+  scoreToGrade,
+  type ScoringEvent,
+} from "../../../shared/types/scoring";
+import {
+  SIXTY_EVENT_GAME_SCORE,
+  buildSixtyEventGame,
+} from "../../../shared/testing/scoring-fixtures";
 
 async function httpRequest(
   app: express.Express,
@@ -79,6 +89,8 @@ describe("gameplay routes", () => {
   let origGameplayAdminToken: string | undefined;
 
   let gameplayRouter: typeof import("./gameplay").gameplayRouter;
+  let scoresRouter: typeof import("./scores").scoresRouter;
+  let httpHardening: typeof import("../lib/http-hardening");
   let getSessionStore: typeof import("../lib/storage").getSessionStore;
   let getMetricsStore: typeof import("../lib/storage").getMetricsStore;
 
@@ -105,6 +117,8 @@ describe("gameplay routes", () => {
 
     const gameplayModule = await import("./gameplay");
     gameplayRouter = gameplayModule.gameplayRouter;
+    scoresRouter = (await import("./scores")).scoresRouter;
+    httpHardening = await import("../lib/http-hardening");
   }, 120000);
 
   afterEach(async () => {
@@ -148,6 +162,26 @@ describe("gameplay routes", () => {
     return app;
   }
 
+  // The production body parsers and both scoring routes, as app.ts mounts them.
+  function createScoringApp() {
+    const app = express();
+    app.use("/api/gameplay", httpHardening.jsonRouteParsers.gameplay, gameplayRouter);
+    app.use("/api/scores", httpHardening.jsonRouteParsers.scores, scoresRouter);
+    app.use(httpHardening.jsonBodyParserErrorHandler);
+    return app;
+  }
+
+  function scoringEvent(overrides: Partial<ScoringEvent> = {}): ScoringEvent {
+    return {
+      type: "bonus",
+      dimension: "safety",
+      points: 3,
+      reason: "Checked dashboards first",
+      timestamp: 1_765_650_000_000,
+      ...overrides,
+    };
+  }
+
   it("POST /api/gameplay records sanitized lifecycle telemetry", async () => {
     const token = await getSessionStore().create("hard", "Etcd Quorum Loss");
     const app = createApp();
@@ -168,10 +202,7 @@ describe("gameplay routes", () => {
       durationMs: "120000",
       scoreTotal: "88",
       grade: "B+",
-      scoringEvents: [
-        ...Array.from({ length: 60 }, (_, index) => ({ type: "bonus", points: index })),
-        "bad-event",
-      ],
+      scoringEvents: buildSixtyEventGame(),
       metadata,
     });
 
@@ -189,11 +220,12 @@ describe("gameplay routes", () => {
       commandsExecuted: Array.from({ length: 50 }, (_, index) => `command-${index}`),
       chatMessageCount: 8,
       durationMs: 120000,
-      scoreTotal: 88,
-      grade: "B+",
+      // Derived from the events; the client's scoreTotal and grade are ignored.
+      scoreTotal: SIXTY_EVENT_GAME_SCORE.total,
+      grade: scoreToGrade(SIXTY_EVENT_GAME_SCORE.total),
       completed: true,
     });
-    expect(history[0].scoringEvents).toHaveLength(50);
+    expect(history[0].scoringEvents).toEqual(buildSixtyEventGame());
     expect(history[0].metadata).toEqual(
       Object.fromEntries(
         Array.from({ length: 20 }, (_, index) => [`key-${index}`, `value-${index}`]),
@@ -416,8 +448,12 @@ describe("gameplay routes", () => {
       commandCount: 6,
       chatMessageCount: 8,
       durationMs: 120000,
-      scoreTotal: 82,
-      grade: "B",
+      scoringEvents: [
+        scoringEvent({ dimension: "efficiency", points: 25 }),
+        scoringEvent({ dimension: "safety", points: 25 }),
+        scoringEvent({ dimension: "documentation", points: 20 }),
+        scoringEvent({ dimension: "accuracy", points: 12 }),
+      ],
     })).status).toBe(202);
 
     expect((await httpRequest(app, "POST", "/api/gameplay", {
@@ -575,48 +611,114 @@ describe("gameplay routes", () => {
     expect(authorized.status).toBe(200);
   });
 
-  it("POST /api/gameplay caps oversized scoring event payloads", async () => {
+  it("POST /api/gameplay rejects more scoring events than the bound with 400 too_many", async () => {
     const token = await getSessionStore().create("medium", "Bad Egress");
-    const app = createApp();
+    const app = createScoringApp();
 
     const response = await httpRequest(app, "POST", "/api/gameplay", {
       sessionToken: token,
-      lifecycleState: "abandoned",
-      nickname: "size-test",
-      scoringEvents: Array.from({ length: 10 }, (_, index) => ({
-        type: "bonus",
-        payload: `${index}-${"x".repeat(500)}`,
-      })),
+      lifecycleState: "completed",
+      nickname: "too-many",
+      scoringEvents: Array.from({ length: MAX_SCORING_EVENTS + 1 }, () => scoringEvent()),
     });
 
-    expect(response.status).toBe(202);
-
-    const history = await getMetricsStore().getPlayerHistory("size-test");
-    expect(history).toHaveLength(1);
-    expect(JSON.stringify(history[0].scoringEvents ?? []).length).toBeLessThanOrEqual(2000);
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({
+      code: "too_many",
+      fields: [expect.objectContaining({ path: "scoringEvents", code: "too_many" })],
+    });
+    expect(await getMetricsStore().getPlayerHistory("too-many")).toHaveLength(0);
   });
 
-  it("POST /api/gameplay only inspects the first scoring event slots", async () => {
+  it("POST /api/gameplay stores every event of a maximal payload within the body limit", async () => {
+    const token = await getSessionStore().create("hard", "Etcd Quorum Loss");
+    const app = createScoringApp();
+    // The widest event the bounds allow, and the most commands the route stores.
+    const events = Array.from({ length: MAX_SCORING_EVENTS }, (_, index) =>
+      scoringEvent({
+        type: "penalty",
+        dimension: "documentation",
+        points: 25,
+        reason: "r".repeat(MAX_SCORING_REASON_LENGTH),
+        timestamp: 1_765_650_000_000 + index,
+      }),
+    );
+
+    const response = await httpRequest(app, "POST", "/api/gameplay", {
+      sessionToken: token,
+      lifecycleState: "completed",
+      nickname: "max-payload",
+      commandCount: 50,
+      commandsExecuted: Array.from({ length: 50 }, () => "c".repeat(200)),
+      chatMessageCount: 80,
+      durationMs: 3_600_000,
+      scoringEvents: events,
+      metadata: {
+        currentPhase: "action",
+        phaseHistory: ["reading", "context", "facts", "theory", "action"],
+        checkedDashboard: true,
+        scenarioId: "scenario_hard_etcd_quorum_loss",
+        scenarioTitle: "Etcd Quorum Loss",
+      },
+    });
+
+    expect(response.status).toBe(202);
+    const history = await getMetricsStore().getPlayerHistory("max-payload");
+    expect(history[0].scoringEvents).toHaveLength(MAX_SCORING_EVENTS);
+  });
+
+  it.each([
+    ["a non-array list", "nope", "scoringEvents"],
+    ["a non-object event", ["bad-event"], "scoringEvents[0]"],
+    ["an unknown type", [scoringEvent({ type: "refund" as ScoringEvent["type"] })], "scoringEvents[0].type"],
+    ["an unknown dimension", [scoringEvent({ dimension: "speed" as ScoringEvent["dimension"] })], "scoringEvents[0].dimension"],
+    ["fractional points", [scoringEvent({ points: 2.5 })], "scoringEvents[0].points"],
+    ["negative points", [scoringEvent({ points: -3 })], "scoringEvents[0].points"],
+    ["points above the dimension cap", [scoringEvent({ points: 26 })], "scoringEvents[0].points"],
+    ["a reason past the bound", [scoringEvent({ reason: "x".repeat(MAX_SCORING_REASON_LENGTH + 1) })], "scoringEvents[0].reason"],
+    ["a missing timestamp", [{ ...scoringEvent(), timestamp: undefined }], "scoringEvents[0].timestamp"],
+    ["a bad event after a good one", [scoringEvent(), { type: "bonus", points: 999 }], "scoringEvents[1].dimension"],
+  ])("POST /api/gameplay rejects %s instead of dropping it", async (_label, scoringEvents, path) => {
     const token = await getSessionStore().create("medium", "Bad Egress");
     const app = createApp();
 
     const response = await httpRequest(app, "POST", "/api/gameplay", {
       sessionToken: token,
       lifecycleState: "abandoned",
-      nickname: "slot-cap",
-      scoringEvents: [
-        ...Array.from({ length: 49 }, (_, index) => ({ type: "bonus", points: index })),
-        "skip-me",
-        { type: "bonus", points: 999 },
-      ],
+      nickname: "bad-events",
+      scoringEvents,
     });
 
-    expect(response.status).toBe(202);
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({
+      code: "invalid_request",
+      fields: [expect.objectContaining({ path, code: "invalid" })],
+    });
+    expect(await getMetricsStore().getPlayerHistory("bad-events")).toHaveLength(0);
+  });
 
-    const history = await getMetricsStore().getPlayerHistory("slot-cap");
-    expect(history).toHaveLength(1);
-    expect(history[0].scoringEvents).toHaveLength(49);
-    expect(history[0].scoringEvents).not.toContainEqual({ type: "bonus", points: 999 });
+  it("a 60-event game scores the same on the client and on the leaderboard", async () => {
+    const token = await getSessionStore().create("hard", "Etcd Quorum Loss");
+    const app = createScoringApp();
+
+    const telemetry = await httpRequest(app, "POST", "/api/gameplay", {
+      sessionToken: token,
+      lifecycleState: "completed",
+      nickname: "parity-check",
+      scoringEvents: buildSixtyEventGame(),
+    });
+    expect(telemetry.status).toBe(202);
+
+    const submitted = await httpRequest(app, "POST", "/api/scores", {
+      sessionToken: token,
+      nickname: "parity-check",
+    });
+
+    expect(submitted.status).toBe(200);
+    // frontend/src/stores/gameStore.test.ts asserts the client shows this
+    // same score for the same 60 events.
+    expect(submitted.body.score).toEqual(SIXTY_EVENT_GAME_SCORE);
+    expect(submitted.body.grade).toBe(scoreToGrade(SIXTY_EVENT_GAME_SCORE.total));
   });
 
   it("POST /api/gameplay ignores dangerous metadata prototype keys", async () => {

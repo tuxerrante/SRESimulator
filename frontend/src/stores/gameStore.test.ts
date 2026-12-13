@@ -2,7 +2,16 @@ import { describe, expect, it, beforeEach, vi } from "vitest";
 import { useGameStore } from "./gameStore";
 import type { Scenario } from "@shared/types/game";
 import type { ChatMessage } from "@shared/types/chat";
-import type { ScoringEvent } from "@shared/types/scoring";
+import {
+  MAX_SCORING_EVENTS,
+  MAX_SCORING_REASON_LENGTH,
+  validateScoringEvents,
+  type ScoringEvent,
+} from "@shared/types/scoring";
+import {
+  SIXTY_EVENT_GAME_SCORE,
+  buildSixtyEventGame,
+} from "@shared/testing/scoring-fixtures";
 import type { GithubViewer } from "@shared/auth/viewer";
 
 const mockStorage = new Map<string, string>();
@@ -279,6 +288,60 @@ describe("gameStore", () => {
 
       const score = useGameStore.getState().score;
       expect(score.total).toBe(50);
+    });
+
+    it("shows the leaderboard's score for a 60-event game", () => {
+      // backend/src/routes/gameplay.test.ts submits the same events and
+      // asserts /api/scores returns this same score.
+      for (const event of buildSixtyEventGame()) {
+        useGameStore.getState().addScoringEvent(event);
+        useGameStore.getState().recalculateScore();
+      }
+
+      expect(useGameStore.getState().scoringEvents).toHaveLength(60);
+      expect(useGameStore.getState().score).toEqual(SIXTY_EVENT_GAME_SCORE);
+    });
+
+    it("records only events the server accepts, without changing what they score", () => {
+      const add = useGameStore.getState().addScoringEvent;
+      add({ type: "bonus", dimension: "efficiency", points: 40, reason: "x".repeat(300), timestamp: 1 });
+      add({ type: "bonus", dimension: "speed" as ScoringEvent["dimension"], points: 3, reason: "Unknown", timestamp: 2 });
+      add({ type: "bonus", dimension: "safety", points: 2.5, reason: "Fractional", timestamp: 3 });
+      add({ type: "penalty", dimension: "accuracy", points: 3, reason: "Kept", timestamp: 4 });
+      useGameStore.getState().recalculateScore();
+
+      const { scoringEvents, score } = useGameStore.getState();
+      expect(scoringEvents).toEqual([
+        { type: "bonus", dimension: "efficiency", points: 25, reason: "x".repeat(MAX_SCORING_REASON_LENGTH), timestamp: 1 },
+        { type: "penalty", dimension: "accuracy", points: 3, reason: "Kept", timestamp: 4 },
+      ]);
+      expect(validateScoringEvents(scoringEvents).ok).toBe(true);
+      expect(score.efficiency).toBe(25);
+      expect(score.total).toBe(25);
+    });
+
+    it("never splits a surrogate pair when it shortens a reason", () => {
+      const reason = `${"x".repeat(MAX_SCORING_REASON_LENGTH - 1)}\u{1F525}tail`;
+      useGameStore.getState().addScoringEvent({
+        type: "bonus", dimension: "safety", points: 1, reason, timestamp: 1,
+      });
+
+      expect(useGameStore.getState().scoringEvents[0].reason).toBe(
+        "x".repeat(MAX_SCORING_REASON_LENGTH - 1),
+      );
+    });
+
+    it("stops recording at the submission bound, so the shown score is the submitted one", () => {
+      const add = useGameStore.getState().addScoringEvent;
+      for (let i = 0; i < MAX_SCORING_EVENTS; i++) {
+        add({ type: "penalty", dimension: "safety", points: 0, reason: "filler", timestamp: i });
+      }
+      add({ type: "bonus", dimension: "safety", points: 5, reason: "past the bound", timestamp: 999 });
+      useGameStore.getState().recalculateScore();
+
+      expect(useGameStore.getState().scoringEvents).toHaveLength(MAX_SCORING_EVENTS);
+      expect(useGameStore.getState().score.total).toBe(0);
+      expect(validateScoringEvents(useGameStore.getState().scoringEvents).ok).toBe(true);
     });
   });
 
