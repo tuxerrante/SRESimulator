@@ -148,7 +148,8 @@ For release/tag policy and CI/CD gating:
 
 - [docs/RELEASES.md](RELEASES.md)
 
-For the OCI k3s box (`make oci-secrets`, `oci-deploy`, `oci-refresh`, `oci-status`, `oci-down`),
+For the OCI k3s box (`make oci-secrets`, `oci-deploy`, `oci-refresh`, `oci-status`, `oci-down`)
+and the nightly Neon backup to R2 with its restore drill (`make oci-backup-*`),
 see [docs/operations/oci/README.md](operations/oci/README.md).
 
 For Azure deploys, public URL/DNS and the post-apply checklist, see
