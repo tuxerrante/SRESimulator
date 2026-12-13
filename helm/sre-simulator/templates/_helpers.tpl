@@ -175,3 +175,36 @@ imagePullSecrets:
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+Pod termination for one component; pass the component's `termination` block.
+
+Kubernetes signals a terminating container and removes the pod from its
+EndpointSlices at the same moment, so Traefik and kube-proxy keep routing to
+it until they observe the removal, and a server that stops listening on
+SIGTERM answers that window with 502s. The preStop sleep holds SIGTERM back
+for drainSeconds while the pod still serves; the app then has shutdownSeconds
+to finish in-flight requests before SIGKILL. The grace period is counted from
+the start of preStop, so it covers both.
+
+The sleep action runs in the kubelet (GA since Kubernetes 1.34), so the image
+needs no shell or sleep binary. drainSeconds 0 renders no hook.
+*/}}
+{{- define "sre-simulator.terminationGracePeriod" -}}
+{{- $drain := int .drainSeconds -}}
+{{- $shutdown := int .shutdownSeconds -}}
+{{- if or (lt $drain 0) (lt $shutdown 0) -}}
+{{- fail "termination.drainSeconds and termination.shutdownSeconds must be >= 0" -}}
+{{- end -}}
+terminationGracePeriodSeconds: {{ add $drain $shutdown }}
+{{- end }}
+
+{{- define "sre-simulator.preStopDrain" -}}
+{{- $drain := int .drainSeconds -}}
+{{- if gt $drain 0 -}}
+lifecycle:
+  preStop:
+    sleep:
+      seconds: {{ $drain }}
+{{- end -}}
+{{- end }}

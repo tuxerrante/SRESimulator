@@ -698,4 +698,76 @@ grep -A 4 -e '- name: AI_OPENROUTER_API_KEY' "${openrouter_render}" | grep -Fq '
 grep -A 4 -e '- name: AI_OPENROUTER_API_KEY' "${openrouter_render}" | grep -Fq 'key: token' || \
   fail "AI_OPENROUTER_API_KEY should read the configured secret key."
 
+# ---------------------------------------------------------------------------
+# Rollout drain: surge-first strategy, preStop sleep, grace period
+# ---------------------------------------------------------------------------
+# A pod is signalled and dropped from its EndpointSlices at the same moment,
+# so without the preStop sleep Traefik routes to a closed port for as long as
+# it takes to observe the removal and answers 502. Checked on every OCI render
+# a deploy can use, for both Deployments.
+oci_profiles=(
+  "oci::--values ${CHART_DIR}/values-oci.yaml --set exposure.host=sre-simulator.invalid-placeholder.dev"
+  "oci-direct::--values ${CHART_DIR}/values-oci.yaml --values ${CHART_DIR}/values-oci-direct.yaml --set exposure.host=sre-simulator.invalid-placeholder.dev"
+  "ci-k3d::--values ${CHART_DIR}/values-oci.yaml --values ${CHART_DIR}/values-ci-k3d.yaml"
+)
+for profile in "${oci_profiles[@]}"; do
+  profile_name="${profile%%::*}"
+  read -r -a profile_args <<<"${profile#*::}"
+  for component in frontend backend; do
+    deploy_render="$(
+      helm template sre-simulator "${CHART_DIR}" \
+        --values "${CHART_DIR}/values.yaml" \
+        "${profile_args[@]}" \
+        --show-only "templates/${component}-deployment.yaml"
+    )"
+    where="${profile_name} ${component}"
+
+    strategy_block="$(grep -A5 -E '^  strategy:$' <<<"${deploy_render}" || true)"
+    for line in 'type: RollingUpdate' 'maxSurge: 1' 'maxUnavailable: 0'; do
+      grep -Fq "${line}" <<<"${strategy_block}" || \
+        fail "${where}: the Deployment strategy must render '${line}' so the old pod serves until its replacement is Ready."
+    done
+
+    drain="$(grep -A3 -E '^          lifecycle:$' <<<"${deploy_render}" | \
+      awk '/^ +preStop:$/ { p = 1 } p && /^ +sleep:$/ { s = 1 } s && /^ +seconds: / { print $2; exit }')"
+    [ -n "${drain}" ] || \
+      fail "${where}: the container must render a preStop sleep action (no exec: the images need no sleep binary)."
+    if [ "${drain}" -lt 5 ] || [ "${drain}" -gt 10 ]; then
+      fail "${where}: the preStop drain must be 5-10 s, got ${drain}."
+    fi
+
+    grace="$(sed -n -E 's/^      terminationGracePeriodSeconds: ([0-9]+)$/\1/p' <<<"${deploy_render}")"
+    [ -n "${grace}" ] || \
+      fail "${where}: the pod must render terminationGracePeriodSeconds."
+    # The grace period runs from the start of preStop, so it must leave the
+    # server time after the drain or SIGKILL lands mid-request. The backend's
+    # shutdown budget is larger: it serves a full chat after its own
+    # keep-alive drain (see backend.termination in values.yaml).
+    case "${component}" in
+      frontend) want_grace=40 ;; # drain 10 + shutdown 30
+      backend) want_grace=50 ;;  # drain 10 + shutdown 6 + 30 + 4
+    esac
+    [ "${grace}" -eq "${want_grace}" ] || \
+      fail "${where}: terminationGracePeriodSeconds must be ${want_grace}, got ${grace}."
+    [ "${grace}" -gt "${drain}" ] || \
+      fail "${where}: terminationGracePeriodSeconds (${grace}) must exceed the preStop drain (${drain})."
+  done
+done
+
+no_drain_render="$(
+  helm template sre-simulator "${CHART_DIR}" \
+    --set frontend.termination.drainSeconds=0 \
+    --show-only templates/frontend-deployment.yaml
+)"
+if grep -Eq 'lifecycle:|preStop:' <<<"${no_drain_render}"; then
+  fail "drainSeconds 0 must render no preStop hook."
+fi
+grep -Eq '^      terminationGracePeriodSeconds: 30$' <<<"${no_drain_render}" || \
+  fail "drainSeconds 0 must leave the grace period at shutdownSeconds alone."
+
+if helm template sre-simulator "${CHART_DIR}" \
+  --set backend.termination.shutdownSeconds=-1 >/dev/null 2>&1; then
+  fail "A negative termination budget must fail the render."
+fi
+
 echo "Helm platform rendering checks passed."
