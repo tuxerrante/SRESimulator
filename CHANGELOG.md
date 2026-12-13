@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added (Unreleased)
+
+- `.env.oci` (gitignored; template `.env.oci.example`) persists the `oci-*`
+  inputs apart from the backend's `backend/.env.local`, which stays a fallback.
+  It holds names, hosts and model ids only, is read as data for the OCI deploy
+  targets alone, and loses to the environment and the command line.
+
 ### Changed (Unreleased)
 
 - **BREAKING:** make targets are named `<scope>-<action>` and split into

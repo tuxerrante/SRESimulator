@@ -6,6 +6,58 @@
 # and E2E_REQUIRED_VARS mandates the four AZURE_/AOAI_ names, none of which
 # exists on this path. Every knob is OCI_-prefixed so it cannot collide with
 # the wholesale-exported AKS_* block in make/azure.mk.
+
+# Optional, gitignored home for the OCI deploy inputs below, so they need not
+# live in backend/.env.local beside the backend's own dev settings: copy
+# .env.oci.example to .env.oci. It holds names, hosts and model ids; secret
+# values stay in the cluster's Secrets.
+#
+# Read as KEY=VALUE data, never as makefile text, and only the keys in
+# OCI_ENV_VARS (make/common.mk). Read only when a goal in OCI_ENV_GOALS runs,
+# so a typo in it never blocks oci-infra-*, and bound to those goals alone as
+# target-specific variables, so `make azure-prod-deploy oci-status` still
+# hands azure-prod-deploy its own DB_SECRET_NAME. Precedence: command line,
+# environment, .env.oci, backend/.env.local, the defaults below.
+OCI_ENV_FILE ?= .env.oci
+override OCI_ENV_GOALS := oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status
+# `\#` stays a backslash inside a function call from GNU make 4.3 on, and `#`
+# starts a comment there before it; a variable holding `#` works in both.
+override OCI_HASH := \#
+override OCI_EMPTY :=
+override OCI_SPACE := $(OCI_EMPTY) $(OCI_EMPTY)
+override OCI_ENV_LINE := ^[[:blank:]]*(export[[:blank:]]+)?($(subst $(OCI_SPACE),|,$(strip $(OCI_ENV_VARS))))[[:blank:]]*=[[:blank:]]*([A-Za-z0-9._:/@+-]*)[[:blank:]]*($(OCI_HASH).*)?$$
+
+# $(1) is a key name, never a value: the generated assignment calls for the
+# value, so nothing read from the file is parsed as makefile text. Keys the
+# environment or the command line set are left alone: they are bound below or
+# already beat any binding.
+define oci_env_bind
+ifneq ($$(word 2,$$(filter $(1)=%,$$(OCI_ENV_PAIRS))),)
+$$(error $(1) is set more than once in $$(OCI_ENV_FILE))
+endif
+ifeq ($$(filter $(1),$$(OCI_ENV_FROM_ENV)),)
+ifneq ($$(filter undefined file,$$(origin $(1))),)
+$$(OCI_ENV_GOALS): $(1) := $$(patsubst $(1)=%,%,$$(filter $(1)=%,$$(OCI_ENV_PAIRS)))
+endif
+endif
+endef
+
+ifneq ($(filter $(OCI_ENV_GOALS),$(MAKECMDGOALS)),)
+# Every key the environment set gets its own value back for these goals,
+# whether or not .env.oci names it: backend/.env.local's include may have
+# replaced it globally.
+$(foreach v,$(OCI_ENV_FROM_ENV),$(eval $$(OCI_ENV_GOALS): $(v) := $$(OCI_ENV_SAVED_$(v))))
+ifneq ($(wildcard $(OCI_ENV_FILE)),)
+override OCI_ENV_BAD := $(shell tr -d '\r' < $(OCI_ENV_FILE) | \
+  grep -n -E -v -e '^[[:blank:]]*($(OCI_HASH)|$$)' -e '$(OCI_ENV_LINE)' | cut -d: -f1 | tr '\n' ' ')
+ifneq ($(strip $(OCI_ENV_BAD)),)
+$(error $(OCI_ENV_FILE) line(s) $(strip $(OCI_ENV_BAD)): expected KEY=VALUE with a key from .env.oci.example and a value of letters, digits and ._:/@+-)
+endif
+override OCI_ENV_PAIRS := $(shell tr -d '\r' < $(OCI_ENV_FILE) | sed -n -E 's/$(OCI_ENV_LINE)/\2=\3/p')
+$(foreach kv,$(filter-out %=,$(OCI_ENV_PAIRS)),$(eval $(call oci_env_bind,$(firstword $(subst =, ,$(kv))))))
+endif
+endif
+
 OCI_NAMESPACE ?= sre-simulator
 OCI_METADATA_FILE ?= data/oci-route.env
 OCI_INGRESS_HOST ?=
@@ -39,7 +91,8 @@ OCI_OPENROUTER_MODEL_COMMAND ?=
 OCI_OPENROUTER_MODEL_SCENARIO ?=
 OCI_OPENROUTER_MODEL_PROBE ?=
 OCI_REQUIRED_VARS := OCI_INGRESS_HOST DB_SECRET_NAME OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_MODEL
-OCI_MISSING_VARS := $(strip \
+# Recursive (=), so a recipe reads it with the per-goal .env.oci values.
+OCI_MISSING_VARS = $(strip \
   $(if $(strip $(OCI_INGRESS_HOST)),,OCI_INGRESS_HOST) \
   $(if $(strip $(DB_SECRET_NAME)),,DB_SECRET_NAME) \
   $(if $(strip $(OCI_OPENROUTER_SECRET_NAME)),,OCI_OPENROUTER_SECRET_NAME) \
@@ -63,7 +116,7 @@ oci-deploy: ## Deploy released GHCR images to the OCI k3s box and print the publ
 	@set -eo pipefail; \
 	if [ -n "$(OCI_MISSING_VARS)" ]; then \
 		echo "Missing required env vars: $(OCI_MISSING_VARS)"; \
-		echo "Export: $(OCI_REQUIRED_VARS) (or set them in $(E2E_ENV_FILE))."; \
+		echo "Export: $(OCI_REQUIRED_VARS) (or set them in $(OCI_ENV_FILE) or $(E2E_ENV_FILE))."; \
 		exit 1; \
 	fi; \
 	export CLUSTER_FLAVOR=oci; \
@@ -89,7 +142,7 @@ oci-refresh: ## Redeploy the OCI namespace at TAG=... (defaults to the recorded 
 	@set -eo pipefail; \
 	if [ -n "$(OCI_MISSING_VARS)" ]; then \
 		echo "Missing required env vars: $(OCI_MISSING_VARS)"; \
-		echo "Export: $(OCI_REQUIRED_VARS) (or set them in $(E2E_ENV_FILE))."; \
+		echo "Export: $(OCI_REQUIRED_VARS) (or set them in $(OCI_ENV_FILE) or $(E2E_ENV_FILE))."; \
 		exit 1; \
 	fi; \
 	export CLUSTER_FLAVOR=oci; \

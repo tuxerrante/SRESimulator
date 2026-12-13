@@ -487,7 +487,7 @@ existing sre-simulator-auth "turnstile-site-key=$TS_SITE"
 answers "$OR_ANSWER-new"
 set +e
 OCI_SECRETS_TTY="$ANSWERS" TMPDIR="$WORK_TMP" \
-  make -s -C "$ROOT_DIR" oci-secrets E2E_ENV_FILE=/dev/null \
+  make -s -C "$ROOT_DIR" oci-secrets E2E_ENV_FILE=/dev/null OCI_ENV_FILE=/dev/null \
   DB_SECRET_NAME=pg OCI_NAMESPACE=game OCI_SECRETS_REPLACE=openrouter >"$TMP_DIR/out" 2>&1
 CASE_RC=$?
 set -e
@@ -498,7 +498,7 @@ assert_values_hidden "$TMP_DIR/out"
 
 reset_fakes
 set +e
-FAKE_CONTEXT=aks-prod make -s -C "$ROOT_DIR" oci-secrets E2E_ENV_FILE=/dev/null >"$TMP_DIR/out" 2>&1
+FAKE_CONTEXT=aks-prod make -s -C "$ROOT_DIR" oci-secrets E2E_ENV_FILE=/dev/null OCI_ENV_FILE=/dev/null >"$TMP_DIR/out" 2>&1
 CASE_RC=$?
 set -e
 [ "$CASE_RC" -ne 0 ] || fail "make oci-secrets must refuse a non-OCI context"

@@ -144,9 +144,23 @@ server it found.
 | `OCI_SKIP_PUBLIC_PROBE` | no | `1` ends `oci-deploy` / `oci-refresh` after the in-cluster rollout wait, without the public probe; for the direct-edge switch while the NSG still admits only Cloudflare |
 | `OCI_SECRETS_REPLACE` | no | Secret names, space or comma separated, that `oci-secrets` replaces instead of skipping when they exist |
 
-Set them in the environment or in the `E2E_ENV_FILE`. All three Secrets must
-exist in the namespace before a deploy; the targets check them and every
-required key before Helm runs and name the missing one.
+Persist them in `.env.oci` at the repository root: copy `.env.oci.example`,
+which lists every key above except the per-run switches `TAG`,
+`OCI_SKIP_PUBLIC_PROBE` and `OCI_SECRETS_REPLACE`; any other key is refused.
+The file is gitignored and holds only names, hosts and model ids; secret
+values stay in the cluster's Secrets. make reads it as `KEY=VALUE` data, only
+when `oci-secrets`, `oci-deploy`, `oci-refresh`, `oci-down`, `oci-dns-check` or
+`oci-status` runs, and binds its values to those targets alone: a typo in it
+never blocks `oci-infra-*`, and `make azure-prod-deploy oci-status` still
+hands Azure its own `DB_SECRET_NAME`. A malformed line is refused by number. Precedence, highest first: the command line, the
+environment, `.env.oci` (`OCI_ENV_FILE=` points elsewhere), then
+`backend/.env.local` (`E2E_ENV_FILE`), which keeps working for setups that
+already keep these keys there. For these targets an exported variable beats
+`backend/.env.local` too, with or without a `.env.oci`. An empty value in
+`.env.oci` is ignored.
+
+All three Secrets must exist in the namespace before a deploy; the targets
+check them and every required key before Helm runs and name the missing one.
 
 Create a Turnstile widget first (Cloudflare dashboard, Turnstile, Add widget,
 hostname `OCI_INGRESS_HOST`); it gives the site key and the secret key. For

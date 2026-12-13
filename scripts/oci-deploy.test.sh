@@ -441,7 +441,9 @@ run_make() { # <output-file> <stdin> <make args...>
   local out=$1 input=$2; shift 2
   : >"$FAKE_LOG"
   set +e
-  printf '%s\n' "$input" | make -s -C "$ROOT_DIR" "$@" OCI_METADATA_FILE="$TMP_DIR/oci-route.env" >"$out" 2>&1
+  # OCI_ENV_FILE: an operator's own .env.oci must not leak into these cases.
+  printf '%s\n' "$input" | make -s -C "$ROOT_DIR" "$@" OCI_METADATA_FILE="$TMP_DIR/oci-route.env" \
+    OCI_ENV_FILE="$TMP_DIR/no-such.env" >"$out" 2>&1
   CASE_RC=$?
   set -e
 }
@@ -567,5 +569,115 @@ assert_contains "OCI_SKIP_PUBLIC_PROBE must be 1 or empty, got 'yes'" "$TMP_DIR/
 assert_not_contains "get nodes" "$FAKE_LOG"
 [ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run with a bad OCI_SKIP_PUBLIC_PROBE"
 rm -f "$TMP_DIR/oci-route.env"
+
+# --- .env.oci ---------------------------------------------------------------
+# The oci scope's own input file, read through the real recipes: oci-dns-check
+# shows which OCI_EDGE / OCI_INGRESS_HOST / OCI_PUBLIC_IP reached its shell, and
+# `make -n oci-deploy` prints the missing-vars check as the recipe expands it.
+# The cases above export some of these keys, so each run starts without them,
+# plus whatever OCI_VAR_ENV adds back.
+OCI_VAR_ENV=()
+oci_env_make() { # <output-file> <make args...>
+  local out=$1
+  shift
+  set +e
+  env -u OCI_EDGE -u OCI_INGRESS_HOST -u OCI_PUBLIC_IP -u DB_SECRET_NAME \
+    -u OCI_OPENROUTER_SECRET_NAME -u OCI_OPENROUTER_MODEL -u OCI_NAMESPACE \
+    ${OCI_VAR_ENV[@]+"${OCI_VAR_ENV[@]}"} \
+    make -s -C "$ROOT_DIR" --no-print-directory "$@" \
+    OCI_METADATA_FILE="$TMP_DIR/no-route.env" >"$out" 2>&1
+  CASE_RC=$?
+  set -e
+}
+NO_BACKEND_ENV="$TMP_DIR/no-backend.env"
+OCI_ENV_FIXTURE="$TMP_DIR/env.oci"
+cat >"$OCI_ENV_FIXTURE" <<ENVOCI
+# comment
+OCI_EDGE=direct
+OCI_INGRESS_HOST=sre.example.org  # trailing comment
+export OCI_PUBLIC_IP=$BOX_IP
+DB_SECRET_NAME=neon-db
+OCI_OPENROUTER_SECRET_NAME=openrouter
+OCI_OPENROUTER_MODEL=vendor/model-1.5:free
+OCI_NAMESPACE=
+ENVOCI
+DNS_OK="DNS OK: sre.example.org -> $BOX_IP"
+
+# The file reaches the recipe's shell: direct edge, host (comment stripped)
+# and box address all come from it.
+FAKE_DIG="$BOX_IP\n" oci_env_make "$TMP_DIR/out" oci-dns-check \
+  OCI_ENV_FILE="$OCI_ENV_FIXTURE" E2E_ENV_FILE="$NO_BACKEND_ENV"
+[ "$CASE_RC" -eq 0 ] || fail ".env.oci must reach oci-dns-check: $(cat "$TMP_DIR/out")"
+assert_contains "$DNS_OK" "$TMP_DIR/out"
+
+# The deploy recipe sees all four required inputs from the file, a model id
+# with / . : - included.
+oci_env_make "$TMP_DIR/out" -n oci-deploy \
+  OCI_ENV_FILE="$OCI_ENV_FIXTURE" E2E_ENV_FILE="$NO_BACKEND_ENV"
+assert_contains 'if [ -n "" ]; then' "$TMP_DIR/out"
+
+# The environment wins over the file ...
+OCI_VAR_ENV=(OCI_EDGE=cloudflare)
+FAKE_DIG="$BOX_IP\n" oci_env_make "$TMP_DIR/out" oci-dns-check \
+  OCI_ENV_FILE="$OCI_ENV_FIXTURE" E2E_ENV_FILE="$NO_BACKEND_ENV"
+assert_contains "DNS check skipped" "$TMP_DIR/out"
+# ... also when backend/.env.local sets the key too, which make's include
+# would otherwise let overwrite the environment before .env.oci is read.
+printf 'OCI_EDGE=direct\n' >"$TMP_DIR/backend-edge.env"
+FAKE_DIG="$BOX_IP\n" oci_env_make "$TMP_DIR/out" oci-dns-check \
+  OCI_ENV_FILE="$OCI_ENV_FIXTURE" E2E_ENV_FILE="$TMP_DIR/backend-edge.env"
+assert_contains "DNS check skipped" "$TMP_DIR/out"
+OCI_VAR_ENV=()
+
+# Every environment key wins for these goals, not only those .env.oci names:
+# here .env.oci sets just OCI_EDGE, backend/.env.local says OCI_NAMESPACE=live
+# and the shell exports OCI_NAMESPACE=maintenance.
+printf 'OCI_EDGE=direct\n' >"$TMP_DIR/edge-only.oci"
+printf 'OCI_NAMESPACE=live\n' >"$TMP_DIR/backend-ns.env"
+OCI_VAR_ENV=(OCI_NAMESPACE=maintenance)
+oci_env_make "$TMP_DIR/out" -n oci-down \
+  OCI_ENV_FILE="$TMP_DIR/edge-only.oci" E2E_ENV_FILE="$TMP_DIR/backend-ns.env"
+assert_contains 'NS="maintenance"' "$TMP_DIR/out"
+# ... and with no .env.oci at all.
+oci_env_make "$TMP_DIR/out" -n oci-down \
+  OCI_ENV_FILE="$TMP_DIR/no-such.oci" E2E_ENV_FILE="$TMP_DIR/backend-ns.env"
+assert_contains 'NS="maintenance"' "$TMP_DIR/out"
+OCI_VAR_ENV=()
+
+# The command line wins over the file.
+FAKE_DIG="$BOX_IP\n" oci_env_make "$TMP_DIR/out" oci-dns-check \
+  OCI_ENV_FILE="$OCI_ENV_FIXTURE" E2E_ENV_FILE="$NO_BACKEND_ENV" OCI_EDGE=cloudflare
+assert_contains "DNS check skipped" "$TMP_DIR/out"
+
+# The file wins over backend/.env.local, which still supplies what the file
+# leaves out or leaves empty.
+printf 'OCI_EDGE=direct\nOCI_INGRESS_HOST=sre.example.org\nOCI_PUBLIC_IP=%s\n' \
+  "$BOX_IP" >"$TMP_DIR/partial.oci"
+printf 'OCI_EDGE=cloudflare\n' >"$TMP_DIR/backend-cf.env"
+FAKE_DIG="$BOX_IP\n" oci_env_make "$TMP_DIR/out" oci-dns-check \
+  OCI_ENV_FILE="$TMP_DIR/partial.oci" E2E_ENV_FILE="$TMP_DIR/backend-cf.env"
+assert_contains "$DNS_OK" "$TMP_DIR/out"
+printf 'OCI_EDGE=direct\nOCI_INGRESS_HOST=sre.example.org\nOCI_PUBLIC_IP=\n' >"$TMP_DIR/partial.oci"
+printf 'OCI_PUBLIC_IP=%s\n' "$BOX_IP" >"$TMP_DIR/backend-ip.env"
+FAKE_DIG="$BOX_IP\n" oci_env_make "$TMP_DIR/out" oci-dns-check \
+  OCI_ENV_FILE="$TMP_DIR/partial.oci" E2E_ENV_FILE="$TMP_DIR/backend-ip.env"
+assert_contains "$DNS_OK" "$TMP_DIR/out"
+
+# Bound to the OCI deploy goals alone: an Azure goal on the same command line
+# keeps its own DB_SECRET_NAME (here: none).
+oci_env_make "$TMP_DIR/out" -n azure-env-check oci-status \
+  OCI_ENV_FILE="$OCI_ENV_FIXTURE" E2E_ENV_FILE="$NO_BACKEND_ENV"
+assert_contains "DB_SECRET_NAME: unset" "$TMP_DIR/out"
+
+# Anything else is refused by line number, never evaluated ...
+# shellcheck disable=SC2016
+printf 'OCI_EDGE=direct\nOCI_INGRESS_HOST=$(shell touch %s)\nFOO=bar\n' "$TMP_DIR/pwned" >"$TMP_DIR/bad.env"
+oci_env_make "$TMP_DIR/out" -n oci-status OCI_ENV_FILE="$TMP_DIR/bad.env"
+[ "$CASE_RC" -ne 0 ] || fail "a malformed .env.oci must be refused"
+assert_contains "line(s) 2 3" "$TMP_DIR/out"
+[ ! -e "$TMP_DIR/pwned" ] || fail ".env.oci content ran as make syntax"
+# ... and only by the goals that read it: Terraform goals never parse it.
+oci_env_make "$TMP_DIR/out" -n oci-infra-output OCI_ENV_FILE="$TMP_DIR/bad.env"
+[ "$CASE_RC" -eq 0 ] || fail "a malformed .env.oci must not block oci-infra-*: $(cat "$TMP_DIR/out")"
 
 echo "oci deploy checks passed."
