@@ -41,6 +41,7 @@ const MAX_AVG_QUESTIONS = 1;
 // Scoring is the game's real-time feedback, and the prompt asks for a score
 // marker on every reply. One miss is allowed for a pure command reply.
 const MAX_UNSCORED_REPLIES = 1;
+const SCORE_DIMENSIONS = ["efficiency", "safety", "documentation", "accuracy"];
 
 // Partial, realistic answers: each turn surfaces the key fact for its phase
 // and leaves out the rest of the Dashboard, like a real player would.
@@ -89,7 +90,10 @@ function replyPhase(reply) {
 }
 
 async function main() {
-  const apiKey = (process.env.OPENROUTER_API_KEY ?? process.env.AI_OPENROUTER_API_KEY ?? "").trim();
+  const apiKey =
+    [process.env.OPENROUTER_API_KEY, process.env.AI_OPENROUTER_API_KEY]
+      .map((value) => (value ?? "").trim())
+      .find((value) => value.length > 0) ?? "";
   if (!apiKey) {
     console.log("SKIP dm-eval: set OPENROUTER_API_KEY in the environment to run the live DM pacing eval.");
     return 0;
@@ -166,7 +170,11 @@ async function main() {
         contextDoneAt = turn;
       }
       const prose = visibleProse(reply);
-      const scores = [...reply.matchAll(/\[SCORE:(\w+):([+-]\d+):[^\]]+\]/g)].map((m) => `${m[1]}${m[2]}`);
+      // Same filter as frontend/src/lib/chat-markers.ts extractScoreMarkers:
+      // the UI drops markers whose dimension is not one of these.
+      const scores = [...reply.matchAll(/\[SCORE:(\w+):([+-]\d+):[^\]]+\]/g)]
+        .filter((m) => SCORE_DIMENSIONS.includes(m[1]))
+        .map((m) => `${m[1]}${m[2]}`);
       const row = {
         turn,
         phaseMarker: markerPhase !== null,
