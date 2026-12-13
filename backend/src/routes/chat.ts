@@ -16,6 +16,7 @@ import {
   AiReasoningRetryEvent,
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
+import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getRequestSession } from "../lib/rate-limit";
@@ -260,6 +261,11 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     // "not valid for AKS" and made non-runnable by the frontend, and the
     // `/command` route rejects a mismatched CLI with HTTP 409.
     let streamedText = false;
+    const phaseFallback = createPhaseMarkerFallback(currentPhase);
+    const writePhaseFallback = () => {
+      const text = phaseFallback.fallbackChunk();
+      if (text) res.write(`data: ${JSON.stringify({ text })}\n\n`);
+    };
     try {
       for await (const chunk of stream) {
         if (chunk instanceof AiReasoningRetryEvent) {
@@ -267,9 +273,11 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           continue;
         }
         streamedText = true;
+        phaseFallback.observe(chunk);
         const data = JSON.stringify({ text: chunk });
         res.write(`data: ${data}\n\n`);
       }
+      writePhaseFallback();
       res.write("data: [DONE]\n\n");
       res.end();
     } catch (error) {
@@ -291,6 +299,8 @@ chatRouter.post("/", async (req: Request, res: Response) => {
         if (!streamedText) {
           const mockText = generateMockChatResponse(currentPhase, session.platform);
           res.write(`data: ${JSON.stringify({ text: mockText })}\n\n`);
+        } else {
+          writePhaseFallback();
         }
         res.write(
           `data: ${JSON.stringify({ degraded: true, degradedReason: "quota_exhausted" })}\n\n`,

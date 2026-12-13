@@ -293,13 +293,23 @@ the AKS run if the assistant emits any `oc` command or renders a wrong-CLI block
 
 Every chat reply must end with exactly one `[PHASE:<phase>]` line, even when
 the phase is unchanged, plus one or two `[SCORE:...]` lines for what the
-player just did. There is no fallback that infers a phase from the prose: the
-frontend (`extractPhase` in `frontend/src/lib/chat-markers.ts`) and the
-context compactor read the first phase marker and keep the current phase when
-there is none, so a reply without markers stalls the investigation and scores
-nothing. Repeating an unchanged phase is a no-op. Because the short-reply rules
-compete with the marker lines, `buildSystemPrompt` puts the marker rule in the
-last section of the system prompt, after the knowledge base, for recency.
+player just did. The frontend (`extractPhase` in `frontend/src/lib/chat-markers.ts`)
+and the context compactor read the first phase marker and keep the current
+phase when there is none; repeating an unchanged phase is a no-op. Because the
+short-reply rules compete with the marker lines, `buildSystemPrompt` puts the
+marker rule in the last section of the system prompt, after the knowledge
+base, for recency.
+
+Some free models still drop the markers, and the frontend sends the raw reply
+back as history, so one markerless reply teaches the model to keep leaving
+them out. The chat route therefore watches the streamed text
+(`backend/src/lib/phase-marker-fallback.ts`) and, when a reply that completed
+or was cut short by a spent budget carried no phase marker, streams
+`\n[PHASE:<current phase>]` before `[DONE]`. That restates the phase the
+request was made in and never advances it; only the model moves the
+investigation forward. Code-only replies are left as they are and get the
+marker too. There is no fallback for `[SCORE:...]` markers: a reply without
+them scores nothing.
 
 ---
 
@@ -836,14 +846,16 @@ prevention, rate-limit enforcement, and token-metrics recording.
 Master's pacing against a live model. It builds the real chat system prompt
 for the ARO Classic "Master Node Deleted" catalog scenario, replays a scripted
 six-turn player transcript of partial answers through the backend's OpenRouter
-runtime, and prints per turn the phase reached, whether the reply carried a
-phase marker, the number of score markers, the reply length (prose only) and
-the number of questions asked. A run passes when every reply carries a phase
-marker, all but at most one carry a score marker (scoring is the game's real-time
+runtime, and prints per turn the phase reached, whether the reply the UI
+receives carried a phase marker (`phase_marker`, after the chat route's
+fallback) and whether the model wrote one itself (`model_marker`), the number
+of score markers, the reply length (prose only) and the number of questions
+asked. A run passes when every reply the UI receives carries a phase marker,
+all but at most one carry a score marker (scoring is the game's real-time
 feedback; one miss is allowed for a pure command reply), Reading and Context
 are both done
 within 4 player turns, and the DM asks at most one question per reply on
-average. `DM_EVAL_RUNS=N` repeats the transcript N times and reports the pass
+average; `model_marker` is reported, not gated. `DM_EVAL_RUNS=N` repeats the transcript N times and reports the pass
 rate; the target fails unless every run passes.
 
 ```bash

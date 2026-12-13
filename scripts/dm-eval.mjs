@@ -4,9 +4,11 @@
 // Replays a scripted six-turn player transcript against the real chat system
 // prompt (buildSystemPrompt + the platform knowledge base + a catalog
 // scenario) through the backend's own OpenRouter runtime, then reports per
-// turn the phase reached, whether the reply carried a [PHASE:...] marker, how
-// many [SCORE:...] markers it carried, the reply length and how many
-// questions the DM asked. It needs a live key, so it is never wired into CI.
+// turn the phase reached, whether the reply the UI receives carried a
+// [PHASE:...] marker (phase_marker, after the chat route's fallback) and
+// whether the model wrote one itself (model_marker), how many [SCORE:...]
+// markers it carried, the reply length and how many questions the DM asked.
+// It needs a live key, so it is never wired into CI.
 //
 // Inputs (environment only; the key is never printed):
 //   OPENROUTER_API_KEY (or AI_OPENROUTER_API_KEY)  required, else the run skips
@@ -15,12 +17,11 @@
 //   DM_EVAL_RUNS=N  repeat the whole transcript N times (default 1)
 //   DM_EVAL_VERBOSE=1  also print each reply
 //
-// A run passes when every reply carries a [PHASE:...] marker, all but at
-// most one reply carry a [SCORE:...] marker, Reading and Context are both
-// done (phase reaches facts or later) within 4 player turns, and the DM asks
-// at most 1 question per reply on average. A reply without a phase marker
-// leaves the UI in its current phase, which is why it fails the run. Exit 0
-// on skip or when every run passes, 1 otherwise.
+// A run passes when every reply the UI receives carries a [PHASE:...] marker,
+// all but at most one reply carry a [SCORE:...] marker, Reading and
+// Context are both done (phase reaches facts or later) within 4 player turns,
+// and the DM asks at most 1 question per reply on average. model_marker is
+// reported, not gated. Exit 0 on skip or when every run passes, 1 otherwise.
 //
 // Run from backend/ with `node --import tsx ../scripts/dm-eval.mjs`: tsx loads
 // the backend TypeScript sources directly.
@@ -120,6 +121,7 @@ async function main() {
   const { loadKnowledgeSections, queryKnowledgeSections } = await backend("knowledge.ts");
   const { getCatalogScenario } = await backend("scenario-catalog.ts");
   const { generateAiText } = await backend("ai-runtime.ts");
+  const { createPhaseMarkerFallback } = await backend("phase-marker-fallback.ts");
 
   const maxTokens = Number.parseInt(process.env.AI_MAX_CHAT_TOKENS ?? "16384", 10) || 16384;
   const scenario = await getCatalogScenario({
@@ -144,14 +146,20 @@ async function main() {
         [scenario.title, scenario.description, ...scenario.clusterContext.alerts.map((a) => a.name), playerText],
         8000,
       );
-      const reply = await generateAiText({
+      const modelReply = await generateAiText({
         system: buildSystemPrompt(knowledgeBase, scenario, phase, profile),
         messages,
         maxTokens,
         route: "chat",
       });
+      // What the chat route streams and the frontend sends back as history:
+      // the model's text plus the phase fallback when the model left it out.
+      const fallback = createPhaseMarkerFallback(phase);
+      fallback.observe(modelReply);
+      const reply = modelReply + (fallback.fallbackChunk() ?? "");
       messages.push({ role: "assistant", content: reply });
 
+      const modelMarker = replyPhase(modelReply) !== null;
       const markerPhase = replyPhase(reply);
       phase = markerPhase ?? phase;
       if (contextDoneAt === null && PHASES.indexOf(phase) >= PHASES.indexOf("facts")) {
@@ -162,12 +170,14 @@ async function main() {
       const row = {
         turn,
         phaseMarker: markerPhase !== null,
+        modelMarker,
         scoreCount: scores.length,
         questions: countQuestions(prose),
       };
       rows.push(row);
       console.log(
         `run ${run} turn ${turn}: phase=${phase} phase_marker=${row.phaseMarker ? "yes" : "no"} ` +
+          `model_marker=${row.modelMarker ? "yes" : "no"} ` +
           `score_markers=${row.scoreCount} chars=${prose.length} words=${prose.split(/\s+/).filter(Boolean).length} ` +
           `questions=${row.questions} scores=[${scores.join(" ")}]`,
       );
@@ -198,6 +208,11 @@ async function main() {
     for (const [label, ok] of checks) {
       console.log(`run ${run}: ${label} ${ok ? "PASS" : "FAIL"}`);
     }
+    // Raw model compliance, reported but not gated: the route's fallback
+    // covers a missing phase marker.
+    console.log(
+      `run ${run}: replies whose model output had a phase marker: ${rows.filter((row) => row.modelMarker).length}/${rows.length}`,
+    );
     const passed = checks.every(([, ok]) => ok);
     console.log(`run ${run}: ${passed ? "PASS" : "FAIL"}`);
     return passed;

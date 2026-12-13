@@ -42,8 +42,9 @@ Cite 1-2 links per response only from: ${references}.`;
 // marker lines, and a late, high-recency rule is what keeps a free model
 // emitting them. The frontend (extractPhase) and the context compactor
 // read the first [PHASE:...] marker and keep the current phase when there is
-// none, so repeating an unchanged phase is a no-op and a missing one silently
-// stalls the game.
+// none, so repeating an unchanged phase is a no-op. When the model still
+// leaves it out, the chat route appends the current phase
+// (lib/phase-marker-fallback.ts).
 function buildMarkerRule(currentPhase: InvestigationPhase): string {
   return `## Reply Markers (REQUIRED in every reply)
 End EVERY reply with these lines, each on its own line; they are hidden from the player and outside the sentence limit.
