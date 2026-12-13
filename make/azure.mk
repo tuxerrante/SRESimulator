@@ -1,0 +1,844 @@
+##@ Azure (AKS/ARO, Azure OpenAI, Azure SQL)
+
+AZURE_SUBSCRIPTION_ID ?=
+CLUSTER_FLAVOR ?= aks
+ARO_RG ?=
+ARO_CLUSTER ?=
+AKS_RG ?=
+AKS_CLUSTER ?=
+AKS_FRONTEND_PUBLIC_IP_NAME ?= $(if $(strip $(AKS_CLUSTER)),$(AKS_CLUSTER)-aks-frontend-pip,)
+AKS_FRONTEND_PUBLIC_HOST ?=
+AKS_FRONTEND_PUBLIC_ORIGIN_SCHEME ?= http
+AKS_EXPOSURE_MODE ?= gateway
+# AKS e2e targets fall back to local port-forwarding unless an operator
+# explicitly overrides AKS_EXPOSURE_MODE for the command they are running.
+AKS_E2E_EXPOSURE_MODE ?= none
+AKS_SKIP_GATEWAY_BOOTSTRAP ?= false
+AKS_LOCAL_PORT_FORWARD_PORT ?= 38080
+AKS_E2E_PUSH_DEV_IMAGES ?= false
+AKS_E2E_IMAGE_CACHE ?= false
+AKS_E2E_DEV_IMAGE_TAG ?=
+AKS_E2E_DEV_IMAGE_TAG_SUFFIX ?= dev
+AKS_E2E_DEV_IMAGE_PLATFORM ?= linux/amd64
+AKS_GATEWAY_HOST ?= play.sresimulator.osadev.cloud
+AKS_GATEWAY_CLASS_NAME ?= eg
+AKS_GATEWAY_TLS_SECRET_NAME ?= sre-simulator-gateway-tls
+AKS_CLUSTER_ISSUER_NAME ?= letsencrypt-azuredns-prod
+AKS_DNS_ZONE_NAME ?= osadev.cloud
+AKS_DNS_ZONE_RESOURCE_GROUP ?= dns
+AKS_CERT_MANAGER_IDENTITY_NAME ?= $(if $(strip $(AKS_CLUSTER)),$(AKS_CLUSTER)-cert-manager-dns,)
+# Required when bootstrapping or reconciling the shared AKS Gateway issuers.
+AKS_CERT_MANAGER_ACME_EMAIL ?=
+AKS_FRONTEND_IMAGE_REPO ?= ghcr.io/tuxerrante/sre-simulator-frontend
+AKS_BACKEND_IMAGE_REPO ?= ghcr.io/tuxerrante/sre-simulator-backend
+GHCR_IMAGE_PULL_SECRET ?=
+AOAI_RG ?=
+AOAI_ACCOUNT ?=
+AOAI_DEPLOYMENT ?=
+AOAI_DEPLOYMENT_CHAT ?=
+AOAI_DEPLOYMENT_COMMAND ?=
+AOAI_DEPLOYMENT_SCENARIO ?=
+AOAI_DEPLOYMENT_PROBE ?=
+E2E_NAMESPACE_PREFIX ?= sre-manual-e2e
+E2E_METADATA_FILE ?= data/e2e-azure-route.env
+MIN_FREE_CPU_PERCENT ?= 15
+MIN_FREE_MEMORY_PERCENT ?= 15
+CAPACITY_STRICT ?= true
+E2E_REQUIRED_VARS := AZURE_SUBSCRIPTION_ID AOAI_RG AOAI_ACCOUNT AOAI_DEPLOYMENT $(if $(filter aks,$(CLUSTER_FLAVOR)),AKS_RG AKS_CLUSTER,ARO_RG ARO_CLUSTER)
+PROD_NAMESPACE ?= sre-simulator
+PROD_METADATA_FILE ?= data/prod-route.env
+GENEVA_SUPPRESSION_RULE_ACTIVE ?= false
+
+# Treat command-line and environment-provided values as explicit operator overrides.
+AKS_EXPOSURE_MODE_EXPLICIT := $(filter-out default file undefined automatic,$(origin AKS_EXPOSURE_MODE))
+# Optional: when set with DB_SECRET_NAME, copy the DB secret from this namespace into the E2E namespace before Helm.
+# If unset, the copy step uses PROD_NAMESPACE (same default as stable prod): $(PROD_NAMESPACE)
+DB_SECRET_SOURCE_NAMESPACE ?=
+
+export AZURE_SUBSCRIPTION_ID CLUSTER_FLAVOR ARO_RG ARO_CLUSTER
+export AKS_RG AKS_CLUSTER AKS_FRONTEND_PUBLIC_IP_NAME AKS_FRONTEND_PUBLIC_HOST AKS_FRONTEND_PUBLIC_ORIGIN_SCHEME AKS_FRONTEND_IMAGE_REPO AKS_BACKEND_IMAGE_REPO GHCR_IMAGE_PULL_SECRET
+export AKS_EXPOSURE_MODE AKS_E2E_EXPOSURE_MODE AKS_GATEWAY_HOST AKS_GATEWAY_CLASS_NAME
+export AKS_GATEWAY_TLS_SECRET_NAME AKS_CLUSTER_ISSUER_NAME
+export AKS_DNS_ZONE_NAME AKS_DNS_ZONE_RESOURCE_GROUP
+export AKS_CERT_MANAGER_IDENTITY_NAME AKS_CERT_MANAGER_ACME_EMAIL
+export AKS_SKIP_GATEWAY_BOOTSTRAP AKS_LOCAL_PORT_FORWARD_PORT
+export AKS_E2E_PUSH_DEV_IMAGES AKS_E2E_IMAGE_CACHE AKS_E2E_DEV_IMAGE_TAG AKS_E2E_DEV_IMAGE_TAG_SUFFIX AKS_E2E_DEV_IMAGE_PLATFORM
+export AOAI_RG AOAI_ACCOUNT AOAI_DEPLOYMENT
+export AOAI_DEPLOYMENT_CHAT AOAI_DEPLOYMENT_COMMAND AOAI_DEPLOYMENT_SCENARIO AOAI_DEPLOYMENT_PROBE
+export PROD_NAMESPACE DB_SECRET_SOURCE_NAMESPACE
+
+E2E_ENV_FILE_KEYS := $(strip $(shell if [ -f "$(E2E_ENV_FILE)" ]; then awk -F '=' '/^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=/{ sub(/^[[:space:]]*/, "", $$1); print $$1 }' "$(E2E_ENV_FILE)"; fi))
+
+define e2e_env_file_status
+$(if $(findstring environment,$(origin E2E_ENV_FILE)),$(E2E_ENV_FILE) (environment override$(if $(wildcard $(E2E_ENV_FILE)),,; file missing)),$(if $(findstring command line,$(origin E2E_ENV_FILE)),$(E2E_ENV_FILE) (command line override$(if $(wildcard $(E2E_ENV_FILE)),,; file missing)),$(if $(wildcard $(E2E_PRIMARY_ENV_FILE)),$(E2E_PRIMARY_ENV_FILE),$(if $(wildcard $(E2E_FALLBACK_ENV_FILE)),$(E2E_FALLBACK_ENV_FILE) (fallback from $(E2E_PRIMARY_ENV_FILE)),$(E2E_PRIMARY_ENV_FILE) (missing; fallback $(E2E_FALLBACK_ENV_FILE) also missing)))))
+endef
+
+define e2e_var_source
+$(if $(findstring environment,$(origin $(1))),shell,$(if $(findstring command line,$(origin $(1))),shell (command line),$(if $(filter $(1),$(E2E_ENV_FILE_KEYS)),$(E2E_ENV_FILE),make ($(origin $(1))))))
+endef
+
+E2E_MISSING_VARS := $(strip \
+  $(if $(strip $(AZURE_SUBSCRIPTION_ID)),,AZURE_SUBSCRIPTION_ID) \
+  $(if $(strip $(AOAI_RG)),,AOAI_RG) \
+  $(if $(strip $(AOAI_ACCOUNT)),,AOAI_ACCOUNT) \
+  $(if $(strip $(AOAI_DEPLOYMENT)),,AOAI_DEPLOYMENT) \
+  $(if $(filter aks,$(CLUSTER_FLAVOR)),$(if $(strip $(AKS_RG)),,AKS_RG) $(if $(strip $(AKS_CLUSTER)),,AKS_CLUSTER),$(if $(strip $(ARO_RG)),,ARO_RG) $(if $(strip $(ARO_CLUSTER)),,ARO_CLUSTER)))
+
+ARO_LOGIN_MISSING_VARS := $(strip \
+  $(if $(strip $(AZURE_SUBSCRIPTION_ID)),,AZURE_SUBSCRIPTION_ID) \
+  $(if $(strip $(ARO_RG)),,ARO_RG) \
+  $(if $(strip $(ARO_CLUSTER)),,ARO_CLUSTER))
+
+AKS_LOGIN_MISSING_VARS := $(strip \
+  $(if $(strip $(AZURE_SUBSCRIPTION_ID)),,AZURE_SUBSCRIPTION_ID) \
+  $(if $(strip $(AKS_RG)),,AKS_RG) \
+  $(if $(strip $(AKS_CLUSTER)),,AKS_CLUSTER))
+
+CLUSTER_LOGIN_MISSING_VARS := $(strip \
+  $(if $(filter aks,$(CLUSTER_FLAVOR)),$(AKS_LOGIN_MISSING_VARS),$(ARO_LOGIN_MISSING_VARS)))
+
+.PHONY: env-check cluster-capacity-report aro-login aks-login e2e-azure-route e2e-azure-route-up \
+        e2e-azure-route-refresh e2e-azure-route-down prod-up prod-up-tag prod-down prod-status \
+        geneva-suppression-check public-exposure-audit db-mode-check db-port-forward-check \
+        db-inspect db-inspect-live db-admin-stats db-admin-stats-live prod-up-final tf-bootstrap \
+        tf-pull-secret tf-preflight tf-init tf-init-local tf-init-isolated tf-validate tf-fmt \
+        tf-test tf-plan tf-apply tf-destroy tf-kubeconfig tf-output
+
+env-check: ## Show source of required e2e vars (values hidden)
+	@echo "E2E variable source check (values hidden):"
+	@echo "  E2E env file: $(call e2e_env_file_status)"
+	@echo "  CLUSTER_FLAVOR: $(call e2e_var_source,CLUSTER_FLAVOR)"
+	@echo "  AZURE_SUBSCRIPTION_ID: $(call e2e_var_source,AZURE_SUBSCRIPTION_ID)"
+	@if [ "$(CLUSTER_FLAVOR)" = "aks" ]; then \
+		echo "  AKS_RG: $(call e2e_var_source,AKS_RG)"; \
+		echo "  AKS_CLUSTER: $(call e2e_var_source,AKS_CLUSTER)"; \
+		echo "  AKS_FRONTEND_PUBLIC_IP_NAME: $(call e2e_var_source,AKS_FRONTEND_PUBLIC_IP_NAME)"; \
+		echo "  AKS_EXPOSURE_MODE: $(call e2e_var_source,AKS_EXPOSURE_MODE)"; \
+		echo "  AKS_E2E_EXPOSURE_MODE: $(call e2e_var_source,AKS_E2E_EXPOSURE_MODE)"; \
+	else \
+		echo "  ARO_RG: $(call e2e_var_source,ARO_RG)"; \
+		echo "  ARO_CLUSTER: $(call e2e_var_source,ARO_CLUSTER)"; \
+	fi
+	@echo "  AOAI_RG: $(call e2e_var_source,AOAI_RG)"
+	@echo "  AOAI_ACCOUNT: $(call e2e_var_source,AOAI_ACCOUNT)"
+	@echo "  AOAI_DEPLOYMENT: $(call e2e_var_source,AOAI_DEPLOYMENT)"
+	@echo "  AOAI_DEPLOYMENT_COMMAND: $(if $(strip $(AOAI_DEPLOYMENT_COMMAND)),set ($(call e2e_var_source,AOAI_DEPLOYMENT_COMMAND)),unset - command route falls back to AOAI_DEPLOYMENT)"
+	@echo "  PROD_NAMESPACE: $(call e2e_var_source,PROD_NAMESPACE)"
+	@echo "  DB_SECRET_NAME: $(if $(strip $(DB_SECRET_NAME)),set ($(call e2e_var_source,DB_SECRET_NAME)),unset - no DB secret copy or Helm DB mode)"
+	@echo "  DB_SECRET_SOURCE_NAMESPACE: $(if $(strip $(DB_SECRET_SOURCE_NAMESPACE)),set ($(call e2e_var_source,DB_SECRET_SOURCE_NAMESPACE)),unset - copy uses PROD_NAMESPACE when DB_SECRET_NAME is set)"
+	@if [ -z "$(strip $(AOAI_DEPLOYMENT_COMMAND))" ]; then \
+		echo "WARNING: AOAI_DEPLOYMENT_COMMAND is unset. The command route will run on the"; \
+		echo "         global AOAI_DEPLOYMENT (heavy model), which routinely exceeds the 12s"; \
+		echo "         command timeout and degrades to a mock response ending in 'Error: timeout'."; \
+		echo "         Set it to the fast command deployment (terraform -chdir=infra output -raw aoai_command_deployment_name)."; \
+	fi
+	@if [ -n "$(E2E_MISSING_VARS)" ]; then \
+		echo "Missing required e2e vars: $(E2E_MISSING_VARS)"; \
+		exit 1; \
+	fi
+
+cluster-capacity-report: ## Report schedulable cluster headroom (read-only)
+	MIN_FREE_CPU_PERCENT="$(MIN_FREE_CPU_PERCENT)" \
+	MIN_FREE_MEMORY_PERCENT="$(MIN_FREE_MEMORY_PERCENT)" \
+	STRICT="$(CAPACITY_STRICT)" \
+	bash infra/scripts/cluster-capacity-report.sh
+
+aro-login: ## Authenticate Azure CLI if needed and log oc into the configured ARO cluster
+	@set -eo pipefail; \
+	echo "ARO login variable source check (values hidden):"; \
+	echo "  AZURE_SUBSCRIPTION_ID: $(call e2e_var_source,AZURE_SUBSCRIPTION_ID)"; \
+	echo "  ARO_RG: $(call e2e_var_source,ARO_RG)"; \
+	echo "  ARO_CLUSTER: $(call e2e_var_source,ARO_CLUSTER)"; \
+	if [ -n "$(ARO_LOGIN_MISSING_VARS)" ]; then \
+		echo "Missing required login vars: $(ARO_LOGIN_MISSING_VARS)"; \
+		echo "Export them in the shell or set them in $(E2E_ENV_FILE)."; \
+		exit 1; \
+	fi; \
+	. scripts/aro-deploy.sh; \
+	ensure_azure_login; \
+	aro_login; \
+	print_aro_login_summary
+
+aks-login: ## Authenticate Azure CLI if needed and pull kubeconfig for the configured AKS cluster
+	@set -eo pipefail; \
+	echo "AKS login variable source check (values hidden):"; \
+	echo "  AZURE_SUBSCRIPTION_ID: $(call e2e_var_source,AZURE_SUBSCRIPTION_ID)"; \
+	echo "  AKS_RG: $(call e2e_var_source,AKS_RG)"; \
+	echo "  AKS_CLUSTER: $(call e2e_var_source,AKS_CLUSTER)"; \
+	if [ "$(CLUSTER_FLAVOR)" != "aks" ]; then \
+		echo "aks-login requires CLUSTER_FLAVOR=aks (current: $(CLUSTER_FLAVOR))."; \
+		exit 1; \
+	fi; \
+	if [ -n "$(AKS_LOGIN_MISSING_VARS)" ]; then \
+		echo "Missing required login vars: $(AKS_LOGIN_MISSING_VARS)"; \
+		echo "Export them in the shell or set them in $(E2E_ENV_FILE)."; \
+		exit 1; \
+	fi; \
+	. scripts/aks-deploy.sh; \
+	cluster_login; \
+	print_cluster_login_summary
+
+e2e-azure-route: e2e-azure-route-up ## Create temporary Azure OpenAI-backed route for manual UI testing
+
+e2e-azure-route-up: env-check ## Deploy frontend/backend to the selected cluster and print a temporary UI URL
+	@set -eo pipefail; \
+	if [ -n "$(E2E_MISSING_VARS)" ]; then \
+		echo "Missing required env vars. Export: $(E2E_REQUIRED_VARS) (or set them in $(E2E_ENV_FILE))."; \
+		exit 1; \
+	fi; \
+	export TURNSTILE_TEST_MODE="$(TURNSTILE_TEST_MODE)"; \
+	export LOCAL_TEST_VERIFICATION_ENABLED="$(LOCAL_TEST_VERIFICATION_ENABLED)"; \
+	. scripts/select-deploy.sh; \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ -z "$(AKS_EXPOSURE_MODE_EXPLICIT)" ]; then \
+		export AKS_EXPOSURE_MODE="$(AKS_E2E_EXPOSURE_MODE)"; \
+	fi; \
+	TS=$$(date +%Y%m%d-%H%M%S); \
+	NS="$(E2E_NAMESPACE_PREFIX)-$$TS"; \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ]; then \
+		TAG="$${TAG:-latest}"; \
+		if aks_e2e_push_dev_images_enabled && [ "$$TAG" = "latest" ]; then \
+			SHORT_SHA="$${GIT_SHORT_SHA:-$$(git rev-parse --short=12 HEAD 2>/dev/null || printf manual)}"; \
+			TAG="$${AKS_E2E_DEV_IMAGE_TAG:-e2e-$$TS-$$SHORT_SHA-$(AKS_E2E_DEV_IMAGE_TAG_SUFFIX)}"; \
+			echo "AKS E2E dev-image fallback enabled; using GHCR tag $$TAG"; \
+		fi; \
+	else \
+		TAG="e2e$$TS"; \
+	fi; \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ "$$TAG" = "latest" ]; then \
+		echo "WARNING: TAG=latest uses GHCR latest, which only updates on semver tag publish."; \
+		echo "Publish a fresh semver release tag before e2e when you need the newest main changes."; \
+	fi; \
+	PROBE_TOKEN="probe-$$TS"; \
+	if [ -n "$${TURNSTILE_TEST_MODE:-}" ]; then \
+		export LOCAL_TEST_VERIFICATION_ENABLED="$${LOCAL_TEST_VERIFICATION_ENABLED:-true}"; \
+	fi; \
+	KEEP_PORT_FORWARD=""; \
+	stop_port_forward() { \
+		if [ -z "$${PORT_FORWARD_PID:-}" ]; then \
+			return 0; \
+		fi; \
+		if ! printf '%s\n' "$$PORT_FORWARD_PID" | grep -Eq '^[0-9]+$$'; then \
+			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
+			return 0; \
+		fi; \
+		if ! ps -p "$$PORT_FORWARD_PID" >/dev/null 2>&1; then \
+			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
+			return 0; \
+		fi; \
+		PORT_FORWARD_CMD="$$(ps -p "$$PORT_FORWARD_PID" -o args= 2>/dev/null || true)"; \
+		if printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Eq '(^|[[:space:]])(kubectl|oc)([[:space:]]|$$)' && \
+		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Eq '(^|[[:space:]])port-forward([[:space:]]|$$)' && \
+		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Fq -- "-n $$NS" && \
+		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Fq -- "svc/$(E2E_RELEASE)-frontend"; then \
+			kill "$$PORT_FORWARD_PID" >/dev/null 2>&1 || true; \
+		else \
+			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
+		fi; \
+	}; \
+	cleanup_port_forward() { \
+		if [ "$$KEEP_PORT_FORWARD" = "true" ]; then \
+			return 0; \
+		fi; \
+		stop_port_forward; \
+	}; \
+	trap 'cleanup_port_forward' EXIT INT TERM; \
+	echo "Using namespace: $$NS"; \
+	cluster_login; \
+	aoai_fetch_creds; \
+	ensure_namespace "$$NS"; \
+	create_or_update_aoai_secret "$$NS"; \
+	ensure_db_secret_for_e2e_namespace "$$NS"; \
+	prepare_release_images "$$NS" "$$TAG"; \
+	helm_deploy_sre "$$NS" "$$TAG" "$$PROBE_TOKEN"; \
+	wait_for_rollout "$$NS"; \
+	PORT_FORWARD_PID=""; \
+	PORT_FORWARD_LOG=""; \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ "$${AKS_EXPOSURE_MODE:-}" = "none" ]; then \
+		PORT_FORWARD_LOG="/tmp/sre-e2e-$$NS-frontend-port-forward.log"; \
+		nohup "$$KUBE_CLI" -n "$$NS" port-forward "svc/$(E2E_RELEASE)-frontend" "$(AKS_LOCAL_PORT_FORWARD_PORT):$(FRONTEND_PORT)" >"$$PORT_FORWARD_LOG" 2>&1 & \
+		PORT_FORWARD_PID=$$!; \
+		sleep 2; \
+		if ! kill -0 "$$PORT_FORWARD_PID" >/dev/null 2>&1; then \
+			echo "Local frontend port-forward failed to start."; \
+			echo "Port-forward log: $$PORT_FORWARD_LOG"; \
+			sed -n '1,120p' "$$PORT_FORWARD_LOG" || true; \
+			exit 1; \
+		fi; \
+	fi; \
+	mkdir -p "$$(dirname "$(E2E_METADATA_FILE)")"; \
+	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nCLUSTER_FLAVOR=%s\nDEPLOYED_AKS_EXPOSURE_MODE=%s\nPORT_FORWARD_PID=%s\nPORT_FORWARD_LOG=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$(CLUSTER_FLAVOR)" "$${AKS_EXPOSURE_MODE:-}" "$$PORT_FORWARD_PID" "$$PORT_FORWARD_LOG" > "$(E2E_METADATA_FILE)"; \
+	probe_readiness "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
+	KEEP_PORT_FORWARD=true; \
+	echo "Manual E2E environment is ready."; \
+	echo "URL: $$DEPLOY_SCHEME://$$DEPLOY_HOST"; \
+	echo "Probe status: 200"; \
+	echo "Metadata saved to $(E2E_METADATA_FILE)"
+
+e2e-azure-route-refresh: env-check ## Refresh the selected e2e namespace (NS=... or $(E2E_METADATA_FILE))
+	@set -eo pipefail; \
+	if [ -n "$(E2E_MISSING_VARS)" ]; then \
+		echo "Missing required env vars. Export: $(E2E_REQUIRED_VARS) (or set them in $(E2E_ENV_FILE))."; \
+		exit 1; \
+	fi; \
+	export TURNSTILE_TEST_MODE="$(TURNSTILE_TEST_MODE)"; \
+	export LOCAL_TEST_VERIFICATION_ENABLED="$(LOCAL_TEST_VERIFICATION_ENABLED)"; \
+	if [ -n "$${NS:-}" ]; then \
+		TARGET_NS="$$NS"; \
+		if [ -f "$(E2E_METADATA_FILE)" ]; then \
+			METADATA_NS="$$(sed -n 's/^NS=//p' "$(E2E_METADATA_FILE)")"; \
+			if [ "$$METADATA_NS" = "$$TARGET_NS" ]; then \
+				PORT_FORWARD_PID="$$(sed -n 's/^PORT_FORWARD_PID=//p' "$(E2E_METADATA_FILE)")"; \
+				PORT_FORWARD_LOG="$$(sed -n 's/^PORT_FORWARD_LOG=//p' "$(E2E_METADATA_FILE)")"; \
+				DEPLOYED_AKS_EXPOSURE_MODE="$$(sed -n 's/^DEPLOYED_AKS_EXPOSURE_MODE=//p' "$(E2E_METADATA_FILE)")"; \
+			fi; \
+		fi; \
+	elif [ -f "$(E2E_METADATA_FILE)" ]; then \
+		. "$(E2E_METADATA_FILE)"; \
+		TARGET_NS="$$NS"; \
+	else \
+		echo "Set NS=<namespace> or run e2e-azure-route-up first (needs $(E2E_METADATA_FILE))."; \
+		exit 1; \
+	fi; \
+	if [ -z "$(strip $(PROD_NAMESPACE))" ]; then \
+		echo "REFUSED: PROD_NAMESPACE must be configured before refreshing an E2E namespace."; \
+		exit 1; \
+	fi; \
+	if [ "$$TARGET_NS" = "$(PROD_NAMESPACE)" ]; then \
+		echo "REFUSED: e2e-azure-route-refresh cannot target the production namespace $$TARGET_NS."; \
+		exit 1; \
+	fi; \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ -z "$(AKS_EXPOSURE_MODE_EXPLICIT)" ] && [ -n "$${DEPLOYED_AKS_EXPOSURE_MODE:-}" ]; then \
+		export AKS_EXPOSURE_MODE="$$DEPLOYED_AKS_EXPOSURE_MODE"; \
+	elif [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ -z "$(AKS_EXPOSURE_MODE_EXPLICIT)" ]; then \
+		export AKS_EXPOSURE_MODE="$(AKS_E2E_EXPOSURE_MODE)"; \
+	fi; \
+	. scripts/select-deploy.sh; \
+	TS=$$(date +%Y%m%d-%H%M%S); \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ]; then \
+		TAG="$${TAG:-latest}"; \
+		if aks_e2e_push_dev_images_enabled && [ "$$TAG" = "latest" ]; then \
+			SHORT_SHA="$${GIT_SHORT_SHA:-$$(git rev-parse --short=12 HEAD 2>/dev/null || printf manual)}"; \
+			TAG="$${AKS_E2E_DEV_IMAGE_TAG:-e2e-$$TS-$$SHORT_SHA-$(AKS_E2E_DEV_IMAGE_TAG_SUFFIX)}"; \
+			echo "AKS E2E dev-image fallback enabled; using GHCR tag $$TAG"; \
+		fi; \
+	else \
+		TAG="e2e$$TS"; \
+	fi; \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ "$$TAG" = "latest" ]; then \
+		echo "WARNING: TAG=latest uses GHCR latest, which only updates on semver tag publish."; \
+		echo "Publish a fresh semver release tag before e2e when you need the newest main changes."; \
+	fi; \
+	PROBE_TOKEN="probe-$$TS"; \
+	if [ -n "$${TURNSTILE_TEST_MODE:-}" ]; then \
+		export LOCAL_TEST_VERIFICATION_ENABLED="$${LOCAL_TEST_VERIFICATION_ENABLED:-true}"; \
+	fi; \
+	stop_port_forward() { \
+		if [ -z "$${PORT_FORWARD_PID:-}" ]; then \
+			return 0; \
+		fi; \
+		if ! printf '%s\n' "$$PORT_FORWARD_PID" | grep -Eq '^[0-9]+$$'; then \
+			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
+			return 0; \
+		fi; \
+		if ! ps -p "$$PORT_FORWARD_PID" >/dev/null 2>&1; then \
+			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
+			return 0; \
+		fi; \
+		PORT_FORWARD_CMD="$$(ps -p "$$PORT_FORWARD_PID" -o args= 2>/dev/null || true)"; \
+		if printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Eq '(^|[[:space:]])(kubectl|oc)([[:space:]]|$$)' && \
+		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Eq '(^|[[:space:]])port-forward([[:space:]]|$$)' && \
+		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Fq -- "-n $$TARGET_NS" && \
+		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Fq -- "svc/$(E2E_RELEASE)-frontend"; then \
+			kill "$$PORT_FORWARD_PID" >/dev/null 2>&1 || true; \
+		else \
+			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
+		fi; \
+	}; \
+	echo "Refreshing namespace: $$TARGET_NS (image tag $$TAG)"; \
+	stop_port_forward; \
+	cluster_login; \
+	if ! "$$KUBE_CLI" get "namespace/$$TARGET_NS" >/dev/null 2>&1; then \
+		echo "Namespace $$TARGET_NS does not exist. Run make e2e-azure-route-up first."; \
+		exit 1; \
+	fi; \
+	aoai_fetch_creds; \
+	create_or_update_aoai_secret "$$TARGET_NS"; \
+	ensure_db_secret_for_e2e_namespace "$$TARGET_NS"; \
+	prepare_release_images "$$TARGET_NS" "$$TAG"; \
+	helm_deploy_sre "$$TARGET_NS" "$$TAG" "$$PROBE_TOKEN"; \
+	wait_for_rollout "$$TARGET_NS"; \
+	PORT_FORWARD_PID=""; \
+	PORT_FORWARD_LOG=""; \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ "$$AKS_EXPOSURE_MODE" = "none" ]; then \
+		PORT_FORWARD_LOG="/tmp/sre-e2e-$$TARGET_NS-frontend-port-forward.log"; \
+		nohup "$$KUBE_CLI" -n "$$TARGET_NS" port-forward "svc/$(E2E_RELEASE)-frontend" "$(AKS_LOCAL_PORT_FORWARD_PORT):$(FRONTEND_PORT)" >"$$PORT_FORWARD_LOG" 2>&1 & \
+		PORT_FORWARD_PID=$$!; \
+		sleep 2; \
+		if ! kill -0 "$$PORT_FORWARD_PID" >/dev/null 2>&1; then \
+			echo "Local frontend port-forward failed to start."; \
+			echo "Port-forward log: $$PORT_FORWARD_LOG"; \
+			sed -n '1,120p' "$$PORT_FORWARD_LOG" || true; \
+			exit 1; \
+		fi; \
+	fi; \
+	mkdir -p "$$(dirname "$(E2E_METADATA_FILE)")"; \
+	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nCLUSTER_FLAVOR=%s\nDEPLOYED_AKS_EXPOSURE_MODE=%s\nPORT_FORWARD_PID=%s\nPORT_FORWARD_LOG=%s\n' "$$TARGET_NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$(CLUSTER_FLAVOR)" "$${AKS_EXPOSURE_MODE:-}" "$$PORT_FORWARD_PID" "$$PORT_FORWARD_LOG" > "$(E2E_METADATA_FILE)"; \
+	probe_readiness "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
+	echo "E2E namespace refreshed."; \
+	echo "URL: $$DEPLOY_SCHEME://$$DEPLOY_HOST"; \
+	echo "Probe status: 200"; \
+	echo "Metadata saved to $(E2E_METADATA_FILE)"
+
+e2e-azure-route-down: ## Delete temporary Azure OpenAI e2e namespace (uses NS=... or metadata file)
+	@set -e; \
+	if [ -n "$${NS:-}" ]; then \
+		TARGET_NS="$$NS"; \
+	elif [ -f "$(E2E_METADATA_FILE)" ]; then \
+		. "$(E2E_METADATA_FILE)"; \
+		TARGET_NS="$$NS"; \
+	else \
+		echo "Set NS=<namespace> or run e2e-azure-route-up first."; \
+		exit 1; \
+	fi; \
+	if [ "$$TARGET_NS" = "$(PROD_NAMESPACE)" ]; then \
+		echo "REFUSED: $$TARGET_NS is the production namespace."; \
+		echo "Use 'make prod-down' (with confirmation) to delete it."; \
+		exit 1; \
+	fi; \
+	stop_port_forward() { \
+		if [ -z "$${PORT_FORWARD_PID:-}" ]; then \
+			return 0; \
+		fi; \
+		if ! printf '%s\n' "$$PORT_FORWARD_PID" | grep -Eq '^[0-9]+$$'; then \
+			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
+			return 0; \
+		fi; \
+		if ! ps -p "$$PORT_FORWARD_PID" >/dev/null 2>&1; then \
+			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
+			return 0; \
+		fi; \
+		PORT_FORWARD_CMD="$$(ps -p "$$PORT_FORWARD_PID" -o args= 2>/dev/null || true)"; \
+		if printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Eq '(^|[[:space:]])(kubectl|oc)([[:space:]]|$$)' && \
+		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Eq '(^|[[:space:]])port-forward([[:space:]]|$$)' && \
+		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Fq -- "-n $$TARGET_NS" && \
+		   printf '%s\n' "$$PORT_FORWARD_CMD" | grep -Fq -- "svc/$(E2E_RELEASE)-frontend"; then \
+			kill "$$PORT_FORWARD_PID" >/dev/null 2>&1 || true; \
+		else \
+			echo "Skipping stale or unexpected port-forward PID $$PORT_FORWARD_PID"; \
+		fi; \
+	}; \
+	stop_port_forward; \
+	. scripts/select-deploy.sh; \
+	echo "Deleting namespace $$TARGET_NS"; \
+	"$$KUBE_CLI" delete namespace "$$TARGET_NS" --wait=false >/dev/null; \
+	"$$KUBE_CLI" wait --for=delete "namespace/$$TARGET_NS" --timeout=10m >/dev/null || true; \
+	if [ -f "$(E2E_METADATA_FILE)" ]; then rm -f "$(E2E_METADATA_FILE)"; fi; \
+	echo "Temporary e2e environment removed."
+
+# ──────────────────────────────────────────────
+# Production namespace (stable deployment, shared cluster + AOAI)
+# ──────────────────────────────────────────────
+prod-up: env-check ## Deploy to the stable production namespace on the selected cluster
+	@set -e; \
+	. scripts/select-deploy.sh; \
+	require_prod_db_secret_name; \
+	NS="$(PROD_NAMESPACE)"; \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ]; then TAG="$${TAG:-latest}"; else TAG="prod$$(date +%Y%m%d-%H%M%S)"; fi; \
+	PROBE_TOKEN="probe-prod-$$(date +%s)"; \
+	echo "Deploying to PRODUCTION namespace: $$NS"; \
+	cluster_login; \
+	ensure_namespace "$$NS"; \
+	require_db_secret_exists_in_namespace "$$NS"; \
+	aoai_fetch_creds; \
+	create_or_update_aoai_secret "$$NS"; \
+	prepare_release_images "$$NS" "$$TAG"; \
+	helm_deploy_sre "$$NS" "$$TAG" "$$PROBE_TOKEN"; \
+	wait_for_rollout "$$NS"; \
+	probe_readiness "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
+	$(MAKE) public-exposure-audit NS="$$NS"; \
+	$(MAKE) db-mode-check NS="$$NS"; \
+	$(MAKE) db-port-forward-check NS="$$NS"; \
+	mkdir -p "$$(dirname "$(PROD_METADATA_FILE)")"; \
+	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nCLUSTER_FLAVOR=%s\nDEPLOYED_AKS_EXPOSURE_MODE=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$(CLUSTER_FLAVOR)" "$(if $(filter aks,$(CLUSTER_FLAVOR)),$(AKS_EXPOSURE_MODE),)" > "$(PROD_METADATA_FILE)"; \
+	echo "Production deployment ready."; \
+	echo "URL: $$DEPLOY_SCHEME://$$DEPLOY_HOST"; \
+	echo "Metadata saved to $(PROD_METADATA_FILE)"
+
+prod-up-tag: env-check ## Deploy to production namespace with explicit semver TAG (e.g. TAG=v0.1.0)
+	@set -e; \
+	if [ -z "$${TAG:-}" ]; then \
+		echo "TAG is required. Example: make prod-up-tag TAG=v0.1.0"; \
+		exit 1; \
+	fi; \
+	if [[ ! "$$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$$ ]]; then \
+		echo "TAG must follow semver with v prefix (example: v0.1.0)."; \
+		exit 1; \
+	fi; \
+	. scripts/select-deploy.sh; \
+	require_prod_db_secret_name; \
+	NS="$(PROD_NAMESPACE)"; \
+	PROBE_TOKEN="probe-prod-$$(echo "$$TAG" | tr -cd '[:alnum:]-')-$$(date +%s)"; \
+	echo "Deploying semver release $$TAG to PRODUCTION namespace: $$NS"; \
+	cluster_login; \
+	ensure_namespace "$$NS"; \
+	require_db_secret_exists_in_namespace "$$NS"; \
+	aoai_fetch_creds; \
+	create_or_update_aoai_secret "$$NS"; \
+	prepare_release_images "$$NS" "$$TAG"; \
+	helm_deploy_sre "$$NS" "$$TAG" "$$PROBE_TOKEN"; \
+	wait_for_rollout "$$NS"; \
+	probe_readiness "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
+	$(MAKE) public-exposure-audit NS="$$NS"; \
+	$(MAKE) db-mode-check NS="$$NS"; \
+	$(MAKE) db-port-forward-check NS="$$NS"; \
+	mkdir -p "$$(dirname "$(PROD_METADATA_FILE)")"; \
+	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nCLUSTER_FLAVOR=%s\nDEPLOYED_AKS_EXPOSURE_MODE=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$(CLUSTER_FLAVOR)" "$(if $(filter aks,$(CLUSTER_FLAVOR)),$(AKS_EXPOSURE_MODE),)" > "$(PROD_METADATA_FILE)"; \
+	echo "Production deployment ready."; \
+	echo "URL: $$DEPLOY_SCHEME://$$DEPLOY_HOST"; \
+	echo "Probe status: 200"; \
+	echo "Metadata saved to $(PROD_METADATA_FILE)"
+
+prod-down: ## Delete production namespace (REQUIRES CONFIRMATION – type namespace name)
+	@set -e; \
+	NS="$(PROD_NAMESPACE)"; \
+	echo ""; \
+	echo "╔═══════════════════════════════════════════════════════╗"; \
+	echo "║  WARNING: You are about to delete the PRODUCTION     ║"; \
+	echo "║  namespace '$$NS'.                                   ║"; \
+	echo "║                                                       ║"; \
+	echo "║  This will destroy ALL resources in that namespace.   ║"; \
+	echo "║  The Azure OpenAI deployment will NOT be affected.    ║"; \
+	echo "╚═══════════════════════════════════════════════════════╝"; \
+	echo ""; \
+	printf "Type the namespace name to confirm deletion: "; \
+	read CONFIRM; \
+	if [ "$$CONFIRM" != "$$NS" ]; then \
+		echo "Confirmation failed. Expected '$$NS', got '$$CONFIRM'."; \
+		exit 1; \
+	fi; \
+	. scripts/select-deploy.sh; \
+	echo "Deleting production namespace $$NS"; \
+	"$$KUBE_CLI" delete namespace "$$NS" --wait=false >/dev/null; \
+	"$$KUBE_CLI" wait --for=delete "namespace/$$NS" --timeout=10m >/dev/null || true; \
+	if [ -f "$(PROD_METADATA_FILE)" ]; then rm -f "$(PROD_METADATA_FILE)"; fi; \
+	echo "Production namespace removed. Azure OpenAI resources remain intact."
+
+prod-status: ## Show production namespace status (pods plus active public edge)
+	@set -e; \
+	. scripts/select-deploy.sh; \
+	NS="$(PROD_NAMESPACE)"; \
+	EFFECTIVE_AKS_EXPOSURE_MODE="$(AKS_EXPOSURE_MODE)"; \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ -z "$(AKS_EXPOSURE_MODE_EXPLICIT)" ] && [ -f "$(PROD_METADATA_FILE)" ]; then \
+		DEPLOYED_AKS_EXPOSURE_MODE=""; \
+		. "$(PROD_METADATA_FILE)"; \
+		if [ -n "$$DEPLOYED_AKS_EXPOSURE_MODE" ]; then \
+			EFFECTIVE_AKS_EXPOSURE_MODE="$$DEPLOYED_AKS_EXPOSURE_MODE"; \
+		fi; \
+	fi; \
+	if ! "$$KUBE_CLI" get namespace "$$NS" >/dev/null 2>&1; then \
+		echo "Production namespace '$$NS' does not exist. Run 'make prod-up' to create it."; \
+		exit 0; \
+	fi; \
+	echo "Namespace: $$NS"; \
+	echo "Cluster flavor: $(CLUSTER_FLAVOR)"; \
+	echo ""; \
+	echo "Pods:"; \
+	"$$KUBE_CLI" -n "$$NS" get pods -o wide 2>/dev/null || echo "  (no pods)"; \
+	echo ""; \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ "$$EFFECTIVE_AKS_EXPOSURE_MODE" = "gateway" ]; then \
+		echo "Gateway resources:"; \
+		"$$KUBE_CLI" -n "$$NS" get gateway,httproute,certificate 2>/dev/null || echo "  (no gateway resources)"; \
+	elif [ "$(CLUSTER_FLAVOR)" = "aks" ]; then \
+		echo "Frontend service:"; \
+		"$$KUBE_CLI" -n "$$NS" get "svc/$(E2E_RELEASE)-frontend" 2>/dev/null || echo "  (no frontend service)"; \
+	else \
+		echo "Route:"; \
+		"$$KUBE_CLI" -n "$$NS" get route 2>/dev/null || echo "  (no routes)"; \
+	fi; \
+	echo ""; \
+	echo "Deployments:"; \
+	"$$KUBE_CLI" -n "$$NS" get deployments 2>/dev/null || echo "  (no deployments)"
+
+geneva-suppression-check: ## Require explicit confirmation that Geneva suppression is active for ARO only
+	@if [ "$(CLUSTER_FLAVOR)" = "aro" ] && [ "$(GENEVA_SUPPRESSION_RULE_ACTIVE)" != "true" ]; then \
+		echo "Set GENEVA_SUPPRESSION_RULE_ACTIVE=true after verifying Geneva suppression is active for the target ARO cluster/resource group (ARO_CLUSTER, ARO_RG)."; \
+		exit 1; \
+	fi
+
+public-exposure-audit: ## Verify frontend edge exists and backend remains private ClusterIP
+	@set -e; \
+	. scripts/select-deploy.sh; \
+	NS="$${NS:-$(PROD_NAMESPACE)}"; \
+	RELEASE="$${RELEASE:-$(E2E_RELEASE)}"; \
+	FRONT_SVC="$$RELEASE-frontend"; \
+	BACK_SVC="$$RELEASE-backend"; \
+	EFFECTIVE_AKS_EXPOSURE_MODE="$(AKS_EXPOSURE_MODE)"; \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ -z "$(AKS_EXPOSURE_MODE_EXPLICIT)" ] && [ -f "$(PROD_METADATA_FILE)" ]; then \
+		DEPLOYED_AKS_EXPOSURE_MODE=""; \
+		. "$(PROD_METADATA_FILE)"; \
+		if [ -n "$$DEPLOYED_AKS_EXPOSURE_MODE" ]; then \
+			EFFECTIVE_AKS_EXPOSURE_MODE="$$DEPLOYED_AKS_EXPOSURE_MODE"; \
+		fi; \
+	fi; \
+	echo "Auditing exposure in namespace $$NS (release $$RELEASE, flavor $(CLUSTER_FLAVOR))"; \
+	if [ "$(CLUSTER_FLAVOR)" = "aks" ]; then \
+		if "$$KUBE_CLI" -n "$$NS" get "ingress/$$RELEASE" >/dev/null 2>&1; then \
+			echo "Unexpected frontend ingress found: $$RELEASE"; \
+			exit 1; \
+		fi; \
+		if "$$KUBE_CLI" -n "$$NS" get "ingress/$$RELEASE-backend" >/dev/null 2>&1; then \
+			echo "Unexpected backend ingress found: $$RELEASE-backend"; \
+			exit 1; \
+		fi; \
+		if [ "$$EFFECTIVE_AKS_EXPOSURE_MODE" = "gateway" ]; then \
+			"$$KUBE_CLI" -n "$$NS" get "gateway/$$RELEASE" >/dev/null; \
+			"$$KUBE_CLI" -n "$$NS" get "httproute/$$RELEASE" >/dev/null; \
+			"$$KUBE_CLI" -n "$$NS" get "httproute/$$RELEASE-redirect" >/dev/null; \
+			CERT_LIST=$$("$$KUBE_CLI" -n "$$NS" get certificate -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{.spec.secretName}{"\n"}{end}'); \
+			CERT_FOUND=0; \
+			for CERT_ENTRY in $$CERT_LIST; do \
+				CERT_SECRET=$${CERT_ENTRY#*|}; \
+				if [ "$$CERT_SECRET" = "$(AKS_GATEWAY_TLS_SECRET_NAME)" ]; then \
+					CERT_FOUND=1; \
+					break; \
+				fi; \
+			done; \
+			if [ "$$CERT_FOUND" -ne 1 ]; then \
+				echo "Gateway certificate must exist for TLS secret $(AKS_GATEWAY_TLS_SECRET_NAME) in namespace $$NS"; \
+				exit 1; \
+			fi; \
+			FRONT_TYPE=$$("$$KUBE_CLI" -n "$$NS" get "svc/$$FRONT_SVC" -o jsonpath='{.spec.type}'); \
+			if [ "$$FRONT_TYPE" != "ClusterIP" ]; then \
+				echo "Frontend service type must be ClusterIP in AKS gateway mode, found $$FRONT_TYPE"; \
+				exit 1; \
+			fi; \
+		else \
+			FRONT_TYPE=$$("$$KUBE_CLI" -n "$$NS" get "svc/$$FRONT_SVC" -o jsonpath='{.spec.type}'); \
+			if [ "$$FRONT_TYPE" != "LoadBalancer" ]; then \
+				echo "Frontend service type must be LoadBalancer on AKS publicService mode, found $$FRONT_TYPE"; \
+				exit 1; \
+			fi; \
+			FRONT_PORT=$$("$$KUBE_CLI" -n "$$NS" get "svc/$$FRONT_SVC" -o jsonpath='{.spec.ports[0].port}'); \
+			if [ "$$FRONT_PORT" != "80" ]; then \
+				echo "Frontend service port must be 80 on AKS publicService mode, found $$FRONT_PORT"; \
+				exit 1; \
+			fi; \
+		fi; \
+	else \
+		"$$KUBE_CLI" -n "$$NS" get "route/$$RELEASE" >/dev/null; \
+		if "$$KUBE_CLI" -n "$$NS" get "route/$$RELEASE-backend" >/dev/null 2>&1; then \
+			echo "Unexpected backend route found: $$RELEASE-backend"; \
+			exit 1; \
+		fi; \
+	fi; \
+	SVC_TYPE=$$("$$KUBE_CLI" -n "$$NS" get "svc/$$BACK_SVC" -o jsonpath='{.spec.type}'); \
+	if [ "$$SVC_TYPE" != "ClusterIP" ]; then \
+		echo "Backend service type must be ClusterIP, found $$SVC_TYPE"; \
+		exit 1; \
+	fi; \
+	echo "Exposure audit passed: frontend edge exists, backend is internal-only."
+
+db-mode-check: ## Verify deployed backend is wired for Azure SQL mode
+	@set -e; \
+	. scripts/select-deploy.sh; \
+	NS="$${NS:-$(PROD_NAMESPACE)}"; \
+	RELEASE="$${RELEASE:-$(E2E_RELEASE)}"; \
+	DEPLOY="$${DEPLOY:-$$RELEASE-backend}"; \
+	ERR_FILE="$$(mktemp /tmp/sre-db-mode-check-kube.err.XXXXXX)"; \
+	trap 'rm -f "$$ERR_FILE"' EXIT INT TERM; \
+	if ! "$$KUBE_CLI" -n "$$NS" get deployment "$$DEPLOY" >/dev/null 2>"$$ERR_FILE"; then \
+		echo "Cannot access deployment $$NS/$$DEPLOY."; \
+		cat "$$ERR_FILE"; \
+		exit 1; \
+	fi; \
+	STORAGE_BACKEND=$$("$$KUBE_CLI" -n "$$NS" get deployment "$$DEPLOY" -o jsonpath="{.spec.template.spec.containers[0].env[?(@.name=='STORAGE_BACKEND')].value}"); \
+	DB_SECRET_NAME=$$("$$KUBE_CLI" -n "$$NS" get deployment "$$DEPLOY" -o jsonpath="{.spec.template.spec.containers[0].env[?(@.name=='DATABASE_URL')].valueFrom.secretKeyRef.name}"); \
+	DB_SECRET_KEY=$$("$$KUBE_CLI" -n "$$NS" get deployment "$$DEPLOY" -o jsonpath="{.spec.template.spec.containers[0].env[?(@.name=='DATABASE_URL')].valueFrom.secretKeyRef.key}"); \
+	if [ "$$STORAGE_BACKEND" != "mssql" ]; then \
+		echo "Expected STORAGE_BACKEND=mssql for $$NS/$$DEPLOY, found '$${STORAGE_BACKEND:-<unset>}'."; \
+		exit 1; \
+	fi; \
+	if [ -z "$$DB_SECRET_NAME" ] || [ -z "$$DB_SECRET_KEY" ]; then \
+		echo "DATABASE_URL secret ref not found on deployment $$NS/$$DEPLOY."; \
+		echo "Make sure this release uses database.enabled=true."; \
+		exit 1; \
+	fi; \
+	if ! "$$KUBE_CLI" -n "$$NS" get secret "$$DB_SECRET_NAME" >/dev/null 2>"$$ERR_FILE"; then \
+		echo "Cannot access secret $$NS/$$DB_SECRET_NAME."; \
+		cat "$$ERR_FILE"; \
+		exit 1; \
+	fi; \
+	echo "DB mode check passed: $$NS/$$DEPLOY uses STORAGE_BACKEND=mssql with $$DB_SECRET_NAME/$$DB_SECRET_KEY."
+
+db-port-forward-check: ## Verify backend-to-DB path through local oc port-forward fallback
+	@set -e; \
+	. scripts/select-deploy.sh; \
+	NS="$${NS:-$(PROD_NAMESPACE)}"; \
+	RELEASE="$${RELEASE:-$(E2E_RELEASE)}"; \
+	LOCAL_PORT="$${LOCAL_PORT:-18080}"; \
+	BACK_PORT="$${BACK_PORT:-8080}"; \
+	SVC="$$RELEASE-backend"; \
+	echo "Running DB check via port-forward: $$NS/$$SVC -> 127.0.0.1:$$LOCAL_PORT"; \
+	"$$KUBE_CLI" -n "$$NS" get "svc/$$SVC" >/dev/null; \
+	"$$KUBE_CLI" -n "$$NS" port-forward "svc/$$SVC" "$$LOCAL_PORT:$$BACK_PORT" >/tmp/sre-db-port-forward.log 2>&1 & \
+	PID=$$!; \
+	trap 'kill $$PID >/dev/null 2>&1 || true' EXIT INT TERM; \
+	READY=0; \
+	i=0; \
+	while [ $$i -lt 40 ]; do \
+		CODE=$$(curl -s -o /tmp/sre-db-port-forward-response.json -w '%{http_code}' "http://127.0.0.1:$$LOCAL_PORT/api/scores?difficulty=easy" || true); \
+		if [ "$$CODE" = "200" ]; then \
+			READY=1; \
+			break; \
+		fi; \
+		i=$$((i + 1)); \
+		sleep 1; \
+	done; \
+	if [ "$$READY" -ne 1 ]; then \
+		echo "Port-forward DB check failed (expected 200 from /api/scores, got $$CODE)."; \
+		echo "Port-forward log: /tmp/sre-db-port-forward.log"; \
+		exit 1; \
+	fi; \
+	echo "Port-forward DB check passed."
+
+db-inspect: install-backend ## Inspect DB rows from deployed backend (set SQL='...' for custom query)
+	@set -e; \
+	. scripts/select-deploy.sh; \
+	NS="$${NS:-$(PROD_NAMESPACE)}"; \
+	RELEASE="$${RELEASE:-$(E2E_RELEASE)}"; \
+	DEPLOY="$${DEPLOY:-$$RELEASE-backend}"; \
+	LIMIT="$${LIMIT:-10}"; \
+	QUERY="$${SQL:-}"; \
+	REPORT_NAME="$${REPORT:-}"; \
+	ERR_FILE="$$(mktemp /tmp/sre-db-inspect-kube.err.XXXXXX)"; \
+	trap 'rm -f "$$ERR_FILE"' EXIT INT TERM; \
+	if ! "$$KUBE_CLI" -n "$$NS" get deployment "$$DEPLOY" >/dev/null 2>"$$ERR_FILE"; then \
+		echo "Cannot access deployment $$NS/$$DEPLOY."; \
+		cat "$$ERR_FILE"; \
+		exit 1; \
+	fi; \
+	DB_SECRET_NAME=$$("$$KUBE_CLI" -n "$$NS" get deployment "$$DEPLOY" -o jsonpath="{.spec.template.spec.containers[0].env[?(@.name=='DATABASE_URL')].valueFrom.secretKeyRef.name}"); \
+	DB_SECRET_KEY=$$("$$KUBE_CLI" -n "$$NS" get deployment "$$DEPLOY" -o jsonpath="{.spec.template.spec.containers[0].env[?(@.name=='DATABASE_URL')].valueFrom.secretKeyRef.key}"); \
+	if [ -z "$$DB_SECRET_NAME" ] || [ -z "$$DB_SECRET_KEY" ]; then \
+		echo "DATABASE_URL secret ref not found on deployment $$NS/$$DEPLOY."; \
+		echo "Make sure this release uses database.enabled=true."; \
+		exit 1; \
+	fi; \
+	if ! "$$KUBE_CLI" -n "$$NS" get secret "$$DB_SECRET_NAME" >/dev/null 2>"$$ERR_FILE"; then \
+		echo "Cannot access secret $$NS/$$DB_SECRET_NAME."; \
+		cat "$$ERR_FILE"; \
+		exit 1; \
+	fi; \
+	ENCODED_DB_URL=$$("$$KUBE_CLI" -n "$$NS" get secret "$$DB_SECRET_NAME" -o jsonpath="{.data['$$DB_SECRET_KEY']}"); \
+	if [ -z "$$ENCODED_DB_URL" ]; then \
+		echo "Could not read key '$$DB_SECRET_KEY' from secret '$$DB_SECRET_NAME'."; \
+		exit 1; \
+	fi; \
+	DB_URL=$$(printf '%s' "$$ENCODED_DB_URL" | base64 --decode 2>/dev/null || printf '%s' "$$ENCODED_DB_URL" | base64 -D 2>/dev/null || true); \
+	if [ -z "$$DB_URL" ]; then \
+		echo "Failed to decode DATABASE_URL from secret '$$DB_SECRET_NAME'."; \
+		exit 1; \
+	fi; \
+	echo "Inspecting DB for $$NS/$$DEPLOY (secret: $$DB_SECRET_NAME, key: $$DB_SECRET_KEY)"; \
+	NODE_PATH="$(CURDIR)/$(BACKEND_DIR)/node_modules" \
+	DATABASE_URL="$$DB_URL" \
+	LIMIT="$$LIMIT" \
+	REPORT="$$REPORT_NAME" \
+	SQL="$$QUERY" \
+	node scripts/db-inspect.cjs
+
+db-inspect-live: ## Inspect DB rows from inside the deployed backend pod (bypasses local SQL firewall)
+	@set -e; \
+	. scripts/select-deploy.sh; \
+	NS="$${NS:-$(PROD_NAMESPACE)}"; \
+	RELEASE="$${RELEASE:-$(E2E_RELEASE)}"; \
+	DEPLOY="$${DEPLOY:-$$RELEASE-backend}"; \
+	LIMIT="$${LIMIT:-10}"; \
+	QUERY="$${SQL:-}"; \
+	REPORT_NAME="$${REPORT:-}"; \
+	DB_SECRET_NAME=""; \
+	DB_SECRET_KEY=""; \
+	ERR_FILE="$$(mktemp /tmp/sre-db-inspect-live-kube.err.XXXXXX)"; \
+	trap 'rm -f "$$ERR_FILE"' EXIT INT TERM; \
+	if ! "$$KUBE_CLI" -n "$$NS" get deployment "$$DEPLOY" >/dev/null 2>"$$ERR_FILE"; then \
+		echo "Cannot access deployment $$NS/$$DEPLOY."; \
+		cat "$$ERR_FILE"; \
+		exit 1; \
+	fi; \
+	DB_SECRET_NAME=$$("$$KUBE_CLI" -n "$$NS" get deployment "$$DEPLOY" -o jsonpath="{.spec.template.spec.containers[0].env[?(@.name=='DATABASE_URL')].valueFrom.secretKeyRef.name}"); \
+	DB_SECRET_KEY=$$("$$KUBE_CLI" -n "$$NS" get deployment "$$DEPLOY" -o jsonpath="{.spec.template.spec.containers[0].env[?(@.name=='DATABASE_URL')].valueFrom.secretKeyRef.key}"); \
+	if [ -z "$$DB_SECRET_NAME" ] || [ -z "$$DB_SECRET_KEY" ]; then \
+		echo "DATABASE_URL secret ref not found on deployment $$NS/$$DEPLOY."; \
+		echo "Make sure this release uses database.enabled=true."; \
+		exit 1; \
+	fi; \
+	if ! "$$KUBE_CLI" -n "$$NS" get secret "$$DB_SECRET_NAME" >/dev/null 2>"$$ERR_FILE"; then \
+		echo "Cannot access secret $$NS/$$DB_SECRET_NAME."; \
+		cat "$$ERR_FILE"; \
+		exit 1; \
+	fi; \
+	echo "Inspecting DB live for $$NS/$$DEPLOY via in-cluster node (secret: $$DB_SECRET_NAME, key: $$DB_SECRET_KEY)"; \
+	"$$KUBE_CLI" -n "$$NS" exec -i "deploy/$$DEPLOY" -- \
+		env LIMIT="$$LIMIT" REPORT="$$REPORT_NAME" SQL="$$QUERY" node - < scripts/db-inspect.cjs
+
+db-admin-stats: ## Show player-only attempt/completion stats by difficulty
+	@REPORT=player-completion SQL= $(MAKE) db-inspect NS="$(NS)" RELEASE="$(RELEASE)" DEPLOY="$(DEPLOY)" LIMIT="$(LIMIT)"
+
+db-admin-stats-live: ## Show player-only attempt/completion stats by difficulty inside backend pod
+	@REPORT=player-completion SQL= $(MAKE) db-inspect-live NS="$(NS)" RELEASE="$(RELEASE)" DEPLOY="$(DEPLOY)" LIMIT="$(LIMIT)"
+
+prod-up-final: geneva-suppression-check env-check ## Deploy final env then run exposure + DB fallback checks
+	@set -e; \
+	if [ -z "$(DB_SECRET_NAME)" ]; then \
+		echo "DB_SECRET_NAME is required for final deployment with STORAGE_BACKEND=mssql."; \
+		exit 1; \
+	fi; \
+	$(MAKE) prod-up DB_SECRET_NAME="$(DB_SECRET_NAME)"; \
+	$(MAKE) public-exposure-audit NS="$(PROD_NAMESPACE)"; \
+	$(MAKE) db-mode-check NS="$(PROD_NAMESPACE)"; \
+	$(MAKE) db-port-forward-check NS="$(PROD_NAMESPACE)"
+
+# ──────────────────────────────────────────────
+# Infrastructure (delegates to infra/Makefile)
+# ──────────────────────────────────────────────
+tf-bootstrap: ## Create Azure Storage for Terraform remote state (one-time)
+	$(MAKE) -C infra tf-bootstrap
+
+tf-pull-secret: ## Extract pull secret JSON from a private env source for Terraform
+	$(MAKE) -C infra tf-pull-secret
+
+tf-preflight: ## Run Azure preflight checks for final isolated environment
+	$(MAKE) -C infra tf-preflight
+
+tf-init: ## Terraform init (see infra/Makefile for options)
+	$(MAKE) -C infra tf-init
+
+tf-init-local: ## Terraform init without remote backend (validation/testing only)
+	$(MAKE) -C infra tf-init-local
+
+tf-init-isolated: ## Terraform init with per-owner isolated state key
+	$(MAKE) -C infra tf-init-isolated
+
+tf-validate: ## Validate Terraform configuration
+	$(MAKE) -C infra tf-validate
+
+tf-fmt: ## Format Terraform files
+	$(MAKE) -C infra tf-fmt
+
+tf-test: ## Run Terraform unit tests (no credentials needed)
+	$(MAKE) -C infra tf-test
+
+tf-plan: ## Terraform plan
+	$(MAKE) -C infra tf-plan
+
+tf-apply: ## Terraform apply
+	$(MAKE) -C infra tf-apply
+
+tf-destroy: ## Terraform destroy
+	$(MAKE) -C infra tf-destroy
+
+tf-kubeconfig: ## Extract kubeconfig from ARO cluster
+	$(MAKE) -C infra tf-kubeconfig
+
+tf-output: ## Show all Terraform outputs
+	$(MAKE) -C infra tf-output

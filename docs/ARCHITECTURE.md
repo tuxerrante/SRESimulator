@@ -50,7 +50,8 @@ gameplay platform from host cluster flavor.
 SRESimulator/
 ├── CLAUDE.md                             # Design document and game spec
 ├── README.md
-├── Makefile                              # Build, lint, dev, and CI targets
+├── Makefile                              # Index of make/*.mk; `make help` lists targets
+├── make/                                 # common, dev, quality, release, oci, azure
 ├── docker-compose.yml                    # Azure SQL Edge for local MSSQL testing
 ├── helm/sre-simulator/                   # AKS/ARO deployment manifests
 ├── knowledge_base/                       # Reference docs loaded into AI context

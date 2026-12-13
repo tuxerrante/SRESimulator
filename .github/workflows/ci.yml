@@ -171,8 +171,8 @@ jobs:
           # repo-meta files such as .gitignore) because those can never affect
           # runtime, build, or deploy behavior and so cannot change an E2E
           # outcome. Anything that can — source, .github/**, scripts/**,
-          # helm/**, infra/**, Dockerfiles, package/lock files, Makefile — is
-          # unlisted and therefore always runs the browser gate.
+          # helm/**, infra/**, Dockerfiles, package/lock files, Makefile,
+          # make/** — is unlisted and therefore always runs the browser gate.
           #
           # knowledge_base/*.md is deliberately NOT e2e-exempt: those markdown
           # files are runtime content loaded into the AI context, so a

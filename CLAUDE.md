@@ -6,7 +6,7 @@ For the living implementation view, prefer:
 
 - `docs/ARCHITECTURE.md`
 - `docs/AI_RUNTIME.md`
-- `Makefile`
+- `Makefile` and `make/*.mk` (`make help` groups the targets by file)
 
 For explicit deploy/operator tasks, also use `docs/OPERATIONS.md`.
 Azure-specific work (AKS E2E refreshes, shared-edge hostnames, dev-only GHCR fallback tags, rollback planning) is in `docs/operations/azure/README.md`.

@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Makefile First
 
-The root `Makefile` is the single source of truth for all quality gates, builds, and deployments. Never improvise shell commands for operations that have a Makefile target.
+The root `Makefile` (with the `make/*.mk` files it includes) is the single source of truth for all quality gates, builds, and deployments. Never improvise shell commands for operations that have a Makefile target.
 
 ## Validation (run from worktree root)
 

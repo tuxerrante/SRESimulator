@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKFLOW="$ROOT_DIR/.github/workflows/ci.yml"
-MAKEFILE="$ROOT_DIR/Makefile"
+MAKEFILE="$ROOT_DIR/make/quality.mk"
 CI_K3D_VALUES="$ROOT_DIR/helm/sre-simulator/values-ci-k3d.yaml"
 
 fail() {

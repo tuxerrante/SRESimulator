@@ -1969,7 +1969,7 @@ run_e2e_route_refresh_rejects_prod_namespace_check() {
 }
 
 run_makefile_gateway_defaults_check() {
-  local makefile="$ROOT_DIR/Makefile"
+  local makefile="$ROOT_DIR/make/azure.mk"
 
   assert_contains 'AKS_EXPOSURE_MODE ?= gateway' "$makefile"
   assert_contains 'AKS_E2E_EXPOSURE_MODE ?= none' "$makefile"
@@ -1996,7 +1996,7 @@ run_makefile_gateway_defaults_check() {
 }
 
 run_makefile_gateway_audit_targets_check() {
-  local makefile="$ROOT_DIR/Makefile"
+  local makefile="$ROOT_DIR/make/azure.mk"
 
   assert_contains 'get gateway,httproute,certificate' "$makefile"
   assert_contains 'DEPLOYED_AKS_EXPOSURE_MODE' "$makefile"
@@ -2010,7 +2010,7 @@ run_makefile_gateway_audit_targets_check() {
 }
 
 run_makefile_port_forward_e2e_targets_check() {
-  local makefile="$ROOT_DIR/Makefile"
+  local makefile="$ROOT_DIR/make/azure.mk"
 
   assert_contains 'AKS_LOCAL_PORT_FORWARD_PORT ?= 38080' "$makefile"
   assert_contains 'AKS_E2E_EXPOSURE_MODE ?= none' "$makefile"
@@ -2072,8 +2072,8 @@ run_e2e_image_cache_check() {
 
   # The registry cache must stay opt-in for Make-driven and operator runs: an
   # operator run deploys with real secrets.
-  if ! grep -rn "AKS_E2E_IMAGE_CACHE ?= false" "$ROOT_DIR/Makefile" >/dev/null 2>&1; then
-    fail "the AKS E2E registry image cache must stay opt-in in the Makefile"
+  if ! grep -rn "AKS_E2E_IMAGE_CACHE ?= false" "$ROOT_DIR/make/azure.mk" >/dev/null 2>&1; then
+    fail "the AKS E2E registry image cache must stay opt-in in make/azure.mk"
   fi
 
   # With the opt-in the layers must be reused from and written back to the
