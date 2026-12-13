@@ -356,6 +356,65 @@ OCI_BACKUP_OP_R2_READ_ITEM="op://vault/item with space" run_backup "$TMP_DIR/out
 assert_contains "must be an op://vault/item/field reference" "$TMP_DIR/out"
 assert_not_contains "op read" "$FAKE_LOG"
 
+# --- the job's dump script: no password in pg_dump's argv -----------------------
+
+# Runs the dump container's own script, taken from the manifest, against fake
+# pg_dump, age and rclone. pg_dump records its argv and the PGPASSWORD it
+# sees; the password must reach it only through the environment, decoded.
+BIN3="$TMP_DIR/bin3"
+mkdir -p "$BIN3"
+cat >"$BIN3/pg_dump" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = --version ]; then echo "pg_dump (PostgreSQL) 18.7"; exit 0; fi
+printf '%s\n' "$*" >>"${FAKE_PGDUMP_ARGV:?}"
+printf '%s' "${PGPASSWORD-<unset>}" >"${FAKE_PGDUMP_PW:?}"
+printf 'archive'
+EOF
+cat >"$BIN3/age" <<'EOF'
+#!/usr/bin/env bash
+printf 'age %s\n' "$*" >>"${FAKE_PGDUMP_ARGV:?}"
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --output ]; then cat >"$2"; exit 0; fi
+  shift
+done
+EOF
+cat >"$BIN3/rclone" <<'EOF'
+#!/usr/bin/env bash
+printf 'rclone %s\n' "$*" >>"${FAKE_PGDUMP_ARGV:?}"
+EOF
+chmod +x "$BIN3"/*
+DUMP_SCRIPT="$TMP_DIR/dump.sh"
+awk '/- name: dump$/ { d = 1 } d && /- \|$/ { s = 1; next }
+  s { if ($0 != "" && $0 !~ /^                  /) exit; print substr($0, 19) }' \
+  "$ROOT_DIR/infra/oci/neon-backup.yaml" >"$DUMP_SCRIPT"
+grep -q 'pg_dump --format=custom' "$DUMP_SCRIPT" || fail "cannot extract the dump script from the manifest"
+
+run_dump() { # <neon-url>
+  local home="$TMP_DIR/dump-home"
+  rm -rf "$home"
+  mkdir -p "$home"
+  : >"$TMP_DIR/pgdump.argv"
+  rm -f "$TMP_DIR/pgdump.pw"
+  env -i PATH="$BIN3:$PATH" HOME="$home" NEON_URL="$1" AGE_RECIPIENT="$RECIPIENT" \
+    R2_BUCKET=my-backups FAKE_PGDUMP_ARGV="$TMP_DIR/pgdump.argv" FAKE_PGDUMP_PW="$TMP_DIR/pgdump.pw" \
+    bash "$DUMP_SCRIPT" >"$TMP_DIR/dump.out" 2>&1 || fail "the dump script failed: $(cat "$TMP_DIR/dump.out")"
+}
+
+DB_SENTINEL="pw-$$-$RANDOM"
+run_dump "postgres://app:${DB_SENTINEL}%40x%2Fy@ep-cool-1-pooler.eu-central-1.aws.neon.tech/app?sslmode=require"
+assert_not_contains "$DB_SENTINEL" "$TMP_DIR/pgdump.argv"
+assert_not_contains "$DB_SENTINEL" "$TMP_DIR/dump.out"
+assert_contains "--dbname=postgres://app@ep-cool-1.eu-central-1.aws.neon.tech/app?sslmode=require" "$TMP_DIR/pgdump.argv"
+[ "$(cat "$TMP_DIR/pgdump.pw")" = "${DB_SENTINEL}@x/y" ] \
+  || fail "pg_dump must get the decoded password in PGPASSWORD, got '$(cat "$TMP_DIR/pgdump.pw")'"
+assert_contains "rclone copyto " "$TMP_DIR/pgdump.argv"
+assert_contains "neon-backup: uploaded neon/neon-" "$TMP_DIR/dump.out"
+
+# A URL without a password leaves PGPASSWORD unset and the URL as it is.
+run_dump "postgres://app@ep-direct.c.neon.tech/app"
+assert_contains "--dbname=postgres://app@ep-direct.c.neon.tech/app" "$TMP_DIR/pgdump.argv"
+[ "$(cat "$TMP_DIR/pgdump.pw")" = "<unset>" ] || fail "PGPASSWORD must stay unset without a password"
+
 # --- restore drill: the archive header step -------------------------------------
 
 # Fakes that let the drill reach its header step. age writes FAKE_AGE_BYTES of

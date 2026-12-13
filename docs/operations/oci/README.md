@@ -510,6 +510,8 @@ The main container, from the pinned postgres image, then runs
 `pg_dump --format=custom` against Neon's direct (unpooled) host, which it
 derives from the pooled URL in `neon-db` by dropping `-pooler` from the
 endpoint ID, because Neon advises against `pg_dump` through its PgBouncer.
+The password is taken out of the URL and handed to `pg_dump` in
+`PGPASSWORD`, so it never appears in a process listing.
 It pipes the dump straight into `age`, encrypted to your public key, and
 uploads the file as `neon/neon-<UTC timestamp>.pgdump.age`. The plaintext
 exists only in the pipe; the private key never reaches the cluster. The job

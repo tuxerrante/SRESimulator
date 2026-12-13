@@ -109,6 +109,7 @@ spec:
                 - |
                   set -eu -o pipefail
                   umask 077
+                  export PATH="/tools:$PATH"
                   started=$(date +%s)
                   stamp=$(date -u +%Y%m%dT%H%M%SZ)
                   name="neon-$stamp.pgdump.age"
@@ -118,16 +119,34 @@ spec:
                   direct=$(printf '%s' "$NEON_URL" \
                     | sed -E 's#^(.*@[^.:/@]*)-pooler\.#\1.#')
                   unset NEON_URL
+                  # The password leaves the URL for PGPASSWORD, so no
+                  # process listing shows it in pg_dump's argv. libpq
+                  # percent-decodes a URL password; PGPASSWORD is raw.
+                  dburl=$direct
+                  rest=${direct#*://}
+                  case "$rest" in
+                    *@*)
+                      userinfo=${rest%@*}
+                      dburl="${direct%%://*}://${userinfo%%:*}@${rest##*@}"
+                      case "$userinfo" in
+                        *:*)
+                          PGPASSWORD=$(printf '%b' "$(printf '%s' \
+                            "${userinfo#*:}" \
+                            | sed 's/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')")
+                          export PGPASSWORD ;;
+                      esac
+                      unset userinfo ;;
+                  esac
+                  unset direct rest
                   pg_dump --version
                   pg_dump --format=custom --no-password \
-                    --lock-wait-timeout=60s --dbname="$direct" \
-                    | /tools/age --encrypt --recipient "$AGE_RECIPIENT" \
-                        --output "/work/$name"
-                  unset direct
-                  bytes=$(wc -c <"/work/$name" | tr -d ' ')
-                  /tools/rclone copyto "/work/$name" \
-                    "r2:$R2_BUCKET/neon/$name"
-                  rm -f "/work/$name"
+                    --lock-wait-timeout=60s --dbname="$dburl" \
+                    | age --encrypt --recipient "$AGE_RECIPIENT" \
+                        --output "$HOME/$name"
+                  unset PGPASSWORD
+                  bytes=$(wc -c <"$HOME/$name" | tr -d ' ')
+                  rclone copyto "$HOME/$name" "r2:$R2_BUCKET/neon/$name"
+                  rm -f "$HOME/$name"
                   took=$(($(date +%s) - started))
                   echo "neon-backup: uploaded neon/$name" \
                     "($bytes bytes) in ${took}s"
