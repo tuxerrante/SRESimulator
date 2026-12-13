@@ -72,3 +72,9 @@ data:
   AI_COMMAND_TIMEOUT_MS: "{{ .Values.backend.aiCommandTimeoutMs }}"
   AI_SCENARIO_TIMEOUT_MS: "{{ .Values.backend.aiScenarioTimeoutMs }}"
   SCENARIO_REQUEST_BUDGET_MS: "{{ .Values.backend.scenarioRequestBudgetMs }}"
+  SESSION_IDLE_TIMEOUT_MS: {{ .Values.backend.sessionLimits.idleTimeoutMs | int64 | quote }}
+  SESSION_AI_TURN_CAP_EASY: {{ .Values.backend.sessionLimits.aiTurnCap.easy | int64 | quote }}
+  SESSION_AI_TURN_CAP_MEDIUM: {{ .Values.backend.sessionLimits.aiTurnCap.medium | int64 | quote }}
+  SESSION_AI_TURN_CAP_HARD: {{ .Values.backend.sessionLimits.aiTurnCap.hard | int64 | quote }}
+  AI_VIEWER_DAILY_SHARE_PERCENT: {{ .Values.backend.aiViewerShare.percent | int64 | quote }}
+  AI_VIEWER_DAILY_MIN: {{ .Values.backend.aiViewerShare.minPerViewer | int64 | quote }}
