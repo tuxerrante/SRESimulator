@@ -100,6 +100,8 @@ describe("MssqlSessionStore", () => {
       github_login: "octocat",
       anonymous_claim_key: null,
       persistent_score_eligible: true,
+      ai_turns: 3,
+      last_activity_at: 1700000001000,
     };
     const mock = createMockPool([row]);
     store = new MssqlSessionStore(mock.pool);
@@ -121,6 +123,8 @@ describe("MssqlSessionStore", () => {
       githubLogin: "octocat",
       anonymousClaimKey: null,
       persistentScoreEligible: true,
+      aiTurns: 3,
+      lastActivityAt: 1700000001000,
     });
   });
 
@@ -141,6 +145,8 @@ describe("MssqlSessionStore", () => {
       github_login: null,
       anonymous_claim_key: "claim-123",
       persistent_score_eligible: false,
+      ai_turns: 3,
+      last_activity_at: 1700000001000,
     };
     const mock = createMockPool([row]);
     store = new MssqlSessionStore(mock.pool);
@@ -162,6 +168,8 @@ describe("MssqlSessionStore", () => {
       githubLogin: null,
       anonymousClaimKey: "claim-123",
       persistentScoreEligible: false,
+      aiTurns: 3,
+      lastActivityAt: 1700000001000,
     });
   });
 

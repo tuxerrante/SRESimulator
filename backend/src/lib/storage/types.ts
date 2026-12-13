@@ -22,7 +22,23 @@ export interface GameSession {
   githubLogin: string | null;
   anonymousClaimKey: string | null;
   persistentScoreEligible: boolean;
+  /** Provider-backed chat and command turns reserved so far. */
+  aiTurns: number;
+  /** Epoch ms of the last chat or command request; drives the idle timeout. */
+  lastActivityAt: number;
 }
+
+export interface SessionReadOptions {
+  /**
+   * Ignore the idle timeout (the hard TTL still applies). Only for score
+   * submission, which already requires completion telemetry recorded while
+   * the session was live: a player who ended the game and then left the
+   * score screen open must still be able to submit.
+   */
+  includeIdle?: boolean;
+}
+
+export type AiTurnReservation = "reserved" | "capped" | "not-live";
 
 export interface CreateGameSessionInput {
   platform: PlatformId;
@@ -80,8 +96,23 @@ export interface ISessionStore {
   create(input: CreateGameSessionInput): Promise<string>;
   create(difficulty: Difficulty, scenarioTitle: string): Promise<string>;
   create(difficulty: Difficulty, scenarioTitle: string, trafficSource: TrafficSource): Promise<string>;
-  get(token: string): Promise<GameSession | null>;
-  validateAndConsume(token: string): Promise<GameSession | null>;
+  /**
+   * A session younger than the hard TTL and, unless `includeIdle`, active
+   * within the idle timeout; expired sessions read as absent. Consumed
+   * sessions are returned with `used: true`.
+   */
+  get(token: string, options?: SessionReadOptions): Promise<GameSession | null>;
+  validateAndConsume(token: string, options?: SessionReadOptions): Promise<GameSession | null>;
+  /**
+   * Atomically count one more AI turn and refresh the idle clock, but only
+   * while the session is live and below `cap`. Nothing is written for a
+   * capped or non-live session, so a refusal never needs handing back.
+   */
+  reserveAiTurn(token: string, cap: number): Promise<AiTurnReservation>;
+  /** Hand back a turn that reached no provider. Never drops below zero. */
+  releaseAiTurn(token: string): Promise<void>;
+  /** Refresh the idle clock without counting a turn. */
+  touch(token: string): Promise<void>;
 }
 
 export interface LeaderboardFilters {

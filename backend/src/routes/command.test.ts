@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   resolveAngleBracketPlaceholders: vi.fn(),
   getSessionStore: vi.fn(),
   sessionGet: vi.fn(),
+  reserveAiTurn: vi.fn(),
+  releaseAiTurn: vi.fn(),
+  touch: vi.fn(),
   chargeAiBudget: vi.fn(),
   markAiBudgetDegraded: vi.fn(),
 }));
@@ -177,6 +180,9 @@ describe("commandRouter", () => {
     mocks.getAiReadiness.mockReturnValue({ ready: true, mockMode: false });
     mocks.shouldDegradeOnQuotaExhausted.mockReturnValue(true);
     mocks.chargeAiBudget.mockResolvedValue("ok");
+    mocks.reserveAiTurn.mockResolvedValue("reserved");
+    mocks.releaseAiTurn.mockResolvedValue(undefined);
+    mocks.touch.mockResolvedValue(undefined);
     mocks.buildScenarioContext.mockReturnValue("scenario context");
     mocks.buildSimNow.mockReturnValue("sim now");
     mocks.buildCommandSystemPrompt.mockReturnValue("system prompt");
@@ -184,6 +190,9 @@ describe("commandRouter", () => {
     mocks.generateMockCommandOutput.mockReturnValue("fallback output");
     mocks.getSessionStore.mockReturnValue({
       get: mocks.sessionGet,
+      reserveAiTurn: mocks.reserveAiTurn,
+      releaseAiTurn: mocks.releaseAiTurn,
+      touch: mocks.touch,
     });
     mocks.sessionGet.mockResolvedValue({
       token: "session-123",
@@ -427,6 +436,97 @@ describe("commandRouter", () => {
     await expect(response.json()).resolves.toEqual({
       error: "The shared account is out of credit.",
     });
+  });
+
+  it("ends the game with a non-AI closing answer once the session's turn cap is reached", async () => {
+    mocks.reserveAiTurn.mockResolvedValue("capped");
+
+    const response = await postCommand();
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-sresim-session-limit")).toBe("reached");
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      exitCode: 1,
+      mode: "session_limit",
+      sessionLimitReached: true,
+      aiTurnCap: 40,
+    });
+    expect(body.output).toContain("Session limit reached");
+    expect(mocks.reserveAiTurn).toHaveBeenCalledWith("session-123", 40);
+    expect(mocks.chargeAiBudget).not.toHaveBeenCalled();
+    expect(mocks.generateAiText).not.toHaveBeenCalled();
+    expect(mocks.releaseAiTurn).not.toHaveBeenCalled();
+  });
+
+  it("refuses a session consumed or expired since it was read, without a provider call", async () => {
+    mocks.reserveAiTurn.mockResolvedValue("not-live");
+
+    const response = await postCommand();
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({
+      error: "Invalid or expired session token",
+    });
+    expect(mocks.chargeAiBudget).not.toHaveBeenCalled();
+    expect(mocks.generateAiText).not.toHaveBeenCalled();
+  });
+
+  // The turn is settled in the route's `finally`, after the response is on
+  // the wire, so a release is awaited rather than asserted synchronously.
+  async function expectTurnReleased(): Promise<void> {
+    await vi.waitFor(() => expect(mocks.releaseAiTurn).toHaveBeenCalledWith("session-123"));
+    expect(mocks.releaseAiTurn).toHaveBeenCalledTimes(1);
+  }
+
+  it("hands the turn back when the shared budget answers with simulated output", async () => {
+    await postCommand({ budgetExhausted: true });
+
+    expect(mocks.reserveAiTurn).toHaveBeenCalledTimes(1);
+    await expectTurnReleased();
+  });
+
+  it("hands the turn back when the provider throttles", async () => {
+    mocks.generateAiText.mockRejectedValue(new AiThrottledError("slow down"));
+
+    const response = await postCommand();
+
+    expect(response.status).toBe(429);
+    await expectTurnReleased();
+  });
+
+  it("hands the turn back when a provider quota error is answered with simulated output", async () => {
+    mocks.generateAiText.mockRejectedValue(new AiQuotaExhaustedError("daily", "spent"));
+
+    const response = await postCommand();
+
+    expect(((await response.json()) as { mode: string }).mode).toBe("degraded");
+    await expectTurnReleased();
+  });
+
+  it("hands the turn back when the model returns no output and the fallback answers", async () => {
+    mocks.generateAiText.mockRejectedValue(new Error("Response finished without output text"));
+
+    const response = await postCommand();
+
+    expect(((await response.json()) as { degradedReason: string }).degradedReason).toBe(
+      "missing_output",
+    );
+    await expectTurnReleased();
+  });
+
+  it("keeps the turn when the provider answered, and charges its retries to the same viewer", async () => {
+    mocks.generateAiText.mockResolvedValue("NAME STATUS");
+
+    const response = await postCommand();
+
+    expect(response.status).toBe(200);
+    const [, options] = mocks.chargeAiBudget.mock.calls[0] as [unknown, { viewerKey: string }];
+    expect(mocks.generateAiText).toHaveBeenCalledWith(
+      expect.objectContaining({ budgetViewerKey: options.viewerKey }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocks.releaseAiTurn).not.toHaveBeenCalled();
   });
 
   it("answers a spent shared budget without asking the provider first", async () => {

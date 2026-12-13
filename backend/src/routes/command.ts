@@ -24,6 +24,13 @@ import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
 import { validateSessionScenario } from "../lib/session-scenario";
+import { buildSessionLimitMessage } from "../lib/session-limits";
+import {
+  markSessionLimitReached,
+  reserveSessionAiTurn,
+  touchSession,
+  type ReservedAiTurn,
+} from "../lib/session-turns";
 import { withAbortTimeout } from "../lib/timeout";
 import type { Scenario } from "../../../shared/types/game";
 import type {
@@ -124,6 +131,8 @@ commandRouter.post("/", async (req: Request, res: Response) => {
   let requestScenario: Scenario | null = null;
   let requestPlatform: PlatformId | null = null;
   let requestType: CompatibleCommandType | null = null;
+  // Settled in the outer `finally`: kept only once the model returned text.
+  let aiTurn: ReservedAiTurn | null = null;
   try {
     if (!isRecord(req.body)) {
       res.status(400).json({ error: "Invalid request body" });
@@ -191,6 +200,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
 
     const readiness = getAiReadiness();
     if (readiness.mockMode) {
+      await touchSession(session);
       res.json(buildMockCommandResponse(commandResolved, type));
       return;
     }
@@ -206,6 +216,29 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     // middleware would have charged the shared day for requests that never
     // reach a provider. A spent budget can only come back 429, so raising the
     // error the provider would have raised keeps one degraded path, not two.
+    //
+    // The session's own turn cap comes first: a session past its cap ends
+    // here with a fixed closing answer, without touching the shared budget.
+    const turn = await reserveSessionAiTurn(session);
+    if (!turn.allowed && turn.reason === "not-live") {
+      // Consumed or expired since the read above: the same answer as any
+      // invalid session, and no provider call.
+      res.status(403).json({ error: "Invalid or expired session token" });
+      return;
+    }
+    if (!turn.allowed) {
+      console.warn(`[command] session AI turn cap (${turn.cap}) reached; ending the session`);
+      markSessionLimitReached(res);
+      res.json({
+        output: buildSessionLimitMessage(session.difficulty, turn.cap),
+        exitCode: 1,
+        mode: "session_limit",
+        sessionLimitReached: true,
+        aiTurnCap: turn.cap,
+      });
+      return;
+    }
+    aiTurn = turn;
     const viewerKey = getAiViewerKey(req, session);
     const budget = await chargeAiBudget(res, { viewerKey });
     if (budget === "answered") {
@@ -264,6 +297,8 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       (timeoutMs) => new CommandGenerationTimeoutError(timeoutMs),
       { suppressAbortErrorAfterTimeout: true },
     );
+
+    aiTurn.markAnswered();
 
     let output = responseText;
     output = output.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
@@ -327,8 +362,8 @@ commandRouter.post("/", async (req: Request, res: Response) => {
         `[command] AI budget exhausted (${error.scope}); returning simulated output`,
       );
       // Inert when the provider raised the quota error rather than the shared
-      // budget: the header is `ok` on that path and only `daily-exhausted` is
-      // overwritten.
+      // budget: the header is `ok` on that path and only a spent day or viewer
+      // share (`daily-exhausted`, `viewer-exhausted`) is overwritten.
       markAiBudgetDegraded(res);
       res.json(buildFallbackFromRequest("quota_exhausted"));
       return;
@@ -341,5 +376,10 @@ commandRouter.post("/", async (req: Request, res: Response) => {
 
     captureBackendRouteError(req, error);
     res.status(500).json({ error: "Command simulation failed" });
+  } finally {
+    // Every path that ends without model text -- a budget refusal, a
+    // throttle, a quota error, a timeout or missing output answered with the
+    // simulated fallback, an unexpected failure -- hands the turn back here.
+    await aiTurn?.settle();
   }
 });

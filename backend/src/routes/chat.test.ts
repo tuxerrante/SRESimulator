@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   estimateTokens: vi.fn(),
   getSessionStore: vi.fn(),
   sessionGet: vi.fn(),
+  reserveAiTurn: vi.fn(),
+  releaseAiTurn: vi.fn(),
+  touch: vi.fn(),
   chargeAiBudget: vi.fn(),
   markAiBudgetDegraded: vi.fn(),
 }));
@@ -74,7 +77,7 @@ vi.mock("../lib/storage", () => ({
   getSessionStore: mocks.getSessionStore,
 }));
 
-import { AiQuotaExhaustedError, AiReasoningRetryEvent } from "../lib/ai-runtime";
+import { AiQuotaExhaustedError, AiReasoningRetryEvent, AiThrottledError } from "../lib/ai-runtime";
 import { aiRateLimit } from "../lib/rate-limit";
 import { chatRouter } from "./chat";
 
@@ -300,6 +303,9 @@ describe("chatRouter", () => {
     mocks.getAiReadiness.mockReturnValue({ ready: true, mockMode: false });
     mocks.shouldDegradeOnQuotaExhausted.mockReturnValue(true);
     mocks.chargeAiBudget.mockResolvedValue("ok");
+    mocks.reserveAiTurn.mockResolvedValue("reserved");
+    mocks.releaseAiTurn.mockResolvedValue(undefined);
+    mocks.touch.mockResolvedValue(undefined);
     mocks.loadKnowledgeSections.mockResolvedValue([]);
     mocks.queryKnowledgeSections.mockReturnValue("");
     mocks.buildSystemPrompt.mockReturnValue("system prompt");
@@ -314,6 +320,9 @@ describe("chatRouter", () => {
     });
     mocks.getSessionStore.mockReturnValue({
       get: mocks.sessionGet,
+      reserveAiTurn: mocks.reserveAiTurn,
+      releaseAiTurn: mocks.releaseAiTurn,
+      touch: mocks.touch,
     });
     mocks.sessionGet.mockResolvedValue({
       token: "session-123",
@@ -868,5 +877,280 @@ describe("chatRouter", () => {
     }, { budgetStoreUnavailable: true });
 
     expect(mocks.streamAiText).not.toHaveBeenCalled();
+  });
+});
+
+describe("chatRouter session AI turn cap", () => {
+  const sessionScenario = {
+    id: "scenario_test_easy",
+    platform: "aro-classic",
+    title: "Test Scenario",
+    difficulty: "easy",
+    description: "Test scenario description",
+    incidentTicket: {
+      id: "IcM-TEST",
+      severity: "Sev3",
+      title: "Ticket title",
+      description: "Ticket description",
+      customerImpact: "Low",
+      reportedTime: "2026-05-01T10:00:00.000Z",
+      clusterName: "cluster-test",
+      region: "eastus",
+    },
+    clusterContext: {
+      name: "cluster-test",
+      version: "4.19.0",
+      region: "eastus",
+      nodeCount: 3,
+      status: "Degraded",
+      recentEvents: [],
+      alerts: [],
+      upgradeHistory: [],
+    },
+  };
+
+  function liveSession(overrides: Record<string, unknown> = {}) {
+    return {
+      token: "session-123",
+      platform: "aro-classic",
+      difficulty: "easy",
+      scenarioId: "scenario_test_easy",
+      scenarioTitle: "Test Scenario",
+      scenarioPayload: JSON.stringify(sessionScenario),
+      startTime: Date.now(),
+      used: false,
+      trafficSource: "player",
+      identityKind: "anonymous",
+      githubUserId: null,
+      githubLogin: null,
+      anonymousClaimKey: null,
+      persistentScoreEligible: false,
+      aiTurns: 0,
+      lastActivityAt: Date.now(),
+      ...overrides,
+    };
+  }
+
+  async function postChat(
+    options: { budgetExhausted?: boolean } = {},
+  ): Promise<{ status: number; headers: Headers; body: string }> {
+    let result: { status: number; headers: Headers; body: string } | undefined;
+    await withChatServer(async (url) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(defaultChatBody()),
+      });
+      result = { status: response.status, headers: response.headers, body: await response.text() };
+    }, options);
+    if (!result) throw new Error("no response");
+    return result;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    delete process.env.SESSION_AI_TURN_CAP_EASY;
+    mocks.getAiReadiness.mockReturnValue({ ready: true, mockMode: false });
+    mocks.shouldDegradeOnQuotaExhausted.mockReturnValue(true);
+    mocks.chargeAiBudget.mockResolvedValue("ok");
+    mocks.reserveAiTurn.mockResolvedValue("reserved");
+    mocks.releaseAiTurn.mockResolvedValue(undefined);
+    mocks.touch.mockResolvedValue(undefined);
+    mocks.loadKnowledgeSections.mockResolvedValue([]);
+    mocks.queryKnowledgeSections.mockReturnValue("");
+    mocks.buildSystemPrompt.mockReturnValue("system prompt");
+    mocks.estimateTokens.mockReturnValue(0);
+    mocks.compactHistory.mockReturnValue({
+      messages: [],
+      compacted: false,
+      compactedCount: 0,
+      originalCount: 1,
+      estimatedTokensBefore: 0,
+      estimatedTokensAfter: 0,
+    });
+    mocks.getSessionStore.mockReturnValue({
+      get: mocks.sessionGet,
+      reserveAiTurn: mocks.reserveAiTurn,
+      releaseAiTurn: mocks.releaseAiTurn,
+      touch: mocks.touch,
+    });
+    mocks.sessionGet.mockResolvedValue(liveSession());
+    mocks.streamAiText.mockImplementation(async function* () {
+      yield "model reply";
+    });
+  });
+
+  afterEach(() => {
+    delete process.env.SESSION_AI_TURN_CAP_EASY;
+    vi.restoreAllMocks();
+  });
+
+  function streamThatFails(error: Error, chunksBefore: string[] = []): AsyncIterable<string> {
+    return {
+      [Symbol.asyncIterator]() {
+        const pending = [...chunksBefore];
+        return {
+          next: async () => {
+            const chunk = pending.shift();
+            if (chunk !== undefined) return { value: chunk, done: false };
+            throw error;
+          },
+        };
+      },
+    };
+  }
+
+  // The turn is settled in the route's `finally`, after the response is on
+  // the wire, so a release is awaited rather than asserted synchronously.
+  async function expectTurnReleased(): Promise<void> {
+    await vi.waitFor(() => expect(mocks.releaseAiTurn).toHaveBeenCalledWith("session-123"));
+    expect(mocks.releaseAiTurn).toHaveBeenCalledTimes(1);
+  }
+
+  async function expectTurnKept(): Promise<void> {
+    // Give a stray release the same chance to land before asserting none did.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocks.releaseAiTurn).not.toHaveBeenCalled();
+  }
+
+  it("ends the game with a non-AI closing message once the cap is reached", async () => {
+    mocks.reserveAiTurn.mockResolvedValue("capped");
+
+    const { status, headers, body } = await postChat();
+
+    expect(status).toBe(200);
+    expect(headers.get("x-sresim-session-limit")).toBe("reached");
+    expect(body).toContain("Session limit reached");
+    expect(body).toContain("all 40 AI turns");
+    expect(body).toContain('data: {"sessionLimitReached":true,"aiTurnCap":40}');
+    expect(body).toContain("data: [DONE]");
+    // The store is asked with the Easy default cap and refuses atomically.
+    expect(mocks.reserveAiTurn).toHaveBeenCalledWith("session-123", 40);
+    expect(mocks.chargeAiBudget).not.toHaveBeenCalled();
+    expect(mocks.streamAiText).not.toHaveBeenCalled();
+    await expectTurnKept();
+  });
+
+  it("reads the cap for the session's difficulty from the environment", async () => {
+    process.env.SESSION_AI_TURN_CAP_EASY = "2";
+    mocks.reserveAiTurn.mockResolvedValue("capped");
+
+    const { body } = await postChat();
+
+    expect(mocks.reserveAiTurn).toHaveBeenCalledWith("session-123", 2);
+    expect(body).toContain('"aiTurnCap":2');
+  });
+
+  it("refuses a session consumed or expired since it was read, without a provider call", async () => {
+    mocks.reserveAiTurn.mockResolvedValue("not-live");
+
+    const { status, body } = await postChat();
+
+    expect(status).toBe(403);
+    expect(JSON.parse(body)).toEqual({ error: "Invalid or expired session token" });
+    expect(mocks.chargeAiBudget).not.toHaveBeenCalled();
+    expect(mocks.streamAiText).not.toHaveBeenCalled();
+  });
+
+  it("keeps the turn once the model streamed text", async () => {
+    const { body } = await postChat();
+
+    expect(body).toContain('data: {"text":"model reply"}');
+    expect(body).not.toContain("sessionLimitReached");
+    expect(mocks.chargeAiBudget).toHaveBeenCalledTimes(1);
+    await expectTurnKept();
+  });
+
+  it("hands the turn back when the shared budget answers with simulated output", async () => {
+    mocks.generateMockChatResponse.mockReturnValue("simulated mentor reply");
+
+    await postChat({ budgetExhausted: true });
+
+    await expectTurnReleased();
+  });
+
+  it("hands the turn back when the provider throttles before any text", async () => {
+    mocks.streamAiText.mockReturnValue(streamThatFails(new AiThrottledError("slow down")));
+
+    await postChat();
+
+    await expectTurnReleased();
+  });
+
+  it("hands the turn back when the stream fails or times out before any text", async () => {
+    const timeout = Object.assign(new Error("aborted"), { name: "AbortError" });
+    mocks.streamAiText.mockReturnValue(streamThatFails(timeout));
+
+    const { body } = await postChat();
+
+    expect(body).toContain('"error"');
+    await expectTurnReleased();
+  });
+
+  it("hands the turn back when a provider quota error is answered with simulated text", async () => {
+    mocks.generateMockChatResponse.mockReturnValue("simulated mentor reply");
+    mocks.streamAiText.mockReturnValue(
+      streamThatFails(new AiQuotaExhaustedError("daily", "spent")),
+    );
+
+    const { body } = await postChat();
+
+    expect(body).toContain("simulated mentor reply");
+    await expectTurnReleased();
+  });
+
+  it("keeps the turn when the model had already streamed text before the quota error", async () => {
+    mocks.streamAiText.mockReturnValue(
+      streamThatFails(new AiQuotaExhaustedError("daily", "spent"), ["partial answer"]),
+    );
+
+    const { body } = await postChat();
+
+    expect(body).toContain("partial answer");
+    await expectTurnKept();
+  });
+
+  it("hands the turn back when the route fails before calling the provider", async () => {
+    mocks.loadKnowledgeSections.mockRejectedValue(new Error("knowledge base unreadable"));
+
+    const { status } = await postChat();
+
+    expect(status).toBe(500);
+    await expectTurnReleased();
+  });
+
+  it("charges the per-viewer share, and the provider's retries, to the session's GitHub owner", async () => {
+    mocks.sessionGet.mockResolvedValue(
+      liveSession({ identityKind: "github", githubUserId: "4242", githubLogin: "octocat" }),
+    );
+
+    await postChat();
+
+    expect(mocks.chargeAiBudget).toHaveBeenCalledWith(expect.anything(), {
+      viewerKey: "viewer:4242",
+    });
+    expect(mocks.streamAiText).toHaveBeenCalledWith(
+      expect.objectContaining({ budgetViewerKey: "viewer:4242" }),
+    );
+  });
+
+  it("charges an anonymous session's share to its claim key, whatever cookie or address it arrives with", async () => {
+    mocks.sessionGet.mockResolvedValue(liveSession({ anonymousClaimKey: "claim-abc" }));
+
+    await postChat();
+
+    expect(mocks.chargeAiBudget).toHaveBeenCalledWith(expect.anything(), {
+      viewerKey: "anonymous-claim:claim-abc",
+    });
+  });
+
+  it("refreshes the idle clock in mock mode without spending a turn", async () => {
+    mocks.getAiReadiness.mockReturnValue({ ready: true, mockMode: true });
+    mocks.generateMockChatResponse.mockReturnValue("mock reply");
+
+    await postChat();
+
+    expect(mocks.touch).toHaveBeenCalledWith("session-123");
+    expect(mocks.reserveAiTurn).not.toHaveBeenCalled();
   });
 });

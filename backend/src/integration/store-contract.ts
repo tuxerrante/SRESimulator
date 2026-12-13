@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, afterAll } from "vitest";
+import { describe, expect, it, beforeAll, afterAll, vi } from "vitest";
 import type {
   IAnonymousTrialStore,
   ILeaderboardStore,
@@ -187,6 +187,112 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
       expect(session!.githubLogin).toBe(identity.githubLogin);
       // BOOLEAN on Postgres, BIT on MSSQL; both must surface as a JS boolean.
       expect(session!.persistentScoreEligible).toBe(true);
+    });
+
+    it("starts a session with no AI turns and its activity at creation", async () => {
+      const before = Date.now();
+      const token = await stores.sessions.create("easy", "The Sleeping Cluster");
+      tracked.sessionTokens.push(token);
+
+      const session = await stores.sessions.get(token);
+      expect(session!.aiTurns).toBe(0);
+      expect(session!.lastActivityAt).toBeGreaterThanOrEqual(before);
+      expect(session!.lastActivityAt).toBe(session!.startTime);
+    });
+
+    it("counts concurrent AI turns exactly and hands one back", async () => {
+      const token = await stores.sessions.create("medium", "Bad Egress");
+      tracked.sessionTokens.push(token);
+
+      const outcomes = await Promise.all(
+        Array.from({ length: 5 }, () => stores.sessions.reserveAiTurn(token, 60)),
+      );
+      expect(outcomes).toEqual(Array(5).fill("reserved"));
+      expect((await stores.sessions.get(token))!.aiTurns).toBe(5);
+
+      await stores.sessions.releaseAiTurn(token);
+      expect((await stores.sessions.get(token))!.aiTurns).toBe(4);
+    });
+
+    it("lets exactly one of several concurrent reservations take the last turn", async () => {
+      const token = await stores.sessions.create("easy", "The Sleeping Cluster");
+      tracked.sessionTokens.push(token);
+      // Two turns spent against a cap of three: one turn left.
+      await stores.sessions.reserveAiTurn(token, 3);
+      await stores.sessions.reserveAiTurn(token, 3);
+
+      const outcomes = await Promise.all(
+        Array.from({ length: 6 }, () => stores.sessions.reserveAiTurn(token, 3)),
+      );
+
+      // The cap is in the write's predicate, so the losers wrote nothing:
+      // the count sits exactly at the cap and nothing needs handing back.
+      expect(outcomes.filter((outcome) => outcome === "reserved")).toHaveLength(1);
+      expect(outcomes.filter((outcome) => outcome === "capped")).toHaveLength(5);
+      expect((await stores.sessions.get(token))!.aiTurns).toBe(3);
+    });
+
+    it("never releases a turn below zero", async () => {
+      const token = await stores.sessions.create("easy", "Master Down");
+      tracked.sessionTokens.push(token);
+
+      await stores.sessions.releaseAiTurn(token);
+      expect((await stores.sessions.get(token))!.aiTurns).toBe(0);
+    });
+
+    it("refuses to count a turn on a consumed or unknown session", async () => {
+      const token = await stores.sessions.create("easy", "Invalid SKU");
+      tracked.sessionTokens.push(token);
+      await stores.sessions.validateAndConsume(token);
+
+      await expect(stores.sessions.reserveAiTurn(token, 40)).resolves.toBe("not-live");
+      await expect(
+        stores.sessions.reserveAiTurn("00000000-0000-0000-0000-000000000000", 40),
+      ).resolves.toBe("not-live");
+      await expect(stores.sessions.reserveAiTurn("not-a-uuid", 40)).resolves.toBe("not-live");
+    });
+
+    it("expires an idle session while an active one started at the same time lives on", async () => {
+      const previousIdle = process.env.SESSION_IDLE_TIMEOUT_MS;
+      process.env.SESSION_IDLE_TIMEOUT_MS = String(2 * 60 * 60 * 1000);
+      const idleToken = await stores.sessions.create("hard", "The Partition Hang");
+      const activeToken = await stores.sessions.create("hard", "Cosmos DB Flood");
+      tracked.sessionTokens.push(idleToken, activeToken);
+
+      // Only Date is faked: the driver's sockets keep their real timers.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const start = Date.now();
+        vi.setSystemTime(start + 90 * 60 * 1000);
+        await expect(stores.sessions.reserveAiTurn(activeToken, 80)).resolves.toBe("reserved");
+        vi.setSystemTime(start + 150 * 60 * 1000);
+        await stores.sessions.touch(idleToken);
+        await stores.sessions.touch(activeToken);
+
+        // 150 minutes without a request is past the 2h idle timeout, so the
+        // idle session is gone for every operation; the active one was last
+        // seen 60 minutes ago.
+        await expect(stores.sessions.get(idleToken)).resolves.toBeNull();
+        await expect(stores.sessions.reserveAiTurn(idleToken, 80)).resolves.toBe("not-live");
+        await expect(stores.sessions.validateAndConsume(idleToken)).resolves.toBeNull();
+
+        // Idle ends play, not scoring: until the hard TTL the row is still
+        // there for a score submission, which reads with `includeIdle`.
+        const forScoring = await stores.sessions.get(idleToken, { includeIdle: true });
+        expect(forScoring).not.toBeNull();
+        expect(forScoring!.used).toBe(false);
+        const consumed = await stores.sessions.validateAndConsume(idleToken, { includeIdle: true });
+        expect(consumed!.used).toBe(true);
+
+        const active = await stores.sessions.get(activeToken);
+        expect(active).not.toBeNull();
+        expect(active!.aiTurns).toBe(1);
+        expect(active!.lastActivityAt).toBe(start + 150 * 60 * 1000);
+      } finally {
+        vi.useRealTimers();
+        if (previousIdle === undefined) delete process.env.SESSION_IDLE_TIMEOUT_MS;
+        else process.env.SESSION_IDLE_TIMEOUT_MS = previousIdle;
+      }
     });
   });
 

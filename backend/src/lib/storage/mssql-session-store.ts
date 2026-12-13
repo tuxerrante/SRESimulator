@@ -1,9 +1,45 @@
 import type sql from "mssql";
 import type { Difficulty } from "../../../../shared/types/game";
 import { DEFAULT_PLATFORM_ID } from "../../../../shared/types/platform";
-import type { CreateGameSessionInput, ISessionStore, GameSession, TrafficSource } from "./types";
+import { getSessionIdleTimeoutMs, SESSION_TTL_MS } from "../session-limits";
+import type {
+  AiTurnReservation,
+  CreateGameSessionInput,
+  ISessionStore,
+  GameSession,
+  SessionReadOptions,
+  TrafficSource,
+} from "./types";
 
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The liveness predicate shared by every write to a live session: not
+ * consumed, inside the hard TTL, and active within the idle timeout.
+ */
+const LIVE_SESSION_WHERE = `
+  token = @token
+  AND used = 0
+  AND start_time > @ttlCutoff
+  AND last_activity_at > @idleCutoff
+`;
+
+/**
+ * A request carrying the liveness cutoffs. With `includeIdle` the idle cutoff
+ * is one no real activity timestamp can fall below, so only the hard TTL
+ * applies.
+ */
+function liveRequest(
+  pool: sql.ConnectionPool,
+  token: string,
+  now: number,
+  options: SessionReadOptions = {},
+): sql.Request {
+  return pool.request()
+    .input("token", token)
+    .input("ttlCutoff", now - SESSION_TTL_MS)
+    .input("idleCutoff", options.includeIdle ? -1 : now - getSessionIdleTimeoutMs());
+}
 
 export class MssqlSessionStore implements ISessionStore {
   constructor(private pool: sql.ConnectionPool) {}
@@ -47,6 +83,7 @@ export class MssqlSessionStore implements ISessionStore {
       .input("githubLogin", input.githubLogin ?? null)
       .input("anonymousClaimKey", input.anonymousClaimKey ?? null)
       .input("persistentScoreEligible", input.persistentScoreEligible ? 1 : 0)
+      .input("lastActivityAt", startTime)
       .query(`
         INSERT INTO sessions (
           token,
@@ -61,7 +98,8 @@ export class MssqlSessionStore implements ISessionStore {
           github_user_id,
           github_login,
           anonymous_claim_key,
-          persistent_score_eligible
+          persistent_score_eligible,
+          last_activity_at
         )
         VALUES (
           @token,
@@ -76,7 +114,8 @@ export class MssqlSessionStore implements ISessionStore {
           @githubUserId,
           @githubLogin,
           @anonymousClaimKey,
-          @persistentScoreEligible
+          @persistentScoreEligible,
+          @lastActivityAt
         )
       `);
 
@@ -87,15 +126,10 @@ export class MssqlSessionStore implements ISessionStore {
     return token;
   }
 
-  async get(token: string): Promise<GameSession | null> {
-    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidRe.test(token)) return null;
+  async get(token: string, options?: SessionReadOptions): Promise<GameSession | null> {
+    if (!UUID_RE.test(token)) return null;
 
-    const cutoff = Date.now() - SESSION_TTL_MS;
-
-    const result = await this.pool.request()
-      .input("token", token)
-      .input("cutoff", cutoff)
+    const result = await liveRequest(this.pool, token, Date.now(), options)
       .query<{
         token: string;
         platform: "aro-classic" | "aro-hcp" | "aks";
@@ -111,6 +145,8 @@ export class MssqlSessionStore implements ISessionStore {
         github_login: string | null;
         anonymous_claim_key: string | null;
         persistent_score_eligible: boolean;
+        ai_turns: number;
+        last_activity_at: number;
       }>(`
         SELECT
           token,
@@ -126,10 +162,13 @@ export class MssqlSessionStore implements ISessionStore {
           github_user_id,
           github_login,
           anonymous_claim_key,
-          persistent_score_eligible
+          persistent_score_eligible,
+          ai_turns,
+          last_activity_at
         FROM sessions
         WHERE token = @token
-          AND start_time > @cutoff
+          AND start_time > @ttlCutoff
+          AND last_activity_at > @idleCutoff
       `);
 
     if (result.recordset.length === 0) return null;
@@ -150,18 +189,18 @@ export class MssqlSessionStore implements ISessionStore {
       githubLogin: row.github_login,
       anonymousClaimKey: row.anonymous_claim_key,
       persistentScoreEligible: Boolean(row.persistent_score_eligible),
+      aiTurns: Number(row.ai_turns),
+      lastActivityAt: Number(row.last_activity_at),
     };
   }
 
-  async validateAndConsume(token: string): Promise<GameSession | null> {
-    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidRe.test(token)) return null;
+  async validateAndConsume(
+    token: string,
+    options?: SessionReadOptions,
+  ): Promise<GameSession | null> {
+    if (!UUID_RE.test(token)) return null;
 
-    const cutoff = Date.now() - SESSION_TTL_MS;
-
-    const result = await this.pool.request()
-      .input("token", token)
-      .input("cutoff", cutoff)
+    const result = await liveRequest(this.pool, token, Date.now(), options)
       .query<{
         token: string;
         platform: "aro-classic" | "aro-hcp" | "aks";
@@ -177,6 +216,8 @@ export class MssqlSessionStore implements ISessionStore {
         github_login: string | null;
         anonymous_claim_key: string | null;
         persistent_score_eligible: boolean;
+        ai_turns: number;
+        last_activity_at: number;
       }>(`
         UPDATE sessions
         SET used = 1
@@ -194,10 +235,10 @@ export class MssqlSessionStore implements ISessionStore {
           INSERTED.github_user_id,
           INSERTED.github_login,
           INSERTED.anonymous_claim_key,
-          INSERTED.persistent_score_eligible
-        WHERE token = @token
-          AND used = 0
-          AND start_time > @cutoff
+          INSERTED.persistent_score_eligible,
+          INSERTED.ai_turns,
+          INSERTED.last_activity_at
+        WHERE ${LIVE_SESSION_WHERE}
       `);
 
     if (result.recordset.length === 0) return null;
@@ -218,9 +259,68 @@ export class MssqlSessionStore implements ISessionStore {
       githubLogin: row.github_login,
       anonymousClaimKey: row.anonymous_claim_key,
       persistentScoreEligible: Boolean(row.persistent_score_eligible),
+      aiTurns: Number(row.ai_turns),
+      lastActivityAt: Number(row.last_activity_at),
     };
   }
 
+  async reserveAiTurn(token: string, cap: number): Promise<AiTurnReservation> {
+    if (!UUID_RE.test(token)) return "not-live";
+
+    const now = Date.now();
+    // The cap is part of the predicate, so concurrent reservations at the
+    // last turn serialise on the row lock and exactly one of them wins; the
+    // losers write nothing and need nothing handed back.
+    const reserved = await liveRequest(this.pool, token, now)
+      .input("now", now)
+      .input("cap", cap)
+      .query(`
+        UPDATE sessions
+        SET ai_turns = ai_turns + 1,
+            last_activity_at = @now
+        WHERE ${LIVE_SESSION_WHERE}
+          AND ai_turns < @cap
+      `);
+    if ((reserved.rowsAffected[0] ?? 0) > 0) return "reserved";
+
+    // No row: either the cap refused it or the session is not live. Only the
+    // rare refusal pays for this second read.
+    const live = await liveRequest(this.pool, token, now)
+      .query(`SELECT 1 AS live FROM sessions WHERE ${LIVE_SESSION_WHERE}`);
+    return live.recordset.length > 0 ? "capped" : "not-live";
+  }
+
+  async releaseAiTurn(token: string): Promise<void> {
+    if (!UUID_RE.test(token)) return;
+
+    await this.pool.request()
+      .input("token", token)
+      .query(`
+        UPDATE sessions
+        SET ai_turns = ai_turns - 1
+        WHERE token = @token
+          AND ai_turns > 0
+      `);
+  }
+
+  async touch(token: string): Promise<void> {
+    if (!UUID_RE.test(token)) return;
+
+    const now = Date.now();
+    await liveRequest(this.pool, token, now)
+      .input("now", now)
+      .query(`
+        UPDATE sessions
+        SET last_activity_at = @now
+        WHERE ${LIVE_SESSION_WHERE}
+      `);
+  }
+
+  /**
+   * Deletes by the hard TTL only. An idle session is already expired for
+   * play, but its row has to survive until the TTL so a game that ended
+   * before the player walked away can still have its score submitted.
+   */
   private async cleanupStale(): Promise<void> {
     await this.pool.request()
       .input("cutoff", Date.now() - SESSION_TTL_MS)

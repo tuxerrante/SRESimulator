@@ -21,6 +21,13 @@ import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
 import { validateSessionScenario } from "../lib/session-scenario";
+import { buildSessionLimitMessage } from "../lib/session-limits";
+import {
+  markSessionLimitReached,
+  reserveSessionAiTurn,
+  touchSession,
+  type ReservedAiTurn,
+} from "../lib/session-turns";
 import { isScenario } from "../lib/scenario-validation";
 import type { Scenario } from "../../../shared/types/game";
 import type { InvestigationPhase } from "../../../shared/types/chat";
@@ -79,6 +86,8 @@ function isTimedOutChatError(
 }
 
 chatRouter.post("/", async (req: Request, res: Response) => {
+  // Settled in the outer `finally`: kept only once the model streamed text.
+  let aiTurn: ReservedAiTurn | null = null;
   try {
     if (!isRecord(req.body)) {
       res.status(400).json({ error: "Invalid request body" });
@@ -128,6 +137,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
 
     const readiness = getAiReadiness();
     if (readiness.mockMode) {
+      await touchSession(session);
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
@@ -155,6 +165,34 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     // so none of them can spend a slot the provider never saw. Before any
     // prompt is built, because a spent budget can only come back 429 and a
     // 429 here would read as an outage for the rest of the day.
+    //
+    // The session's own turn cap comes first: a session past its cap ends
+    // here with a fixed closing message, without touching the shared budget.
+    const turn = await reserveSessionAiTurn(session);
+    if (!turn.allowed && turn.reason === "not-live") {
+      // Consumed or expired since the read above: the same answer as any
+      // invalid session, and no provider call.
+      res.status(403).json({ error: "Invalid or expired session token" });
+      return;
+    }
+    if (!turn.allowed) {
+      console.warn(`[chat] session AI turn cap (${turn.cap}) reached; ending the session`);
+      markSessionLimitReached(res);
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+      res.flushHeaders();
+      res.write(
+        `data: ${JSON.stringify({ text: buildSessionLimitMessage(session.difficulty, turn.cap) })}\n\n`,
+      );
+      res.write(
+        `data: ${JSON.stringify({ sessionLimitReached: true, aiTurnCap: turn.cap })}\n\n`,
+      );
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
+    aiTurn = turn;
     const viewerKey = getAiViewerKey(req, session);
     const budget = await chargeAiBudget(res, { viewerKey });
     if (budget === "answered") {
@@ -275,6 +313,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           continue;
         }
         streamedText = true;
+        aiTurn.markAnswered();
         phaseFallback.observe(chunk);
         const data = JSON.stringify({ text: chunk });
         res.write(`data: ${data}\n\n`);
@@ -333,5 +372,10 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     }
     captureBackendRouteError(req, error);
     res.status(500).json({ error: "Chat request failed" });
+  } finally {
+    // Every path that ends without model text -- a budget refusal, a
+    // simulated answer, a throttle, a timeout or a failure before the first
+    // chunk -- hands the turn back here.
+    await aiTurn?.settle();
   }
 });

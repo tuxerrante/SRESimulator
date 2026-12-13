@@ -8,6 +8,7 @@ const { generateAiTextMock } = vi.hoisted(() => ({
 const storageMocks = vi.hoisted(() => ({
   getSessionStore: vi.fn(),
   sessionGet: vi.fn(),
+  releaseAiTurn: vi.fn(),
 }));
 
 vi.mock("../lib/ai-runtime", async () => {
@@ -139,6 +140,9 @@ describe("POST /api/command", () => {
     generateAiTextMock.mockReset();
     storageMocks.getSessionStore.mockReturnValue({
       get: storageMocks.sessionGet,
+      reserveAiTurn: vi.fn().mockResolvedValue("reserved"),
+      releaseAiTurn: storageMocks.releaseAiTurn.mockReset().mockResolvedValue(undefined),
+      touch: vi.fn(),
     });
     const storedScenario = makeScenario();
     storageMocks.sessionGet.mockResolvedValue({
@@ -440,6 +444,8 @@ describe("POST /api/command", () => {
     expect(res.body.output).toContain("Name:");
     expect(res.body.output).not.toContain("delayed synthetic response");
     expect(aborted).toBe(true);
+    // The model never answered, so the session does not pay for the turn.
+    await vi.waitFor(() => expect(storageMocks.releaseAiTurn).toHaveBeenCalledWith("session-123"));
   });
 
   it("returns a client-safe generic message when live command generation fails", async () => {
