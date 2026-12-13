@@ -207,17 +207,21 @@ hostMetrics:
 # extraLogProcessingStages runs on the container's line after CRI parsing, so
 # `^` anchors at the start of what the process wrote.
 #
-# Redaction. The backend never logs chat text, scenario text or client IPs on
-# purpose, but three paths can carry them (README step 8, "What leaves the
-# box"), so they are scrubbed here, before the line leaves the node:
-#   * provider error bodies echoed into `[token-usage] ... error="..."`,
-#     `[ai-runtime] ... stream ended early ...` and the scenario route's
-#     fallback log: OpenRouter's moderation error carries the flagged player
-#     text in `metadata.flagged_input`, and `metadata.raw` can carry the
-#     upstream provider's body. Everything from `metadata` (or a bare
-#     `flagged_input`) to the end of the line is replaced.
-#   * `scenarioTitle` and the session-token prefix in the scenario route's
-#     telemetry warning.
+# Redaction. The backend writes one line per record (backend/src/lib/log-line.ts)
+# and keeps chat text, scenario text, provider bodies and client IPs out of
+# it. These stages are the second line of defence, for a log call that
+# regresses or a framework that prints on its own (README step 8, "What
+# leaves the box"), and they run before the line leaves the node:
+#   * in the app namespace, a line that starts with whitespace or a quote is
+#     dropped: it continues a record printed across lines (an inspected
+#     object, a stack, a quoted string), which the rules below would see
+#     without the field name that marks it;
+#   * provider error bodies: OpenRouter's moderation error carries the
+#     flagged player text in `metadata.flagged_input`, and `metadata.raw` can
+#     carry the upstream provider's body. Everything from `metadata` (or a
+#     bare `flagged_input`) to the end of the line is replaced;
+#   * `scenarioTitle` and a session-token prefix, in either the
+#     util.inspect or the JSON form;
 #   * IPv4 and IPv6 addresses, in every namespace.
 # `[token-usage]` usage lines (route, model, tokens, latency) carry none of
 # these and pass byte-for-byte: the dashboards parse them.
@@ -241,16 +245,20 @@ podLogsViaLoki:
     }
     stage.match {
       selector = "{namespace!~\"kube-system|monitoring\"}"
+      stage.drop {
+        expression          = "^[\\s'\"`]"
+        drop_counter_reason = "continuation_line"
+      }
       stage.replace {
         expression = "(?i)(?:\\bmetadata\\b|flagged_input)(.*)$"
         replace    = " <redacted>"
       }
       stage.replace {
-        expression = "scenarioTitle:\\s*(.+?),?$"
+        expression = "scenarioTitle\"?:\\s*(.+?),?$"
         replace    = "'<redacted>'"
       }
       stage.replace {
-        expression = "(?:sessionTokenPrefix:\\s*'|session=)([0-9A-Za-z_-]+)"
+        expression = "(?:sessionTokenPrefix\"?:\\s*['\"]|session=)([0-9A-Za-z_-]+)"
         replace    = "<redacted>"
       }
     }

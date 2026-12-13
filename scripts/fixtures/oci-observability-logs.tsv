@@ -9,18 +9,30 @@ sre-simulator	[token-usage] route=command model=meta-llama/llama-3.3-70b-instruc
 sre-simulator	[token-usage] route=scenario error="OpenRouter request timed out after 30000ms"	[token-usage] route=scenario error="OpenRouter request timed out after 30000ms"
 # A moderation refusal, as token-logger.ts sanitizes it (quotes become spaces).
 sre-simulator	[token-usage] route=chat error="{ error :{ message : Your input was flagged , code :403, metadata :{ reasons :[ harassment ], flagged_input : you are all useless, my name is Jane Doe , provider_name : OpenRouter }}}"	[token-usage] route=chat error="{ error :{ message : Your input was flagged , code :403, metadata <redacted>
-# The same body unsanitized, in a stream warning and in the scenario route's
-# no-Sentry fallback log.
+# The same body unsanitized, in a stream warning, or as an older backend's
+# no-Sentry fallback log printed it on one line.
 sre-simulator	[ai-runtime] OpenRouter stream ended early on route=chat: {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"error\":\"bad prompt: my card is 4111 1111\"}","provider_name":"Groq"}}}	[ai-runtime] OpenRouter stream ended early on route=chat: {"error":{"message":"Provider returned error","code":400,"metadata <redacted>
-sre-simulator	  message: 'OpenRouter request failed (403): {"error":{"message":"flagged","code":403,"metadata":{"flagged_input":"call me at home"}}}',	  message: 'OpenRouter request failed (403): {"error":{"message":"flagged","code":403,"metadata <redacted>
+sre-simulator	[scenario] unexpected scenario creation failure message='OpenRouter request failed (403): {"error":{"message":"flagged","code":403,"metadata":{"flagged_input":"call me at home"}}}'	[scenario] unexpected scenario creation failure message='OpenRouter request failed (403): {"error":{"message":"flagged","code":403,"metadata <redacted>
 sre-simulator	flagged_input: what a player typed	flagged_input <redacted>
-# util.inspect splits a logged object over lines; each is its own record.
+# One record printed across lines: util.inspect of an object, a string split
+# into quoted pieces, a provider body with its own newline, a stack. Every
+# continuation starts with whitespace or a quote and is dropped, so a title
+# or body that runs past the line naming it never ships.
 sre-simulator	Failed to record scenario gameplay telemetry {	Failed to record scenario gameplay telemetry {
-sre-simulator	  sessionTokenPrefix: 'a1b2c3d4',	  sessionTokenPrefix: '<redacted>',
-sre-simulator	  platform: 'aro',	  platform: 'aro',
-sre-simulator	  scenarioTitle: "The Sleeping Cluster: Bob's nodes",	  scenarioTitle: '<redacted>',
-sre-simulator	  scenarioTitle: 'Master Down'	  scenarioTitle: '<redacted>'
-sre-simulator	  error: Error: connect ECONNREFUSED 10.43.0.17:5432	  error: Error: connect ECONNREFUSED <ipv4>:5432
+sre-simulator	  sessionTokenPrefix: 'a1b2c3d4',	DROPPED
+sre-simulator	  scenarioTitle: 'The Sleeping Cluster: a very long title that util.inspect ' +	DROPPED
+sre-simulator	    'continues here with the rest of the scenario text',	DROPPED
+sre-simulator	  error: Error: connect ECONNREFUSED 10.43.0.17:5432	DROPPED
+sre-simulator	"my secret plan, second line of a provider body"	DROPPED
+sre-simulator	'quoted continuation of a long message'	DROPPED
+sre-simulator	`template continuation`	DROPPED
+sre-simulator	    at Object.<anonymous> (/app/dist/routes/scenario.js:971:13)	DROPPED
+sre-simulator	}	}
+# The backend's own single-line JSON records (backend/src/lib/log-line.ts).
+sre-simulator	Failed to record scenario gameplay telemetry {"platform":"aro","difficulty":"easy","errorName":"Error","errorMessage":"connect ECONNREFUSED 10.43.0.17:5432"}	Failed to record scenario gameplay telemetry {"platform":"aro","difficulty":"easy","errorName":"Error","errorMessage":"connect ECONNREFUSED <ipv4>:5432"}
+sre-simulator	[scenario] unexpected scenario creation failure {"errorName":"Error","stages":[{"stage":"ai-generate","durationMs":812,"outcome":"failed"}]}	[scenario] unexpected scenario creation failure {"errorName":"Error","stages":[{"stage":"ai-generate","durationMs":812,"outcome":"failed"}]}
+# The same fields in JSON form, should a log call regress to logging them.
+sre-simulator	telemetry {"sessionTokenPrefix":"a1b2c3d4","scenarioTitle":"Bob's nodes","platform":"aro"}	telemetry {"sessionTokenPrefix":"<redacted>","scenarioTitle":'<redacted>'
 sre-simulator	[metrics] gameplay recorded (in-memory only): session=abcd1234 state=started difficulty=easy	[metrics] gameplay recorded (in-memory only): session=<redacted> state=started difficulty=easy
 # Addresses in any form; lookalikes stay.
 sre-simulator	client 203.0.113.7 via 2001:db8::1, ::ffff:198.51.100.23 and fe80::1ff:fe23:4567:890a	client <ipv4> via <ipv6>, <ipv6>:<ipv4> and <ipv6>

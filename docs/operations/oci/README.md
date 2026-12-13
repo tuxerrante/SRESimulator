@@ -426,27 +426,47 @@ topk(10, count by (__name__) ({cluster="sre-simulator-oci"}))
 
 All of the app namespace's pod logs, and only error and warning lines from
 `kube-system` and `monitoring` (klog `E`/`W`/`F` lines, or a line with
-`error`, `warn`, `fatal`, `panic` or `failed` as a word). The backend logs no
-chat text, scenario text or client IP on purpose: `[token-usage]` lines carry
-route, model, token counts and latency, and request logging is off. Three
-paths can still carry player data, so Alloy rewrites them on the node:
+`error`, `warn`, `fatal`, `panic` or `failed` as a word).
 
-- A provider error body echoed into `[token-usage] ... error="..."`,
-  `[ai-runtime] ... stream ended early` or the scenario route's fallback log.
-  OpenRouter's moderation error carries the flagged player text in
-  `metadata.flagged_input`, and `metadata.raw` can carry the upstream
-  provider's body, so everything from `metadata` (or a bare `flagged_input`)
-  to the end of the line becomes `<redacted>`.
-- `scenarioTitle` and the session-token prefix in the scenario route's
-  telemetry warning become `<redacted>`.
+The backend writes each record on one line, through
+[backend/src/lib/log-line.ts](../../../backend/src/lib/log-line.ts): an event
+name and a JSON object of fields picked for the log (names, codes, counts,
+timings). One line matters because the container runtime splits output on
+newlines and Alloy ships and redacts each piece on its own, so a value
+printed across lines would escape a rule keyed on the line that names it.
+The records carry no chat text, scenario text, client IP or AI provider
+response body:
+
+- `[token-usage]` lines carry route, model, token counts and latency; a
+  failed call adds the HTTP status and the provider's own error code and
+  message, never the rest of the body (OpenRouter's moderation refusal puts
+  the flagged player text in `metadata.flagged_input`).
+- An error that can wrap a provider response is logged by class name and
+  stage timings only, plus stack frames without the message line where
+  Sentry cannot report. Storage, Redis and filesystem errors also carry a
+  one-line message of at most 200 characters.
+- Request logging is off.
+
+Alloy then rewrites on the node, as a second line of defence for a log call
+that regresses or a framework that prints on its own:
+
+- In the app namespace, a line that starts with whitespace or a quote is
+  dropped. It continues a record printed across lines (an inspected object,
+  a stack, a quoted string), and would reach Loki without the field name
+  that marks it.
+- Everything from `metadata` (or a bare `flagged_input`) to the end of the
+  line becomes `<redacted>`.
+- `scenarioTitle` and a session-token prefix, inspected or JSON, become
+  `<redacted>`.
 - Every IPv4 and IPv6 address, in any namespace, becomes `<ipv4>` or
   `<ipv6>`.
 
 `[token-usage]` usage lines match none of these and arrive unchanged, so
 dashboards can parse them. `make test-oci-observability` renders the chart and
 runs its pod-log pipeline in the pinned Alloy over
-[scripts/fixtures/oci-observability-logs.tsv](../../../scripts/fixtures/oci-observability-logs.tsv):
-a line that should be redacted, kept or dropped and is not fails it.
+[scripts/fixtures/oci-observability-logs.tsv](../../../scripts/fixtures/oci-observability-logs.tsv),
+multiline records included: a line that should be redacted, kept or dropped
+and is not fails it.
 
 ## Profile and runtime auth
 
