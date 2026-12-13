@@ -8,7 +8,7 @@
 
 - [ARO Support Lifecycle & Release Calendar](https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle)
 - [ARO Support Policies](https://learn.microsoft.com/en-us/azure/openshift/support-policies-v4)
-- [OpenShift Container Platform Documentation](https://docs.openshift.com/container-platform/4.18/welcome/index.html)
+- [OpenShift Container Platform Documentation](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/)
 - [Red Hat Knowledge Base](https://access.redhat.com/knowledgebase)
 
 ## Cluster Availability & Health
@@ -24,7 +24,7 @@
   2. **Restore from etcd backup:** Use `cluster-restore.sh` to restore etcd from a prior backup. Requires at least one healthy master host.
   3. After recovery, return to a three-node configuration by deleting and re-creating any offline nodes. A new revision is forced and etcd automatically scales up.
 - **References:**
-  - [OpenShift 4.18 Docs: Quorum Restoration](https://docs.openshift.com/container-platform/4.18/backup_and_restore/control_plane_backup_and_restore/disaster_recovery/quorum-restoration.html)
+  - [OpenShift 4.21 Docs: Restoring etcd quorum for high availability clusters](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/administer-dr_restoring_etcd_quorum_ha)
   - [OpenShift Examples: Lost Quorum](https://examples.openshift.pub/control-plane/lost-quorum/)
 
 ### Missing Master Node / Disturbed Indexing
@@ -56,7 +56,7 @@
 
 - **References:**
   - [Machine API Operator Troubleshooting](https://github.com/openshift/machine-api-operator/blob/main/docs/user/TroubleShooting.md)
-  - [OpenShift 4.18 Docs: Troubleshooting Control Plane Machine Set](https://docs.openshift.com/container-platform/4.18/machine_management/control_plane_machine_management/cpmso-troubleshooting.html)
+  - [OpenShift 4.21 Docs: Checking the control plane machine set custom resource state](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/troubleshoot-cpmso_checking_status_troubleshoot)
 
 ### Kube-apiserver Hard Down
 
@@ -229,8 +229,8 @@
   3. **Verify:** `oc get openshiftapiserver -o=jsonpath='{range .items[0].status.conditions[?(@.type=="Encrypted")]}{.reason}{"\n"}{.message}{"\n"}'`
   4. **Rescan:** `oc annotate compliancescans/<scan_name> compliance.openshift.io/rescan=`
 - **References:**
-  - [Red Hat: Encrypting etcd data](https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/security_and_compliance/encrypting-etcd)
-  - [Red Hat: Compliance Operator](https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/security_and_compliance/compliance-operator)
+  - [Red Hat: Enable etcd encryption](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/secure-enabling_etcd_encryption)
+  - [Red Hat: Scan and remediate compliance issues with the Compliance Operator](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/secure-scan_and_remediate_compliance_issues_by_using_the_compliance_operator_con)
 
 ### Image Pull Errors (arosvc unreachable)
 
@@ -281,7 +281,7 @@
 - **Version:** Unknown
 - **Symptoms:** Customer unable to log in to the cluster.
 - **Root Cause:** The customer knowingly changed the cluster egressIP to an incorrect one, breaking the return path for API server traffic or authentication flows.
-- **Technical Details:** If the `egressIPs` parameter is set on a NetNamespace but no node hosts that egress IP address, **all egress traffic from that namespace is silently dropped**. If a broad or incorrect `namespaceSelector` accidentally matches OpenShift system namespaces (e.g., `openshift-authentication`, `openshift-kube-apiserver`), it can reroute critical API server and OAuth traffic through the egress IP path, breaking cluster communications and login.
+- **Technical Details:** On OVN-Kubernetes (the only network plugin from 4.17) an `EgressIP` object selects namespaces and pods by label and is hosted only on nodes labelled `k8s.ovn.org/egress-assignable`. On OpenShift SDN (4.16 and older) an `egressIPs` value on a NetNamespace that no node hosts silently dropped all egress traffic from that namespace. If a broad or incorrect `namespaceSelector` accidentally matches OpenShift system namespaces (e.g., `openshift-authentication`, `openshift-kube-apiserver`), it can reroute critical API server and OAuth traffic through the egress IP path, breaking cluster communications and login.
 - **Key risks:**
   - Do not create egress rules with broad label selectors that force all namespaces to use the same outbound IP — this can crash the hosting node during high traffic.
   - An error in a label selector can change the outbound IP for many namespaces at once.
@@ -289,13 +289,12 @@
 - **Diagnostic Commands:**
 
   ```bash
-  oc get egressip
-  oc get netnamespace <namespace> -o yaml  # For OpenShift SDN
-  oc get hostsubnet -o yaml  # Check egress IP assignments on nodes
+  oc get egressip -o yaml  # status.items shows which node hosts each egress IP
+  oc get nodes -l k8s.ovn.org/egress-assignable  # nodes allowed to host egress IPs
   ```
 
 - **References:**
-  - [Red Hat: Configuring egress IPs (OVN-Kubernetes)](https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/ovn-kubernetes_network_plugin/configuring-egress-ips-ovn)
+  - [Red Hat: Egress IP address architectural design and implementation](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/networking-nw_egress_ips_about)
   - [Red Hat Solution 7005481: How to validate EgressIP is working](https://access.redhat.com/solutions/7005481)
 
 ### Master Node Deleted
@@ -352,7 +351,7 @@
 - **Technical Details:** The `MachineHealthCheckUnterminatedShortCircuit` alert fires when `mapi_machinehealthcheck_short_circuit == 1`. Known bugs (OCPBUGS-4725, OCPBUGS-8286) cause this alert to fire spuriously — the `mapi_machinehealthcheck_short_circuit` Prometheus metric fails to properly reconcile and remove MachineHealthChecks that have been deleted. Short-circuiting is controlled by the `maxUnhealthy` field: if not set, it defaults to 100% and machines are remediated regardless of cluster state.
 - **References:**
   - [OCPBUGS-4725](https://issues.redhat.com/browse/OCPBUGS-4725)
-  - [Red Hat: Deploying Machine Health Checks](https://docs.openshift.com/container-platform/4.18/machine_management/deploying-machine-health-checks.html)
+  - [Red Hat: About machine health checks](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/administer-machine_health_checks_about_2)
 
 ### HighOverallControlPlaneMemory (Recurring)
 
@@ -374,18 +373,21 @@
   oc get pods -n openshift-dns
   oc get dns.operator/default -o yaml
   oc logs -n openshift-dns <coredns-pod>
-  # Test DNS from inside a pod:
-  oc debug node/<node> -- nslookup kubernetes.default.svc.cluster.local
+  # Test DNS from inside a pod (a node debug shell uses the node's dnsmasq, not CoreDNS):
+  oc exec <pod> -- nslookup kubernetes.default.svc.cluster.local
+  oc exec <pod> -- nslookup example.com
+  # The upstream the node's dnsmasq forwards to
+  oc debug node/<node> -- chroot /host cat /etc/resolv.conf.dnsmasq
   ```
 
 - **Resolution Options:**
   - Configure per-zone DNS forwarding in the DNS Operator to bypass problematic upstream resolvers.
-  - Ensure EgressNetworkPolicy allows DNS traffic (both UDP and TCP).
+  - Ensure the cluster subnets' NSG and any egress firewall allow UDP and TCP port 53 to the upstream DNS servers.
   - Tune CoreDNS cache duration to reduce upstream load.
 - **References:**
   - [Red Hat Solution 3804501: Troubleshooting OCP 4 DNS](https://access.redhat.com/solutions/3804501)
   - [Red Hat Solution 7015390: CoreDNS SERVFAIL Timeouts on ARO](https://access.redhat.com/solutions/7015390)
-  - [Red Hat: DNS Operator in OpenShift](https://docs.openshift.com/container-platform/4.18/networking/dns-operator.html)
+  - [Red Hat: DNS Operator in OpenShift](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/discover-cluster_dns_operator)
 
 ### api-int Unreachable / Live Migration
 
@@ -438,4 +440,4 @@
 - **References:**
   - [Red Hat Solution 7057169: Limited Live Migration from SDN to OVN-Kubernetes](https://access.redhat.com/solutions/7057169)
   - [Red Hat Solution 7005009: Migration breaks EgressNetworkPolicy](https://access.redhat.com/solutions/7005009)
-  - [OpenShift 4.18 Docs: Migrating from OpenShift SDN](https://docs.openshift.com/container-platform/4.18/networking/ovn_kubernetes_network_provider/migrate-from-openshift-sdn.html)
+  - [Azure Red Hat OpenShift: OpenShift SDN to OVN-Kubernetes migration](https://learn.microsoft.com/en-us/azure/openshift/howto-sdn-to-ovn)

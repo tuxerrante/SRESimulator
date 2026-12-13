@@ -287,6 +287,13 @@ describe("commandRouter", () => {
         exitCode: 0,
         mode: "mock",
       });
+      // The mock follows the session platform and the stored scenario's
+      // cluster version, so its kubelets match that scenario.
+      expect(mocks.generateMockCommandOutput).toHaveBeenCalledWith(
+        "oc get pods",
+        "oc",
+        { platform: "aro-classic", clusterVersion: "4.19.0" },
+      );
       expect(mocks.sessionGet).toHaveBeenCalledTimes(1);
       expect(mocks.sessionGet).toHaveBeenCalledWith(sessionToken);
     } finally {

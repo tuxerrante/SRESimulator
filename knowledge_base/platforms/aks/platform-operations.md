@@ -17,7 +17,12 @@ rather than direct control plane mutations.
 
 - `kubectl get pods` or `kubectl describe pod` exposing image pull failures.
 - CoreDNS timeouts after outbound or egress path changes.
-- Node pool upgrades that deadlock on disruption budgets and placement limits.
+- Node pool upgrades that fail with `UpgradeFailed` when a PodDisruptionBudget
+  allows zero disruptions: the drain gives up after the drain timeout (30
+  minutes by default) and leaves the pool `Failed` on mixed versions.
+- From Kubernetes 1.37, node pools without an explicit LocalDNS profile default
+  to LocalDNS `Preferred`, which changes the workload DNS path and needs TCP as
+  well as UDP port 53 to custom DNS servers.
 
 ## Command vocabulary
 

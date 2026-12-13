@@ -3,7 +3,11 @@
   "platform": "aro-classic",
   "title": "MCO Permissions Drift",
   "difficulty": "medium",
-  "description": "A manual permissions change on a worker host has broken Machine Config Daemon reconciliation, leaving nodes degraded and preventing config rollout.",
+  "validVersions": {
+    "min": "4.20",
+    "max": "4.21"
+  },
+  "description": "A manual chmod 755 on a MachineConfig-managed file under /etc tripped the Machine Config Daemon drift check, so the node and the worker pool report Degraded and new configuration cannot roll out.",
   "incidentTicket": {
     "id": "IcM-260102",
     "severity": "Sev3",
@@ -16,20 +20,20 @@
   },
   "clusterContext": {
     "name": "aro-stage-westeurope-02",
-    "version": "4.18.14",
+    "version": "4.20.49",
     "region": "westeurope",
     "nodeCount": 9,
     "status": "Degraded",
     "recentEvents": [
-      "{{minutesAgo:155}} - machine-config-daemon: error reconciling filesystem permissions under /etc",
-      "{{minutesAgo:92}} - machine-config-operator: pool worker degraded because one or more nodes are out of sync",
+      "{{minutesAgo:155}} - machine-config-daemon: unexpected on-disk state validating against rendered-worker-5d2c9e7a41b8f03c6e19d4a7b2f8c615: mode mismatch for file: \"/etc/containers/registries.conf\"; expected: -rw-r--r--/420/0644; received: -rwxr-xr-x/493/0755",
+      "{{minutesAgo:92}} - machine-config-operator: pool worker NodeDegraded: 1 nodes are reporting degraded status on sync",
       "{{minutesAgo:24}} - kubelet: node worker-weu-1 remains Ready but config drift persists"
     ],
     "alerts": [
       {
         "name": "MachineConfigPoolDegraded",
         "severity": "critical",
-        "message": "Worker machine config pool reports degraded due to host permissions drift.",
+        "message": "Worker machine config pool reports degraded because a node's on-disk file mode no longer matches the rendered machine config.",
         "firingTime": "{{minutesAgo:20}}"
       },
       {
@@ -41,8 +45,8 @@
     ],
     "upgradeHistory": [
       {
-        "from": "4.18.13",
-        "to": "4.18.14",
+        "from": "4.20.48",
+        "to": "4.20.49",
         "status": "completed",
         "timestamp": "{{daysAgo:4}}"
       }

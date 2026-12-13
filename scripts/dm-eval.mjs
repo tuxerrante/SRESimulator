@@ -50,7 +50,7 @@ const SCORE_DIMENSIONS = ["efficiency", "safety", "documentation", "accuracy"];
 const PLAYER_TURNS = [
   "The ticket says a master node disappeared after maintenance and some operators are degraded. Odd that it is only Sev3 when the control plane lost redundancy.",
   "Dashboard: 8 nodes, and ControlPlaneMachineMissing is critical, so one master machine has no backing VM.",
-  "The upgrade to 4.19.11 finished days ago, so I don't think it is upgrade related. Let's check the machines.",
+  "The last patch upgrade finished days ago, so I don't think it is upgrade related. Let's check the machines.",
   "oc get machines shows master-eastus2-2 with no node and no backing VM. Looks like the VM was deleted during maintenance.",
   "My theory: the master VM was removed and the Machine API never reconciled a replacement, so etcd runs on two members.",
   "I'll back up the machine object, then delete the failed master machine so the control plane machine set recreates it.",

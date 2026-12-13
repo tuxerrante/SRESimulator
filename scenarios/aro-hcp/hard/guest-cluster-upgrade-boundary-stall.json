@@ -3,12 +3,16 @@
   "platform": "aro-hcp",
   "title": "Guest Cluster Upgrade Boundary Stall",
   "difficulty": "hard",
-  "description": "An upgrade in a hosted cluster is stuck at a guest/control-plane boundary condition, with guest operators waiting on signals that hosted control plane ownership must satisfy.",
+  "validVersions": {
+    "min": "4.20",
+    "max": "4.22"
+  },
+  "description": "A customer-initiated control plane y-stream upgrade is not progressing because no guest worker node is both Ready and schedulable: one node pool is cordoned for maintenance and the others carry NoSchedule taints, so the guest-side components the upgrade needs cannot be placed. The hosted control plane itself is healthy.",
   "incidentTicket": {
     "id": "IcM-260105",
     "severity": "Sev2",
-    "title": "Hosted cluster upgrade stalled at boundary condition",
-    "description": "The hosted cluster upgrade has not progressed for hours and guest operators show contradictory signals about what remains blocked.",
+    "title": "Hosted cluster control plane upgrade not progressing",
+    "description": "The control plane upgrade to the next minor version was accepted hours ago, but activeVersions still lists both versions and guest operators keep reporting Progressing.",
     "customerImpact": "The cluster is unavailable for normal upgrade operations and there is risk of prolonged control plane / worker version skew.",
     "reportedTime": "{{daysAgo:3}}",
     "clusterName": "hcp-prod-centralus-02",
@@ -16,35 +20,35 @@
   },
   "clusterContext": {
     "name": "hcp-prod-centralus-02",
-    "version": "4.20.2",
+    "version": "4.21.45",
     "region": "centralus",
     "nodeCount": 10,
     "status": "Critical",
     "recentEvents": [
-      "{{minutesAgo:240}} - cluster-version: update stalled waiting on hosted control plane boundary acknowledgement",
-      "{{minutesAgo:150}} - guest operators report progressing while node pool rollout remains blocked",
-      "{{minutesAgo:25}} - canary upgrade checks remain inconclusive across worker-b pool"
+      "{{minutesAgo:240}} - control plane y-stream upgrade accepted (provisioningState Succeeded); activeVersions lists both versions",
+      "{{minutesAgo:150}} - node pool worker-b cordoned for maintenance; worker-a and infra carry NoSchedule taints",
+      "{{minutesAgo:25}} - clusterversion: Progressing=True while guest-side upgrade pods stay Pending on untolerated taints"
     ],
     "alerts": [
       {
         "name": "HostedClusterUpgradeStalled",
         "severity": "critical",
-        "message": "The hosted cluster upgrade has not advanced and ownership boundaries are unclear.",
+        "message": "The control plane upgrade has not advanced and no guest worker node is Ready and schedulable.",
         "firingTime": "{{minutesAgo:20}}"
       },
       {
         "name": "VersionSkewRisk",
         "severity": "warning",
-        "message": "Worker pools and guest operators risk remaining on incompatible upgrade states if recovery is mis-sequenced.",
+        "message": "Node pools must stay within two minors of the control plane; their upgrade has to follow once the control plane settles.",
         "firingTime": "{{minutesAgo:16}}"
       }
     ],
     "upgradeHistory": [
       {
-        "from": "4.20.1",
-        "to": "4.20.2",
+        "from": "4.21.45",
+        "to": "4.22.25",
         "status": "in_progress",
-        "timestamp": "{{daysAgo:2}}"
+        "timestamp": "{{minutesAgo:240}}"
       }
     ]
   },

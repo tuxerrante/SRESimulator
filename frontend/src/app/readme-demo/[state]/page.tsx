@@ -16,6 +16,9 @@ import {
   FileText,
   Crosshair,
 } from "lucide-react";
+import { PLATFORM_VERSION_WINDOWS } from "@shared/platform-versions";
+
+const DEMO_UPGRADE = PLATFORM_VERSION_WINDOWS["aro-classic"].sampleUpgrade;
 
 type DemoState = "overview" | "dashboard" | "guide" | "chat" | "score";
 
@@ -279,7 +282,7 @@ function DashboardSnapshot() {
         </h3>
         <div className="grid grid-cols-2 gap-2">
           <Card label="Name" value="aro-easy-mock" />
-          <Card label="Version" value="4.19.9" />
+          <Card label="Version" value={DEMO_UPGRADE.to} />
           <Card label="Region" value="eastus" />
           <Card label="Nodes" value="6" />
           <Card label="Status" value="Degraded (mock)" className="col-span-2" valueClass="text-red-400" />
@@ -320,9 +323,9 @@ function DashboardSnapshot() {
         </h3>
         <div className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs">
           <div className="flex items-center gap-2">
-            <span className="font-mono text-zinc-400">4.19.8</span>
+            <span className="font-mono text-zinc-400">{DEMO_UPGRADE.from}</span>
             <span className="text-zinc-600">&rarr;</span>
-            <span className="font-mono text-zinc-300">4.19.9</span>
+            <span className="font-mono text-zinc-300">{DEMO_UPGRADE.to}</span>
             <span className="ml-auto rounded bg-emerald-600/20 px-1.5 py-0.5 font-medium text-emerald-400">
               completed
             </span>

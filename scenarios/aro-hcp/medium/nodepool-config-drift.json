@@ -3,12 +3,16 @@
   "platform": "aro-hcp",
   "title": "NodePool Config Drift",
   "difficulty": "medium",
-  "description": "A guest-cluster node pool was updated with an unsupported setting, causing rollouts to stall while workloads see uneven scheduling and degraded pool health.",
+  "validVersions": {
+    "min": "4.20",
+    "max": "5.0"
+  },
+  "description": "A taint update on a guest-cluster node pool applied only to nodes created after the change, so worker-b now mixes untainted and NoSchedule nodes; workloads without a toleration crowd onto the older nodes or stay Pending after a scale-out.",
   "incidentTicket": {
     "id": "IcM-260104",
     "severity": "Sev3",
-    "title": "Hosted cluster node pool rollout stalled after config change",
-    "description": "A worker node pool in the hosted cluster began cycling after a configuration update and now shows mixed readiness.",
+    "title": "Hosted cluster workloads pending after node pool scale-out",
+    "description": "After a node pool configuration change and a scale-out, the new worker-b nodes accept no application pods and some workloads stay Pending.",
     "customerImpact": "Some workloads remain pending or rescheduled unevenly while the guest cluster attempts to reconcile node pool state.",
     "reportedTime": "{{daysAgo:2}}",
     "clusterName": "hcp-stage-westeurope-03",
@@ -16,33 +20,33 @@
   },
   "clusterContext": {
     "name": "hcp-stage-westeurope-03",
-    "version": "4.20.1",
+    "version": "4.22.25",
     "region": "westeurope",
     "nodeCount": 8,
     "status": "Degraded",
     "recentEvents": [
-      "{{minutesAgo:160}} - nodepool/worker-b: rollout paused after the NodePool controller rejected an unsupported setting",
-      "{{minutesAgo:55}} - scheduler: several workloads remain pending because one pool is unschedulable",
-      "{{minutesAgo:15}} - hosted cluster worker rollout remains paused while guest workloads rebalance"
+      "{{minutesAgo:160}} - nodepool/worker-b: taints updated to dedicated=batch:NoSchedule; existing nodes keep their previous taints",
+      "{{minutesAgo:55}} - nodepool/worker-b: autoscaler added 2 nodes that carry the new NoSchedule taint",
+      "{{minutesAgo:15}} - scheduler: 0/8 nodes are available: 2 node(s) had untolerated taint {dedicated: batch}, 6 Insufficient cpu"
     ],
     "alerts": [
       {
-        "name": "NodePoolRolloutStalled",
+        "name": "KubeDeploymentReplicasMismatch",
         "severity": "critical",
-        "message": "A hosted cluster node pool is not converging after a configuration drift event.",
+        "message": "Deployment replicas stay below the desired count because the newest node pool nodes reject untolerated pods.",
         "firingTime": "{{minutesAgo:12}}"
       },
       {
         "name": "WorkloadSchedulingSkew",
         "severity": "warning",
-        "message": "Guest workloads are over-concentrated on one worker pool while another remains unavailable.",
+        "message": "Guest workloads are over-concentrated on the older worker-b nodes while the new ones stay empty.",
         "firingTime": "{{minutesAgo:9}}"
       }
     ],
     "upgradeHistory": [
       {
-        "from": "4.20.0",
-        "to": "4.20.1",
+        "from": "4.22.24",
+        "to": "4.22.25",
         "status": "completed",
         "timestamp": "{{daysAgo:6}}"
       }

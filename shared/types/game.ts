@@ -1,3 +1,4 @@
+import type { VersionRange } from "../platform-versions";
 import type { PlatformContext, PlatformId } from "./platform";
 
 export type Difficulty = "easy" | "medium" | "hard";
@@ -11,6 +12,13 @@ export interface Scenario {
   incidentTicket: IncidentTicket;
   clusterContext: ClusterContext;
   platformContext?: PlatformContext;
+  /**
+   * Minors on which this scenario's failure mode and commands hold. Required
+   * for catalog scenarios and checked at load time against the platform
+   * window in shared/platform-versions.ts; generated scenarios use the whole
+   * platform window instead.
+   */
+  validVersions?: VersionRange;
 }
 
 export interface IncidentTicket {

@@ -3,7 +3,11 @@
   "platform": "aro-classic",
   "title": "Etcd Quorum Loss",
   "difficulty": "hard",
-  "description": "A disruptive power event has left the control plane in a split state. Multiple etcd members are unhealthy, leader elections are thrashing, and API availability is collapsing under repeated retries.",
+  "validVersions": {
+    "min": "4.20",
+    "max": "4.21"
+  },
+  "description": "A disruptive power event has left the control plane in a split state. One etcd member never rejoined and a second keeps dropping out, so quorum is lost whenever both are away, leader elections are thrashing, and API availability is collapsing under repeated retries.",
   "incidentTicket": {
     "id": "IcM-241305",
     "severity": "Sev2",
@@ -16,7 +20,7 @@
   },
   "clusterContext": {
     "name": "aro-prod-centralus-03",
-    "version": "4.20.3",
+    "version": "4.20.49",
     "region": "centralus",
     "nodeCount": 12,
     "status": "Critical",
@@ -27,22 +31,22 @@
     ],
     "alerts": [
       {
-        "name": "EtcdMembersDown",
+        "name": "etcdMembersDown",
         "severity": "critical",
-        "message": "Two etcd members are unhealthy and quorum is no longer stable.",
+        "message": "One etcd member is down and a second keeps dropping out; quorum is lost each time both are unavailable.",
         "firingTime": "{{minutesAgo:22}}"
       },
       {
-        "name": "KubeAPILatencyHigh",
+        "name": "KubeAPIErrorBudgetBurn",
         "severity": "critical",
-        "message": "API server latency remains above the critical SLO band while leader elections continue.",
+        "message": "The API server is burning its error budget while etcd leader elections continue.",
         "firingTime": "{{minutesAgo:15}}"
       }
     ],
     "upgradeHistory": [
       {
-        "from": "4.20.2",
-        "to": "4.20.3",
+        "from": "4.20.48",
+        "to": "4.20.49",
         "status": "completed",
         "timestamp": "{{daysAgo:7}}"
       }

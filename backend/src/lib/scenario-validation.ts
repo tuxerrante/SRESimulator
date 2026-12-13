@@ -1,3 +1,8 @@
+import {
+  formatVersionRange,
+  isVersionInRange,
+  type VersionRange,
+} from "../../../shared/platform-versions";
 import type { Scenario } from "../../../shared/types/game";
 import type {
   PlatformContext,
@@ -179,6 +184,27 @@ export function getPlatformContentViolation(
       pattern.test(content),
     )?.label ?? null
   );
+}
+
+/**
+ * Names the first version a scenario shows (cluster version or an upgrade
+ * history endpoint) whose minor lies outside `range`, or null when all fit.
+ */
+export function getVersionRangeViolation(
+  clusterContext: Pick<Scenario["clusterContext"], "version" | "upgradeHistory">,
+  range: VersionRange,
+): string | null {
+  const shown = [
+    { field: "clusterContext.version", version: clusterContext.version },
+    ...clusterContext.upgradeHistory.flatMap((event, index) => [
+      { field: `clusterContext.upgradeHistory[${index}].from`, version: event.from },
+      { field: `clusterContext.upgradeHistory[${index}].to`, version: event.to },
+    ]),
+  ];
+  const outside = shown.find(({ version }) => !isVersionInRange(version, range));
+  return outside
+    ? `${outside.field} ${outside.version} is outside ${formatVersionRange(range)}`
+    : null;
 }
 
 export function isScenario(value: unknown): value is Scenario {

@@ -1,10 +1,17 @@
 import { constants } from "fs";
 import { access, readdir, readFile } from "fs/promises";
 import { join, resolve } from "path";
+import {
+  PLATFORM_VERSION_WINDOWS,
+  formatVersionRange,
+  isRangeWithin,
+  type VersionRange,
+} from "../../../shared/platform-versions";
 import type { Difficulty, Scenario } from "../../../shared/types/game";
 import { PLATFORM_IDS, type PlatformId } from "../../../shared/types/platform";
 import {
   getPlatformContentViolation,
+  getVersionRangeViolation,
   isPlatformContextForPlatform,
 } from "./scenario-validation";
 import { utcOffsetMinutes } from "./sim-clock";
@@ -180,6 +187,40 @@ function assertScenarioTemplate(
       event.timestamp,
       `clusterContext.upgradeHistory[${index}].timestamp`,
     );
+  }
+
+  const validVersions = value.validVersions;
+  if (
+    !isRecord(validVersions) ||
+    typeof validVersions.min !== "string" ||
+    typeof validVersions.max !== "string"
+  ) {
+    throw invalidCatalog(
+      `Catalog scenario ${filePath} must declare validVersions with string min and max minors`,
+    );
+  }
+  // A scenario range is a plain interval. Any other key (such as a minors
+  // list) would be ignored, so it is refused rather than silently dropped.
+  const extraKeys = Object.keys(validVersions).filter((key) => key !== "min" && key !== "max");
+  if (extraKeys.length > 0) {
+    throw invalidCatalog(
+      `Catalog scenario ${filePath} validVersions accepts only min and max, not ${extraKeys.join(", ")}`,
+    );
+  }
+  const range: VersionRange = { min: validVersions.min, max: validVersions.max };
+  const window = PLATFORM_VERSION_WINDOWS[platform];
+  if (!isRangeWithin(range, window)) {
+    throw invalidCatalog(
+      `Catalog scenario ${filePath} validVersions ${formatVersionRange(range)} must lie inside the supported ${platform} window ${formatVersionRange(window)}`,
+    );
+  }
+  // The scenario range is an interval; the window also rejects unlisted
+  // minors between its bounds, such as a minor past the last 4.x release.
+  const shown = clusterContext as unknown as Scenario["clusterContext"];
+  const versionViolation =
+    getVersionRangeViolation(shown, range) ?? getVersionRangeViolation(shown, window);
+  if (versionViolation) {
+    throw invalidCatalog(`Catalog scenario ${filePath}: ${versionViolation}`);
   }
 
   if (value.platformContext !== undefined) {

@@ -3,7 +3,11 @@
   "platform": "aks",
   "title": "CoreDNS Egress Break",
   "difficulty": "medium",
-  "description": "An outbound networking change has broken DNS resolution from CoreDNS, creating broad but diagnosable service lookup failures across the cluster.",
+  "validVersions": {
+    "min": "1.35",
+    "max": "1.36"
+  },
+  "description": "An egress change on the firewall path stopped DNS traffic from reaching the custom DNS servers configured on the virtual network, so CoreDNS upstream forwarding times out and service lookups fail across the cluster.",
   "incidentTicket": {
     "id": "IcM-260107",
     "severity": "Sev3",
@@ -16,14 +20,14 @@
   },
   "clusterContext": {
     "name": "aks-stage-northeurope-02",
-    "version": "1.31.2",
+    "version": "1.35.9",
     "region": "northeurope",
     "nodeCount": 9,
     "status": "Degraded",
     "recentEvents": [
-      "{{minutesAgo:150}} - coredns: upstream queries timing out toward external resolver",
+      "{{minutesAgo:150}} - coredns: upstream queries timing out toward the custom virtual network DNS server",
       "{{minutesAgo:62}} - kubelet: readiness probes failing for services that depend on DNS resolution",
-      "{{minutesAgo:14}} - cluster network team notes egress path change before error burst"
+      "{{minutesAgo:14}} - cluster network team notes a firewall rule change on the egress path before the error burst"
     ],
     "alerts": [
       {
@@ -41,8 +45,8 @@
     ],
     "upgradeHistory": [
       {
-        "from": "1.31.1",
-        "to": "1.31.2",
+        "from": "1.35.7",
+        "to": "1.35.9",
         "status": "completed",
         "timestamp": "{{daysAgo:5}}"
       }

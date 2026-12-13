@@ -8,7 +8,7 @@
 
 - [ARO Support Lifecycle & Release Calendar](https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle)
 - [ARO Support Policies](https://learn.microsoft.com/en-us/azure/openshift/support-policies-v4)
-- [OpenShift Container Platform Documentation](https://docs.openshift.com/container-platform/4.18/welcome/index.html)
+- [OpenShift Container Platform Documentation](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/)
 - [Red Hat Knowledge Base](https://access.redhat.com/knowledgebase)
 
 Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub issues, Red Hat Knowledge Base, and community blog posts. Each entry is documented with injection methods for reproducing in a local cluster.
@@ -90,44 +90,57 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
 ### DNS Resolution Failure from Pods
 
 - **Difficulty:** Medium
-- **Symptoms:** Pods cannot resolve external DNS names. `nslookup` from inside pods returns `SERVFAIL` or times out. CoreDNS pods may be running but returning errors. Cluster-internal DNS (service names) may still work.
-- **Root Cause:** CoreDNS forward plugin sends external queries upstream (node's `/etc/resolv.conf`). If upstream DNS is unreachable, misconfigured, or blocked by an EgressNetworkPolicy (especially a `deny 0.0.0.0/0` rule), all external DNS resolution fails. CoreDNS has a 6-second timeout; if a forwarded request is lost, it responds with SERVFAIL for that name/type for 40 seconds due to dnsmasq queueing.
+- **Symptoms:** Pods cannot resolve external names: `nslookup` of a public name returns `SERVFAIL` or times out, while cluster names such as `kubernetes.default.svc.cluster.local` still resolve. The `dns-default` pods in `openshift-dns` stay Running, but their logs show forward errors for the external names, such as `read udp <pod-ip>:<port>-><upstream-ip>:53: i/o timeout`.
+- **Root Cause:** CoreDNS (the `dns-default` DaemonSet, on the pod network with `dnsPolicy: Default`) answers the cluster domain itself and forwards every other name to the upstreams in the node's `/etc/resolv.conf`. On ARO each node runs dnsmasq, which forwards to the DNS servers the virtual network hands out by DHCP: a custom DNS server when one is set on the VNet. A network security group on the master and worker subnets, or a firewall on their egress route, that stops UDP and TCP port 53 to that server makes every forwarded query time out, while names in the cluster domain keep resolving because CoreDNS never forwards them.
 - **Fix:**
-  1. Verify upstream DNS connectivity from CoreDNS pods (both TCP and UDP)
-  2. Check EgressNetworkPolicy isn't blocking DNS traffic
-  3. Configure per-zone DNS forwarding in the DNS Operator
-  4. Ensure firewall allows UDP/TCP port 53 outbound
+  1. Read the upstream the nodes forward to: `oc debug node/<node> -- chroot /host cat /etc/resolv.conf.dnsmasq`
+  2. Check the NSGs with IP flow verify: `az network watcher test-ip-flow -g <cluster-resource-group> --vm <node-vm> --direction Outbound --protocol UDP --local <node-ip>:* --remote <dns-ip>:53` (repeat with `--protocol TCP`). A denied result names the NSG rule. IP flow verify only evaluates NSG and Virtual Network Manager admin rules, so an allowed result does not clear a firewall on the egress path
+  3. Check the egress path: `az network nic show-effective-route-table -g <cluster-resource-group> -n <node-nic>` and find the route that matches `<dns-ip>`. A `VirtualAppliance` next hop means the queries cross Azure Firewall or another appliance; in the firewall's network rule log (`AZFWNetworkRule`, collected only once a diagnostic setting sends it to Log Analytics) a `Deny` for `<dns-ip>` on port 53 names the policy, rule collection and rule
+  4. Allow UDP and TCP port 53 from the master and worker subnets to the DNS server in the cluster's preconfigured NSG or the firewall policy, and remove the deny rule
+  5. Keep NSG deny rules away from traffic between the master and worker subnets, which breaks the cluster outright
 - **Diagnostic Commands:**
 
   ```bash
   oc get pods -n openshift-dns
   oc get dns.operator/default -o yaml
-  oc logs -n openshift-dns <coredns-pod>
-  # Test from a pod:
-  oc exec <pod> -- nslookup google.com
+  oc logs -n openshift-dns ds/dns-default -c dns
+  # From a pod: the cluster name resolves, the external name does not
+  oc exec <pod> -- nslookup kubernetes.default.svc.cluster.local
+  oc exec <pod> -- nslookup example.com
+  # The upstream the node's dnsmasq forwards to
+  oc debug node/<node> -- chroot /host cat /etc/resolv.conf.dnsmasq
   ```
 
-- **Injection Method:**
-  1. Apply an EgressNetworkPolicy that blocks all outbound traffic:
+  When the effective route to the DNS server goes through Azure Firewall, its network rule log shows the verdict:
 
-     ```yaml
-     apiVersion: network.openshift.io/v1
-     kind: EgressNetworkPolicy
-     metadata:
-       name: block-all-egress
-     spec:
-       egress:
-         - type: Deny
-           to:
-             cidrSelector: 0.0.0.0/0
+  ```kusto
+  AZFWNetworkRule
+  | where DestinationIp == "<dns-ip>" and DestinationPort == 53
+  | summarize count() by Action, Protocol, Policy, RuleCollection, Rule
+  ```
+
+- **Injection Method:** (lab cluster only)
+  1. Use a cluster created with `--enable-preconfigured-nsg` whose VNet points at a custom DNS server, so you own the NSG on the cluster subnets.
+  2. Add an outbound deny for port 53 (UDP and TCP) to that server, from the master and worker subnets:
+
+     ```bash
+     az network nsg rule create -g <vnet-resource-group> --nsg-name <cluster-nsg> \
+       -n deny-dns-upstream --priority 100 --direction Outbound --access Deny \
+       --protocol '*' --source-address-prefixes <master-subnet-cidr> <worker-subnet-cidr> \
+       --destination-address-prefixes <dns-ip> --destination-port-ranges 53
      ```
 
-  2. External DNS resolution from pods in that namespace fails immediately
-  3. Note: This also blocks access to the OpenShift API servers
+  3. External lookups from pods return `SERVFAIL` or time out while cluster names keep resolving. The nodes lose external name resolution too, so image pulls by public registry name start failing: delete the rule after the exercise.
 
 - **References:**
   - [Red Hat Solution 3804501: Troubleshooting OCP 4 DNS](https://access.redhat.com/solutions/3804501)
   - [Red Hat Solution 7015390: CoreDNS SERVFAIL Timeouts on ARO](https://access.redhat.com/solutions/7015390)
+  - [Azure Red Hat OpenShift: Configure a custom DNS resolver](https://learn.microsoft.com/en-us/azure/openshift/howto-custom-dns)
+  - [Azure Red Hat OpenShift: Bring your own NSG](https://learn.microsoft.com/en-us/azure/openshift/howto-bring-nsg)
+  - [Azure Network Watcher: IP flow verify overview](https://learn.microsoft.com/en-us/azure/network-watcher/ip-flow-verify-overview)
+  - [Azure Virtual Network: Diagnose a VM routing problem (effective routes)](https://learn.microsoft.com/en-us/azure/virtual-network/diagnose-network-routing-problem)
+  - [Azure Firewall: Monitor Azure Firewall (structured logs)](https://learn.microsoft.com/en-us/azure/firewall/monitor-firewall)
+  - [CoreDNS forward plugin](https://coredns.io/plugins/forward/)
 
 ## Security & Access Control
 
@@ -187,7 +200,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   2. Attempt to create a deployment as that user -- fails with "forbidden"
   3. Or remove an existing `edit` binding: `oc adm policy remove-role-from-user edit <user> -n <namespace>`
 - **References:**
-  - [OpenShift Docs: Using RBAC](https://docs.openshift.com/container-platform/4.18/authentication/using-rbac.html)
+  - [OpenShift Docs: Using RBAC to define and apply permissions](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/secure-post_install_using_rbac_to_define_and_apply_permissions)
 
 ## Resource Management
 
@@ -223,7 +236,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
 
 - **References:**
   - [Red Hat Solution 3449651: OOMKilled in OpenShift](https://access.redhat.com/solutions/3449651)
-  - [OpenShift Docs: Resource Configuration](https://docs.openshift.com/container-platform/4.18/nodes/clusters/nodes-cluster-resource-configure.html)
+  - [OpenShift Docs: Configure cluster-level overcommit](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/administer-nodes_cluster_resource_configure)
 
 ### CPU Throttling -- Application Slow Despite Low CPU Metrics
 
@@ -282,7 +295,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   1. Taint all worker nodes: `oc adm taint nodes <worker> maintenance=true:NoSchedule`
   2. Deploy a new application -- pods remain `Pending`
 - **References:**
-  - [OpenShift Docs: Taints and Tolerations](https://docs.openshift.com/container-platform/4.18/nodes/scheduling/nodes-scheduler-taints-tolerations.html)
+  - [OpenShift Docs: Understanding taints and tolerations](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/configure-nodes_scheduler_taints_tolerations_about__manage_workloads_using_taints_and_tolerations)
 
 ## Node Health
 
@@ -303,7 +316,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   3. The node goes `NotReady` and pods are evicted
   4. For deeper simulation: corrupt files in `/var/lib/containers/storage/overlay/`
 - **References:**
-  - [OpenShift 4.18 Docs: Troubleshooting CRI-O](https://docs.openshift.com/container-platform/4.18/support/troubleshooting/troubleshooting-crio-issues.html)
+  - [OpenShift 4.21 Docs: Troubleshoot CRI-O issues](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/troubleshoot-troubleshoot_containers_troubleshoot_crio_issues_con)
   - [Red Hat Solution 6427321: CRI-O and kubelet stuck in dead status](https://access.redhat.com/solutions/6427321)
   - [Red Hat Solution 7070514: kubelet and crio do not start after reboot](https://access.redhat.com/solutions/7070514)
 
@@ -414,7 +427,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   2. The pod starts, the probe fails with 404, kubelet kills it, and it enters CrashLoopBackOff
 
 - **References:**
-  - [OpenShift 4.18 Docs: Application Health](https://docs.openshift.com/container-platform/4.18/applications/application-health.html)
+  - [OpenShift 4.21 Docs: Application liveness, readiness, and startup probes](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/upgrade-update_monitoring_application_health)
 
 ## Control Plane
 
@@ -442,7 +455,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
 
 - **References:**
   - [Red Hat Article: ETCD performance troubleshooting](https://access.redhat.com/articles/6271341)
-  - [OpenShift 4.18 Docs: Recommended etcd practices](https://docs.openshift.com/container-platform/4.18/scalability_and_performance/recommended-performance-scale-practices/recommended-etcd-practices.html)
+  - [OpenShift 4.21 Docs: Storage practices for etcd](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/optimize-recommended_etcd_practices)
   - [OpenShift Runbooks: etcdHighFsyncDurations](https://github.com/openshift/runbooks/blob/master/alerts/cluster-etcd-operator/etcdHighFsyncDurations.md)
 
 ### etcd Insufficient Members
@@ -460,7 +473,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   3. API becomes read-only
 - **References:**
   - [OpenShift Runbooks: etcdInsufficientMembers](https://github.com/openshift/runbooks/blob/master/alerts/cluster-etcd-operator/etcdInsufficientMembers.md)
-  - [OpenShift 4.18 Docs: Quorum Restoration](https://docs.openshift.com/container-platform/4.18/backup_and_restore/control_plane_backup_and_restore/disaster_recovery/quorum-restoration.html)
+  - [OpenShift 4.21 Docs: Restoring etcd quorum for high availability clusters](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/administer-dr_restoring_etcd_quorum_ha)
 
 ### kube-apiserver Restarts Due to Webhook Misconfiguration
 

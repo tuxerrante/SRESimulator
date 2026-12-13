@@ -1,4 +1,10 @@
 import { describe, expect, it } from "vitest";
+import {
+  PLATFORM_VERSION_WINDOWS,
+  formatVersionRange,
+  isVersionInRange,
+} from "../../../../shared/platform-versions";
+import { PLATFORM_IDS } from "../../../../shared/types/platform";
 import { buildScenarioGenerationPrompt } from "./scenario-generator";
 
 describe("buildScenarioGenerationPrompt", () => {
@@ -46,5 +52,22 @@ describe("buildScenarioGenerationPrompt", () => {
     expect(prompt).toContain('"clusterOperatorHints"');
     expect(prompt).not.toContain('"guestClusterName"');
     expect(prompt).not.toContain('"nodePoolNames"');
+  });
+
+  it.each(PLATFORM_IDS)("asks for %s versions inside the platform window only", (platform) => {
+    const window = PLATFORM_VERSION_WINDOWS[platform];
+    const prompt = buildScenarioGenerationPrompt({
+      platform,
+      difficulty: "easy",
+      currentDate: "2026-12-13T10:00:00.000Z",
+      scenarioContext: "references",
+    });
+
+    expect(prompt).toContain(`minor is ${formatVersionRange(window)}`);
+    expect(prompt).toContain(`${window.sampleUpgrade.from} -> ${window.sampleUpgrade.to}`);
+    // Every MAJOR.MINOR.PATCH the prompt offers as an example is inside the window.
+    for (const [example] of prompt.matchAll(/\b\d+\.\d+\.\d+\b/g)) {
+      expect(isVersionInRange(example, window), example).toBe(true);
+    }
   });
 });

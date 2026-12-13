@@ -3,6 +3,10 @@
   "platform": "aro-hcp",
   "title": "Guest Route 503",
   "difficulty": "easy",
+  "validVersions": {
+    "min": "4.20",
+    "max": "5.0"
+  },
   "description": "A deny-by-default NetworkPolicy in the guest cluster has cut router-to-backend traffic, surfacing as 503 responses while the hosted control plane remains healthy.",
   "incidentTicket": {
     "id": "IcM-260103",
@@ -16,7 +20,7 @@
   },
   "clusterContext": {
     "name": "hcp-prod-eastus2-01",
-    "version": "4.19.9",
+    "version": "5.0.4",
     "region": "eastus2",
     "nodeCount": 6,
     "status": "Degraded",
@@ -35,8 +39,8 @@
     ],
     "upgradeHistory": [
       {
-        "from": "4.19.8",
-        "to": "4.19.9",
+        "from": "5.0.3",
+        "to": "5.0.4",
         "status": "completed",
         "timestamp": "{{daysAgo:5}}"
       }

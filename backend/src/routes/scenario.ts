@@ -27,6 +27,7 @@ import { utcNow } from "../lib/sim-clock";
 import { verifyTurnstileToken } from "../lib/turnstile";
 import {
   getPlatformContentViolation,
+  getVersionRangeViolation,
   isPlatformContextForPlatform,
 } from "../lib/scenario-validation";
 import {
@@ -47,6 +48,7 @@ import {
   waitAtMost,
 } from "../lib/request-deadline";
 import { verifySignedClientIp } from "../../../shared/auth/client-ip";
+import { PLATFORM_VERSION_WINDOWS } from "../../../shared/platform-versions";
 import type { Difficulty, Scenario } from "../../../shared/types/game";
 import {
   DEFAULT_PLATFORM_ID,
@@ -375,6 +377,15 @@ function validateScenarioPayload(
   if (contentViolation) {
     throw new InvalidScenarioPayloadError(
       `AI scenario payload contains ${contentViolation} content that is invalid for ${platform}`,
+    );
+  }
+  const versionViolation = getVersionRangeViolation(
+    clusterContext as unknown as Scenario["clusterContext"],
+    PLATFORM_VERSION_WINDOWS[platform],
+  );
+  if (versionViolation) {
+    throw new InvalidScenarioPayloadError(
+      `AI scenario field ${versionViolation}, the supported ${platform} window`,
     );
   }
 
