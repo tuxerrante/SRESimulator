@@ -351,8 +351,8 @@ assert_contains 'kubernetes.default.svc' "$K8S_API_FILE"
 # back from terraform, so the stub can also answer `state pull` from a fixture
 # (STUB_STATE_FILE; STUB_READBACK_FILE instead for every pull after the first,
 # tracked in STUB_PULL_SEEN), fail it (STUB_PULL_FAIL), and exit with a chosen
-# code from `plan -detailed-exitcode` (STUB_PLAN_EXIT). Unset, it records and
-# exits 0 as it always did.
+# code from `plan -detailed-exitcode` (STUB_PLAN_EXIT), or fail `init`
+# (STUB_INIT_FAIL). Unset, it records and exits 0 as it always did.
 cat > "$TERRAFORM_STUB_DIR/terraform" <<STUB
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$TERRAFORM_ARGV_FILE"
@@ -368,6 +368,7 @@ case "\$*" in
       [ -z "\${STUB_PULL_SEEN-}" ] || : > "\$STUB_PULL_SEEN"
     fi ;;
   plan*-detailed-exitcode*) exit "\${STUB_PLAN_EXIT:-0}" ;;
+  init*) [ -z "\${STUB_INIT_FAIL-}" ] || exit 1 ;;
 esac
 STUB
 chmod +x "$TERRAFORM_STUB_DIR/terraform"
@@ -1446,7 +1447,37 @@ case "$(tr '\n' '|' < "$TERRAFORM_ARGV_FILE")" in
   "state pull|destroy -var owner_alias=jdoe|") : ;;
   *) fail "oci-infra-destroy did not back the state up before destroying: $(cat "$TERRAFORM_ARGV_FILE")" ;;
 esac
-rm -f "$R2_DIR/tfplan"
+
+# Every target that hands terraform or curl the key pair refuses a loose env
+# file, through one shared prerequisite rather than a line in each recipe. The
+# loop is the inventory: a target added without the prerequisite reaches
+# terraform here. tfplan is present so apply gets as far as it can.
+chmod 644 "$R2_DIR/.oci-backend.env"
+for target in init reinit plan rebuild apply destroy state-backup migrate-state \
+    lock-probe output output-public-ip kubeconfig ssh; do
+  if r2_make "$target" OWNER_ALIAS=jdoe CONFIRM_APPLY=jdoe CONFIRM_DESTROY=jdoe-free; then
+    fail "$target ran with an env file that group and others can read"
+  fi
+  [ -s "$TERRAFORM_ARGV_FILE" ] &&
+    fail "$target reached terraform with a loose env file: $(cat "$TERRAFORM_ARGV_FILE")"
+  grep -Fq 'chmod 600' "$R2_OUT" ||
+    fail "$target was refused, but not by the env-file check: $(head -3 "$R2_OUT")"
+done
+chmod 600 "$R2_DIR/.oci-backend.env"
+
+# A saved plan records the backend it was made under, and applying it uses
+# that record. So a successful init or reinit discards tfplan, and a failed
+# one leaves it, since nothing was rebound.
+r2_make init OWNER_ALIAS=jdoe || fail "oci-infra-init failed: $(cat "$R2_OUT")"
+[ -e "$R2_DIR/tfplan" ] && fail "oci-infra-init kept a tfplan made under the previous binding"
+: > "$R2_DIR/tfplan"
+if STUB_INIT_FAIL=1 r2_make reinit OWNER_ALIAS=jdoe; then
+  fail "oci-infra-reinit reported success when terraform init failed"
+fi
+[ -e "$R2_DIR/tfplan" ] || fail "a failed oci-infra-reinit deleted tfplan"
+r2_make reinit OWNER_ALIAS=jdoe || fail "oci-infra-reinit failed: $(cat "$R2_OUT")"
+[ -e "$R2_DIR/tfplan" ] && fail "oci-infra-reinit kept a tfplan made under the previous binding"
+: > "$R2_DIR/tfplan"
 
 # The migration. The checkout is bound to the old bucket; the env file names
 # R2 and the legacy file the old bucket. Read with the old keys, bind to R2,
@@ -1458,6 +1489,7 @@ r2_migrate() {
   STUB_STATE_FILE="$R2_STATE" STUB_PULL_SEEN="$PULL_SEEN" r2_make migrate-state OWNER_ALIAS=jdoe "$@"
 }
 r2_migrate || fail "oci-infra-migrate-state failed on the happy path: $(cat "$R2_OUT")"
+[ -e "$R2_DIR/tfplan" ] && fail "oci-infra-migrate-state kept a tfplan made against the old bucket"
 MIGRATE_ARGV="$(sed -E 's/(state push \.state-backups\/)[^ ]*/\1<backup>/' "$TERRAFORM_ARGV_FILE" | tr '\n' '|')"
 case "$MIGRATE_ARGV" in
   "state pull|init -reconfigure "*"s3=\"$R2_ENDPOINT\"}|state push .state-backups/<backup>|state pull|plan -var owner_alias=jdoe -input=false -detailed-exitcode|") : ;;
@@ -1512,6 +1544,14 @@ if r2_migrate OCI_BACKEND_ENV_FILE=.oci-backend.env.legacy; then
   fail "oci-infra-migrate-state migrated with an env file that still names the OCI bucket"
 fi
 [ -s "$TERRAFORM_ARGV_FILE" ] && fail "a migration to the OCI bucket reached terraform"
+# The legacy file holds a key pair too; the sub-make that reads it runs the
+# same prerequisite for it.
+chmod 644 "$R2_DIR/.oci-backend.env.legacy"
+if r2_migrate; then fail "oci-infra-migrate-state read a legacy env file others can read"; fi
+[ -s "$TERRAFORM_ARGV_FILE" ] && fail "a migration with a loose legacy file reached terraform"
+grep -Fq 'chmod 600 infra/oci/.oci-backend.env.legacy' "$R2_OUT" ||
+  fail "the loose legacy file was refused for another reason: $(cat "$R2_OUT")"
+chmod 600 "$R2_DIR/.oci-backend.env.legacy"
 
 # The lock probe: conditional create, read, second conditional create, delete
 # -- the lock's own lifecycle -- through a stub curl that answers from a list

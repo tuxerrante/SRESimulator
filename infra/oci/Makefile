@@ -1,4 +1,4 @@
-.PHONY: help init reinit init-local validate test plan rebuild apply destroy state-backup migrate-state \
+.PHONY: help env-file-private init reinit init-local validate test plan rebuild apply destroy state-backup migrate-state \
         lock-probe kubeconfig ssh output output-public-ip
 
 OWNER_ALIAS ?=
@@ -500,25 +500,6 @@ endef
 override RECORDED_ENDPOINT_CMD := tr ',{}' '\n\n\n' < .terraform/terraform.tfstate 2>/dev/null \
 	| sed -n 's/^[[:space:]]*"s3"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1
 
-# The env file holds the bucket's access key pair, so it should be readable by
-# its owner alone. Checked where the key is about to be used rather than at
-# parse time, so `help` and the dry runs still work on a loose file. `ls -lnL`
-# because it is the one permission reader BSD and GNU agree on; columns 5-10
-# are the group and other bits. /dev/null and a missing file are not regular
-# files and pass.
-define assert_env_file_private
-	@f="$(1)"; \
-	if [ -f "$$f" ]; then \
-		bits=$$(ls -lnL "$$f" | cut -c5-10); \
-		if [ "$$bits" != "------" ]; then \
-			echo "REFUSED: $$f holds the state bucket's access key and is readable"; \
-			echo "by group or others (mode $$(ls -lnL "$$f" | cut -c1-10))."; \
-			echo "Run: chmod 600 infra/oci/$$f"; \
-			exit 1; \
-		fi; \
-	fi
-endef
-
 # Pull the state the working copy is bound to into $(STATE_BACKUP_FILE). The
 # stand-in for object versioning, which R2 does not offer: a refused read
 # stops the target before anything is written, and an empty read (no state
@@ -551,6 +532,28 @@ help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-24s\033[0m %s\n", $$1, $$2}'
 
+# The env file holds the bucket's access key pair, so it should be readable by
+# its owner alone. A prerequisite of every target that hands terraform or curl
+# that pair -- anything that reads or writes state -- so a new one cannot be
+# added without it by forgetting a line in its recipe; `help`, `validate`,
+# `test` and `init-local` touch no state and skip it. Checked when a target
+# runs rather than at parse time, so `help` and dry runs work on a loose file.
+# migrate-state's sub-make reading the legacy file runs it for that file.
+# `ls -lnL` because it is the one permission reader BSD and GNU agree on;
+# columns 5-10 are the group and other bits. /dev/null and a missing file are
+# not regular files and pass.
+env-file-private:
+	@f="$(OCI_BACKEND_ENV_FILE)"; \
+	if [ -f "$$f" ]; then \
+		bits=$$(ls -lnL "$$f" | cut -c5-10); \
+		if [ "$$bits" != "------" ]; then \
+			echo "REFUSED: $$f holds the state bucket's access key and is readable"; \
+			echo "by group or others (mode $$(ls -lnL "$$f" | cut -c1-10))."; \
+			echo "Run: chmod 600 infra/oci/$$f"; \
+			exit 1; \
+		fi; \
+	fi
+
 # `reinit` is `init` with -reconfigure: it rebinds .terraform/ to the bucket
 # the env file names without copying state in either direction. That is what
 # a second checkout needs after the migration, and what a rollback to the old
@@ -560,7 +563,7 @@ override TF_INIT_FLAGS :=
 reinit: override TF_INIT_FLAGS := -reconfigure
 reinit: init ## Re-point .terraform/ at the bucket in the env file, copying no state (-reconfigure)
 
-init: ## Initialize Terraform against the R2 state bucket
+init: env-file-private ## Initialize Terraform against the R2 state bucket
 	@if [ -z "$(OCI_STATE_BUCKET)" ] || [ -z "$(OCI_STATE_ENDPOINT)" ]; then \
 		echo "OCI_STATE_BUCKET and R2_ACCOUNT_ID are required."; \
 		echo "Copy .oci-backend.env.example to $(OCI_BACKEND_ENV_FILE) and fill it in."; \
@@ -581,12 +584,20 @@ init: ## Initialize Terraform against the R2 state bucket
 		echo "  make test-infra"; \
 		exit 1; \
 	fi
-	$(call assert_env_file_private,$(OCI_BACKEND_ENV_FILE))
 	terraform init $(TF_INIT_FLAGS) \
 		-backend-config="bucket=$(OCI_STATE_BUCKET)" \
 		-backend-config="key=$(OCI_STATE_KEY)" \
 		-backend-config="region=$(OCI_STATE_REGION)" \
 		-backend-config="endpoints={s3=\"$(OCI_STATE_ENDPOINT)\"}"
+	@# A saved plan records the backend config it was made under, and
+	@# `terraform apply tfplan` uses that record rather than the binding this
+	@# init just wrote. So a successful init -- and with it reinit and
+	@# migrate-state, which run it -- discards any tfplan; a failed one stops
+	@# make above and leaves it alone.
+	@if [ -e tfplan ]; then \
+		rm -f tfplan; \
+		echo "Removed tfplan: a saved plan keeps the backend it was made with. Plan again."; \
+	fi
 
 init-local: ## Initialize Terraform without a remote backend (validation/testing only)
 	terraform init -backend=false
@@ -611,7 +622,7 @@ test: ## Run Terraform native tests (requires TF >= 1.10, no credentials needed)
 	fi
 	terraform test
 
-plan: ## Generate and show an execution plan
+plan: env-file-private ## Generate and show an execution plan
 	@if [ -z "$(OWNER_ALIAS_RAW)" ]; then \
 		echo "OWNER_ALIAS is required for oci-infra-plan."; \
 		echo "Without it TF_VAR_FLAGS is empty and terraform prompts for"; \
@@ -644,7 +655,7 @@ $(error plan and rebuild each write tfplan; run one of them)
 endif
 endif
 
-apply: ## Apply the saved plan (run oci-infra-plan first)
+apply: env-file-private ## Apply the saved plan (run oci-infra-plan first)
 	@if [ -z "$(OWNER_ALIAS_RAW)" ]; then \
 		echo "OWNER_ALIAS is required for oci-infra-apply."; \
 		echo "Example: make oci-infra-apply OWNER_ALIAS=aaffinit CONFIRM_APPLY=aaffinit"; \
@@ -665,7 +676,7 @@ apply: ## Apply the saved plan (run oci-infra-plan first)
 	@echo ""
 	@terraform output -raw post_apply_checklist 2>/dev/null || true
 
-destroy: ## Destroy the free-tier box and its network
+destroy: env-file-private ## Destroy the free-tier box and its network
 	@if [ -z "$(OWNER_ALIAS_RAW)" ]; then \
 		echo "OWNER_ALIAS is required for oci-infra-destroy."; \
 		echo "Example: make oci-infra-destroy OWNER_ALIAS=aaffinit CONFIRM_DESTROY=aaffinit-free"; \
@@ -694,7 +705,7 @@ destroy: ## Destroy the free-tier box and its network
 	$(state_backup)
 	terraform destroy $(TF_VAR_FLAGS)
 
-state-backup: ## Copy the current state to .state-backups/ (apply and destroy already do)
+state-backup: env-file-private ## Copy the current state to .state-backups/ (apply and destroy already do)
 	@if [ -z "$(OWNER_ALIAS_RAW)" ]; then \
 		echo "OWNER_ALIAS is required for oci-infra-state-backup."; \
 		exit 1; \
@@ -729,7 +740,7 @@ state-backup: ## Copy the current state to .state-backups/ (apply and destroy al
 # a create for it. It compares against the live tenancy, so drift that
 # predates the migration shows up too; run oci-infra-plan before migrating to
 # know the baseline is clean.
-migrate-state: ## One-time: copy this alias's state from the old OCI bucket to R2, then plan (expects no changes)
+migrate-state: env-file-private ## One-time: copy this alias's state from the old OCI bucket to R2, then plan (expects no changes)
 	@if [ -z "$(OWNER_ALIAS_RAW)" ]; then \
 		echo "OWNER_ALIAS is required for oci-infra-migrate-state."; \
 		exit 1; \
@@ -746,8 +757,6 @@ migrate-state: ## One-time: copy this alias's state from the old OCI bucket to R
 		echo "migrate-state reads the old state with them."; \
 		exit 1; \
 	fi
-	$(call assert_env_file_private,$(OCI_BACKEND_ENV_FILE))
-	$(call assert_env_file_private,$(OCI_LEGACY_BACKEND_ENV_FILE))
 	@recorded=$$($(RECORDED_ENDPOINT_CMD)); \
 	if [ -z "$$recorded" ]; then \
 		echo "REFUSED: .terraform/ is not bound to a remote bucket, so there is no old state"; \
@@ -817,12 +826,11 @@ migrate-state: ## One-time: copy this alias's state from the old OCI bucket to R
 # stdin as a curl config line written by the shell's printf builtin, so it is
 # never in an argv that `ps` can read; a quote or backslash in it would be
 # misread by that config syntax, so such a pair is refused rather than escaped.
-lock-probe: ## Check the state bucket honours If-None-Match, which state locking relies on
+lock-probe: env-file-private ## Check the state bucket honours If-None-Match, which state locking relies on
 	@if [ -z "$(OCI_STATE_BUCKET)" ] || [ -z "$(OCI_STATE_ENDPOINT)" ]; then \
 		echo "OCI_STATE_BUCKET and R2_ACCOUNT_ID are required."; \
 		exit 1; \
 	fi
-	$(call assert_env_file_private,$(OCI_BACKEND_ENV_FILE))
 	@set -e; \
 	if [ -z "$${AWS_ACCESS_KEY_ID:-}" ] || [ -z "$${AWS_SECRET_ACCESS_KEY:-}" ]; then \
 		echo "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are required ($(OCI_BACKEND_ENV_FILE))."; \
@@ -852,7 +860,7 @@ lock-probe: ## Check the state bucket honours If-None-Match, which state locking
 		exit 1; \
 	fi
 
-kubeconfig:## Fetch a kubeconfig that reaches the API through an SSH tunnel
+kubeconfig: env-file-private ## Fetch a kubeconfig that reaches the API through an SSH tunnel
 	@set -e; \
 	IP=$$(terraform output -raw public_ip); \
 	USER=$$(terraform output -raw ssh_command | awk '{print $$2}' | cut -d@ -f1); \
@@ -871,13 +879,13 @@ kubeconfig:## Fetch a kubeconfig that reaches the API through an SSH tunnel
 	echo "then:"; \
 	echo "  export KUBECONFIG=$$DEST"
 
-ssh: ## SSH into the box
+ssh: env-file-private ## SSH into the box
 	@IP=$$(terraform output -raw public_ip); \
 	USER=$$(terraform output -raw ssh_command | awk '{print $$2}' | cut -d@ -f1); \
 	exec ssh "$$USER@$$IP"
 
-output: ## Show all Terraform outputs
+output: env-file-private ## Show all Terraform outputs
 	terraform output
 
-output-public-ip: ## Print only the reserved public IP (read by make oci-dns-check)
+output-public-ip: env-file-private ## Print only the reserved public IP (read by make oci-dns-check)
 	@terraform output -raw public_ip

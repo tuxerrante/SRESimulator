@@ -443,6 +443,8 @@ assert_contains "is not a DNS hostname" "$TMP_DIR/out"
 # through infra/oci's Makefile so the state-bucket credentials it loads from
 # the backend env file reach terraform.
 printf 'AWS_ACCESS_KEY_ID=test-key-id\nAWS_SECRET_ACCESS_KEY=test-secret\n' >"$TMP_DIR/backend.env"
+# output-public-ip refuses a key file group or others can read.
+chmod 600 "$TMP_DIR/backend.env"
 : >"$FAKE_TF_LOG"
 FAKE_DIG="$BOX_IP\n" FAKE_TF_IP="$BOX_IP" OCI_BACKEND_ENV_FILE="$TMP_DIR/backend.env" \
   run_case "$TMP_DIR/out" 'OCI_EDGE=direct oci_dns_check sre.example.org'
