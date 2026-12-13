@@ -289,7 +289,7 @@ describe("sendGameplayTelemetryEvent", () => {
     expect(sendBeacon).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(consoleError).toHaveBeenCalledWith(
-      expect.stringContaining("invalid scoring events"),
+      expect.stringContaining("invalid field"),
       expect.objectContaining({ code: "too_many" }),
     );
   });

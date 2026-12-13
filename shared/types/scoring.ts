@@ -112,7 +112,7 @@ export function computeScore(events: readonly unknown[]): Score {
 }
 
 /** UTF-8 bytes of one code point once JSON-escaped. */
-function encodedBytes(char: string): number {
+function codePointBytes(char: string): number {
   const escaped = JSON.stringify(char).slice(1, -1);
   if (escaped !== char) return escaped.length; // escape sequences are ASCII
   const codePoint = char.codePointAt(0) ?? 0;
@@ -121,23 +121,26 @@ function encodedBytes(char: string): number {
   return codePoint < 0x10000 ? 3 : 4;
 }
 
-/** UTF-8 bytes of a reason inside the JSON payload, quotes excluded. */
-export function scoringReasonBytes(reason: string): number {
+/** UTF-8 bytes of a string inside a JSON payload, quotes excluded. */
+export function encodedBytes(text: string): number {
   let bytes = 0;
-  for (const char of reason) bytes += encodedBytes(char);
+  for (const char of text) bytes += codePointBytes(char);
   return bytes;
 }
 
-// Cuts on a code-point boundary: half a surrogate pair is invalid JSONB.
-function truncateReason(reason: string): string {
+/**
+ * The longest prefix of `text` within `maxBytes` encoded bytes. Cuts on a
+ * code-point boundary: half a surrogate pair is invalid JSONB.
+ */
+export function truncateToEncodedBytes(text: string, maxBytes: number): string {
   let bytes = 0;
   let end = 0;
-  for (const char of reason) {
-    bytes += encodedBytes(char);
-    if (bytes > MAX_SCORING_REASON_BYTES) return reason.slice(0, end);
+  for (const char of text) {
+    bytes += codePointBytes(char);
+    if (bytes > maxBytes) return text.slice(0, end);
     end += char.length;
   }
-  return reason;
+  return text;
 }
 
 /**
@@ -160,12 +163,12 @@ export function normalizeScoringEvent(event: ScoringEvent): ScoringEvent | null 
     type: event.type,
     dimension: event.dimension,
     points: Math.min(event.points, MAX_SCORING_EVENT_POINTS),
-    reason: truncateReason(event.reason),
+    reason: truncateToEncodedBytes(event.reason, MAX_SCORING_REASON_BYTES),
     timestamp: event.timestamp,
   };
 }
 
-export interface ScoringEventsFieldError {
+export interface TelemetryFieldError {
   path: string;
   code: "too_many" | "invalid";
   message: string;
@@ -173,7 +176,7 @@ export interface ScoringEventsFieldError {
 
 export type ScoringEventsValidation =
   | { ok: true; events: ScoringEvent[] }
-  | { ok: false; error: ScoringEventsFieldError };
+  | { ok: false; error: TelemetryFieldError };
 
 function invalid(path: string, message: string): ScoringEventsValidation {
   return { ok: false, error: { path, code: "invalid", message } };
@@ -223,7 +226,7 @@ export function validateScoringEvents(value: unknown): ScoringEventsValidation {
         `points must be an integer from 0 to ${MAX_SCORING_EVENT_POINTS}`,
       );
     }
-    if (typeof reason !== "string" || scoringReasonBytes(reason) > MAX_SCORING_REASON_BYTES) {
+    if (typeof reason !== "string" || encodedBytes(reason) > MAX_SCORING_REASON_BYTES) {
       return invalid(
         `${path}.reason`,
         `reason must be a string of at most ${MAX_SCORING_REASON_BYTES} bytes`,

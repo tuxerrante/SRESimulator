@@ -358,6 +358,39 @@ describe("gameStore", () => {
       expect(bytes).toBeLessThan(64 * 1024);
     });
 
+    it("keeps the worst-case completion payload under the 64 KiB body limit", () => {
+      const store = useGameStore.getState();
+      store.startGame(mockScenario, "s".repeat(64));
+      // More commands than are sent, each long, quoted and non-Latin.
+      for (let i = 0; i < 120; i++) {
+        store.addTerminalEntry({
+          id: `cmd-${i}`,
+          command: `oc get pods -o jsonpath='{"name": "障害"}' ${"x".repeat(300)}`,
+          output: "",
+          timestamp: i,
+          exitCode: 0,
+          type: "oc",
+        });
+      }
+      for (let i = 0; i < MAX_SCORING_EVENTS; i++) {
+        store.addScoringEvent({
+          type: "penalty",
+          dimension: "documentation",
+          points: 25,
+          reason: `"障害" ${"r".repeat(300)}`,
+          timestamp: 1_765_650_000_000 + i,
+        });
+      }
+
+      const payload = buildGameplayTelemetryPayload(useGameStore.getState(), "completed");
+      const bytes = new TextEncoder().encode(JSON.stringify(payload)).length;
+
+      expect(bytes).toBeLessThan(64 * 1024);
+      expect(payload.scoringEvents).toHaveLength(MAX_SCORING_EVENTS);
+      expect(payload.commandsExecuted).toHaveLength(50);
+      expect(validateScoringEvents(payload.scoringEvents).ok).toBe(true);
+    });
+
     it("stops recording at the submission bound, so the shown score is the submitted one", () => {
       const add = useGameStore.getState().addScoringEvent;
       for (let i = 0; i < MAX_SCORING_EVENTS; i++) {

@@ -6,12 +6,16 @@ import { getScenarioRateLimitKey, gameplayTelemetryRateLimit } from "../lib/rate
 import { matchesSharedSecret } from "../lib/shared-secret";
 import { getSessionIdleTimeoutMs } from "../lib/session-limits";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
-import type { GameplayLifecycleState } from "../../../shared/types/gameplay";
+import {
+  validateTelemetryCommands,
+  type GameplayLifecycleState,
+} from "../../../shared/types/gameplay";
 import { PLATFORM_IDS, type PlatformId } from "../../../shared/types/platform";
 import {
   computeScore,
   scoreToGrade,
   validateScoringEvents,
+  type TelemetryFieldError,
 } from "../../../shared/types/scoring";
 
 export const gameplayRouter = Router();
@@ -20,8 +24,6 @@ const GAMEPLAY_ADMIN_TOKEN_HEADER = "x-gameplay-admin-token";
 const GAMEPLAY_ADMIN_VARY_HEADERS = "Authorization, X-Gameplay-Admin-Token";
 const GAMEPLAY_ADMIN_AUTH_KEY = "auth";
 const GAMEPLAY_ADMIN_ANON_KEY = "anon";
-const MAX_COMMANDS = 50;
-const MAX_COMMAND_LENGTH = 200;
 const MAX_METADATA_KEYS = 20;
 const MAX_METADATA_JSON_LENGTH = 2000;
 const DANGEROUS_METADATA_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -68,14 +70,12 @@ function sanitizeNumber(value: unknown): number | undefined {
   return Math.max(0, Math.round(parsed));
 }
 
-function sanitizeCommands(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .slice(0, MAX_COMMANDS)
-    .filter((item): item is string => typeof item === "string")
-    .map((item) => item.trim())
-    .map((item) => item.slice(0, MAX_COMMAND_LENGTH))
-    .filter(Boolean);
+function rejectInvalidField(res: Response, error: TelemetryFieldError): void {
+  res.status(400).json({
+    error: error.message,
+    code: error.code === "too_many" ? "too_many" : "invalid_request",
+    fields: [error],
+  });
 }
 
 function sanitizeMetadata(value: unknown): Record<string, unknown> {
@@ -179,11 +179,12 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
     // points they earned.
     const scoring = validateScoringEvents(body.scoringEvents ?? []);
     if (!scoring.ok) {
-      res.status(400).json({
-        error: scoring.error.message,
-        code: scoring.error.code === "too_many" ? "too_many" : "invalid_request",
-        fields: [scoring.error],
-      });
+      rejectInvalidField(res, scoring.error);
+      return;
+    }
+    const commands = validateTelemetryCommands(body.commandsExecuted ?? []);
+    if (!commands.ok) {
+      rejectInvalidField(res, commands.error);
       return;
     }
 
@@ -236,7 +237,7 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
       scenarioTitle: session.scenarioTitle,
       lifecycleState: body.lifecycleState,
       commandCount: sanitizeNumber(body.commandCount),
-      commandsExecuted: sanitizeCommands(body.commandsExecuted),
+      commandsExecuted: commands.commands,
       scoringEvents: scoring.events,
       chatMessageCount: sanitizeNumber(body.chatMessageCount),
       durationMs: sanitizeNumber(body.durationMs),

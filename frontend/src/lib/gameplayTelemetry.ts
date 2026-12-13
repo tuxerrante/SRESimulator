@@ -1,6 +1,11 @@
 import type { InvestigationPhase } from "@shared/types/chat";
 import type { GameStatus, Scenario } from "@shared/types/game";
-import type { GameplayLifecycleState, GameplayTelemetryEvent } from "@shared/types/gameplay";
+import {
+  boundTelemetryCommands,
+  validateTelemetryCommands,
+  type GameplayLifecycleState,
+  type GameplayTelemetryEvent,
+} from "@shared/types/gameplay";
 import {
   scoreToGrade,
   validateScoringEvents,
@@ -58,7 +63,7 @@ export function buildGameplayTelemetryPayload(
     lifecycleState,
     nickname: state.nickname ?? undefined,
     commandCount: state.commandCount,
-    commandsExecuted: state.terminalEntries.map((entry) => entry.command),
+    commandsExecuted: boundTelemetryCommands(state.terminalEntries.map((entry) => entry.command)),
     scoringEvents: state.scoringEvents,
     chatMessageCount: state.messages.filter((message) => message.role === "user").length,
     durationMs,
@@ -155,14 +160,15 @@ export async function sendGameplayTelemetryEvent(
   payload: GameplayTelemetryEvent,
   options: SendGameplayTelemetryOptions = {},
 ): Promise<boolean> {
-  // The server rejects the whole event when its scoring list is invalid, so
-  // a list that fails the same check is not worth sending.
-  if (payload.scoringEvents !== undefined) {
-    const scoring = validateScoringEvents(payload.scoringEvents);
-    if (!scoring.ok) {
-      console.error("Gameplay telemetry not sent: invalid scoring events", scoring.error);
-      return false;
-    }
+  // The server rejects the whole event when a list is invalid, so a list
+  // that fails the same check is not worth sending.
+  const invalid = [
+    payload.scoringEvents === undefined ? null : validateScoringEvents(payload.scoringEvents),
+    payload.commandsExecuted === undefined ? null : validateTelemetryCommands(payload.commandsExecuted),
+  ].find((check) => check !== null && !check.ok);
+  if (invalid && !invalid.ok) {
+    console.error("Gameplay telemetry not sent: invalid field", invalid.error);
+    return false;
   }
 
   const body = JSON.stringify(payload);

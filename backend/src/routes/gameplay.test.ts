@@ -10,6 +10,10 @@ import {
   type ScoringEvent,
 } from "../../../shared/types/scoring";
 import {
+  MAX_TELEMETRY_COMMAND_BYTES,
+  MAX_TELEMETRY_COMMANDS,
+} from "../../../shared/types/gameplay";
+import {
   SIXTY_EVENT_GAME_SCORE,
   buildSixtyEventGame,
 } from "../../../shared/testing/scoring-fixtures";
@@ -194,10 +198,7 @@ describe("gameplay routes", () => {
       lifecycleState: "completed",
       nickname: `  ${"player-one-with-a-very-long-name".slice(0, 35)}  `,
       commandCount: "6",
-      commandsExecuted: [
-        ...Array.from({ length: 60 }, (_, index) => `command-${index}`),
-        12,
-      ],
+      commandsExecuted: Array.from({ length: 50 }, (_, index) => `  command-${index}  `),
       chatMessageCount: "8",
       durationMs: "120000",
       scoreTotal: "88",
@@ -649,7 +650,9 @@ describe("gameplay routes", () => {
       lifecycleState: "completed",
       nickname: "max-payload",
       commandCount: 50,
-      commandsExecuted: Array.from({ length: 50 }, () => "c".repeat(200)),
+      commandsExecuted: Array.from({ length: MAX_TELEMETRY_COMMANDS }, () =>
+        "c".repeat(MAX_TELEMETRY_COMMAND_BYTES),
+      ),
       chatMessageCount: 80,
       durationMs: 3_600_000,
       scoringEvents: events,
@@ -665,6 +668,33 @@ describe("gameplay routes", () => {
     expect(response.status).toBe(202);
     const history = await getMetricsStore().getPlayerHistory("max-payload");
     expect(history[0].scoringEvents).toHaveLength(MAX_SCORING_EVENTS);
+    expect(history[0].commandsExecuted).toHaveLength(MAX_TELEMETRY_COMMANDS);
+  });
+
+  it.each([
+    ["a non-array list", "oc get nodes", "commandsExecuted", "invalid_request"],
+    ["more commands than the bound", Array.from({ length: MAX_TELEMETRY_COMMANDS + 1 }, () => "oc get nodes"), "commandsExecuted", "too_many"],
+    ["a non-string command", ["oc get nodes", 12], "commandsExecuted[1]", "invalid_request"],
+    ["a command past the byte bound", ["c".repeat(MAX_TELEMETRY_COMMAND_BYTES + 1)], "commandsExecuted[0]", "invalid_request"],
+    // 54 characters, 162 bytes.
+    ["a CJK command past the byte bound", ["障".repeat(54)], "commandsExecuted[0]", "invalid_request"],
+  ])("POST /api/gameplay rejects %s instead of cutting it", async (_label, commandsExecuted, path, code) => {
+    const token = await getSessionStore().create("medium", "Bad Egress");
+    const app = createApp();
+
+    const response = await httpRequest(app, "POST", "/api/gameplay", {
+      sessionToken: token,
+      lifecycleState: "abandoned",
+      nickname: "bad-commands",
+      commandsExecuted,
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({
+      code,
+      fields: [expect.objectContaining({ path })],
+    });
+    expect(await getMetricsStore().getPlayerHistory("bad-commands")).toHaveLength(0);
   });
 
   it.each([
