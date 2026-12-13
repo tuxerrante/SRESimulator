@@ -1,4 +1,4 @@
-.PHONY: help tf-bootstrap tf-pull-secret tf-preflight tf-init tf-init-local tf-init-isolated tf-validate tf-test tf-plan tf-apply tf-destroy tf-kubeconfig tf-fmt tf-output
+.PHONY: help bootstrap pull-secret preflight init init-local init-isolated validate test plan apply destroy kubeconfig fmt output
 
 OWNER_ALIAS ?=
 CLUSTER_FLAVOR ?=
@@ -28,7 +28,7 @@ help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-24s\033[0m %s\n", $$1, $$2}'
 
-tf-bootstrap: ## Create Azure Storage Account for Terraform remote state (one-time)
+bootstrap: ## Create Azure Storage Account for Terraform remote state (one-time)
 	@if [ -z "$(TF_STATE_ACCOUNT)" ]; then \
 		echo "Set TF_STATE_ACCOUNT to a globally unique storage account name."; \
 		exit 1; \
@@ -47,14 +47,14 @@ tf-bootstrap: ## Create Azure Storage Account for Terraform remote state (one-ti
 		--account-name "$(TF_STATE_ACCOUNT)"
 	@echo "Terraform backend storage ready."
 	@echo "To use this storage account for the Terraform backend, run:"
-	@echo "  make tf-init TF_STATE_ACCOUNT=\"$(TF_STATE_ACCOUNT)\""
+	@echo "  make azure-infra-init TF_STATE_ACCOUNT=\"$(TF_STATE_ACCOUNT)\""
 
-tf-pull-secret: ## Extract PULL_SECRET JSON from a user-provided env source
+pull-secret: ## Extract PULL_SECRET JSON from a user-provided env source
 	@PULL_SECRET_ENV_FILE="$(PULL_SECRET_ENV_FILE)" \
 	PULL_SECRET_PATH="$(PULL_SECRET_PATH)" \
 	python3 ./scripts/extract_pull_secret.py
 
-tf-preflight: ## Run Azure preflight checks for final isolated environment
+preflight: ## Run Azure preflight checks for final isolated environment
 	@OWNER_ALIAS="$(OWNER_ALIAS)" \
 	CLUSTER_FLAVOR="$(CLUSTER_FLAVOR)" \
 	LOCATION="$(LOCATION)" \
@@ -71,10 +71,10 @@ tf-preflight: ## Run Azure preflight checks for final isolated environment
 	GENEVA_SUPPRESSION_ACCESS_CONFIRMED="$(GENEVA_SUPPRESSION_ACCESS_CONFIRMED)" \
 	./scripts/tf-preflight.sh
 
-tf-init: ## Initialize Terraform (requires TF_STATE_ACCOUNT for remote state)
+init: ## Initialize Terraform (requires TF_STATE_ACCOUNT for remote state)
 	@if [ -z "$(TF_STATE_ACCOUNT)" ]; then \
-		echo "TF_STATE_ACCOUNT is required. Run 'make tf-bootstrap' first, then:"; \
-		echo "  make tf-init TF_STATE_ACCOUNT=<your-storage-account>"; \
+		echo "TF_STATE_ACCOUNT is required. Run 'make azure-infra-bootstrap' first, then:"; \
+		echo "  make azure-infra-init TF_STATE_ACCOUNT=<your-storage-account>"; \
 		echo ""; \
 		echo "To skip remote state (local-only dev), run:"; \
 		echo "  terraform init -backend=false"; \
@@ -86,28 +86,28 @@ tf-init: ## Initialize Terraform (requires TF_STATE_ACCOUNT for remote state)
 		-backend-config="container_name=$(TF_STATE_CONTAINER)" \
 		-backend-config="key=$(TF_STATE_KEY)"
 
-tf-init-local: ## Initialize Terraform without remote backend (validation/testing only)
+init-local: ## Initialize Terraform without remote backend (validation/testing only)
 	terraform init -backend=false
 
-tf-init-isolated: ## Initialize Terraform with per-owner isolated state key
+init-isolated: ## Initialize Terraform with per-owner isolated state key
 	@if [ -z "$(OWNER_ALIAS)" ]; then \
 		echo "OWNER_ALIAS is required (expected aaffinit for final environment)."; \
 		exit 1; \
 	fi
-	@$(MAKE) tf-init \
+	@$(MAKE) init \
 		OWNER_ALIAS="$(OWNER_ALIAS)" \
 		TF_STATE_ACCOUNT="$(TF_STATE_ACCOUNT)" \
 		TF_STATE_RG="$(TF_STATE_RG)" \
 		TF_STATE_CONTAINER="$(TF_STATE_CONTAINER)" \
 		TF_STATE_KEY="$(OWNER_ALIAS)-test-sre-simulator.tfstate"
 
-tf-validate: ## Validate Terraform configuration
+validate: ## Validate Terraform configuration
 	terraform validate
 
-tf-fmt: ## Format Terraform files
+fmt: ## Format Terraform files
 	terraform fmt -recursive
 
-tf-test: ## Run Terraform native tests (requires TF >= 1.7, no credentials needed)
+test: ## Run Terraform native tests (requires TF >= 1.7, no credentials needed)
 	@TF_VER=$$(terraform version -json 2>/dev/null | sed -n 's/.*"terraform_version":[[:space:]]*"\([^"]*\)".*/\1/p'); \
 	MAJOR=$$(echo "$$TF_VER" | cut -d. -f1); \
 	MINOR=$$(echo "$$TF_VER" | cut -d. -f2); \
@@ -121,17 +121,17 @@ tf-test: ## Run Terraform native tests (requires TF >= 1.7, no credentials neede
 	fi
 	terraform test
 
-tf-plan: ## Generate and show an execution plan
+plan: ## Generate and show an execution plan
 	terraform plan $(TF_VAR_FLAGS) -out=tfplan
 
-tf-apply: ## Apply the saved plan (run tf-plan first)
+apply: ## Apply the saved plan (run azure-infra-plan first)
 	@if [ -z "$(OWNER_ALIAS)" ]; then \
-		echo "OWNER_ALIAS is required for tf-apply."; \
-		echo "Example: make tf-apply OWNER_ALIAS=aaffinit CONFIRM_APPLY=aaffinit"; \
+		echo "OWNER_ALIAS is required for azure-infra-apply."; \
+		echo "Example: make azure-infra-apply OWNER_ALIAS=aaffinit CONFIRM_APPLY=aaffinit"; \
 		exit 1; \
 	fi
 	@if [ ! -f tfplan ]; then \
-		echo "tfplan not found. Run 'make tf-plan OWNER_ALIAS=$(OWNER_ALIAS)' first."; \
+		echo "tfplan not found. Run 'make azure-infra-plan OWNER_ALIAS=$(OWNER_ALIAS)' first."; \
 		exit 1; \
 	fi
 	@if [ "$(CONFIRM_APPLY)" != "$(OWNER_ALIAS)" ]; then \
@@ -143,10 +143,10 @@ tf-apply: ## Apply the saved plan (run tf-plan first)
 	@echo ""
 	@terraform output -raw post_apply_checklist 2>/dev/null || true
 
-tf-destroy: ## Destroy all managed infrastructure
+destroy: ## Destroy all managed infrastructure
 	@if [ -z "$(OWNER_ALIAS)" ]; then \
-		echo "OWNER_ALIAS is required for tf-destroy."; \
-		echo "Example: make tf-destroy OWNER_ALIAS=aaffinit CONFIRM_DESTROY=aaffinit-test-rg"; \
+		echo "OWNER_ALIAS is required for azure-infra-destroy."; \
+		echo "Example: make azure-infra-destroy OWNER_ALIAS=aaffinit CONFIRM_DESTROY=aaffinit-test-rg"; \
 		exit 1; \
 	fi
 	@case " $(TF_VAR_FLAGS) " in *" -auto-approve "*|*" --auto-approve "*) \
@@ -160,7 +160,7 @@ tf-destroy: ## Destroy all managed infrastructure
 	fi
 	terraform destroy $(TF_VAR_FLAGS)
 
-tf-kubeconfig: ## Extract kubeconfig from the active cluster flavor
+kubeconfig: ## Extract kubeconfig from the active cluster flavor
 	@set -e; \
 	FLAVOR=$$(terraform output -raw cluster_flavor); \
 	RG=$$(terraform output -raw resource_group_name); \
@@ -184,5 +184,5 @@ tf-kubeconfig: ## Extract kubeconfig from the active cluster flavor
 	echo "Kubeconfig written to $$KUBECONFIG_PATH"; \
 	echo "Usage: export KUBECONFIG=$$KUBECONFIG_PATH"
 
-tf-output: ## Show all Terraform outputs
+output: ## Show all Terraform outputs
 	terraform output

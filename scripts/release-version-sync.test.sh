@@ -234,7 +234,7 @@ EOF
 
 run_static_wiring_checks() {
   assert_file_contains "$ROOT_DIR/make/release.mk" 'release-prepare: ## Update semver surfaces for a release tag'
-  assert_file_contains "$ROOT_DIR/make/release.mk" 'verify-release-version: ## Verify semver surfaces for a release tag'
+  assert_file_contains "$ROOT_DIR/make/release.mk" 'release-verify: ## Verify semver surfaces for a release tag'
   assert_file_contains "$ROOT_DIR/make/release.mk" 'node scripts/release-version-sync.mjs prepare --tag "$$TAG"'
   assert_file_contains "$ROOT_DIR/make/release.mk" 'node scripts/release-version-sync.mjs verify --tag "$$TAG"'
   assert_file_contains "$ROOT_DIR/make/quality.mk" 'bash scripts/release-version-sync.test.sh'

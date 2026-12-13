@@ -350,7 +350,7 @@ OCI_SECRETS_REPLACE="sre-simulator-auth" run_secrets "$TMP_DIR/out"
 [ "$CASE_RC" -eq 0 ] || fail "replacing the auth Secret must succeed: $(cat "$TMP_DIR/out")"
 [ "$(value_of sre-simulator-auth github-client-id)" = "$GH_ID-new" ] || fail "github-client-id must take the new answer"
 [ "$(value_of sre-simulator-auth github-client-secret)" = "$GH_PRIVATE-new" ] || fail "github-client-secret must take the new answer"
-# Without Deployments (before the first oci-up) nothing restarts.
+# Without Deployments (before the first oci-deploy) nothing restarts.
 assert_not_contains "rollout" "$FAKE_LOG"
 assert_contains "No Deployment of release 'sre-simulator' reads these Secrets yet" "$TMP_DIR/out"
 assert_contains "holds GitHub OAuth keys: run make oci-refresh" "$TMP_DIR/out"

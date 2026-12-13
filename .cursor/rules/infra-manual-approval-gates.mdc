@@ -9,9 +9,9 @@ Never execute critical infrastructure commands without explicit user confirmatio
 
 ## Commands that always require manual approval
 
-- `make tf-apply`, `terraform apply`, `make tf-destroy`, `terraform destroy`
+- `make azure-infra-apply`, `terraform apply`, `make azure-infra-destroy`, `terraform destroy`
 - `az group delete`, `az aro delete`
-- `make prod-down`, `oc delete namespace ...`, `kubectl delete ...`
+- `make azure-prod-down`, `oc delete namespace ...`, `kubectl delete ...`
 - Terraform state mutations: `terraform state rm`, `terraform import`, `terraform force-unlock`
 
 ## Mandatory approval protocol
@@ -23,7 +23,7 @@ Never execute critical infrastructure commands without explicit user confirmatio
 
 ## Additional safety checks
 
-- Prefer Make targets (`make tf-preflight`, `make tf-plan`, then `make tf-apply`) instead of ad-hoc Terraform commands.
+- Prefer Make targets (`make azure-infra-preflight`, `make azure-infra-plan`, then `make azure-infra-apply`) instead of ad-hoc Terraform commands.
 - Refuse `terraform apply`/`terraform destroy` if `-auto-approve` is present.
 - Before destroy/delete, require the user to type the exact target identifier in chat and verify it matches command args.
 - If target environment is ambiguous, stop and ask; never guess defaults for destructive actions.

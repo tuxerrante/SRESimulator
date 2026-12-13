@@ -10,7 +10,7 @@ For the living implementation view, prefer:
 
 For explicit deploy/operator tasks, also use `docs/OPERATIONS.md`.
 Azure-specific work (AKS E2E refreshes, shared-edge hostnames, dev-only GHCR fallback tags, rollback planning) is in `docs/operations/azure/README.md`.
-OCI k3s deploys (`make oci-up` and siblings, their inputs and recovery) are in `docs/operations/oci/README.md`.
+OCI k3s deploys (`make oci-deploy` and siblings, their inputs and recovery) are in `docs/operations/oci/README.md`.
 
 ## 1. Mission & Philosophy
 
@@ -99,7 +99,7 @@ The game enforces the "Scientific Method of Investigation" as defined in the ARO
   exists.
 - `values-oci.yaml` is the production profile: Neon Postgres
   (`database.driver: postgres`, Secret `neon-db`), live OpenRouter
-  (Secret `openrouter`, base model supplied at deploy time by `make oci-up`),
+  (Secret `openrouter`, base model supplied at deploy time by `make oci-deploy`),
   runtime auth from Secret `sre-simulator-auth` (HMAC, session and Turnstile
   keys required, GitHub OAuth optional) and proxy trust keyed on
   `CF-Connecting-IP`. `values-ci-k3d.yaml` swaps storage and AI for the

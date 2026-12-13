@@ -47,7 +47,7 @@ main() {
   assert_contains "com.example.weekly-cleanup" "$output_path"
   assert_contains "$TMP_DIR/repo-root" "$output_path"
   assert_contains "/usr/bin/make" "$output_path"
-  assert_contains "cleanup-worktrees" "$output_path"
+  assert_contains "dev-worktrees-clean" "$output_path"
   assert_contains "$log_dir/worktree-cleanup.stdout.log" "$output_path"
   assert_contains "$log_dir/worktree-cleanup.stderr.log" "$output_path"
 

@@ -133,7 +133,7 @@ through `infra/` with:
 Preflight gate:
 
 ```bash
-make tf-preflight \
+make azure-infra-preflight \
   OWNER_ALIAS=aaffinit \
   CLUSTER_FLAVOR=aks \
   TF_STATE_ACCOUNT=<state-account> \
@@ -149,7 +149,7 @@ validating Geneva access.
 Then initialize state safely:
 
 ```bash
-make tf-init-isolated OWNER_ALIAS=aaffinit CLUSTER_FLAVOR=aks
+make azure-infra-init-isolated OWNER_ALIAS=aaffinit CLUSTER_FLAVOR=aks
 ```
 
 For first-time runs, preflight prompts to create the Terraform backend when
@@ -235,14 +235,14 @@ inside the cluster**.
 Runtime audit command:
 
 ```bash
-make public-exposure-audit NS=sre-simulator
+make azure-prod-check NS=sre-simulator
 ```
 
 ---
 
 ## Manual E2E with Azure SQL (optional)
 
-The default manual E2E flow (`make e2e-azure-route-up`, which now targets AKS
+The default manual E2E flow (`make azure-e2e-up`, which now targets AKS
 unless `CLUSTER_FLAVOR=aro` is set) deploys without cluster database
 credentials. To exercise **Helm database mode** in a throwaway E2E namespace,
 reuse an existing Kubernetes `Secret` that already holds the ADO.NET
@@ -267,8 +267,8 @@ Prerequisites:
 Before `helm upgrade`, the selected deploy helper (`scripts/aks-deploy.sh` or
 `scripts/aro-deploy.sh` via `scripts/select-deploy.sh`) copies the secret into
 the new or refreshed E2E namespace using the active cluster CLI and `jq` only
-(secret values are not printed). `make e2e-azure-route-up` and
-`make e2e-azure-route-refresh` both run this step when `DB_SECRET_NAME` is set.
+(secret values are not printed). `make azure-e2e-up` and
+`make azure-e2e-refresh` both run this step when `DB_SECRET_NAME` is set.
 When it is unset, behavior matches the previous non-DB E2E path.
 
 ---
@@ -566,7 +566,7 @@ suite with `STORAGE_BACKEND=mssql`.
 
 CI runs the same tests automatically via an `integration-test-mssql` job
 that uses Azure SQL Edge as a GitHub Actions service container. The same job
-includes `make smoke-backend-mssql` to verify backend startup and DB-backed
+includes `make test-smoke-mssql` to verify backend startup and DB-backed
 route behavior (`GET /api/scores`) with `STORAGE_BACKEND=mssql`.
 
 **Note:** The Azure SQL Edge `latest` image does not ship `sqlcmd`. All
@@ -662,7 +662,7 @@ make test-postgres
 STORAGE_BACKEND=postgres DATABASE_URL=postgres://... make test-integration
 
 # Backend startup + DB-backed route (GET /api/scores)
-POSTGRES_DATABASE_URL=postgres://... make smoke-backend-postgres
+POSTGRES_DATABASE_URL=postgres://... make test-smoke-postgres
 ```
 
 CI runs the same tests in the `integration-test-postgres` job against a
@@ -739,9 +739,9 @@ values (default: `connection-string`).
 #### Step 4 — Deploy with database enabled
 
 ```bash
-DB_SECRET_NAME=sre-sql-creds CLUSTER_FLAVOR=aks make prod-up
+DB_SECRET_NAME=sre-sql-creds CLUSTER_FLAVOR=aks make azure-prod-deploy
 # or for an ephemeral namespace:
-DB_SECRET_NAME=sre-sql-creds CLUSTER_FLAVOR=aks make e2e-azure-route-up
+DB_SECRET_NAME=sre-sql-creds CLUSTER_FLAVOR=aks make azure-e2e-up
 ```
 
 `helm_deploy_sre()` detects `DB_SECRET_NAME` and passes
@@ -753,14 +753,14 @@ For the guarded final deployment flow (Geneva suppression + exposure/DB checks):
 
 ```bash
 export DB_SECRET_NAME=sre-sql-creds GENEVA_SUPPRESSION_RULE_ACTIVE=true CLUSTER_FLAVOR=aks
-make geneva-suppression-check && make prod-up
+make azure-geneva-check && make azure-prod-deploy
 ```
 
 Two commands joined by `&&`, not two goals of one `make`: under `make -j`
 (or a `-j` inherited through `MAKEFLAGS`) independent goals run at once, and
 the deploy would not wait for the Geneva check.
 
-`prod-up` runs `make prod-check` (exposure audit, DB mode, DB port-forward)
+`azure-prod-deploy` runs `make azure-prod-check` (exposure audit, DB mode, DB port-forward)
 after the rollout.
 
 #### Step 5 — Validate persistence across pod restarts
@@ -787,36 +787,30 @@ The free-tier database auto-pauses after 60 minutes of inactivity.
 1. The first request will take approximately 30 seconds while Azure
    resumes the database. Subsequent requests should respond normally.
 
-If GitHub pipelines are unavailable, first verify the deployed backend is wired
-for Azure SQL mode:
+If GitHub pipelines are unavailable, verify the deployed backend directly:
 
 ```bash
-make db-mode-check NS=sre-simulator
+make azure-prod-check NS=sre-simulator
 ```
 
-This checks that the backend deployment is configured with
-`STORAGE_BACKEND=mssql` and a `DATABASE_URL` secret reference. `make prod-up`
-already runs this check and `make db-port-forward-check` through `make prod-check`,
-so the repo has both deployment-time and startup-time protection against
-accidentally serving production traffic on the JSON backend.
-
-Then use the selected cluster CLI's port-forward support as an additional
-reachability smoke test:
-
-```bash
-make db-port-forward-check NS=sre-simulator
-```
+Its DB-mode step checks that the backend deployment is configured with
+`STORAGE_BACKEND=mssql` and a `DATABASE_URL` secret reference; its port-forward
+step then calls the backend through the selected cluster CLI's port-forward as
+a reachability smoke test. `make azure-prod-deploy` runs the same checks after
+every rollout, so the repo has both deployment-time and startup-time
+protection against accidentally serving production traffic on the JSON
+backend.
 
 For read-only inspection of live Azure SQL contents, run the inspector inside
 the deployed backend pod. It uses the pod's own connection, so neither the
 Azure SQL firewall nor the Secret's contents reach this machine:
 
 ```bash
-make db-inspect NS=sre-simulator
+make azure-db-inspect NS=sre-simulator
 # quick player-only completion stats by difficulty
-make db-inspect NS=sre-simulator REPORT=player-completion
+make azure-db-inspect NS=sre-simulator REPORT=player-completion
 # or with a custom read-only query:
-NS=sre-simulator SQL="SELECT TOP 5 * FROM leaderboard_entries ORDER BY created_at DESC" make db-inspect
+NS=sre-simulator SQL="SELECT TOP 5 * FROM leaderboard_entries ORDER BY created_at DESC" make azure-db-inspect
 ```
 
 For custom queries, prefer single quotes around the outer `SQL=...` value when

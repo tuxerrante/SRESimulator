@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Creates the three Secrets make oci-up reads in OCI_NAMESPACE: the Postgres
+# Creates the three Secrets make oci-deploy reads in OCI_NAMESPACE: the Postgres
 # connection string, the OpenRouter key and the runtime-auth Secret. Run it
 # through `make oci-secrets`.
 #
@@ -201,7 +201,7 @@ keep_existing_keys() {
 # auth Secret feeds both components and they must agree on it, so both restart
 # together. The Deployments are found by the chart's selector labels, since
 # their names depend on the release name. None found (a first install) means
-# nothing to restart; make oci-up starts them with the new values.
+# nothing to restart; make oci-deploy starts them with the new values.
 restart_consumers() {
   local release="${E2E_RELEASE:-sre-simulator}" component found deploy
   local components=backend deploys=()
@@ -213,7 +213,7 @@ restart_consumers() {
     for deploy in $found; do deploys+=("$deploy"); done
   done
   if [ "${#deploys[@]}" -eq 0 ]; then
-    echo "No Deployment of release '$release' reads these Secrets yet; make oci-up starts them."
+    echo "No Deployment of release '$release' reads these Secrets yet; make oci-deploy starts them."
     return 0
   fi
   kc -n "$NS" rollout restart "${deploys[@]}" >/dev/null
@@ -313,7 +313,7 @@ main() {
     restart_consumers backend-only
   fi
 
-  # GitHub login is a Helm value that oci-up sets when it finds both OAuth keys,
+  # GitHub login is a Helm value that oci-deploy sets when it finds both OAuth keys,
   # so restarting the pods alone leaves it off.
   if [ "$github_keys" = yes ]; then
     echo "'$AUTH_SECRET' holds GitHub OAuth keys: run make oci-refresh so Helm turns GitHub login on."

@@ -110,7 +110,7 @@ Production is unaffected — the OCI path is HTTPS, hence a secure context.
 Local invocation against an existing environment:
 
 ```bash
-make playwright-install
+make test-e2e-install
 LIVE_E2E_BASE_URL=https://e2e.example.test \
 LIVE_E2E_AUTH_SESSION_SECRET=<session-signing-secret> \
 make test-e2e-live
@@ -124,7 +124,7 @@ For release/tag policy and CI/CD gating:
 
 - [docs/RELEASES.md](RELEASES.md)
 
-For the OCI k3s box (`make oci-secrets`, `oci-up`, `oci-refresh`, `oci-status`, `oci-down`),
+For the OCI k3s box (`make oci-secrets`, `oci-deploy`, `oci-refresh`, `oci-status`, `oci-down`),
 see [docs/operations/oci/README.md](operations/oci/README.md).
 
 For Azure deploys, public URL/DNS and the post-apply checklist, see

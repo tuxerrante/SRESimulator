@@ -5,7 +5,7 @@ Complete these steps after `terraform apply` succeeds.
 Before `terraform apply`, run the preflight gates for the final environment:
 
 ```bash
-make tf-preflight \
+make azure-infra-preflight \
   OWNER_ALIAS=aaffinit \
   CLUSTER_FLAVOR=aks \
   TF_STATE_ACCOUNT=<state-account> \
@@ -54,7 +54,7 @@ export GENEVA_SUPPRESSION_RULE_ACTIVE=true
 ## 2. Extract Kubeconfig
 
 ```bash
-make tf-kubeconfig CLUSTER_FLAVOR=aks
+make azure-kubeconfig CLUSTER_FLAVOR=aks
 # or
 export KUBECONFIG=~/.kube/<owner_alias>-test
 ```
@@ -104,10 +104,10 @@ namespace and ephemeral e2e namespaces:
 │  ┌─────────────────────┐  ┌──────────────┐  │
 │  │ sre-simulator (prod)│  │ sre-manual-  │  │
 │  │ ─ stable, protected │  │ e2e-<ts>     │  │    ┌────────────────────┐
-│  │ ─ make prod-up      │  │ ─ disposable │  │───▶│ Azure OpenAI       │
-│  │ ─ make prod-down    │  │ ─ make e2e-  │  │    │ (<alias>-test-aoai)│
+│  │ ─ azure-prod-deploy │  │ ─ disposable │  │───▶│ Azure OpenAI       │
+│  │ ─ azure-prod-down   │  │ ─ make       │  │    │ (<alias>-test-aoai)│
 │  │   (requires confirm)│  │   azure-     │  │    │ shared by all ns   │
-│  └─────────────────────┘  │   route-up   │  │    └────────────────────┘
+│  └─────────────────────┘  │   e2e-up     │  │    └────────────────────┘
 │                           └──────────────┘  │
 └─────────────────────────────────────────────┘
 ```
@@ -115,33 +115,33 @@ namespace and ephemeral e2e namespaces:
 ### Deploy to production namespace
 
 ```bash
-CLUSTER_FLAVOR=aks make prod-up
+CLUSTER_FLAVOR=aks make azure-prod-deploy
 ```
 
 For the final environment run (DB enabled + mandatory checks), use:
 
 ```bash
 export DB_SECRET_NAME=sre-sql-creds CLUSTER_FLAVOR=aks
-make geneva-suppression-check && make prod-up   # two commands, so the deploy waits for the check
+make azure-geneva-check && make azure-prod-deploy   # two commands, so the deploy waits for the check
 ```
 
 ### Check production status
 
 ```bash
-CLUSTER_FLAVOR=aks make prod-status
+CLUSTER_FLAVOR=aks make azure-prod-status
 ```
 
 ### Delete production namespace (requires typing namespace name)
 
 ```bash
-CLUSTER_FLAVOR=aks make prod-down
+CLUSTER_FLAVOR=aks make azure-prod-down
 ```
 
 ### Deploy ephemeral e2e (disposable, no confirmation needed)
 
 ```bash
-CLUSTER_FLAVOR=aks make e2e-azure-route-up    # creates timestamped namespace
-CLUSTER_FLAVOR=aks make e2e-azure-route-down  # deletes it (refuses if it matches prod namespace)
+CLUSTER_FLAVOR=aks make azure-e2e-up    # creates timestamped namespace
+CLUSTER_FLAVOR=aks make azure-e2e-down  # deletes it (refuses if it matches prod namespace)
 ```
 
 ## 5. Validate exposure, TLS, and DB connectivity
@@ -150,10 +150,11 @@ Run these checks after each final deployment:
 
 ```bash
 # Snapshot pods plus Gateway/HTTPRoute/certificate state
-CLUSTER_FLAVOR=aks make prod-status
+CLUSTER_FLAVOR=aks make azure-prod-status
 
-# Frontend public edge exists; backend remains private ClusterIP and non-routable
-CLUSTER_FLAVOR=aks make public-exposure-audit NS=sre-simulator
+# Frontend public edge exists, backend stays a private ClusterIP, and the
+# backend is wired to Azure SQL and reaches it
+CLUSTER_FLAVOR=aks make azure-prod-check NS=sre-simulator
 ```
 
 ### Confirm the custom DNS record
@@ -204,15 +205,14 @@ frontend response for the deployed release.
 ### Fallback DB check when GitHub pipelines are unavailable
 
 ```bash
-CLUSTER_FLAVOR=aks make db-mode-check NS=sre-simulator
-CLUSTER_FLAVOR=aks make db-port-forward-check NS=sre-simulator
+CLUSTER_FLAVOR=aks make azure-prod-check NS=sre-simulator
 ```
 
-Use `db-mode-check` as the primary proof that the deployed backend is wired for
+Its DB-mode step is the primary proof that the deployed backend is wired for
 Azure SQL mode: it verifies `STORAGE_BACKEND=mssql` plus the `DATABASE_URL`
 secret reference on the backend deployment.
 
-`db-port-forward-check` is an additional reachability smoke test. It calls
+Its port-forward step is an additional reachability smoke test. It calls
 `/api/scores?difficulty=easy` through a local `kubectl port-forward` or
 `oc port-forward` tunnel to the backend service and confirms that this path
 responds with `200`.
@@ -311,7 +311,7 @@ concurrent users; increase `aoai_capacity` if you see 429 errors.
 | 5+ | 250K+ | Consider Global Standard for 2M+ TPM ceiling |
 
 To change capacity without redeploying, update `aoai_capacity` in
-`terraform.tfvars` and run `make tf-apply`. The change takes effect within
+`terraform.tfvars` and run `make azure-infra-apply`. The change takes effect within
 minutes (it only updates the rate limit on the existing deployment).
 
 ### Documented Azure limits
@@ -386,12 +386,12 @@ Record one launch decision note that includes:
 1. Open issues reviewed (with blocker/post-launch classification)
 2. Explicit waivers for unresolved blockers (owner + expiry date)
 3. Evidence links for DNS/auth/firewall/release-path checks
-4. Rollback contact and rollback command (`make prod-down`) ownership
+4. Rollback contact and rollback command (`make azure-prod-down`) ownership
 
 ## 9. Tear Down (when done)
 
 ```bash
-CLUSTER_FLAVOR=aks make tf-destroy
+CLUSTER_FLAVOR=aks make azure-infra-destroy
 ```
 
 Most customer-managed resources are in a single resource group, so you can also run:
@@ -400,7 +400,7 @@ Most customer-managed resources are in a single resource group, so you can also 
 az group delete --name <owner_alias>-test-rg --yes --no-wait
 ```
 
-> **Note:** `tf-destroy` / `az group delete` removes the cluster and AOAI
+> **Note:** `azure-infra-destroy` / `az group delete` removes the cluster and AOAI
 > account in the customer-managed RG. AKS still has an Azure-managed node
 > resource group, and ARO still has an RP-managed cluster resource group; both
 > are cleaned up by the provider when cluster deletion completes.

@@ -11,7 +11,7 @@ page covers deploying the app onto it. The cloud-neutral runbook is
 (`database.driver: postgres`, connection string in Secret `neon-db`, key
 `connection-string`) and live OpenRouter (key in Secret `openrouter`, key
 `api-key`). It leaves `ai.openrouter.model` empty: the base model is a deploy
-input, and `make oci-up` passes it from `OCI_OPENROUTER_MODEL` together with
+input, and `make oci-deploy` passes it from `OCI_OPENROUTER_MODEL` together with
 the Secret names below, which override the profile's defaults.
 
 Both components read runtime auth from one Secret, `sre-simulator-auth`:
@@ -26,7 +26,7 @@ Both components read runtime auth from one Secret, `sre-simulator-auth`:
 | `github-client-id`, `github-client-secret` | no | GitHub OAuth app; both or neither |
 | `github-callback-url` | no | The OAuth app's callback; login is disabled if it differs from the deployed one |
 
-GitHub login is off in the profile. `make oci-up` turns it on only when the
+GitHub login is off in the profile. `make oci-deploy` turns it on only when the
 Secret holds both OAuth keys. Without them the home page shows **Sign in with
 GitHub** as a disabled grey button, `/api/auth/github/login` answers 503, and
 only the anonymous Easy run (one a day) is playable; Medium and Hard answer
@@ -53,10 +53,10 @@ header and bypass per-IP limits and the anonymous daily run. On a fresh box
 with no release yet, the order of steps 2 and 3 does not matter.
 
 1. At the DNS provider, create an A record for `OCI_INGRESS_HOST` pointing at
-   `make tf-oci-output` → `public_ip`. Any provider works; nothing in the
+   `make oci-infra-output` → `public_ip`. Any provider works; nothing in the
    deploy calls its API.
 
-2. Deploy with `OCI_EDGE=direct OCI_SKIP_PUBLIC_PROBE=1` (`make oci-up` or
+2. Deploy with `OCI_EDGE=direct OCI_SKIP_PUBLIC_PROBE=1` (`make oci-deploy` or
    `make oci-refresh`). Once step 1 points DNS at the box, the
    Cloudflare-only NSG drops this machine's requests to it, so the public
    readiness probe that ends both targets cannot pass yet. With the flag the
@@ -75,14 +75,14 @@ with no release yet, the order of steps 2 and 3 does not matter.
 
 3. Only then open 80/443 to the internet: set
    `restrict_ingress_to_cloudflare = false` in `infra/oci/terraform.tfvars`,
-   then `make tf-oci-plan` and `make tf-oci-apply`. Port 80 stays open only
+   then `make oci-infra-plan` and `make oci-infra-apply`. Port 80 stays open only
    for the permanent redirect to HTTPS and for the Let's Encrypt HTTP-01
    challenge. Then run `make oci-refresh` without the flag: it redeploys the
    same tag and edge and runs the public probe, which must print
    `Probe status: 200`.
 
 4. Run `make oci-dns-check OCI_EDGE=direct OCI_INGRESS_HOST=<host>` after every
-   `make tf-oci-apply`. The reserved public IP survives instance replacement,
+   `make oci-infra-apply`. The reserved public IP survives instance replacement,
    so the A record changes only if the public IP resource itself is destroyed;
    the check says so when it no longer matches. The check is for the direct
    edge only: a proxied Cloudflare record answers with Cloudflare's addresses,
@@ -111,8 +111,8 @@ and does not need the proxy.
 
 ## Prerequisites
 
-1. The box exists: `make tf-oci-apply` (see `infra/oci/`).
-2. A kubeconfig for it: `make tf-oci-kubeconfig` writes
+1. The box exists: `make oci-infra-apply` (see `infra/oci/`).
+2. A kubeconfig for it: `make oci-kubeconfig` writes
    `~/.kube/sre-simulator-free` with the API server rewritten to
    `https://127.0.0.1:6443`.
 3. The SSH tunnel is open, because port 6443 is closed at the NSG:
@@ -141,7 +141,7 @@ server it found.
 | `OCI_KUBE_API_SERVER` | no | Expected API server, default `https://127.0.0.1:6443` |
 | `OCI_EDGE` | no | `cloudflare` (default) or `direct`; see [Direct edge](#direct-edge-no-cloudflare) |
 | `OCI_PUBLIC_IP` | no | Box address for `oci-dns-check`; default `public_ip` from the `infra/oci` Terraform state |
-| `OCI_SKIP_PUBLIC_PROBE` | no | `1` ends `oci-up` / `oci-refresh` after the in-cluster rollout wait, without the public probe; for the direct-edge switch while the NSG still admits only Cloudflare |
+| `OCI_SKIP_PUBLIC_PROBE` | no | `1` ends `oci-deploy` / `oci-refresh` after the in-cluster rollout wait, without the public probe; for the direct-edge switch while the NSG still admits only Cloudflare |
 | `OCI_SECRETS_REPLACE` | no | Secret names, space or comma separated, that `oci-secrets` replaces instead of skipping when they exist |
 
 Set them in the environment or in the `E2E_ENV_FILE`. All three Secrets must
@@ -157,7 +157,7 @@ Then create the Secrets:
 make oci-secrets
 ```
 
-It passes the same context guard as `oci-up` and pins every later kubectl
+It passes the same context guard as `oci-deploy` and pins every later kubectl
 call to that context, checks which Secrets exist (any error but NotFound
 stops it before the first question) and creates the namespace if it is
 missing. For each Secret that does not exist yet it
@@ -178,7 +178,7 @@ After writing a Secret, created or replaced, it restarts the Deployments that
 read it, since pods load Secret values only at start: the backend for the DB
 and OpenRouter Secrets, frontend and backend together for the auth Secret. It
 finds them by the chart's `app.kubernetes.io/instance` (`E2E_RELEASE`) and
-`app.kubernetes.io/component` labels. Before the first `oci-up` there is
+`app.kubernetes.io/component` labels. Before the first `oci-deploy` there is
 nothing to restart.
 
 Values reach kubectl only as files in a private temp dir that is removed on
@@ -194,7 +194,7 @@ callback URL `https://<OCI_INGRESS_HOST>/api/auth/github/callback`. The app
 asks for `read:user user:email`. `make oci-secrets` asks for its client ID
 and a new client secret when it creates the auth Secret. To add them to an
 existing Secret without regenerating its keys, patch it, then rerun
-`make oci-up`:
+`make oci-deploy`:
 
 ```bash
 read -rs GH_ID && read -rs GH_SECRET && \
@@ -214,7 +214,7 @@ Rotating `auth-session-secret` signs every player out; rotating
 | Target | What it does |
 | --- | --- |
 | `make oci-secrets` | Checks the context, then creates the DB, OpenRouter and auth Secrets that do not exist yet, prompting for their values; replaces those named in `OCI_SECRETS_REPLACE`, keeping their other keys; restarts the Deployments that read a written Secret; prints the key names |
-| `make oci-up` | Checks the context, the arm64 manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml` (+ `values-oci-direct.yaml` when `OCI_EDGE=direct`); waits for rollout and the readiness probe; records the deployment in `data/oci-route.env` |
+| `make oci-deploy` | Checks the context, the arm64 manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml` (+ `values-oci-direct.yaml` when `OCI_EDGE=direct`); waits for rollout and the readiness probe; records the deployment in `data/oci-route.env` |
 | `make oci-refresh TAG=...` | Same, defaulting `TAG` and `OCI_EDGE` to the recorded ones |
 | `make oci-dns-check` | Direct edge only (skips on the Cloudflare edge, recorded or default). Resolves the A record of `OCI_INGRESS_HOST` (`dig`, else `host`, `nslookup` or `getent`) and fails unless it is exactly the box's public IP, naming the address to set at the DNS provider |
 | `make oci-status` | Logs in, then lists pods, the Ingress, Traefik middlewares and the recorded deployment |
@@ -237,7 +237,7 @@ before Helm, because it would otherwise schedule and crashloop with
   then the backend log: a bad `connection-string` fails `initStorage()`, and
   an empty model or API key value fails AI strict startup, both before
   readiness. A missing Secret or key fails the pod earlier, with
-  `CreateContainerConfigError`; `make oci-up` checks for both before Helm.
+  `CreateContainerConfigError`; `make oci-deploy` checks for both before Helm.
 - **DNS mismatch**: update the A record at the DNS provider to the address
   `make oci-dns-check` prints, wait out the old record's TTL, and rerun it.
 - **Anonymous Easy 503 or chat 400 on a direct edge**: the release still

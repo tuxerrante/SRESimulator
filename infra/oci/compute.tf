@@ -76,7 +76,7 @@ locals {
   k3s_pod_cidr = "10.42.0.0/16"
 
   # The non-root account cloud-init creates with passwordless sudo, and the one
-  # the SSH outputs and tf-oci-ssh/tf-oci-kubeconfig log in as. A constant and
+  # the SSH outputs and oci-ssh/oci-kubeconfig log in as. A constant and
   # not a variable: metadata is ignored on the running instance, so a variable
   # could change the outputs without changing the box. Renaming it is a code
   # change that reaches a box only through the -replace rebuild, like any other
@@ -172,7 +172,7 @@ resource "oci_core_instance" "k3s" {
     # buy nothing either, because cloud-init runs only at first boot and a
     # running box never reads a changed template. A template change reaches a
     # box only through a deliberate rebuild, `-replace=oci_core_instance.k3s`
-    # (`make tf-oci-plan-replace`, then tf-oci-apply). The SSH key is covered
+    # (`make oci-infra-rebuild`, then oci-infra-apply). The SSH key is covered
     # by the same rule: it is both ssh_authorized_keys and part of user_data,
     # which is why the whole map is ignored rather than metadata["user_data"]
     # alone.

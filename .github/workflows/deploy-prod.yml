@@ -379,9 +379,9 @@ jobs:
         if: steps.verify_release.outputs.should_deploy == 'true'
         run: |
           set -euo pipefail
-          make prod-up \
+          make azure-prod-deploy \
             CLUSTER_FLAVOR="${PROD_CLUSTER_FLAVOR}" \
             TAG="${RELEASE_TAG}"
-          make prod-check \
+          make azure-prod-check \
             CLUSTER_FLAVOR="${PROD_CLUSTER_FLAVOR}" \
             NS="${PROD_NAMESPACE:-sre-simulator}"

@@ -1495,11 +1495,11 @@ EOF
     -u AKS_EXPOSURE_MODE \
     PATH="$TMP_DIR/bin:$PATH" \
     FAKE_KUBECTL_LOG="$log_file" \
-    make -s prod-status \
+    make -s azure-prod-status \
       CLUSTER_FLAVOR=aks \
       PROD_METADATA_FILE="$metadata_file" >"$output_file" 2>&1; then
     cat "$output_file" >&2 || true
-    fail "prod-status should honor the deployed AKS exposure mode from production metadata"
+    fail "azure-prod-status should honor the deployed AKS exposure mode from production metadata"
   fi
 
   assert_contains 'Frontend service:' "$output_file"
@@ -1531,11 +1531,11 @@ EOF
     FAKE_FRONTEND_SERVICE_TYPE="LoadBalancer" \
     FAKE_FRONTEND_SERVICE_PORT="80" \
     FAKE_BACKEND_SERVICE_TYPE="ClusterIP" \
-    make -s public-exposure-audit \
+    make -s _azure-exposure-audit \
       CLUSTER_FLAVOR=aks \
       PROD_METADATA_FILE="$metadata_file" >"$output_file" 2>&1; then
     cat "$output_file" >&2 || true
-    fail "public-exposure-audit should use deployed publicService mode from production metadata when not explicitly overridden"
+    fail "_azure-exposure-audit should use deployed publicService mode from production metadata when not explicitly overridden"
   fi
 
   assert_contains 'get svc/sre-simulator-frontend -o jsonpath={.spec.type}' "$log_file"
@@ -1569,13 +1569,13 @@ EOF
     FAKE_CERTIFICATE_LIST=$'sre-simulator-gateway|sre-simulator-gateway-tls\n' \
     FAKE_FRONTEND_SERVICE_TYPE="ClusterIP" \
     FAKE_BACKEND_SERVICE_TYPE="ClusterIP" \
-    make -s public-exposure-audit \
+    make -s _azure-exposure-audit \
       CLUSTER_FLAVOR=aks \
       PROD_METADATA_FILE="$metadata_file" \
       AKS_EXPOSURE_MODE=gateway \
       AKS_GATEWAY_TLS_SECRET_NAME=sre-simulator-gateway-tls >"$output_file" 2>&1; then
     cat "$output_file" >&2 || true
-    fail "public-exposure-audit should respect an explicit AKS_EXPOSURE_MODE operator override"
+    fail "_azure-exposure-audit should respect an explicit AKS_EXPOSURE_MODE operator override"
   fi
 
   assert_contains 'get gateway/sre-simulator' "$log_file"
@@ -1609,11 +1609,11 @@ EOF
     FAKE_CERTIFICATE_LIST=$'sre-simulator-gateway|sre-simulator-gateway-tls\n' \
     FAKE_FRONTEND_SERVICE_TYPE="ClusterIP" \
     FAKE_BACKEND_SERVICE_TYPE="ClusterIP" \
-    make -s public-exposure-audit \
+    make -s _azure-exposure-audit \
       CLUSTER_FLAVOR=aks \
       PROD_METADATA_FILE="$metadata_file" \
       AKS_GATEWAY_TLS_SECRET_NAME=sre-simulator-gateway-tls >"$output_file" 2>&1; then
-    fail "gateway-mode public-exposure-audit should fail when a stale frontend Ingress exists"
+    fail "gateway-mode _azure-exposure-audit should fail when a stale frontend Ingress exists"
   fi
 
   assert_contains 'Unexpected frontend ingress found: sre-simulator' "$output_file"
@@ -1646,11 +1646,11 @@ EOF
     FAKE_CERTIFICATE_LIST=$'sre-simulator-gateway|sre-simulator-gateway-tls\n' \
     FAKE_FRONTEND_SERVICE_TYPE="ClusterIP" \
     FAKE_BACKEND_SERVICE_TYPE="ClusterIP" \
-    make -s public-exposure-audit \
+    make -s _azure-exposure-audit \
       CLUSTER_FLAVOR=aks \
       PROD_METADATA_FILE="$metadata_file" \
       AKS_GATEWAY_TLS_SECRET_NAME=sre-simulator-gateway-tls >"$output_file" 2>&1; then
-    fail "gateway-mode public-exposure-audit should fail when a stale backend Ingress exists"
+    fail "gateway-mode _azure-exposure-audit should fail when a stale backend Ingress exists"
   fi
 
   assert_contains 'Unexpected backend ingress found: sre-simulator-backend' "$output_file"
@@ -1687,7 +1687,7 @@ run_e2e_route_up_default_none_mode_check() {
     FAKE_CURL_LOG="$curl_log" \
     FAKE_NOHUP_LOG="$nohup_log" \
     FAKE_PORT_FORWARD_SLEEP=30 \
-    make -s -C "$ROOT_DIR" e2e-azure-route-up \
+    make -s -C "$ROOT_DIR" azure-e2e-up \
       E2E_ENV_FILE="$TMP_DIR/missing.env" \
       E2E_METADATA_FILE="$metadata_file" \
       E2E_NAMESPACE_PREFIX="test-e2e" \
@@ -1702,7 +1702,7 @@ run_e2e_route_up_default_none_mode_check() {
       AKS_LOCAL_PORT_FORWARD_PORT=38080 \
       FRONTEND_PORT=3000 >"$output_file" 2>&1; then
     cat "$output_file" >&2 || true
-    fail "e2e-azure-route-up should default AKS e2e traffic to AKS_E2E_EXPOSURE_MODE when AKS_EXPOSURE_MODE is not explicitly overridden"
+    fail "azure-e2e-up should default AKS e2e traffic to AKS_E2E_EXPOSURE_MODE when AKS_EXPOSURE_MODE is not explicitly overridden"
   fi
 
   cleanup_port_forward_from_metadata "$metadata_file"
@@ -1747,7 +1747,7 @@ run_e2e_route_up_explicit_override_check() {
     FAKE_HELM_VALUES_CAPTURE="$helm_values" \
     FAKE_CURL_LOG="$curl_log" \
     FAKE_NOHUP_LOG="$nohup_log" \
-    make -s -C "$ROOT_DIR" e2e-azure-route-up \
+    make -s -C "$ROOT_DIR" azure-e2e-up \
       E2E_ENV_FILE="$TMP_DIR/missing.env" \
       E2E_METADATA_FILE="$metadata_file" \
       E2E_NAMESPACE_PREFIX="test-e2e" \
@@ -1761,7 +1761,7 @@ run_e2e_route_up_explicit_override_check() {
       AKS_E2E_EXPOSURE_MODE=none \
       AKS_EXPOSURE_MODE=publicService >"$output_file" 2>&1; then
     cat "$output_file" >&2 || true
-    fail "e2e-azure-route-up should keep honoring an explicit AKS_EXPOSURE_MODE override"
+    fail "azure-e2e-up should keep honoring an explicit AKS_EXPOSURE_MODE override"
   fi
 
   assert_contains 'DEPLOYED_AKS_EXPOSURE_MODE=publicService' "$metadata_file"
@@ -1823,7 +1823,7 @@ EOF
     FAKE_HELM_VALUES_CAPTURE="$helm_values" \
     FAKE_CURL_LOG="$curl_log" \
     FAKE_NOHUP_LOG="$nohup_log" \
-    make -s -C "$ROOT_DIR" e2e-azure-route-refresh \
+    make -s -C "$ROOT_DIR" azure-e2e-refresh \
       E2E_ENV_FILE="$e2e_env_file" \
       E2E_METADATA_FILE="$metadata_file" \
       CLUSTER_FLAVOR=aks \
@@ -1835,7 +1835,7 @@ EOF
       AOAI_DEPLOYMENT=gpt-4o-mini \
       AKS_E2E_EXPOSURE_MODE=none >"$output_file" 2>&1; then
     cat "$output_file" >&2 || true
-    fail "e2e-azure-route-refresh should honor DEPLOYED_AKS_EXPOSURE_MODE from metadata when no explicit override is present"
+    fail "azure-e2e-refresh should honor DEPLOYED_AKS_EXPOSURE_MODE from metadata when no explicit override is present"
   fi
 
   assert_contains 'NS=test-refresh' "$metadata_file"
@@ -1892,7 +1892,7 @@ EOF
     FAKE_NOHUP_LOG="$nohup_log" \
     FAKE_DOCKER_LOG="$docker_log" \
     FAKE_GH_LOG="$gh_log" \
-    make -s -C "$ROOT_DIR" e2e-azure-route-up \
+    make -s -C "$ROOT_DIR" azure-e2e-up \
       E2E_ENV_FILE="$e2e_env_file" \
       E2E_METADATA_FILE="$metadata_file" \
       E2E_NAMESPACE_PREFIX="test-e2e" \
@@ -1908,7 +1908,7 @@ EOF
       FRONTEND_PORT=3000 \
       AKS_E2E_PUSH_DEV_IMAGES=YES >"$output_file" 2>&1; then
     cat "$output_file" >&2 || true
-    fail "e2e-azure-route-up should support the AKS dev-image fallback path"
+    fail "azure-e2e-up should support the AKS dev-image fallback path"
   fi
 
   cleanup_port_forward_from_metadata "$metadata_file"
@@ -1934,7 +1934,7 @@ run_e2e_route_refresh_rejects_prod_namespace_check() {
   local empty_output_file output_file
 
   output_file="$TMP_DIR/e2e-refresh-prod-rejection.out"
-  if make -s -C "$ROOT_DIR" e2e-azure-route-refresh \
+  if make -s -C "$ROOT_DIR" azure-e2e-refresh \
     E2E_ENV_FILE="$TMP_DIR/missing.env" \
     NS=sre-simulator \
     PROD_NAMESPACE=sre-simulator \
@@ -1945,13 +1945,13 @@ run_e2e_route_refresh_rejects_prod_namespace_check() {
     AOAI_RG=test-aoai-rg \
     AOAI_ACCOUNT=test-aoai \
     AOAI_DEPLOYMENT=gpt-4o-mini >"$output_file" 2>&1; then
-    fail "e2e-azure-route-refresh should reject the production namespace"
+    fail "azure-e2e-refresh should reject the production namespace"
   fi
 
-  assert_contains "REFUSED: e2e-azure-route-refresh cannot target the production namespace sre-simulator." "$output_file"
+  assert_contains "REFUSED: azure-e2e-refresh cannot target the production namespace sre-simulator." "$output_file"
 
   empty_output_file="$TMP_DIR/e2e-refresh-empty-prod-rejection.out"
-  if make -s -C "$ROOT_DIR" e2e-azure-route-refresh \
+  if make -s -C "$ROOT_DIR" azure-e2e-refresh \
     E2E_ENV_FILE="$TMP_DIR/missing.env" \
     NS=sre-simulator \
     PROD_NAMESPACE= \
@@ -1962,7 +1962,7 @@ run_e2e_route_refresh_rejects_prod_namespace_check() {
     AOAI_RG=test-aoai-rg \
     AOAI_ACCOUNT=test-aoai \
     AOAI_DEPLOYMENT=gpt-4o-mini >"$empty_output_file" 2>&1; then
-    fail "e2e-azure-route-refresh should reject an empty production namespace"
+    fail "azure-e2e-refresh should reject an empty production namespace"
   fi
 
   assert_contains "REFUSED: PROD_NAMESPACE must be configured before refreshing an E2E namespace." "$empty_output_file"
@@ -2404,25 +2404,25 @@ run_geneva_suppression_gate_scope_check() {
   aro_enabled_output="$TMP_DIR/geneva-aro-enabled.out"
 
   if ! env -u GENEVA_SUPPRESSION_RULE_ACTIVE \
-    make -s -C "$ROOT_DIR" geneva-suppression-check \
+    make -s -C "$ROOT_DIR" azure-geneva-check \
       CLUSTER_FLAVOR=aks >"$aks_output" 2>&1; then
     cat "$aks_output" >&2 || true
-    fail "geneva-suppression-check should be skipped for AKS deployments"
+    fail "azure-geneva-check should be skipped for AKS deployments"
   fi
 
   if env -u GENEVA_SUPPRESSION_RULE_ACTIVE \
-    make -s -C "$ROOT_DIR" geneva-suppression-check \
+    make -s -C "$ROOT_DIR" azure-geneva-check \
       CLUSTER_FLAVOR=aro >"$aro_output" 2>&1; then
-    fail "geneva-suppression-check should still require explicit confirmation for ARO deployments"
+    fail "azure-geneva-check should still require explicit confirmation for ARO deployments"
   fi
 
   assert_contains 'Set GENEVA_SUPPRESSION_RULE_ACTIVE=true after verifying Geneva suppression is active for the target ARO cluster/resource group' "$aro_output"
 
   if ! env GENEVA_SUPPRESSION_RULE_ACTIVE=true \
-    make -s -C "$ROOT_DIR" geneva-suppression-check \
+    make -s -C "$ROOT_DIR" azure-geneva-check \
       CLUSTER_FLAVOR=aro >"$aro_enabled_output" 2>&1; then
     cat "$aro_enabled_output" >&2 || true
-    fail "geneva-suppression-check should pass for ARO when Geneva suppression is explicitly confirmed"
+    fail "azure-geneva-check should pass for ARO when Geneva suppression is explicitly confirmed"
   fi
 }
 

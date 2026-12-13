@@ -1,4 +1,4 @@
-.PHONY: help tf-oci-bootstrap tf-oci-init tf-oci-init-local tf-oci-validate tf-oci-test tf-oci-plan tf-oci-plan-replace tf-oci-apply tf-oci-destroy tf-oci-kubeconfig tf-oci-ssh tf-oci-output tf-oci-output-public-ip
+.PHONY: help bootstrap init init-local validate test plan rebuild apply destroy kubeconfig ssh output output-public-ip
 
 OWNER_ALIAS ?=
 CONFIRM_APPLY ?=
@@ -29,7 +29,7 @@ override OWNER_ALIAS_ALLOWED := a b c d e f g h i j k l m n o p q r s t u v w x 
 # Read the *raw* text with $(value ...), never the variable itself. A variable
 # set on the command line is recursively expanded, so the first check that
 # merely reads it is already
-# too late: `make tf-oci-plan OWNER_ALIAS='$$(shell touch /tmp/pwned)'` runs the
+# too late: `make oci-infra-plan OWNER_ALIAS='$$(shell touch /tmp/pwned)'` runs the
 # command inside $(words ...) itself, before a single character has been
 # inspected. Reproduced in a scratch makefile -- the file appeared and
 # TF_VAR_FLAGS came out empty, because $(shell ...) expands to nothing, so the
@@ -75,7 +75,7 @@ endif
 # it the alias allowlist vets OWNER_ALIAS and the command line then supplies
 # the flags directly --
 #
-#   make tf-oci-plan OWNER_ALIAS=jdoe TF_VAR_FLAGS='-var owner_alias=alice; ...'
+#   make oci-infra-plan OWNER_ALIAS=jdoe TF_VAR_FLAGS='-var owner_alias=alice; ...'
 #
 # which both plans a different owner than the one validated and runs whatever
 # follows the semicolon. Nothing documents this as an operator knob; it is
@@ -167,8 +167,8 @@ OCI_STATE_REGION     ?= eu-frankfurt-1
 #
 # The alias is the only thing allowed to name the state object. An override
 # that *disagrees* with it was the same hazard wearing the guard's uniform:
-# `tf-oci-init OWNER_ALIAS=jdoe` then
-# `tf-oci-plan OWNER_ALIAS=alice OCI_STATE_KEY=jdoe-free-sre-simulator.tfstate`
+# `oci-infra-init OWNER_ALIAS=jdoe` then
+# `oci-infra-plan OWNER_ALIAS=alice OCI_STATE_KEY=jdoe-free-sre-simulator.tfstate`
 # satisfied the state-owner check below while TF_VAR_FLAGS still carried
 # owner_alias=alice, so terraform planned alice's names against jdoe's state
 # and applying that plan reads as a destroy. Sharing a key on purpose is
@@ -180,7 +180,7 @@ override OCI_STATE_KEY_DERIVED := $(if $(OWNER_ALIAS_RAW),$(OWNER_ALIAS_RAW)-fre
 # a command-line assignment is a *recursive* variable, so the first reference
 # expands it. `$(strip $(OCI_STATE_KEY))` inside the old parse-time `ifeq`
 # was that first reference, and
-# `make tf-oci-plan OWNER_ALIAS=alice OCI_STATE_KEY='$$(shell touch /tmp/pwned)'`
+# `make oci-infra-plan OWNER_ALIAS=alice OCI_STATE_KEY='$$(shell touch /tmp/pwned)'`
 # ran the command while make was still deciding whether to refuse the value.
 # Reproduced in a scratch makefile: the file appeared and the guard reported
 # the key as `injected`. $(value ...) captures the text unexpanded; the checks
@@ -222,8 +222,8 @@ endif
 endif
 
 # Only refused when an alias is present. Unset on both is the no-backend path
-# (`tf-oci-init-local`), and there the per-target OWNER_ALIAS guard speaks
-# first with a clearer message.
+# (`init-local`, which `make test-infra` runs), and there the per-target
+# OWNER_ALIAS guard speaks first with a clearer message.
 ifneq ($(OWNER_ALIAS_RAW),)
 ifneq ($(OCI_STATE_KEY_IS_SET),)
 ifneq ($(OCI_STATE_KEY_GIVEN),$(OCI_STATE_KEY_DERIVED))
@@ -255,7 +255,7 @@ endif
 # include -- before any guard below can speak, and `$(value ...)` afterwards
 # then vets the harmless leftover rather than the text that ran. Reproduced
 # against the previous version of this file: a single `:=` line created a
-# canary during `make -n tf-oci-plan`, with every guard below still reporting
+# canary during `make -n oci-infra-plan`, with every guard below still reporting
 # the value as clean. Vetting the values of an included file is vetting the
 # wrong thing; the file has to stop being makefile text.
 #
@@ -330,7 +330,7 @@ ifeq ($$(filter command line override,$$(origin $(1))),)
 # which is not unset, the same distinction OCI_STATE_ENDPOINT already makes
 # below. Keying this on emptiness meant an operator who blanked a line to
 # clear an ambient value got the ambient value anyway: the file is documented
-# to beat the environment, and silently not doing so points tf-oci-init at a
+# to beat the environment, and silently not doing so points oci-infra-init at a
 # bucket the file was edited to take away. Binding the empty value instead
 # hands the decision to the target, which refuses a missing bucket by name.
 ifneq ($$(filter $(1)=%,$$(OCI_BACKEND_ENV_TEXT)),)
@@ -364,13 +364,13 @@ $(eval $(call assert_shell_safe,OCI_STATE_COMPARTMENT_OCID,$(OCI_SAFE_NAME),an O
 # channels above: .oci-backend.env is an operator-edited file that make reads
 # without any of the parse-time validation the command line just went
 # through, so a key set there would otherwise reach the shell interpolation in
-# tf-oci-init unvetted. The allowlist makes this value safe to interpolate.
+# oci-infra-init unvetted. The allowlist makes this value safe to interpolate.
 override OCI_STATE_KEY := $(OCI_STATE_KEY_DERIVED)
 
 # Binding a value only creates a make variable, and make exports nothing it
 # did not inherit. Terraform's S3 backend reads its credentials from the *environment*,
 # so without these two lines .oci-backend.env is read and then ignored, and
-# tf-oci-init fails with a credentials error that points nowhere near the file
+# oci-infra-init fails with a credentials error that points nowhere near the file
 # that was supposed to supply them. Exporting an unset variable is a no-op, so
 # an ambient AWS profile still works.
 export AWS_ACCESS_KEY_ID
@@ -406,11 +406,11 @@ override OCI_STATE_ENDPOINT := $(if $(OCI_STATE_ENDPOINT_GIVEN),$(OCI_STATE_ENDP
 # writes the merged backend config, key included, to
 # .terraform/terraform.tfstate -- and every later target reads that recording
 # back rather than anything on the command line. So
-# `tf-oci-init OWNER_ALIAS=jdoe` followed by `tf-oci-plan OWNER_ALIAS=alice`
-# plans alice's resources against jdoe's state, and tf-oci-apply then applies
+# `oci-infra-init OWNER_ALIAS=jdoe` followed by `oci-infra-plan OWNER_ALIAS=alice`
+# plans alice's resources against jdoe's state, and oci-infra-apply then applies
 # that plan, which for a state describing jdoe's box reads as a destroy.
 #
-# Silent when nothing is recorded: `tf-oci-init-local` runs
+# Silent when nothing is recorded: `init-local` runs
 # `terraform init -backend=false`, which writes no .terraform/terraform.tfstate
 # at all (verified), and that path is the documented way to validate with no
 # state. Silent too when OCI_STATE_KEY is empty, so the OWNER_ALIAS guard in
@@ -433,7 +433,7 @@ define assert_state_key_matches
 		echo "  OWNER_ALIAS expects:     $(OCI_STATE_KEY)"; \
 		echo "Terraform reads the recorded key, not the alias on this command"; \
 		echo "line, so the run would touch the other operator's state."; \
-		echo "Re-run: make tf-oci-init OWNER_ALIAS=$(OWNER_ALIAS_RAW) \\"; \
+		echo "Re-run: make oci-infra-init OWNER_ALIAS=$(OWNER_ALIAS_RAW) \\"; \
 		echo "          OCI_STATE_BUCKET=... OCI_STATE_NAMESPACE=..."; \
 		exit 1; \
 	fi
@@ -443,7 +443,7 @@ help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-24s\033[0m %s\n", $$1, $$2}'
 
-tf-oci-bootstrap: ## Create the Object Storage bucket that holds Terraform state (one-time)
+bootstrap: ## Create the Object Storage bucket that holds Terraform state (one-time)
 	@if [ -z "$(OCI_STATE_BUCKET)" ]; then \
 		echo "Set OCI_STATE_BUCKET to the bucket name to create."; \
 		exit 1; \
@@ -453,7 +453,7 @@ tf-oci-bootstrap: ## Create the Object Storage bucket that holds Terraform state
 		exit 1; \
 	fi
 	@# --region, not the CLI profile's. Without it the bucket is created in
-	@# whatever region `oci setup config` last selected, while tf-oci-init
+	@# whatever region `oci setup config` last selected, while oci-infra-init
 	@# points the backend at OCI_STATE_REGION (default eu-frankfurt-1) through
 	@# OCI_STATE_ENDPOINT and -backend-config=region. When those differ the
 	@# create succeeds, prints the endpoint below for a region the bucket is
@@ -477,30 +477,30 @@ tf-oci-bootstrap: ## Create the Object Storage bucket that holds Terraform state
 	@echo "  AWS_ACCESS_KEY_ID=<customer secret key id>"
 	@echo "  AWS_SECRET_ACCESS_KEY=<customer secret key>"
 	@echo ""
-	@echo "Then: make tf-oci-init OWNER_ALIAS=<alias>"
+	@echo "Then: make oci-infra-init OWNER_ALIAS=<alias>"
 	@echo ""
 	@echo "Pass OWNER_ALIAS to init as well as to plan/apply: it selects the"
 	@echo "state object key, and init is what records that key in .terraform/."
 
-tf-oci-init: ## Initialize Terraform against the OCI Object Storage backend
+init: ## Initialize Terraform against the OCI Object Storage backend
 	@if [ -z "$(OCI_STATE_BUCKET)" ] || [ -z "$(OCI_STATE_NAMESPACE)" ]; then \
 		echo "OCI_STATE_BUCKET and OCI_STATE_NAMESPACE are required."; \
-		echo "Run 'make tf-oci-bootstrap' first, or populate $(OCI_BACKEND_ENV_FILE)."; \
+		echo "Run 'make oci-infra-bootstrap' first, or populate $(OCI_BACKEND_ENV_FILE)."; \
 		echo ""; \
 		echo "To skip remote state entirely (validation/testing only):"; \
-		echo "  make tf-oci-init-local"; \
+		echo "  make test-infra"; \
 		exit 1; \
 	fi
 	@if [ -z "$(OCI_STATE_KEY)" ]; then \
-		echo "OWNER_ALIAS is required for tf-oci-init."; \
+		echo "OWNER_ALIAS is required for oci-infra-init."; \
 		echo "It selects the state object key, and init is the target that"; \
 		echo "records that key in .terraform/ -- so an init without it would"; \
 		echo "bind this working copy to a key nobody chose, which a later"; \
 		echo "plan/apply cannot correct."; \
-		echo "Example: make tf-oci-init OWNER_ALIAS=aaffinit"; \
+		echo "Example: make oci-infra-init OWNER_ALIAS=aaffinit"; \
 		echo ""; \
 		echo "To skip remote state entirely (validation/testing only):"; \
-		echo "  make tf-oci-init-local"; \
+		echo "  make test-infra"; \
 		exit 1; \
 	fi
 	terraform init \
@@ -509,13 +509,13 @@ tf-oci-init: ## Initialize Terraform against the OCI Object Storage backend
 		-backend-config="region=$(OCI_STATE_REGION)" \
 		-backend-config="endpoints={s3=\"$(OCI_STATE_ENDPOINT)\"}"
 
-tf-oci-init-local: ## Initialize Terraform without a remote backend (validation/testing only)
+init-local: ## Initialize Terraform without a remote backend (validation/testing only)
 	terraform init -backend=false
 
-tf-oci-validate: ## Validate the OCI Terraform configuration
+validate: ## Validate the OCI Terraform configuration
 	terraform validate
 
-tf-oci-test: ## Run Terraform native tests (requires TF >= 1.10, no credentials needed)
+test: ## Run Terraform native tests (requires TF >= 1.10, no credentials needed)
 	@TF_VER=$$(terraform version -json 2>/dev/null | sed -n 's/.*"terraform_version":[[:space:]]*"\([^"]*\)".*/\1/p'); \
 	MAJOR=$$(echo "$$TF_VER" | cut -d. -f1); \
 	MINOR=$$(echo "$$TF_VER" | cut -d. -f2); \
@@ -532,15 +532,15 @@ tf-oci-test: ## Run Terraform native tests (requires TF >= 1.10, no credentials 
 	fi
 	terraform test
 
-tf-oci-plan: ## Generate and show an execution plan
+plan: ## Generate and show an execution plan
 	@if [ -z "$(OWNER_ALIAS_RAW)" ]; then \
-		echo "OWNER_ALIAS is required for tf-oci-plan."; \
+		echo "OWNER_ALIAS is required for oci-infra-plan."; \
 		echo "Without it TF_VAR_FLAGS is empty and terraform prompts for"; \
 		echo "owner_alias, so tfplan is written for whatever is typed at the"; \
 		echo "prompt -- which need not be the alias whose state key init"; \
-		echo "recorded. tf-oci-apply then applies that plan against this"; \
+		echo "recorded. oci-infra-apply then applies that plan against this"; \
 		echo "backend regardless."; \
-		echo "Example: make tf-oci-plan OWNER_ALIAS=aaffinit"; \
+		echo "Example: make oci-infra-plan OWNER_ALIAS=aaffinit"; \
 		exit 1; \
 	fi
 	$(assert_state_key_matches)
@@ -548,32 +548,32 @@ tf-oci-plan: ## Generate and show an execution plan
 
 # The instance ignores metadata changes (compute.tf), so a cloud-init template
 # edit reaches the box only through a deliberate rebuild. This is that rebuild:
-# tf-oci-plan with one -replace, so it inherits the alias guard, the state-key
-# check and the backend credentials and checksum setting exported above, and
-# tf-oci-apply applies the saved plan as usual. `override` on both sides keeps
+# `plan` with one -replace, so it inherits the alias guard, the state-key check
+# and the backend credentials and checksum setting exported above, and `apply`
+# applies the saved plan as usual. `override` on both sides keeps
 # TF_PLAN_REPLACE out of reach of the command line, where it would land
 # unquoted in terraform's argv.
 override TF_PLAN_REPLACE :=
-tf-oci-plan-replace: override TF_PLAN_REPLACE := -replace=oci_core_instance.k3s
-tf-oci-plan-replace: tf-oci-plan ## Plan a rebuild of the instance (cluster is wiped); then tf-oci-apply
+rebuild: override TF_PLAN_REPLACE := -replace=oci_core_instance.k3s
+rebuild: plan ## Plan a rebuild of the instance (cluster is wiped); then oci-infra-apply
 
-# Named together, tf-oci-plan would be made once, for whichever goal make
+# Named together, `plan` would be made once, for whichever goal make
 # reached first, and the rebuild could silently come out as a plain plan.
-ifneq ($(filter tf-oci-plan,$(MAKECMDGOALS)),)
-ifneq ($(filter tf-oci-plan-replace,$(MAKECMDGOALS)),)
-$(error tf-oci-plan and tf-oci-plan-replace each write tfplan; run one of them)
+ifneq ($(filter plan,$(MAKECMDGOALS)),)
+ifneq ($(filter rebuild,$(MAKECMDGOALS)),)
+$(error plan and rebuild each write tfplan; run one of them)
 endif
 endif
 
-tf-oci-apply: ## Apply the saved plan (run tf-oci-plan first)
+apply: ## Apply the saved plan (run oci-infra-plan first)
 	@if [ -z "$(OWNER_ALIAS_RAW)" ]; then \
-		echo "OWNER_ALIAS is required for tf-oci-apply."; \
-		echo "Example: make tf-oci-apply OWNER_ALIAS=aaffinit CONFIRM_APPLY=aaffinit"; \
+		echo "OWNER_ALIAS is required for oci-infra-apply."; \
+		echo "Example: make oci-infra-apply OWNER_ALIAS=aaffinit CONFIRM_APPLY=aaffinit"; \
 		exit 1; \
 	fi
 	$(assert_state_key_matches)
 	@if [ ! -f tfplan ]; then \
-		echo "tfplan not found. Run 'make tf-oci-plan OWNER_ALIAS=$(OWNER_ALIAS_RAW)' first."; \
+		echo "tfplan not found. Run 'make oci-infra-plan OWNER_ALIAS=$(OWNER_ALIAS_RAW)' first."; \
 		exit 1; \
 	fi
 	@if [ "$${CONFIRM_APPLY_RAW:-}" != "$(OWNER_ALIAS_RAW)" ]; then \
@@ -585,10 +585,10 @@ tf-oci-apply: ## Apply the saved plan (run tf-oci-plan first)
 	@echo ""
 	@terraform output -raw post_apply_checklist 2>/dev/null || true
 
-tf-oci-destroy: ## Destroy the free-tier box and its network
+destroy: ## Destroy the free-tier box and its network
 	@if [ -z "$(OWNER_ALIAS_RAW)" ]; then \
-		echo "OWNER_ALIAS is required for tf-oci-destroy."; \
-		echo "Example: make tf-oci-destroy OWNER_ALIAS=aaffinit CONFIRM_DESTROY=aaffinit-free"; \
+		echo "OWNER_ALIAS is required for oci-infra-destroy."; \
+		echo "Example: make oci-infra-destroy OWNER_ALIAS=aaffinit CONFIRM_DESTROY=aaffinit-free"; \
 		exit 1; \
 	fi
 	$(assert_state_key_matches)
@@ -613,7 +613,7 @@ tf-oci-destroy: ## Destroy the free-tier box and its network
 	@echo "the new one after any rebuild (direct edge: then make oci-dns-check)."
 	terraform destroy $(TF_VAR_FLAGS)
 
-tf-oci-kubeconfig: ## Fetch a kubeconfig that reaches the API through an SSH tunnel
+kubeconfig: ## Fetch a kubeconfig that reaches the API through an SSH tunnel
 	@set -e; \
 	IP=$$(terraform output -raw public_ip); \
 	USER=$$(terraform output -raw ssh_command | awk '{print $$2}' | cut -d@ -f1); \
@@ -632,13 +632,13 @@ tf-oci-kubeconfig: ## Fetch a kubeconfig that reaches the API through an SSH tun
 	echo "then:"; \
 	echo "  export KUBECONFIG=$$DEST"
 
-tf-oci-ssh: ## SSH into the box
+ssh: ## SSH into the box
 	@IP=$$(terraform output -raw public_ip); \
 	USER=$$(terraform output -raw ssh_command | awk '{print $$2}' | cut -d@ -f1); \
 	exec ssh "$$USER@$$IP"
 
-tf-oci-output: ## Show all Terraform outputs
+output: ## Show all Terraform outputs
 	terraform output
 
-tf-oci-output-public-ip: ## Print only the reserved public IP (read by make oci-dns-check)
+output-public-ip: ## Print only the reserved public IP (read by make oci-dns-check)
 	@terraform output -raw public_ip

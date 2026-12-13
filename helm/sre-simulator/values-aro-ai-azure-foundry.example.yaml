@@ -17,7 +17,7 @@ ai:
       # by infra/ai.tf (azurerm_cognitive_deployment.command /
       # aoai_command_deployment_name). Without it the command route falls back
       # to the heavy `deployment` above and times out into a degraded mock
-      # ("Error: timeout"). Note: `make prod-up` also honors the
+      # ("Error: timeout"). Note: `make azure-prod-deploy` also honors the
       # AOAI_DEPLOYMENT_COMMAND env var, which overrides this value.
       command: gpt-5-mini
     # Reasoning-capable version for gpt-5.x (accepts reasoning_effort /

@@ -5,7 +5,7 @@
 # instance, so this flavor differs from aks/aro in three ways that matter:
 #
 #   * there is no cloud login at all — the operator already holds a kubeconfig
-#     (typically through `make -C infra/oci tf-oci-kubeconfig` plus an SSH
+#     (typically through `make oci-kubeconfig` plus an SSH
 #     tunnel), so cluster_login() must never reach for Azure credentials;
 #   * images are pulled from GHCR rather than built in-cluster, so
 #     prepare_release_images() builds nothing and instead refuses a tag whose
@@ -21,7 +21,7 @@ source "${SCRIPT_DIR}/kube-deploy-common.sh"
 OCI_IMAGE_REGISTRY="${OCI_IMAGE_REGISTRY:-ghcr.io}"
 OCI_IMAGE_OWNER="${OCI_IMAGE_OWNER:-tuxerrante}"
 OCI_REQUIRED_PLATFORM="${OCI_REQUIRED_PLATFORM:-linux/arm64}"
-# `make tf-oci-kubeconfig` writes a kubeconfig whose server is this address,
+# `make oci-kubeconfig` writes a kubeconfig whose server is this address,
 # which only the SSH tunnel serves, and whose context it renames to
 # OCI_KUBE_CONTEXT. The address alone is not unique (Rancher Desktop and any
 # other local tunnel use it too), so both are checked.
@@ -61,13 +61,13 @@ cluster_login() {
 
   if [ -z "${KUBECONFIG:-}" ] && [ ! -f "${HOME}/.kube/config" ]; then
     echo "KUBECONFIG is not set and ~/.kube/config does not exist." >&2
-    echo "Fetch the k3s kubeconfig first: make tf-oci-kubeconfig" >&2
+    echo "Fetch the k3s kubeconfig first: make oci-kubeconfig" >&2
     return 1
   fi
 
   # Every OCI target acts on the current context, and oci-down deletes a
   # namespace whose default name is common to every flavor. Refuse any context
-  # but the one tf-oci-kubeconfig wrote, so a stale AKS, k3d or Rancher Desktop
+  # but the one oci-kubeconfig wrote, so a stale AKS, k3d or Rancher Desktop
   # context is never the one deployed to or deleted from. helm is pinned to
   # the same context in helm_deploy_sre, because it honours HELM_KUBECONTEXT
   # where kubectl does not.
@@ -78,7 +78,7 @@ cluster_login() {
     echo "The current kubeconfig context does not target the OCI box." >&2
     echo "  context:  ${context:-(none)} (expected $OCI_KUBE_CONTEXT)" >&2
     echo "  server:   ${server:-(none)} (expected $OCI_KUBE_API_SERVER)" >&2
-    echo "  Use the kubeconfig from make tf-oci-kubeconfig, or set OCI_KUBE_CONTEXT / OCI_KUBE_API_SERVER." >&2
+    echo "  Use the kubeconfig from make oci-kubeconfig, or set OCI_KUBE_CONTEXT / OCI_KUBE_API_SERVER." >&2
     return 1
   fi
 
@@ -90,7 +90,7 @@ cluster_login() {
     echo "Cannot reach the k3s API server." >&2
     echo "Port 6443 is closed at the NSG by design; open the tunnel first:" >&2
     echo "  ssh -N -L 6443:127.0.0.1:6443 <operator>@<public-ip>" >&2
-    echo "  (make tf-oci-kubeconfig prints the exact command for this box)" >&2
+    echo "  (make oci-kubeconfig prints the exact command for this box)" >&2
     return 1
   fi
 }
@@ -445,10 +445,10 @@ oci_dns_check() {
     # .oci-backend.env, and without them the remote state cannot be read.
     require_cli terraform || return 1
     if ! expected=$("${MAKE:-make}" -s --no-print-directory -C "${SCRIPT_DIR}/../infra/oci" \
-          tf-oci-output-public-ip 2>/dev/null) \
+          output-public-ip 2>/dev/null) \
         || [ -z "$expected" ]; then
       echo "Cannot read public_ip from the infra/oci Terraform state." >&2
-      echo "Run make tf-oci-init first, or pass OCI_PUBLIC_IP=<address>." >&2
+      echo "Run make oci-infra-init first, or pass OCI_PUBLIC_IP=<address>." >&2
       return 1
     fi
   fi

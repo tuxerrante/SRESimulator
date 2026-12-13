@@ -457,7 +457,7 @@ jobs:
           MSSQL_DATABASE_URL: >-
             Server=localhost;Database=sresimulator;User Id=sa;
             Password=${{ env.MSSQL_SA_PASSWORD }};TrustServerCertificate=true
-        run: make smoke-backend-mssql
+        run: make test-smoke-mssql
 
   integration-test-postgres:
     needs:
@@ -539,7 +539,7 @@ jobs:
           POSTGRES_DATABASE_URL: >-
             postgres://sresimulator:${{ env.POSTGRES_PASSWORD
             }}@localhost:5432/sresimulator
-        run: make smoke-backend-postgres
+        run: make test-smoke-postgres
 
   security:
     runs-on: ubuntu-latest
@@ -773,7 +773,7 @@ jobs:
             fi
           done
           # GitHub login is optional: the profile must not require OAuth keys
-          # that make oci-up only adds when the Secret holds them.
+          # that make oci-deploy only adds when the Secret holds them.
           github_envs='GITHUB_CLIENT_ID|GITHUB_CLIENT_SECRET'
           if grep -Eq "^ +- name: (${github_envs})$" <<<"${rendered}"; then
             echo "::error::OCI profile must not require GitHub OAuth keys"
@@ -1991,7 +1991,7 @@ jobs:
           fi
 
       - name: Install Playwright Chromium
-        run: make playwright-install
+        run: make test-e2e-install
 
       - name: Run browser E2E
         env:

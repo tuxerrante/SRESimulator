@@ -24,8 +24,8 @@ are expected to run with Azure SQL rather than the JSON fallback:
 - Helm already wires `STORAGE_BACKEND=mssql` and `DATABASE_URL` when
   `database.enabled=true`.
 - The repository already includes deployment/runtime checks for this path:
-  `make db-mode-check`, `make db-port-forward-check`, and
-  `make smoke-backend-mssql`.
+  `make azure-prod-check` (DB mode and DB port-forward among its checks) and
+  `make test-smoke-mssql`.
 
 ---
 
@@ -73,7 +73,7 @@ all live-provider requirements and returns deterministic fixtures.
 
 Readiness needs both the key and `model` even when every route has an
 override. `values-oci.yaml` selects `provider: openrouter` with the key in
-Secret `openrouter` and `model` left empty; on the OCI box `make oci-up` takes
+Secret `openrouter` and `model` left empty; on the OCI box `make oci-deploy` takes
 them from `OCI_OPENROUTER_SECRET_NAME` and `OCI_OPENROUTER_MODEL` and checks
 the Secret before Helm runs; see
 [docs/operations/oci/README.md](operations/oci/README.md).

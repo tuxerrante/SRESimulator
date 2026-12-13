@@ -383,7 +383,7 @@ variable "k8s_api_allowed_cidrs" {
     Source CIDRs allowed to reach the k3s API on TCP 6443.
 
     Leave this empty. The supported access path is an SSH tunnel:
-    `ssh -L 6443:127.0.0.1:6443 <operator>@<ip>`, which `make tf-oci-kubeconfig`
+    `ssh -L 6443:127.0.0.1:6443 <operator>@<ip>`, which `make oci-kubeconfig`
     sets up for you. Exposing 6443 to the internet is the highest-severity
     mistake available in this design.
 

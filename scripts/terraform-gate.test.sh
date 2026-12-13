@@ -219,12 +219,12 @@ fi
 # and a grep for the old spelling would have failed on a correct makefile
 # while a grep for the new one proves nothing about what the shell receives.
 plan_recipe="$(
-  make -C "$ROOT_DIR/infra/oci" -n tf-oci-plan OWNER_ALIAS=jdoe 2>/dev/null |
+  make -C "$ROOT_DIR/infra/oci" -n plan OWNER_ALIAS=jdoe 2>/dev/null |
     grep -F 'terraform plan' || true
 )"
 case "$plan_recipe" in
 *"owner_alias='jdoe'"*) ;;
-*) fail "tf-oci-plan emits [$plan_recipe]; owner_alias must reach terraform single-quoted" ;;
+*) fail "oci-infra-plan emits [$plan_recipe]; owner_alias must reach terraform single-quoted" ;;
 esac
 
 # ...but quoting alone is not the guarantee, which is why this one is executed
@@ -265,7 +265,7 @@ assert_not_contains 'date +%%F' "$OCI_OUTPUTS"
 # these, so a `-C infra/oci` in an output resolves to infra/oci/infra/oci for
 # the one reader guaranteed to copy the line verbatim. The bare target is
 # defined in both makefiles and works from either directory.
-assert_contains 'make tf-oci-kubeconfig' "$OCI_OUTPUTS"
+assert_contains 'make oci-kubeconfig' "$OCI_OUTPUTS"
 assert_not_contains 'make -C infra/oci' "$OCI_OUTPUTS"
 
 # --- 9. the documented test-case count is the real one --------------------
@@ -370,75 +370,75 @@ oci_make_run() {
     OCI_BACKEND_ENV_FILE=/dev/null "$@" >/dev/null 2>&1
 }
 
-if oci_make_run tf-oci-init OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n; then
-  fail "tf-oci-init succeeded with no OWNER_ALIAS"
+if oci_make_run init OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n; then
+  fail "oci-infra-init succeeded with no OWNER_ALIAS"
 fi
 if [ -s "$TERRAFORM_ARGV_FILE" ]; then
-  fail "tf-oci-init reached terraform with no OWNER_ALIAS: $(cat "$TERRAFORM_ARGV_FILE")"
+  fail "oci-infra-init reached terraform with no OWNER_ALIAS: $(cat "$TERRAFORM_ARGV_FILE")"
 fi
 
-if oci_make_run tf-oci-plan; then
-  fail "tf-oci-plan succeeded with no OWNER_ALIAS"
+if oci_make_run plan; then
+  fail "oci-infra-plan succeeded with no OWNER_ALIAS"
 fi
 if [ -s "$TERRAFORM_ARGV_FILE" ]; then
-  fail "tf-oci-plan reached terraform with no OWNER_ALIAS: $(cat "$TERRAFORM_ARGV_FILE")"
+  fail "oci-infra-plan reached terraform with no OWNER_ALIAS: $(cat "$TERRAFORM_ARGV_FILE")"
 fi
 
 # The happy paths, which are what keep the guards from being discovered by
 # breaking a bring-up. Each also asserts terraform was reached -- without that
 # the two refusals above could pass for any unrelated make failure.
-if ! oci_make_run tf-oci-init OWNER_ALIAS=jdoe \
+if ! oci_make_run init OWNER_ALIAS=jdoe \
   OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n; then
-  fail "tf-oci-init refused a well-formed OWNER_ALIAS"
+  fail "oci-infra-init refused a well-formed OWNER_ALIAS"
 fi
 if ! grep -Fq 'key=jdoe-free-sre-simulator.tfstate' "$TERRAFORM_ARGV_FILE"; then
-  fail "tf-oci-init passed [$(cat "$TERRAFORM_ARGV_FILE")]; the key must carry the alias"
+  fail "oci-infra-init passed [$(cat "$TERRAFORM_ARGV_FILE")]; the key must carry the alias"
 fi
 
-if ! oci_make_run tf-oci-plan OWNER_ALIAS=jdoe; then
-  fail "tf-oci-plan refused a well-formed OWNER_ALIAS"
+if ! oci_make_run plan OWNER_ALIAS=jdoe; then
+  fail "oci-infra-plan refused a well-formed OWNER_ALIAS"
 fi
 if ! grep -Fq -- '-out=tfplan' "$TERRAFORM_ARGV_FILE"; then
-  fail "tf-oci-plan did not reach terraform with a well-formed OWNER_ALIAS"
+  fail "oci-infra-plan did not reach terraform with a well-formed OWNER_ALIAS"
 fi
 if grep -Fq -- '-replace=' "$TERRAFORM_ARGV_FILE"; then
-  fail "tf-oci-plan planned a replacement: $(cat "$TERRAFORM_ARGV_FILE")"
+  fail "oci-infra-plan planned a replacement: $(cat "$TERRAFORM_ARGV_FILE")"
 fi
 
-# tf-oci-plan-replace is the only way the instance is rebuilt, since compute.tf
-# ignores metadata drift. It is tf-oci-plan plus one -replace, so it must
+# oci-infra-rebuild is the only way the instance is rebuilt, since compute.tf
+# ignores metadata drift. It is oci-infra-plan plus one -replace, so it must
 # refuse a missing alias the same way, and reach terraform with the alias and
-# the saved plan tf-oci-apply expects.
-if oci_make_run tf-oci-plan-replace; then
-  fail "tf-oci-plan-replace succeeded with no OWNER_ALIAS"
+# the saved plan oci-infra-apply expects.
+if oci_make_run rebuild; then
+  fail "oci-infra-rebuild succeeded with no OWNER_ALIAS"
 fi
 if [ -s "$TERRAFORM_ARGV_FILE" ]; then
-  fail "tf-oci-plan-replace reached terraform with no OWNER_ALIAS: $(cat "$TERRAFORM_ARGV_FILE")"
+  fail "oci-infra-rebuild reached terraform with no OWNER_ALIAS: $(cat "$TERRAFORM_ARGV_FILE")"
 fi
-if ! oci_make_run tf-oci-plan-replace OWNER_ALIAS=jdoe; then
-  fail "tf-oci-plan-replace refused a well-formed OWNER_ALIAS"
+if ! oci_make_run rebuild OWNER_ALIAS=jdoe; then
+  fail "oci-infra-rebuild refused a well-formed OWNER_ALIAS"
 fi
 case "$(cat "$TERRAFORM_ARGV_FILE")" in
 "plan -var owner_alias=jdoe -replace=oci_core_instance.k3s -out=tfplan") ;;
-*) fail "tf-oci-plan-replace passed [$(cat "$TERRAFORM_ARGV_FILE")]; expected the instance -replace and -out=tfplan" ;;
+*) fail "oci-infra-rebuild passed [$(cat "$TERRAFORM_ARGV_FILE")]; expected the instance -replace and -out=tfplan" ;;
 esac
 
 # TF_PLAN_REPLACE lands unquoted in terraform's argv, so the command line must
 # not be able to set it on either target.
-if ! oci_make_run tf-oci-plan OWNER_ALIAS=jdoe TF_PLAN_REPLACE=-destroy; then
-  fail "tf-oci-plan refused a command-line TF_PLAN_REPLACE instead of ignoring it"
+if ! oci_make_run plan OWNER_ALIAS=jdoe TF_PLAN_REPLACE=-destroy; then
+  fail "oci-infra-plan refused a command-line TF_PLAN_REPLACE instead of ignoring it"
 fi
 if grep -Fq -- '-destroy' "$TERRAFORM_ARGV_FILE"; then
   fail "a command-line TF_PLAN_REPLACE reached terraform: $(cat "$TERRAFORM_ARGV_FILE")"
 fi
 
-# Named together, tf-oci-plan would be made once and the rebuild could come out
+# Named together, oci-infra-plan would be made once and the rebuild could come out
 # as a plain plan, so make must refuse before reaching terraform.
-if oci_make_run tf-oci-plan tf-oci-plan-replace OWNER_ALIAS=jdoe; then
-  fail "tf-oci-plan and tf-oci-plan-replace ran together"
+if oci_make_run plan rebuild OWNER_ALIAS=jdoe; then
+  fail "oci-infra-plan and oci-infra-rebuild ran together"
 fi
 if [ -s "$TERRAFORM_ARGV_FILE" ]; then
-  fail "tf-oci-plan with tf-oci-plan-replace reached terraform: $(cat "$TERRAFORM_ARGV_FILE")"
+  fail "oci-infra-plan with oci-infra-rebuild reached terraform: $(cat "$TERRAFORM_ARGV_FILE")"
 fi
 
 # The root wrappers start one sub-make per goal, so each sub-make sees a single
@@ -447,26 +447,26 @@ fi
 # without it the dry run exits 0, so the exit status and the message both
 # decide.
 root_both_out="$(
-  make -n -C "$ROOT_DIR" tf-oci-plan-replace tf-oci-plan OWNER_ALIAS=jdoe \
+  make -n -C "$ROOT_DIR" oci-infra-rebuild oci-infra-plan OWNER_ALIAS=jdoe \
     OCI_BACKEND_ENV_FILE=/dev/null 2>&1
-)" && fail "the root Makefile ran tf-oci-plan-replace and tf-oci-plan together"
+)" && fail "the root Makefile ran oci-infra-rebuild and oci-infra-plan together"
 case "$root_both_out" in
 *"each write tfplan"*) ;;
 *) fail "the root Makefile refused both plan goals for another reason: $root_both_out" ;;
 esac
 
-# tf-oci-init-local is the documented way to validate and run `terraform test`
+# infra/oci init-local (what make test-infra runs) is the documented way to validate and run `terraform test`
 # with no state at all, so it must stay reachable without an alias -- that is
 # what makes the two refusals above a redirection rather than a dead end.
-if ! oci_make_run tf-oci-init-local; then
-  fail "tf-oci-init-local requires an OWNER_ALIAS, but it is the no-state path"
+if ! oci_make_run init-local; then
+  fail "infra/oci init-local requires an OWNER_ALIAS, but it is the no-state path"
 fi
 
 # --- 12. the alias must match the backend init actually recorded ----------
 # A non-empty OWNER_ALIAS is a weaker claim than the right one. `init` records
 # the state object key in .terraform/terraform.tfstate and every later target
 # reads that recording back rather than the flag on the command line, so
-# `tf-oci-init OWNER_ALIAS=jdoe` followed by `tf-oci-plan OWNER_ALIAS=alice`
+# `oci-infra-init OWNER_ALIAS=jdoe` followed by `oci-infra-plan OWNER_ALIAS=alice`
 # would plan alice's resources against jdoe's state -- and applying a plan
 # computed that way reads as a destroy.
 #
@@ -496,14 +496,14 @@ cat > "$OCI_MAKE_DIR/.terraform/terraform.tfstate" <<'RECORDED'
 }
 RECORDED
 
-# tf-oci-apply refuses a missing tfplan too, and that refusal would carry this
+# oci-infra-apply refuses a missing tfplan too, and that refusal would carry this
 # assertion on its own: with the state-key guard deleted the target still
 # exits non-zero and still never reaches terraform, so the control passed
 # against the unfixed makefile -- measured, not supposed. A plan file makes
 # the guard the only thing left standing in front of `terraform apply`.
 : > "$OCI_MAKE_DIR/tfplan"
 
-for target in tf-oci-plan tf-oci-plan-replace tf-oci-apply tf-oci-destroy; do
+for target in plan rebuild apply destroy; do
   if oci_make_run "$target" OWNER_ALIAS=alice CONFIRM_APPLY=alice \
       CONFIRM_DESTROY=alice-free; then
     fail "$target ran with an alias that does not own the initialized state"
@@ -514,8 +514,8 @@ for target in tf-oci-plan tf-oci-plan-replace tf-oci-apply tf-oci-destroy; do
 done
 
 # The owning alias must still get through, or the guard is just a wall.
-if ! oci_make_run tf-oci-plan OWNER_ALIAS=jdoe; then
-  fail "tf-oci-plan refused the alias that owns the initialized state"
+if ! oci_make_run plan OWNER_ALIAS=jdoe; then
+  fail "oci-infra-plan refused the alias that owns the initialized state"
 fi
 
 # An explicit OCI_STATE_KEY used to be the documented way to share one object
@@ -525,9 +525,9 @@ fi
 # terraform planned alice's names against jdoe's state, which is the exact
 # outcome the guard exists to prevent, reached through the guard. Sharing an
 # object is now done by sharing the alias, which is what the plan uses too.
-if oci_make_run tf-oci-plan OWNER_ALIAS=alice \
+if oci_make_run plan OWNER_ALIAS=alice \
     OCI_STATE_KEY=jdoe-free-sre-simulator.tfstate; then
-  fail "tf-oci-plan ran with OCI_STATE_KEY naming another operator's state while owner_alias said alice"
+  fail "oci-infra-plan ran with OCI_STATE_KEY naming another operator's state while owner_alias said alice"
 fi
 if [ -s "$TERRAFORM_ARGV_FILE" ]; then
   fail "a diverging OCI_STATE_KEY reached terraform: $(cat "$TERRAFORM_ARGV_FILE")"
@@ -536,7 +536,7 @@ fi
 # Set to exactly what the alias derives, it is redundant rather than unsafe,
 # and refusing it would break a caller that spells out what it means. The
 # state here belongs to jdoe, so the run must get through on jdoe's own key.
-if ! oci_make_run tf-oci-plan OWNER_ALIAS=jdoe \
+if ! oci_make_run plan OWNER_ALIAS=jdoe \
     OCI_STATE_KEY=jdoe-free-sre-simulator.tfstate; then
   fail "an OCI_STATE_KEY agreeing with OWNER_ALIAS was refused"
 fi
@@ -547,8 +547,8 @@ fi
 # above that compares the key skips itself on an empty one. Asserted
 # behaviourally rather than by grepping for the `$(error ...)`, because the
 # question is whether the run reaches terraform, not whether a line exists.
-if oci_make_run tf-oci-plan OWNER_ALIAS=alice OCI_STATE_KEY=; then
-  fail "tf-oci-plan ran with OCI_STATE_KEY set empty alongside OWNER_ALIAS, which disables the state-owner check"
+if oci_make_run plan OWNER_ALIAS=alice OCI_STATE_KEY=; then
+  fail "oci-infra-plan ran with OCI_STATE_KEY set empty alongside OWNER_ALIAS, which disables the state-owner check"
 fi
 if [ -s "$TERRAFORM_ARGV_FILE" ]; then
   fail "an empty OCI_STATE_KEY reached terraform: $(cat "$TERRAFORM_ARGV_FILE")"
@@ -563,9 +563,9 @@ fi
 INJECT_WITNESS="$OCI_MAKE_DIR/parse-time-injection-witness"
 rm -f "$INJECT_WITNESS"
 # shellcheck disable=SC2016
-if oci_make_run tf-oci-plan OWNER_ALIAS=alice \
+if oci_make_run plan OWNER_ALIAS=alice \
     OCI_STATE_KEY='$(shell touch '"$INJECT_WITNESS"')'; then
-  fail "tf-oci-plan accepted an OCI_STATE_KEY containing a make function call"
+  fail "oci-infra-plan accepted an OCI_STATE_KEY containing a make function call"
 fi
 if [ -e "$INJECT_WITNESS" ]; then
   fail "OCI_STATE_KEY was expanded by make before being validated: the \$(shell ...) payload ran"
@@ -574,10 +574,10 @@ fi
 # And with no alias at all there is nothing to check the key against:
 # TF_VAR_FLAGS is empty, so terraform prompts for owner_alias and whatever is
 # typed becomes the plan's identity regardless of which key holds the state.
-if oci_make_run tf-oci-init OWNER_ALIAS= \
+if oci_make_run init OWNER_ALIAS= \
     OCI_STATE_KEY=jdoe-free-sre-simulator.tfstate \
     OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n; then
-  fail "tf-oci-init accepted an explicit OCI_STATE_KEY with no OWNER_ALIAS to bind it to"
+  fail "oci-infra-init accepted an explicit OCI_STATE_KEY with no OWNER_ALIAS to bind it to"
 fi
 
 # backend.tf must carry no default key. A static one is what any init that
@@ -608,7 +608,7 @@ fi
 # binary, which is a worse failure than the race it prevents.
 assert_contains 'required_version = ">= 1.10"' "$ROOT_DIR/infra/oci/versions.tf"
 
-# tf-oci-test does its own version preflight so the failure names this root
+# infra/oci's `test` target does its own version preflight so the failure names this root
 # rather than arriving as terraform's generic version error. Two floors is two
 # things to forget: the preflight sat at 1.9 while versions.tf had moved to
 # 1.10, so a 1.9 binary passed the friendly check and failed the unfriendly
@@ -620,7 +620,7 @@ if [ -z "$REQUIRED_MINOR" ]; then
   fail "could not read the required_version minor out of infra/oci/versions.tf"
 fi
 if ! grep -q "MINOR\" -lt $REQUIRED_MINOR" "$OCI_MAKEFILE"; then
-  fail "tf-oci-test's version preflight does not enforce the 1.$REQUIRED_MINOR floor that versions.tf requires"
+  fail "infra/oci test's version preflight does not enforce the 1.$REQUIRED_MINOR floor that versions.tf requires"
 fi
 
 # And the prerequisite an operator actually reads before installing anything.
@@ -694,11 +694,11 @@ fi
 
 # The second attack, and the one -n cannot see: the value closes the double
 # quote the recipe wrote and the rest runs as its own command. Run for real
-# against tf-oci-bootstrap, where the bucket name is interpolated into
+# against oci-infra-bootstrap, where the bucket name is interpolated into
 # `oci os bucket create --name "..."`, with `oci` stubbed out.
 backend_value_is_refused "a quote-closing OCI_STATE_BUCKET" \
   "OCI_STATE_BUCKET=x\"; touch $OCI_CANARY; echo \"" \
-  OCI_STATE_COMPARTMENT_OCID=ocid1.compartment.oc1..aaaa tf-oci-bootstrap
+  OCI_STATE_COMPARTMENT_OCID=ocid1.compartment.oc1..aaaa bootstrap
 
 # .oci-backend.env is the channel with no other validation on it -- an
 # operator-edited file make reads directly -- so the guard has to sit after
@@ -707,7 +707,7 @@ OCI_ENV_FIXTURE="$OCI_MAKE_DIR/backend.env"
 printf 'OCI_STATE_BUCKET=x"; touch %s; echo "\n' "$OCI_CANARY" > "$OCI_ENV_FIXTURE"
 rm -f "$OCI_CANARY"
 if oci_make_raw "OCI_BACKEND_ENV_FILE=$OCI_ENV_FIXTURE" \
-  OCI_STATE_COMPARTMENT_OCID=ocid1.compartment.oc1..aaaa tf-oci-bootstrap; then
+  OCI_STATE_COMPARTMENT_OCID=ocid1.compartment.oc1..aaaa bootstrap; then
   fail "infra/oci/Makefile accepted a quote-closing OCI_STATE_BUCKET from the env file"
 fi
 if [ -e "$OCI_CANARY" ]; then
@@ -720,7 +720,7 @@ fi
 # explicit override have to be proven to still reach terraform unchanged.
 : > "$TERRAFORM_ARGV_FILE"
 if ! oci_make_raw OCI_BACKEND_ENV_FILE=/dev/null OWNER_ALIAS=jdoe \
-  OCI_STATE_BUCKET=sre-state OCI_STATE_NAMESPACE=abc123 tf-oci-init; then
+  OCI_STATE_BUCKET=sre-state OCI_STATE_NAMESPACE=abc123 init; then
   fail "infra/oci/Makefile rejected well-formed backend settings"
 fi
 if ! grep -Fq 'endpoints={s3="https://abc123.compat.objectstorage.eu-frankfurt-1.oraclecloud.com"}' \
@@ -731,7 +731,7 @@ fi
 : > "$TERRAFORM_ARGV_FILE"
 if ! oci_make_raw OCI_BACKEND_ENV_FILE=/dev/null OWNER_ALIAS=jdoe \
   OCI_STATE_BUCKET=sre-state OCI_STATE_NAMESPACE=abc123 \
-  OCI_STATE_ENDPOINT=https://s3.example.com/path tf-oci-init; then
+  OCI_STATE_ENDPOINT=https://s3.example.com/path init; then
   fail "infra/oci/Makefile rejected a well-formed OCI_STATE_ENDPOINT override"
 fi
 if ! grep -Fq 'endpoints={s3="https://s3.example.com/path"}' "$TERRAFORM_ARGV_FILE"; then
@@ -811,11 +811,11 @@ dotenv_is_refused "a target definition" help
 # reader does not quietly start honouring it, which would hand the file a
 # value that the parse-time allowlist has already run past.
 printf 'OWNER_ALIAS=evilalias\n' > "$OCI_DOTENV_FIXTURE"
-if dotenv_make tf-oci-plan; then
+if dotenv_make plan; then
   fail ".oci-backend.env supplied OWNER_ALIAS; only the documented keys may bind"
 fi
 if [ -s "$TERRAFORM_ARGV_FILE" ]; then
-  fail "tf-oci-plan reached terraform with an OWNER_ALIAS from .oci-backend.env: $(cat "$TERRAFORM_ARGV_FILE")"
+  fail "oci-infra-plan reached terraform with an OWNER_ALIAS from .oci-backend.env: $(cat "$TERRAFORM_ARGV_FILE")"
 fi
 
 # A repeated key is refused rather than resolved. make would take the last one
@@ -863,7 +863,7 @@ dotenv_is_refused "a make function in AWS_SECRET_ACCESS_KEY" help
 # change and would be an execution hole.
 printf 'AWS_ACCESS_KEY_ID=$(CURDIR)\nAWS_SECRET_ACCESS_KEY=$(OCI_STATE_BUCKET)\n' \
   > "$OCI_DOTENV_FIXTURE"
-if ! dotenv_make tf-oci-init OWNER_ALIAS=jdoe \
+if ! dotenv_make init OWNER_ALIAS=jdoe \
   OCI_STATE_BUCKET=sre-state OCI_STATE_NAMESPACE=abc123; then
   fail "infra/oci/Makefile refused an AWS credential that merely looks like make syntax"
 fi
@@ -893,7 +893,7 @@ fi
   printf 'AWS_SECRET_ACCESS_KEY=fixture-secret-key\n'
 } > "$OCI_DOTENV_FIXTURE"
 
-if ! dotenv_make tf-oci-init OWNER_ALIAS=jdoe; then
+if ! dotenv_make init OWNER_ALIAS=jdoe; then
   fail "infra/oci/Makefile rejected a well-formed .oci-backend.env"
 fi
 if ! grep -Fq 'bucket=new-bucket' "$TERRAFORM_ARGV_FILE"; then
@@ -919,7 +919,7 @@ fi
 
 # The precedence `-include` had, in both directions: the command line still
 # wins over the file, and the file still wins over the environment.
-if ! dotenv_make tf-oci-init OWNER_ALIAS=jdoe OCI_STATE_BUCKET=cli-bucket; then
+if ! dotenv_make init OWNER_ALIAS=jdoe OCI_STATE_BUCKET=cli-bucket; then
   fail "infra/oci/Makefile rejected a command-line OCI_STATE_BUCKET beside the file"
 fi
 if ! grep -Fq 'bucket=cli-bucket' "$TERRAFORM_ARGV_FILE"; then
@@ -927,7 +927,7 @@ if ! grep -Fq 'bucket=cli-bucket' "$TERRAFORM_ARGV_FILE"; then
 fi
 
 export OCI_STATE_BUCKET=environment-bucket
-if ! dotenv_make tf-oci-init OWNER_ALIAS=jdoe; then
+if ! dotenv_make init OWNER_ALIAS=jdoe; then
   fail "infra/oci/Makefile rejected an ambient OCI_STATE_BUCKET beside the file"
 fi
 unset OCI_STATE_BUCKET
@@ -940,7 +940,7 @@ fi
 # unset -- the distinction OCI_STATE_ENDPOINT already makes in this makefile
 # -- so binding it has to be keyed on the key's presence in the file rather
 # than on the value being non-empty. Keyed on emptiness, blanking the line
-# left the ambient bucket standing and tf-oci-init went on to initialize
+# left the ambient bucket standing and oci-infra-init went on to initialize
 # against the very bucket the edit was meant to take away. The right answer
 # is not to refuse the empty line but to bind it: the target then says which
 # required value is missing, by name.
@@ -950,12 +950,12 @@ fi
 } > "$OCI_DOTENV_FIXTURE"
 
 export OCI_STATE_BUCKET=environment-bucket
-if dotenv_make tf-oci-init OWNER_ALIAS=jdoe; then
+if dotenv_make init OWNER_ALIAS=jdoe; then
   fail "an emptied OCI_STATE_BUCKET line in .oci-backend.env did not clear the ambient value"
 fi
 unset OCI_STATE_BUCKET
 if grep -Fq 'environment-bucket' "$TERRAFORM_ARGV_FILE"; then
-  fail "tf-oci-init reached terraform with a bucket .oci-backend.env had cleared: $(cat "$TERRAFORM_ARGV_FILE")"
+  fail "oci-infra-init reached terraform with a bucket .oci-backend.env had cleared: $(cat "$TERRAFORM_ARGV_FILE")"
 fi
 
 # And with no file at all, an ambient AWS profile still works: make exports
@@ -966,7 +966,7 @@ fi
 if ! PATH="$TERRAFORM_STUB_DIR:$PATH" \
   env AWS_ACCESS_KEY_ID=ambient-access-key \
   make -C "$OCI_MAKE_DIR" OCI_BACKEND_ENV_FILE=/dev/null OWNER_ALIAS=jdoe \
-  OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n tf-oci-init >/dev/null 2>&1; then
+  OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n init >/dev/null 2>&1; then
   fail "infra/oci/Makefile refused an ambient AWS_ACCESS_KEY_ID with no .oci-backend.env"
 fi
 if ! grep -Fqx 'AWS_ACCESS_KEY_ID=ambient-access-key' "$TERRAFORM_ENV_FILE"; then
@@ -980,7 +980,7 @@ fi
 # `override`. So the guard could be disarmed by the same command line it was
 # meant to vet, with no quoting trick and nothing to notice in the output:
 #
-#   make tf-oci-plan OWNER_ALIAS='ev!l' OWNER_ALIAS_RESIDUE=
+#   make oci-infra-plan OWNER_ALIAS='ev!l' OWNER_ALIAS_RESIDUE=
 #
 # clears the residue the loop is about to test and the value walks through.
 #
@@ -1011,35 +1011,35 @@ GUARD_SUPERSET='a b c d e f g h i j k l m n o p q r s t u v w x y z
 A B C D E F G H I J K L M N O P Q R S T U V W X Y Z 0 1 2 3 4 5 6 7 8 9 - . _ !'
 
 guard_must_refuse 'a bad OWNER_ALIAS' 'OWNER_ALIAS must be' \
-  tf-oci-plan OWNER_ALIAS='ev!l'
+  plan OWNER_ALIAS='ev!l'
 guard_must_refuse 'OWNER_ALIAS_RESIDUE cleared from the command line' 'OWNER_ALIAS must be' \
-  tf-oci-plan OWNER_ALIAS='ev!l' OWNER_ALIAS_RESIDUE=
+  plan OWNER_ALIAS='ev!l' OWNER_ALIAS_RESIDUE=
 guard_must_refuse 'OWNER_ALIAS_RAW cleared from the command line' 'OWNER_ALIAS must be' \
-  tf-oci-plan OWNER_ALIAS='ev!l' OWNER_ALIAS_RAW=
+  plan OWNER_ALIAS='ev!l' OWNER_ALIAS_RAW=
 guard_must_refuse 'OWNER_ALIAS_ALLOWED widened to admit the payload' 'OWNER_ALIAS must be' \
-  tf-oci-plan OWNER_ALIAS='ev!l' OWNER_ALIAS_ALLOWED="$GUARD_SUPERSET"
+  plan OWNER_ALIAS='ev!l' OWNER_ALIAS_ALLOWED="$GUARD_SUPERSET"
 guard_must_refuse 'OCI_STATE_KEY_RESIDUE cleared from the command line' 'OCI_STATE_KEY must be' \
-  tf-oci-plan OWNER_ALIAS=jdoe OCI_STATE_KEY='a!b' OCI_STATE_KEY_RESIDUE=
+  plan OWNER_ALIAS=jdoe OCI_STATE_KEY='a!b' OCI_STATE_KEY_RESIDUE=
 guard_must_refuse 'OCI_STATE_KEY_ALLOWED widened to admit the payload' 'OCI_STATE_KEY must be' \
-  tf-oci-plan OWNER_ALIAS=jdoe OCI_STATE_KEY='a!b' OCI_STATE_KEY_ALLOWED="$GUARD_SUPERSET"
+  plan OWNER_ALIAS=jdoe OCI_STATE_KEY='a!b' OCI_STATE_KEY_ALLOWED="$GUARD_SUPERSET"
 
 # The shared alphabets behind assert_shell_safe. OCI_SAFE_NAME is the one that
 # was genuinely reachable: overriding it admitted a '!' into the bucket name,
 # which is interpolated into a shell command line.
 guard_must_refuse 'OCI_SAFE_NAME widened to admit the payload' 'OCI_STATE_BUCKET must be' \
-  tf-oci-init OWNER_ALIAS=jdoe OCI_STATE_BUCKET='b!d' OCI_STATE_NAMESPACE=n \
+  init OWNER_ALIAS=jdoe OCI_STATE_BUCKET='b!d' OCI_STATE_NAMESPACE=n \
   OCI_SAFE_NAME="$GUARD_SUPERSET"
 guard_must_refuse 'OCI_SAFE_ALNUM widened to admit the payload' 'OCI_STATE_BUCKET must be' \
-  tf-oci-init OWNER_ALIAS=jdoe OCI_STATE_BUCKET='b!d' OCI_STATE_NAMESPACE=n \
+  init OWNER_ALIAS=jdoe OCI_STATE_BUCKET='b!d' OCI_STATE_NAMESPACE=n \
   OCI_SAFE_ALNUM="$GUARD_SUPERSET"
 guard_must_refuse 'OCI_SAFE_URL widened to admit the payload' 'OCI_STATE_ENDPOINT must be' \
-  tf-oci-init OWNER_ALIAS=jdoe OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n \
+  init OWNER_ALIAS=jdoe OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n \
   OCI_STATE_ENDPOINT='h!t' OCI_SAFE_URL="$GUARD_SUPERSET :"
 guard_must_refuse 'OCI_SAFE_PATH widened to admit the payload' 'OCI_BACKEND_ENV_FILE must be' \
-  tf-oci-init OWNER_ALIAS=jdoe OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n \
+  init OWNER_ALIAS=jdoe OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n \
   OCI_BACKEND_ENV_FILE='x!y' OCI_SAFE_PATH="$GUARD_SUPERSET /"
 guard_must_refuse 'the residue channel on a generic assert_shell_safe call' 'OCI_STATE_BUCKET must be' \
-  tf-oci-init OWNER_ALIAS=jdoe OCI_STATE_BUCKET='b!d' OCI_STATE_NAMESPACE=n \
+  init OWNER_ALIAS=jdoe OCI_STATE_BUCKET='b!d' OCI_STATE_NAMESPACE=n \
   OCI_STATE_BUCKET_RESIDUE=
 
 # TF_VAR_FLAGS is the same channel one step further along, and it needs a
@@ -1051,7 +1051,7 @@ guard_must_refuse 'the residue channel on a generic assert_shell_safe call' 'OCI
 # and the command line then hands the recipe its flags directly, unquoted.
 tf_var_flags_render() {
   PATH="$TERRAFORM_STUB_DIR:$PATH" make -n -C "$OCI_MAKE_DIR" \
-    OCI_BACKEND_ENV_FILE=/dev/null tf-oci-plan OWNER_ALIAS=jdoe \
+    OCI_BACKEND_ENV_FILE=/dev/null plan OWNER_ALIAS=jdoe \
     TF_VAR_FLAGS='-var owner_alias=alice; echo GATE_INJECTION_MARKER' 2>&1 |
     grep 'terraform plan'
 }
@@ -1068,14 +1068,14 @@ case "$tf_var_flags_line" in
 esac
 
 guard_must_refuse 'OCI_STATE_KEY_IS_SET cleared from the command line' 'OCI_STATE_KEY must be' \
-  tf-oci-plan OWNER_ALIAS=jdoe OCI_STATE_KEY='a"b' OCI_STATE_KEY_IS_SET=
+  plan OWNER_ALIAS=jdoe OCI_STATE_KEY='a"b' OCI_STATE_KEY_IS_SET=
 
 # OCI_STATE_KEY_DERIVED is the widest of the lot and the last one found. The
 # guarded channel is OCI_STATE_KEY, which is vetted at parse time and then
 # required to equal the alias-derived value -- but the *derived* value itself
 # was an ordinary make variable, so supplying it on the command line skipped
 # the vet entirely and landed inside the double-quoted -backend-config on
-# tf-oci-init. Measured before fixing: the payload below rendered
+# oci-infra-init. Measured before fixing: the payload below rendered
 #
 #   -backend-config="key=x"; echo PWNED; :"" \
 #
@@ -1085,7 +1085,7 @@ guard_must_refuse 'OCI_STATE_KEY_IS_SET cleared from the command line' 'OCI_STAT
 # validated alias and the supplied one does not appear.
 state_key_render() {
   PATH="$TERRAFORM_STUB_DIR:$PATH" make -n -C "$OCI_MAKE_DIR" \
-    OCI_BACKEND_ENV_FILE=/dev/null tf-oci-init OWNER_ALIAS=jdoe \
+    OCI_BACKEND_ENV_FILE=/dev/null init OWNER_ALIAS=jdoe \
     OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n \
     OCI_STATE_KEY_DERIVED='x"; echo GATE_INJECTION_MARKER; :"' 2>&1 |
     grep -- '-backend-config="key='
@@ -1106,12 +1106,12 @@ esac
 # invocation must still render. Otherwise every arm could be passing because
 # the target is broken outright.
 if ! PATH="$TERRAFORM_STUB_DIR:$PATH" make -n -C "$OCI_MAKE_DIR" \
-  OCI_BACKEND_ENV_FILE=/dev/null tf-oci-plan OWNER_ALIAS=jdoe >/dev/null 2>&1; then
-  fail "the override hardening broke a well-formed tf-oci-plan"
+  OCI_BACKEND_ENV_FILE=/dev/null plan OWNER_ALIAS=jdoe >/dev/null 2>&1; then
+  fail "the override hardening broke a well-formed oci-infra-plan"
 fi
 
 # --- 17. bootstrap creates the bucket the backend then looks for ----------
-# tf-oci-bootstrap creates the state bucket and tf-oci-init points the S3
+# oci-infra-bootstrap creates the state bucket and oci-infra-init points the S3
 # backend at OCI_STATE_REGION. The create used to pass no --region at all, so
 # it landed wherever `oci setup config` last pointed: the create succeeds, the
 # target prints an endpoint for a region the bucket is not in, and init then
@@ -1120,25 +1120,25 @@ fi
 # carry it -- a default-valued check would pass on a hardcoded region.
 BOOTSTRAP_REGION_RENDER="$(
   PATH="$TERRAFORM_STUB_DIR:$PATH" make -n -C "$OCI_MAKE_DIR" \
-    OCI_BACKEND_ENV_FILE=/dev/null tf-oci-bootstrap \
+    OCI_BACKEND_ENV_FILE=/dev/null bootstrap \
     OCI_STATE_REGION=us-ashburn-1 OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n \
     OCI_STATE_COMPARTMENT_OCID=ocid1.compartment.oc1..x 2>&1
 )"
 
 case "$BOOTSTRAP_REGION_RENDER" in
   *'--region "us-ashburn-1"'*) : ;;
-  *) fail "tf-oci-bootstrap creates the bucket without OCI_STATE_REGION; it would land in whatever region the OCI CLI profile selects" ;;
+  *) fail "oci-infra-bootstrap creates the bucket without OCI_STATE_REGION; it would land in whatever region the OCI CLI profile selects" ;;
 esac
 
 INIT_REGION_RENDER="$(
   PATH="$TERRAFORM_STUB_DIR:$PATH" make -n -C "$OCI_MAKE_DIR" \
-    OCI_BACKEND_ENV_FILE=/dev/null tf-oci-init OWNER_ALIAS=jdoe \
+    OCI_BACKEND_ENV_FILE=/dev/null init OWNER_ALIAS=jdoe \
     OCI_STATE_REGION=us-ashburn-1 OCI_STATE_BUCKET=b OCI_STATE_NAMESPACE=n 2>&1
 )"
 
 case "$INIT_REGION_RENDER" in
   *us-ashburn-1*) : ;;
-  *) fail "tf-oci-init does not carry OCI_STATE_REGION, so section 17 is comparing bootstrap against nothing" ;;
+  *) fail "oci-infra-init does not carry OCI_STATE_REGION, so section 17 is comparing bootstrap against nothing" ;;
 esac
 
 # --- 18. the oci-shape-e2e job --------------------------------------------
@@ -1258,7 +1258,7 @@ for shell_caller in integration-test integration-test-mssql \
   # Only jobs that really do run the shell suite; if one stops calling it,
   # this assertion should go with it rather than linger as a rule nobody can
   # explain.
-  if ! grep -Eq 'make (test-integration|test-shell|quality-gate)\b' \
+  if ! grep -Eq 'make (test-integration|test-shell|check)\b' \
       "$SHELL_CALLER_FILE"; then
     fail "$shell_caller no longer runs the shell suite; drop it from this list"
   fi

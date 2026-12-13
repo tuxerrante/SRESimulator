@@ -12,10 +12,10 @@ export MSSQL_SA_PASSWORD MSSQL_DATABASE_URL
 
 POSTGRES_LOCAL_URL ?= postgres://sresimulator@localhost:5432/sresimulator
 
-.PHONY: cleanup-worktrees install-weekly-worktree-cleanup uninstall-weekly-worktree-cleanup dev \
-        capture-readme-hero dev-db dev-db-mssql
+.PHONY: dev-worktrees-clean dev-worktrees-schedule dev-worktrees-unschedule dev dev-readme-hero \
+        dev-db dev-db-mssql
 
-cleanup-worktrees: ## Remove generated artifacts from worktrees older than WORKTREE_CLEANUP_DAYS (DRY_RUN=1 previews)
+dev-worktrees-clean: ## Remove generated artifacts from worktrees older than WORKTREE_CLEANUP_DAYS (DRY_RUN=1 previews)
 	bash scripts/cleanup-old-worktrees.sh --root "$(WORKTREE_CLEANUP_ROOT)" --days "$(WORKTREE_CLEANUP_DAYS)"$(if $(DRY_RUN), --dry-run)
 
 # Skips with a message off macOS. The `exit 0` ends this recipe line only.
@@ -29,14 +29,14 @@ define launchd_only
 	fi
 endef
 
-install-weekly-worktree-cleanup: ## Install and load a weekly launchd cleanup job
+dev-worktrees-schedule: ## Install and load a weekly launchd cleanup job
 	$(launchd_only)
 	bash scripts/install-worktree-cleanup-launchd.sh --repo-root "$(WORKTREE_CLEANUP_ROOT)" --output "$(WORKTREE_CLEANUP_PLIST)" --log-dir "$(WORKTREE_CLEANUP_LOG_DIR)" --label "$(WORKTREE_CLEANUP_LABEL)"
 	@launchctl bootout "gui/$$(id -u)" "$(WORKTREE_CLEANUP_PLIST)" >/dev/null 2>&1 || true
 	launchctl bootstrap "gui/$$(id -u)" "$(WORKTREE_CLEANUP_PLIST)"
 	@echo "Installed weekly worktree cleanup at $(WORKTREE_CLEANUP_PLIST)"
 
-uninstall-weekly-worktree-cleanup: ## Unload and remove the weekly launchd cleanup job
+dev-worktrees-unschedule: ## Unload and remove the weekly launchd cleanup job
 	$(launchd_only)
 	@launchctl bootout "gui/$$(id -u)" "$(WORKTREE_CLEANUP_PLIST)" >/dev/null 2>&1 || true
 	rm -f "$(WORKTREE_CLEANUP_PLIST)"
@@ -45,7 +45,7 @@ uninstall-weekly-worktree-cleanup: ## Unload and remove the weekly launchd clean
 dev: ## Start Next.js dev server
 	cd $(FRONTEND_DIR) && npm run dev
 
-capture-readme-hero: ## Generate README gameplay hero GIF from local mock flow
+dev-readme-hero: ## Generate README gameplay hero GIF from local mock flow
 	node scripts/capture-readme-hero.mjs
 
 dev-db: ## Start the local Postgres container (the default storage backend)

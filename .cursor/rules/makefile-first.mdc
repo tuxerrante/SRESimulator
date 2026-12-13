@@ -12,14 +12,14 @@ The root `Makefile` (with the `make/*.mk` files it includes) is the single sourc
 - `make lint` — all linters + type checking
 - `make test` — backend + frontend unit tests with coverage
 - `make test-integration` — integration tests
-- `make pre-commit` — pre-commit hooks on all files
+- `make lint-hooks` — pre-commit hooks on all files
 
 ## Deployment
 
-- `make e2e-azure-route-refresh` — rebuild + helm upgrade into existing e2e namespace
-- `make e2e-azure-route-up` — full create from scratch
-- `make e2e-azure-route-down` — teardown
-- `make prod-up` / `make prod-down` — production namespace
+- `make azure-e2e-refresh` — rebuild + helm upgrade into existing e2e namespace
+- `make azure-e2e-up` — full create from scratch
+- `make azure-e2e-down` — teardown
+- `make azure-prod-deploy` / `make azure-prod-down` — production namespace
 
 ## Why This Matters
 

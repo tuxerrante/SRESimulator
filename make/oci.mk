@@ -1,23 +1,23 @@
 ##@ OCI (single-node k3s on the free-tier box)
 
-# OCI free-tier route (single-node k3s on an Always Free A1.Flex box).
-# Deliberately parallel to the Azure route rather than a CLUSTER_FLAVOR of it:
-# e2e-azure-route-up calls aoai_fetch_creds unconditionally and
-# E2E_REQUIRED_VARS mandates the four AZURE_/AOAI_ names, none of which exists
-# on this path. Every knob is OCI_-prefixed so it cannot collide with the
-# wholesale-exported AKS_* block above.
+# Single-node k3s on an Always Free A1.Flex box, GHCR release images, Traefik
+# ingress. Deliberately parallel to the Azure targets rather than a
+# CLUSTER_FLAVOR of them: azure-e2e-up calls aoai_fetch_creds unconditionally
+# and E2E_REQUIRED_VARS mandates the four AZURE_/AOAI_ names, none of which
+# exists on this path. Every knob is OCI_-prefixed so it cannot collide with
+# the wholesale-exported AKS_* block in make/azure.mk.
 OCI_NAMESPACE ?= sre-simulator
 OCI_METADATA_FILE ?= data/oci-route.env
 OCI_INGRESS_HOST ?=
 # cloudflare (proxied DNS, Cloudflare-only NSG) or direct (A record straight
 # at the box; adds values-oci-direct.yaml). See docs/operations/oci/README.md.
-# Empty means cloudflare for oci-up, and the edge oci-up recorded in
+# Empty means cloudflare for oci-deploy, and the edge oci-deploy recorded in
 # OCI_METADATA_FILE for oci-refresh.
 OCI_EDGE ?=
 # oci-dns-check reads the box address from the infra/oci Terraform state
 # unless this is set.
 OCI_PUBLIC_IP ?=
-# 1 skips the public readiness probe at the end of oci-up / oci-refresh, for a
+# 1 skips the public readiness probe at the end of oci-deploy / oci-refresh, for a
 # deploy whose hostname this machine cannot reach yet (switching a release to
 # the direct edge before the NSG opens). The rollout wait still runs.
 OCI_SKIP_PUBLIC_PROBE ?=
@@ -49,20 +49,17 @@ export OCI_EDGE OCI_INGRESS_HOST OCI_PUBLIC_IP OCI_SKIP_PUBLIC_PROBE OCI_SECRETS
 export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQUIRED_PLATFORM OCI_KUBE_API_SERVER OCI_KUBE_CONTEXT
 export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_SECRET_KEY OCI_OPENROUTER_MODEL OCI_AUTH_SECRET_NAME OCI_OPENROUTER_MODEL_CHAT OCI_OPENROUTER_MODEL_COMMAND OCI_OPENROUTER_MODEL_SCENARIO OCI_OPENROUTER_MODEL_PROBE
 
-.PHONY: oci-secrets oci-up oci-refresh oci-down oci-dns-check oci-status tf-oci-bootstrap \
-        tf-oci-init tf-oci-plan tf-oci-plan-replace tf-oci-apply tf-oci-destroy tf-oci-kubeconfig \
-        tf-oci-ssh tf-oci-output
+.PHONY: oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status oci-infra-bootstrap \
+        oci-infra-init oci-infra-plan oci-infra-rebuild oci-infra-apply oci-infra-destroy \
+        oci-infra-output oci-ssh oci-kubeconfig
 
-# ──────────────────────────────────────────────
-# OCI free-tier route (single-node k3s, GHCR release images, Traefik ingress)
-# ──────────────────────────────────────────────
 # On the OCI box there is no separate e2e namespace: OCI_NAMESPACE is the
-# production namespace, so oci-down borrows prod-down's confirmation token
-# rather than e2e-azure-route-down's "refuse if it equals PROD_NAMESPACE".
-oci-secrets: ## Create the Secrets oci-up needs, prompting for values (OCI_SECRETS_REPLACE=<name> replaces one)
+# production namespace, so oci-down borrows azure-prod-down's confirmation token
+# rather than azure-e2e-down's "refuse if it equals PROD_NAMESPACE".
+oci-secrets: ## Create the Secrets oci-deploy needs, prompting for values (OCI_SECRETS_REPLACE=<name> replaces one)
 	@bash scripts/oci-secrets.sh
 
-oci-up: ## Deploy released GHCR images to the OCI k3s box and print the public URL
+oci-deploy: ## Deploy released GHCR images to the OCI k3s box and print the public URL
 	@set -eo pipefail; \
 	if [ -n "$(OCI_MISSING_VARS)" ]; then \
 		echo "Missing required env vars: $(OCI_MISSING_VARS)"; \
@@ -171,7 +168,7 @@ oci-status: ## Show OCI namespace status (pods, ingress, Traefik middlewares)
 	NS="$(OCI_NAMESPACE)"; \
 	cluster_login; \
 	if ! "$$KUBE_CLI" get namespace "$$NS" >/dev/null 2>&1; then \
-		echo "OCI namespace '$$NS' does not exist. Run 'make oci-up' to create it."; \
+		echo "OCI namespace '$$NS' does not exist. Run 'make oci-deploy' to create it."; \
 		exit 0; \
 	fi; \
 	echo "Namespace: $$NS"; \
@@ -194,44 +191,33 @@ oci-status: ## Show OCI namespace status (pods, ingress, Traefik middlewares)
 	fi
 
 # ──────────────────────────────────────────────
-# OCI free-tier infrastructure (delegates to infra/oci/Makefile)
-#
-# A separate Terraform root, not a flavor of the Azure one: different
-# providers, different state, different lifecycle.
+# Terraform root infra/oci: a separate root from the Azure one, with its own
+# providers, state and lifecycle. Each target runs the same-named short goal
+# of infra/oci/Makefile (`make -C infra/oci help`), which holds the
+# OWNER_ALIAS, CONFIRM_* and state-key guards.
 # ──────────────────────────────────────────────
-tf-oci-bootstrap: ## Create the OCI Object Storage bucket for Terraform state (one-time)
-	$(MAKE) -C infra/oci tf-oci-bootstrap
+oci-infra-bootstrap: ## One-time: create the Object Storage bucket for Terraform state
+oci-infra-init: ## Terraform init against the Object Storage backend (OWNER_ALIAS=...)
+oci-infra-plan: ## Terraform plan for the box (OWNER_ALIAS=...)
+oci-infra-rebuild: ## Terraform plan that replaces the box and wipes the cluster; then oci-infra-apply
+oci-infra-apply: ## Apply the saved plan (OWNER_ALIAS=... CONFIRM_APPLY=...)
+oci-infra-destroy: ## Destroy the box and its network (OWNER_ALIAS=... CONFIRM_DESTROY=...)
+oci-infra-output: ## Show all OCI Terraform outputs
+oci-ssh: ## SSH into the box
+oci-kubeconfig: ## Fetch a kubeconfig that reaches the API through an SSH tunnel
 
-tf-oci-init: ## Terraform init for the OCI root (see infra/oci/Makefile)
-	$(MAKE) -C infra/oci tf-oci-init
+$(addprefix oci-infra-,bootstrap init plan rebuild apply destroy output): oci-infra-%:
+	$(MAKE) -C infra/oci $*
 
-tf-oci-plan: ## Terraform plan for the OCI free-tier box
-	$(MAKE) -C infra/oci tf-oci-plan
+oci-ssh oci-kubeconfig: oci-%:
+	$(MAKE) -C infra/oci $*
 
-tf-oci-plan-replace: ## Terraform plan that rebuilds the OCI box (wipes the cluster)
-	$(MAKE) -C infra/oci tf-oci-plan-replace
-
-# infra/oci/Makefile refuses these two goals together, but each wrapper above
-# starts its own sub-make with one goal, so the refusal has to be repeated
-# here: otherwise the second plan overwrites the first one's tfplan (or, under
-# -j, both write it at once).
-ifneq ($(filter tf-oci-plan,$(MAKECMDGOALS)),)
-ifneq ($(filter tf-oci-plan-replace,$(MAKECMDGOALS)),)
-$(error tf-oci-plan and tf-oci-plan-replace each write tfplan; run one of them)
+# infra/oci/Makefile refuses plan and rebuild together, but each target above
+# starts its own sub-make with one goal, so the refusal is repeated here:
+# otherwise the second plan overwrites the first one's tfplan (or, under -j,
+# both write it at once).
+ifneq ($(filter oci-infra-plan,$(MAKECMDGOALS)),)
+ifneq ($(filter oci-infra-rebuild,$(MAKECMDGOALS)),)
+$(error oci-infra-plan and oci-infra-rebuild each write tfplan; run one of them)
 endif
 endif
-
-tf-oci-apply: ## Terraform apply for the OCI free-tier box
-	$(MAKE) -C infra/oci tf-oci-apply
-
-tf-oci-destroy: ## Terraform destroy for the OCI free-tier box
-	$(MAKE) -C infra/oci tf-oci-destroy
-
-tf-oci-kubeconfig: ## Fetch a kubeconfig for the OCI box (via SSH tunnel)
-	$(MAKE) -C infra/oci tf-oci-kubeconfig
-
-tf-oci-ssh: ## SSH into the OCI free-tier box
-	$(MAKE) -C infra/oci tf-oci-ssh
-
-tf-oci-output: ## Show all OCI Terraform outputs
-	$(MAKE) -C infra/oci tf-oci-output

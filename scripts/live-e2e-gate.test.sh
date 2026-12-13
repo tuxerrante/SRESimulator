@@ -243,7 +243,7 @@ for required in \
     fail "free-e2e's Postgres phase must assert on '$required'"
 done
 
-assert_contains "playwright-install:" "$MAKEFILE"
+assert_contains "test-e2e-install:" "$MAKEFILE"
 assert_contains "test-e2e-live:" "$MAKEFILE"
 assert_contains "LIVE_E2E_AUTH_SESSION_SECRET is required." "$MAKEFILE"
 

@@ -211,7 +211,7 @@ async function assertPythonPillow() {
     await runCommand("python3", ["-c", "import PIL"], repoRoot);
   } catch {
     throw new Error(
-      "Pillow is required to build the README hero GIF. Install it with `python3 -m pip install Pillow` and rerun `make capture-readme-hero`."
+      "Pillow is required to build the README hero GIF. Install it with `python3 -m pip install Pillow` and rerun `make dev-readme-hero`."
     );
   }
 }

@@ -465,7 +465,7 @@ FAKE_SERVER="https://127.0.0.1:6443" run_make "$TMP_DIR/out" sre-simulator oci-d
 assert_contains "OCI namespace removed" "$TMP_DIR/out"
 [ ! -f "$TMP_DIR/oci-route.env" ] || fail "oci-down must remove the metadata after deletion"
 
-# oci-refresh defaults to the edge oci-up recorded, so a refresh without
+# oci-refresh defaults to the edge oci-deploy recorded, so a refresh without
 # OCI_EDGE cannot silently drop a direct deploy back to Cloudflare mode; a bad
 # value stops it before it touches the cluster.
 printf 'TAG=v0.6.0\nEDGE=bogus\n' >"$TMP_DIR/oci-route.env"
@@ -479,8 +479,8 @@ FAKE_SERVER="https://127.0.0.1:6443" run_make "$TMP_DIR/out" "" oci-refresh OCI_
 assert_contains "got 'sideways'" "$TMP_DIR/out"
 assert_not_contains "get nodes" "$FAKE_LOG"
 
-FAKE_SERVER="https://127.0.0.1:6443" run_make "$TMP_DIR/out" "" oci-up OCI_EDGE=sideways
-[ "$CASE_RC" -ne 0 ] || fail "oci-up must refuse a bad OCI_EDGE"
+FAKE_SERVER="https://127.0.0.1:6443" run_make "$TMP_DIR/out" "" oci-deploy OCI_EDGE=sideways
+[ "$CASE_RC" -ne 0 ] || fail "oci-deploy must refuse a bad OCI_EDGE"
 assert_contains "got 'sideways'" "$TMP_DIR/out"
 assert_not_contains "get nodes" "$FAKE_LOG"
 rm -f "$TMP_DIR/oci-route.env"
@@ -498,7 +498,7 @@ FAKE_DIG="" run_make "$TMP_DIR/out" "" oci-dns-check OCI_EDGE=direct \
 assert_contains "has no A record" "$TMP_DIR/out"
 
 # The nested infra/oci make must print only the address, even under the root
-# make's MAKEFLAGS. The edge here is the one oci-up recorded.
+# make's MAKEFLAGS. The edge here is the one oci-deploy recorded.
 : >"$FAKE_TF_LOG"
 printf 'TAG=v0.6.0\nEDGE=direct\n' >"$TMP_DIR/oci-route.env"
 FAKE_DIG="$BOX_IP\n" FAKE_TF_IP="$BOX_IP" OCI_BACKEND_ENV_FILE="$TMP_DIR/backend.env" \

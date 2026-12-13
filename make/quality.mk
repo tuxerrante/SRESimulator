@@ -17,16 +17,16 @@ LIVE_E2E_AUTH_SESSION_SECRET ?=
 LIVE_E2E_ARTIFACT_DIR ?= data/playwright-live-e2e
 LIVE_E2E_VIEWER_PREFIX ?= live-e2e
 
-.PHONY: fmt lint lint-unused-exports security test test-shell test-integration test-infra \
-        quality-gate playwright-install test-e2e-live test-postgres test-mssql smoke-backend-mssql \
-        smoke-backend-postgres pre-commit
+.PHONY: fmt lint lint-unused-exports lint-hooks security test test-shell test-integration test-infra \
+        test-e2e-install test-e2e-live test-postgres test-mssql test-smoke-mssql test-smoke-postgres \
+        check
 
 # terraform fmt -recursive from infra/ covers the nested infra/oci/ root too.
 fmt: ## Auto-fix formatting: eslint, markdownlint, terraform fmt (both roots)
 	cd $(FRONTEND_DIR) && npx eslint --fix .
 	cd $(BACKEND_DIR) && npx eslint --fix .
 	npx markdownlint --fix '**/*.md' --ignore '**/node_modules/**'
-	$(MAKE) -C infra tf-fmt
+	$(MAKE) -C infra fmt
 
 lint: ## Lint and type-check: eslint, yamllint, markdownlint, tsc (frontend + backend)
 	cd $(FRONTEND_DIR) && npx eslint .
@@ -43,6 +43,9 @@ lint-unused-exports: ## Check for unused TypeScript exports (backend + shared)
 		--allowUnusedTypes \
 		--showLineNumber \
 		--exitWithCount
+
+lint-hooks: ## Run every pre-commit hook on all files
+	pre-commit run --all-files
 
 # bun audit runs once per workspace: the backend has its own bun.lock and its
 # own dependency tree (express, vitest, the storage drivers). Notes like this
@@ -130,16 +133,14 @@ test-integration: test-shell ## Run backend integration tests (full API game flo
 # One goal per line: as one sub-make's goal list, `make -j` would run init,
 # validate and test of a root at the same time.
 test-infra: ## Terraform init without a backend, validate and test, for the Azure and OCI roots
-	$(MAKE) -C infra tf-init-local
-	$(MAKE) -C infra tf-validate
-	$(MAKE) -C infra tf-test
-	$(MAKE) -C infra/oci tf-oci-init-local
-	$(MAKE) -C infra/oci tf-oci-validate
-	$(MAKE) -C infra/oci tf-oci-test
+	$(MAKE) -C infra init-local
+	$(MAKE) -C infra validate
+	$(MAKE) -C infra test
+	$(MAKE) -C infra/oci init-local
+	$(MAKE) -C infra/oci validate
+	$(MAKE) -C infra/oci test
 
-quality-gate: lint test test-integration ## The full local PR gate (pre-push hook): lint, unit and integration tests
-
-playwright-install: ## Install Chromium used by live Playwright validation
+test-e2e-install: ## Install Chromium used by live Playwright validation
 	cd $(FRONTEND_DIR) && npx playwright install --with-deps chromium
 
 test-e2e-live: ## Run parallel live browser users across every platform path
@@ -206,7 +207,7 @@ pkill -P $$PID >/dev/null 2>&1 || true; \
 rm -f "$$RESPONSE_FILE"
 endef
 
-smoke-backend-mssql: ## Start the backend on MSSQL and check a DB-backed route answers
+test-smoke-mssql: ## Start the backend on MSSQL and check a DB-backed route answers
 	@if [ -n "$${MSSQL_DATABASE_URL:-}" ] || [ -n "$${MSSQL_SA_PASSWORD:-}" ]; then \
 		exit 0; \
 	fi; \
@@ -234,7 +235,7 @@ smoke-backend-mssql: ## Start the backend on MSSQL and check a DB-backed route a
 	fi; \
 	$(call smoke_backend_serve,mssql,MSSQL)
 
-smoke-backend-postgres: ## Start the backend on Postgres and check a DB-backed route answers
+test-smoke-postgres: ## Start the backend on Postgres and check a DB-backed route answers
 	@if [ -n "$${POSTGRES_DATABASE_URL:-}" ]; then \
 		exit 0; \
 	fi; \
@@ -260,5 +261,4 @@ smoke-backend-postgres: ## Start the backend on Postgres and check a DB-backed r
 	fi; \
 	$(call smoke_backend_serve,postgres,Postgres)
 
-pre-commit: ## Run pre-commit hooks on all files
-	pre-commit run --all-files
+check: lint test test-integration ## The full local PR gate (pre-push hook): lint, unit and integration tests

@@ -94,13 +94,14 @@ AKS_LOGIN_MISSING_VARS := $(strip \
   $(if $(strip $(AKS_RG)),,AKS_RG) \
   $(if $(strip $(AKS_CLUSTER)),,AKS_CLUSTER))
 
-.PHONY: env-check cluster-capacity-report aro-login aks-login e2e-azure-route-up \
-        e2e-azure-route-refresh e2e-azure-route-down prod-up prod-down prod-status \
-        geneva-suppression-check prod-check public-exposure-audit db-mode-check \
-        db-port-forward-check db-inspect tf-bootstrap tf-pull-secret tf-preflight tf-init \
-        tf-init-isolated tf-plan tf-apply tf-destroy tf-kubeconfig tf-output
+.PHONY: azure-env-check azure-capacity-report azure-aro-login azure-aks-login azure-e2e-up \
+        azure-e2e-refresh azure-e2e-down azure-prod-deploy azure-prod-down azure-prod-status \
+        azure-geneva-check azure-prod-check _azure-exposure-audit _azure-db-mode-check \
+        _azure-db-port-forward-check azure-db-inspect azure-infra-bootstrap azure-infra-pull-secret \
+        azure-infra-preflight azure-infra-init azure-infra-init-isolated azure-infra-plan \
+        azure-infra-apply azure-infra-destroy azure-infra-output azure-kubeconfig
 
-env-check: ## Show source of required e2e vars (values hidden)
+azure-env-check: ## Show source of required e2e vars (values hidden)
 	@echo "E2E variable source check (values hidden):"
 	@echo "  E2E env file: $(call e2e_env_file_status)"
 	@echo "  CLUSTER_FLAVOR: $(call e2e_var_source,CLUSTER_FLAVOR)"
@@ -133,13 +134,13 @@ env-check: ## Show source of required e2e vars (values hidden)
 		exit 1; \
 	fi
 
-cluster-capacity-report: ## Report schedulable cluster headroom (read-only)
+azure-capacity-report: ## Report schedulable cluster headroom (read-only)
 	MIN_FREE_CPU_PERCENT="$(MIN_FREE_CPU_PERCENT)" \
 	MIN_FREE_MEMORY_PERCENT="$(MIN_FREE_MEMORY_PERCENT)" \
 	STRICT="$(CAPACITY_STRICT)" \
 	bash infra/scripts/cluster-capacity-report.sh
 
-aro-login: ## Authenticate Azure CLI if needed and log oc into the configured ARO cluster
+azure-aro-login: ## Authenticate Azure CLI if needed and log oc into the configured ARO cluster
 	@set -eo pipefail; \
 	echo "ARO login variable source check (values hidden):"; \
 	echo "  AZURE_SUBSCRIPTION_ID: $(call e2e_var_source,AZURE_SUBSCRIPTION_ID)"; \
@@ -155,14 +156,14 @@ aro-login: ## Authenticate Azure CLI if needed and log oc into the configured AR
 	aro_login; \
 	print_aro_login_summary
 
-aks-login: ## Authenticate Azure CLI if needed and pull kubeconfig for the configured AKS cluster
+azure-aks-login: ## Authenticate Azure CLI if needed and pull kubeconfig for the configured AKS cluster
 	@set -eo pipefail; \
 	echo "AKS login variable source check (values hidden):"; \
 	echo "  AZURE_SUBSCRIPTION_ID: $(call e2e_var_source,AZURE_SUBSCRIPTION_ID)"; \
 	echo "  AKS_RG: $(call e2e_var_source,AKS_RG)"; \
 	echo "  AKS_CLUSTER: $(call e2e_var_source,AKS_CLUSTER)"; \
 	if [ "$(CLUSTER_FLAVOR)" != "aks" ]; then \
-		echo "aks-login requires CLUSTER_FLAVOR=aks (current: $(CLUSTER_FLAVOR))."; \
+		echo "azure-aks-login requires CLUSTER_FLAVOR=aks (current: $(CLUSTER_FLAVOR))."; \
 		exit 1; \
 	fi; \
 	if [ -n "$(AKS_LOGIN_MISSING_VARS)" ]; then \
@@ -235,7 +236,7 @@ stop_port_forward() { \
 	}
 endef
 
-e2e-azure-route-up: env-check ## Deploy frontend/backend to the selected cluster and print a temporary UI URL
+azure-e2e-up: azure-env-check ## Deploy frontend/backend to the selected cluster and print a temporary UI URL
 	@set -eo pipefail; \
 	$(e2e_require_vars); \
 	. scripts/select-deploy.sh; \
@@ -286,7 +287,7 @@ e2e-azure-route-up: env-check ## Deploy frontend/backend to the selected cluster
 	echo "Probe status: 200"; \
 	echo "Metadata saved to $(E2E_METADATA_FILE)"
 
-e2e-azure-route-refresh: env-check ## Refresh the selected e2e namespace (NS=... or $(E2E_METADATA_FILE))
+azure-e2e-refresh: azure-env-check ## Refresh the selected e2e namespace (NS=... or $(E2E_METADATA_FILE))
 	@set -eo pipefail; \
 	$(e2e_require_vars); \
 	if [ -n "$${NS:-}" ]; then \
@@ -303,7 +304,7 @@ e2e-azure-route-refresh: env-check ## Refresh the selected e2e namespace (NS=...
 		. "$(E2E_METADATA_FILE)"; \
 		TARGET_NS="$$NS"; \
 	else \
-		echo "Set NS=<namespace> or run e2e-azure-route-up first (needs $(E2E_METADATA_FILE))."; \
+		echo "Set NS=<namespace> or run azure-e2e-up first (needs $(E2E_METADATA_FILE))."; \
 		exit 1; \
 	fi; \
 	if [ -z "$(strip $(PROD_NAMESPACE))" ]; then \
@@ -311,7 +312,7 @@ e2e-azure-route-refresh: env-check ## Refresh the selected e2e namespace (NS=...
 		exit 1; \
 	fi; \
 	if [ "$$TARGET_NS" = "$(PROD_NAMESPACE)" ]; then \
-		echo "REFUSED: e2e-azure-route-refresh cannot target the production namespace $$TARGET_NS."; \
+		echo "REFUSED: azure-e2e-refresh cannot target the production namespace $$TARGET_NS."; \
 		exit 1; \
 	fi; \
 	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ -z "$(AKS_EXPOSURE_MODE_EXPLICIT)" ] && [ -n "$${DEPLOYED_AKS_EXPOSURE_MODE:-}" ]; then \
@@ -327,7 +328,7 @@ e2e-azure-route-refresh: env-check ## Refresh the selected e2e namespace (NS=...
 	stop_port_forward; \
 	cluster_login; \
 	if ! "$$KUBE_CLI" get "namespace/$$TARGET_NS" >/dev/null 2>&1; then \
-		echo "Namespace $$TARGET_NS does not exist. Run make e2e-azure-route-up first."; \
+		echo "Namespace $$TARGET_NS does not exist. Run make azure-e2e-up first."; \
 		exit 1; \
 	fi; \
 	aoai_fetch_creds; \
@@ -358,7 +359,7 @@ e2e-azure-route-refresh: env-check ## Refresh the selected e2e namespace (NS=...
 	echo "Probe status: 200"; \
 	echo "Metadata saved to $(E2E_METADATA_FILE)"
 
-e2e-azure-route-down: ## Delete temporary Azure OpenAI e2e namespace (uses NS=... or metadata file)
+azure-e2e-down: ## Delete temporary Azure OpenAI e2e namespace (uses NS=... or metadata file)
 	@set -e; \
 	if [ -n "$${NS:-}" ]; then \
 		TARGET_NS="$$NS"; \
@@ -366,12 +367,12 @@ e2e-azure-route-down: ## Delete temporary Azure OpenAI e2e namespace (uses NS=..
 		. "$(E2E_METADATA_FILE)"; \
 		TARGET_NS="$$NS"; \
 	else \
-		echo "Set NS=<namespace> or run e2e-azure-route-up first."; \
+		echo "Set NS=<namespace> or run azure-e2e-up first."; \
 		exit 1; \
 	fi; \
 	if [ "$$TARGET_NS" = "$(PROD_NAMESPACE)" ]; then \
 		echo "REFUSED: $$TARGET_NS is the production namespace."; \
-		echo "Use 'make prod-down' (with confirmation) to delete it."; \
+		echo "Use 'make azure-prod-down' (with confirmation) to delete it."; \
 		exit 1; \
 	fi; \
 	$(call e2e_stop_port_forward,TARGET_NS); \
@@ -388,7 +389,7 @@ e2e-azure-route-down: ## Delete temporary Azure OpenAI e2e namespace (uses NS=..
 # ──────────────────────────────────────────────
 # Without TAG, AKS deploys GHCR latest and ARO builds prod<timestamp> in-cluster.
 # TAG, when set, must be a vX.Y.Z release (deploy-prod.yml always sets it).
-prod-up: env-check ## Deploy to the production namespace; TAG=vX.Y.Z pins a semver release
+azure-prod-deploy: azure-env-check ## Deploy to the production namespace; TAG=vX.Y.Z pins a semver release
 	@set -e; \
 	if [ -n "$${TAG:-}" ] && [[ ! "$$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$$ ]]; then \
 		echo "TAG must follow semver with v prefix (example: v0.1.0)."; \
@@ -414,7 +415,7 @@ prod-up: env-check ## Deploy to the production namespace; TAG=vX.Y.Z pins a semv
 	helm_deploy_sre "$$NS" "$$TAG" "$$PROBE_TOKEN"; \
 	wait_for_rollout "$$NS"; \
 	probe_readiness "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
-	$(MAKE) prod-check NS="$$NS"; \
+	$(MAKE) azure-prod-check NS="$$NS"; \
 	mkdir -p "$$(dirname "$(PROD_METADATA_FILE)")"; \
 	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nCLUSTER_FLAVOR=%s\nDEPLOYED_AKS_EXPOSURE_MODE=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$(CLUSTER_FLAVOR)" "$(if $(filter aks,$(CLUSTER_FLAVOR)),$(AKS_EXPOSURE_MODE),)" > "$(PROD_METADATA_FILE)"; \
 	echo "Production deployment ready."; \
@@ -422,7 +423,7 @@ prod-up: env-check ## Deploy to the production namespace; TAG=vX.Y.Z pins a semv
 	echo "Probe status: 200"; \
 	echo "Metadata saved to $(PROD_METADATA_FILE)"
 
-prod-down: ## Delete production namespace (REQUIRES CONFIRMATION – type namespace name)
+azure-prod-down: ## Delete production namespace (REQUIRES CONFIRMATION – type namespace name)
 	@set -e; \
 	NS="$(PROD_NAMESPACE)"; \
 	echo ""; \
@@ -447,7 +448,7 @@ prod-down: ## Delete production namespace (REQUIRES CONFIRMATION – type namesp
 	if [ -f "$(PROD_METADATA_FILE)" ]; then rm -f "$(PROD_METADATA_FILE)"; fi; \
 	echo "Production namespace removed. Azure OpenAI resources remain intact."
 
-prod-status: ## Show production namespace status (pods plus active public edge)
+azure-prod-status: ## Show production namespace status (pods plus active public edge)
 	@set -e; \
 	. scripts/select-deploy.sh; \
 	NS="$(PROD_NAMESPACE)"; \
@@ -460,7 +461,7 @@ prod-status: ## Show production namespace status (pods plus active public edge)
 		fi; \
 	fi; \
 	if ! "$$KUBE_CLI" get namespace "$$NS" >/dev/null 2>&1; then \
-		echo "Production namespace '$$NS' does not exist. Run 'make prod-up' to create it."; \
+		echo "Production namespace '$$NS' does not exist. Run 'make azure-prod-deploy' to create it."; \
 		exit 0; \
 	fi; \
 	echo "Namespace: $$NS"; \
@@ -483,15 +484,17 @@ prod-status: ## Show production namespace status (pods plus active public edge)
 	echo "Deployments:"; \
 	"$$KUBE_CLI" -n "$$NS" get deployments 2>/dev/null || echo "  (no deployments)"
 
-geneva-suppression-check: ## Require explicit confirmation that Geneva suppression is active for ARO only
+azure-geneva-check: ## Require explicit confirmation that Geneva suppression is active for ARO only
 	@if [ "$(CLUSTER_FLAVOR)" = "aro" ] && [ "$(GENEVA_SUPPRESSION_RULE_ACTIVE)" != "true" ]; then \
 		echo "Set GENEVA_SUPPRESSION_RULE_ACTIVE=true after verifying Geneva suppression is active for the target ARO cluster/resource group (ARO_CLUSTER, ARO_RG)."; \
 		exit 1; \
 	fi
 
-prod-check: public-exposure-audit db-mode-check db-port-forward-check ## Post-deploy checks: public edge, private backend, Azure SQL wiring and path (NS=...)
+# The three checks are internal (no ##); azure-prod-deploy runs them all.
+azure-prod-check: _azure-exposure-audit _azure-db-mode-check _azure-db-port-forward-check ## Post-deploy checks: public edge, private backend, Azure SQL wiring and path (NS=...)
 
-public-exposure-audit: ## Verify frontend edge exists and backend remains private ClusterIP
+# Verify frontend edge exists and backend remains private ClusterIP.
+_azure-exposure-audit:
 	@set -e; \
 	. scripts/select-deploy.sh; \
 	NS="$${NS:-$(PROD_NAMESPACE)}"; \
@@ -564,7 +567,8 @@ public-exposure-audit: ## Verify frontend edge exists and backend remains privat
 	fi; \
 	echo "Exposure audit passed: frontend edge exists, backend is internal-only."
 
-db-mode-check: ## Verify deployed backend is wired for Azure SQL mode
+# Verify deployed backend is wired for Azure SQL mode.
+_azure-db-mode-check:
 	@set -e; \
 	. scripts/select-deploy.sh; \
 	NS="$${NS:-$(PROD_NAMESPACE)}"; \
@@ -596,7 +600,8 @@ db-mode-check: ## Verify deployed backend is wired for Azure SQL mode
 	fi; \
 	echo "DB mode check passed: $$NS/$$DEPLOY uses STORAGE_BACKEND=mssql with $$DB_SECRET_NAME/$$DB_SECRET_KEY."
 
-db-port-forward-check: ## Verify backend-to-DB path through local oc port-forward fallback
+# Verify backend-to-DB path through local oc port-forward fallback.
+_azure-db-port-forward-check:
 	@set -e; \
 	. scripts/select-deploy.sh; \
 	NS="$${NS:-$(PROD_NAMESPACE)}"; \
@@ -627,7 +632,7 @@ db-port-forward-check: ## Verify backend-to-DB path through local oc port-forwar
 	fi; \
 	echo "Port-forward DB check passed."
 
-db-inspect: ## Query the Azure SQL DB from inside the backend pod (SQL='...' or REPORT=player-completion)
+azure-db-inspect: ## Query the Azure SQL DB from inside the backend pod (SQL='...' or REPORT=player-completion)
 	@set -e; \
 	. scripts/select-deploy.sh; \
 	NS="$${NS:-$(PROD_NAMESPACE)}"; \
@@ -662,34 +667,22 @@ db-inspect: ## Query the Azure SQL DB from inside the backend pod (SQL='...' or 
 		env LIMIT="$$LIMIT" REPORT="$$REPORT_NAME" SQL="$$QUERY" node - < scripts/db-inspect.cjs
 
 # ──────────────────────────────────────────────
-# Infrastructure (delegates to infra/Makefile)
+# Terraform root infra/. Each target runs the same-named short goal of
+# infra/Makefile (`make -C infra help`), which holds the OWNER_ALIAS and
+# CONFIRM_* guards.
 # ──────────────────────────────────────────────
-tf-bootstrap: ## Create Azure Storage for Terraform remote state (one-time)
-	$(MAKE) -C infra tf-bootstrap
+azure-infra-bootstrap: ## One-time: create the Azure Storage account for Terraform state
+azure-infra-pull-secret: ## Extract the ARO pull secret JSON from a private env source for Terraform
+azure-infra-preflight: ## Azure preflight checks for the isolated environment
+azure-infra-init: ## Terraform init against the Azure Storage backend (TF_STATE_ACCOUNT=...)
+azure-infra-init-isolated: ## Terraform init with the per-owner state key (OWNER_ALIAS=...)
+azure-infra-plan: ## Terraform plan
+azure-infra-apply: ## Apply the saved plan (OWNER_ALIAS=... CONFIRM_APPLY=...)
+azure-infra-destroy: ## Terraform destroy (OWNER_ALIAS=... CONFIRM_DESTROY=...)
+azure-infra-output: ## Show all Azure Terraform outputs
 
-tf-pull-secret: ## Extract pull secret JSON from a private env source for Terraform
-	$(MAKE) -C infra tf-pull-secret
+$(addprefix azure-infra-,bootstrap pull-secret preflight init init-isolated plan apply destroy output): azure-infra-%:
+	$(MAKE) -C infra $*
 
-tf-preflight: ## Run Azure preflight checks for final isolated environment
-	$(MAKE) -C infra tf-preflight
-
-tf-init: ## Terraform init (see infra/Makefile for options)
-	$(MAKE) -C infra tf-init
-
-tf-init-isolated: ## Terraform init with per-owner isolated state key
-	$(MAKE) -C infra tf-init-isolated
-
-tf-plan: ## Terraform plan
-	$(MAKE) -C infra tf-plan
-
-tf-apply: ## Terraform apply
-	$(MAKE) -C infra tf-apply
-
-tf-destroy: ## Terraform destroy
-	$(MAKE) -C infra tf-destroy
-
-tf-kubeconfig: ## Extract kubeconfig from ARO cluster
-	$(MAKE) -C infra tf-kubeconfig
-
-tf-output: ## Show all Terraform outputs
-	$(MAKE) -C infra tf-output
+azure-kubeconfig: ## Write a kubeconfig for the AKS or ARO cluster from Terraform outputs
+	$(MAKE) -C infra kubeconfig

@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed (Unreleased)
+
+- **BREAKING:** make targets are named `<scope>-<action>` and split into
+  `make/*.mk`, one file per scope; `make help` lists them by section. Unprefixed
+  targets are cloud-neutral (`dev-*`, `lint`, `fmt`, `test-*`, `check`,
+  `release-*`, `image-*`); `oci-*` and `azure-*` act on that cloud. Examples:
+  `oci-up` is `oci-deploy`, `tf-oci-plan` is `oci-infra-plan`,
+  `tf-oci-plan-replace` is `oci-infra-rebuild`, `tf-bootstrap` is
+  `azure-infra-bootstrap`, `prod-up` / `prod-up-tag` are `azure-prod-deploy`,
+  `e2e-azure-route-up` is `azure-e2e-up`, `quality-gate` is `check`, `validate`
+  is `lint`. There are no aliases for the old names; 102 public targets became 67.
+
 ## [0.6.0] - 2026-12-11
 
 ### Added (0.6.0)

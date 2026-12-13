@@ -212,7 +212,7 @@ output "post_apply_checklist" {
     ,
     <<-EOT
     ║  2. GET KUBECONFIG                                                   ║
-    ║     make tf-kubeconfig                                               ║
+    ║     make azure-kubeconfig                                            ║
     ║                                                                      ║
     ║  3. GENERATE .env.local                                              ║
     ║     terraform -chdir=infra output -raw env_file_snippet              ║
@@ -235,16 +235,16 @@ output "post_apply_checklist" {
     ,
     <<-EOT
     ║  5. NAMESPACE MODEL (shared cluster, shared AOAI)                    ║
-    ║     • Stable ("prod"):  make prod-up   → ns "${var.prod_namespace}"  ║
-    ║     • Ephemeral (e2e):  make e2e-azure-route-up → timestamped ns     ║
+    ║     • Stable ("prod"):  make azure-prod-deploy → ns "${var.prod_namespace}"   ║
+    ║     • Ephemeral (e2e):  make azure-e2e-up → timestamped ns           ║
     ║     • Both share the same Azure OpenAI account/deployment.           ║
-    ║     • prod-down requires typing the namespace name to confirm.       ║
+    ║     • azure-prod-down requires typing the namespace name to confirm. ║
     ║     • e2e namespaces are disposable and auto-cleaned.                ║
     ║                                                                      ║
     ║  6. FINAL DEPLOY + CHECKS (with Azure SQL enabled)                   ║
-    ║     • make geneva-suppression-check &&                               ║
-    ║         DB_SECRET_NAME=sre-sql-creds make prod-up                    ║
-    ║     • Re-run the checks: make prod-check NS="${var.prod_namespace}"  ║
+    ║     • make azure-geneva-check &&                                     ║
+    ║         DB_SECRET_NAME=sre-sql-creds make azure-prod-deploy          ║
+    ║     • Re-run the checks: make azure-prod-check NS="${var.prod_namespace}"     ║
     ║                                                                      ║
     EOT
     ,
@@ -257,7 +257,7 @@ output "post_apply_checklist" {
     ║        <cli> -n <NS> create secret generic sre-sql-creds \            ║
     ║          --from-literal=connection-string="Server=...;..."            ║
     ║     d. Deploy with database enabled:                                  ║
-    ║        DB_SECRET_NAME=sre-sql-creds make prod-up                      ║
+    ║        DB_SECRET_NAME=sre-sql-creds make azure-prod-deploy           ║
     ║                                                                      ║
     SQL
     : "",

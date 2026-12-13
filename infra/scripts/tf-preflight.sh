@@ -98,7 +98,7 @@ ensure_state_backend_exists() {
           echo "Example: aaffinitsresimulator"
         done
       else
-        add_failure "TF_STATE_ACCOUNT is required. Set it or run: make tf-bootstrap TF_STATE_ACCOUNT=<name>"
+        add_failure "TF_STATE_ACCOUNT is required. Set it or run: make azure-infra-bootstrap TF_STATE_ACCOUNT=<name>"
         return
       fi
     else
@@ -130,7 +130,7 @@ ensure_state_backend_exists() {
         --tags purpose=terraform-state >/dev/null
       echo "Created Terraform state storage account: ${TF_STATE_ACCOUNT}"
     else
-      add_failure "State storage account ${TF_STATE_ACCOUNT} was not found. Create it with: make tf-bootstrap TF_STATE_ACCOUNT=${TF_STATE_ACCOUNT} LOCATION=${LOCATION}"
+      add_failure "State storage account ${TF_STATE_ACCOUNT} was not found. Create it with: make azure-infra-bootstrap TF_STATE_ACCOUNT=${TF_STATE_ACCOUNT} LOCATION=${LOCATION}"
       return
     fi
   fi
