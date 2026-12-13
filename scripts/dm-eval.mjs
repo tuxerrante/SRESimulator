@@ -4,21 +4,21 @@
 //
 // Replays a scripted six-turn player transcript against the real chat system
 // prompt (buildSystemPrompt + the platform knowledge base + a catalog
-// scenario) through the backend's own OpenRouter runtime, streamed the way
-// the chat route streams it: with the `turn_feedback` tool offered (unless
-// AI_TURN_FEEDBACK=markers), the route's phase fallback, and history sent back
-// the way the frontend sends it (each reply with the call it made).
+// scenario) through the backend's own OpenRouter runtime, the way the chat
+// route runs it in the mode AI_TURN_FEEDBACK selects (default `hybrid`: the
+// markers prompt, plus the route's own score repair call when a reply carries
+// no valid score), with the route's phase fallback and history sent back the
+// way the frontend sends it.
 //
 // Per turn it reports the phase reached and where it came from
 // (phase_source: tool, marker the model wrote, or the route's fallback),
-// whether the model called `turn_feedback` with valid arguments
-// (tool_call: valid/invalid/none), how many scores the call and the inline
-// markers carried, which one the UI scores from (scored: tool/inline/none,
-// never both), how many provider requests the turn took (ai_calls: 2 means
-// the model sent the call without text and was asked again), whether the
-// model replied with nothing but code (code_only), the reply length and how
-// many questions the DM asked. It needs a live key, so it is never wired into
-// CI.
+// whether the model called `turn_feedback` in the stream (tool_call, tool
+// mode), how many scores the call and the inline markers carried, which one
+// the UI scores from (scored: inline/tool/repair/none, never two), whether a
+// repair ran (repair: none/scored/failed), how many provider requests the
+// turn took (ai_calls), whether the model replied with nothing but code
+// (code_only), the reply length and how many questions the DM asked. It needs
+// a live key, so it is never wired into CI.
 //
 // Inputs (environment only; the key is never printed):
 //   OPENROUTER_API_KEY (or AI_OPENROUTER_API_KEY)  required, else the run skips
@@ -26,12 +26,11 @@
 //     AI_OPENROUTER_MODEL_CHAT, AI_OPENROUTER_MODEL  model slug
 //   DM_EVAL_RUNS=N  repeat the whole transcript N times (default 1)
 //   DM_EVAL_VERBOSE=1  also print each reply and its feedback
-//   AI_TURN_FEEDBACK=markers  run the inline-marker prompt instead, to compare
+//   AI_TURN_FEEDBACK=hybrid|markers|tool  the mode to evaluate (default hybrid)
 //
 // Pass criterion, over all runs together (one bad run is model variance, not
 // a regression):
-//   - at least 90% of replies scored (from the call or, failing that, from
-//     inline markers),
+//   - at least 90% of replies scored (inline markers, a tool call or a repair),
 //   - at most 1.3 provider requests per turn on average,
 // and in every run, as before: every reply ends up with a phase, Reading and
 // Context are done (phase reaches facts or later) within 4 player turns, and
@@ -125,6 +124,9 @@ async function main() {
   process.env.AI_OPENROUTER_MODEL = model;
   process.env.AI_OPENROUTER_MODEL_CHAT = model;
   process.env.AI_MOCK_MODE = "false";
+  // The eval measures the model, so the shared budget must not refuse a
+  // repair half-way through; every request is still counted below.
+  process.env.AI_GLOBAL_BUDGET_ENABLED = "false";
   process.env.KNOWLEDGE_BASE_DIR ??= resolve(REPO_ROOT, "knowledge_base");
   process.env.SCENARIO_CATALOG_DIR ??= resolve(REPO_ROOT, "scenarios");
 
@@ -147,6 +149,7 @@ async function main() {
   const { streamAiText, getTurnFeedbackMode, AiToolCallEvent } = await backend("ai-runtime.ts");
   const { createPhaseMarkerFallback } = await backend("phase-marker-fallback.ts");
   const { TURN_FEEDBACK_TOOL, toModelHistoryMessage } = await backend("turn-feedback-tool.ts");
+  const { needsScoreRepair, repairTurnScores } = await backend("turn-feedback-repair.ts");
   const {
     TURN_FEEDBACK_TOOL_NAME,
     extractInlinePhase,
@@ -190,7 +193,7 @@ async function main() {
       let feedback = null;
       for await (const chunk of streamAiText({
         system: buildSystemPrompt(knowledgeBase, scenario, phase, profile, mode),
-        messages: history.map((message) => toModelHistoryMessage(message, withTool)),
+        messages: history.map((message) => toModelHistoryMessage(message, mode)),
         maxTokens,
         route: "chat",
         ...(withTool ? { tools: [TURN_FEEDBACK_TOOL] } : {}),
@@ -203,6 +206,16 @@ async function main() {
           continue;
         }
         if (typeof chunk === "string") modelReply += chunk;
+      }
+      // Hybrid: the route's own repair, when the reply carried no valid score.
+      let repair = "none";
+      if (mode === "hybrid" && needsScoreRepair(modelReply)) {
+        feedback = await repairTurnScores({
+          history: history.map((message) => toModelHistoryMessage(message, mode)),
+          reply: modelReply,
+          scenario,
+        });
+        repair = feedback ? "scored" : "failed";
       }
       const aiCalls = providerRequests - requestsBefore;
 
@@ -237,7 +250,8 @@ async function main() {
         toolCall,
         toolScores: feedback?.scores.length ?? 0,
         inlineScores: extractInlineScores(modelReply).length,
-        scored: verdict.scoreSource,
+        scored: verdict.scoreSource === "tool" && repair === "scored" ? "repair" : verdict.scoreSource,
+        repair,
         aiCalls,
         // A bare command: code and nothing the player can read around it.
         codeOnly: prose === "" && /`/.test(modelReply),
@@ -247,7 +261,7 @@ async function main() {
       const scores = verdict.scores.map((s) => `${s.dimension}${s.points > 0 ? "+" : ""}${s.points}`);
       console.log(
         `run ${run} turn ${turn}: phase=${phase} phase_source=${row.phaseSource} tool_call=${row.toolCall} ` +
-          `tool_scores=${row.toolScores} inline_scores=${row.inlineScores} scored=${row.scored} ` +
+          `tool_scores=${row.toolScores} inline_scores=${row.inlineScores} scored=${row.scored} repair=${row.repair} ` +
           `ai_calls=${row.aiCalls} code_only=${row.codeOnly ? "yes" : "no"} chars=${prose.length} ` +
           `words=${prose.split(/\s+/).filter(Boolean).length} questions=${row.questions} scores=[${scores.join(" ")}]`,
       );
@@ -310,6 +324,7 @@ async function main() {
   // and whether the model writes its text and calls the tool in one response.
   console.log(
     `dm-eval: score source: tool ${count((row) => row.scored === "tool")}, ` +
+      `repair ${count((row) => row.scored === "repair")}, ` +
       `inline ${count((row) => row.scored === "inline")}, none ${count((row) => row.scored === "none")}`,
   );
   console.log(
@@ -317,6 +332,13 @@ async function main() {
       `with a turn_feedback call: valid ${count((row) => row.toolCall === "valid")}, ` +
       `invalid ${count((row) => row.toolCall === "invalid")}, none ${count((row) => row.toolCall === "none")}`,
   );
+  if (mode === "hybrid") {
+    const attempted = count((row) => row.repair !== "none");
+    console.log(
+      `dm-eval: repair rate: ${attempted}/${total} replies (${pct(attempted, total)}%) needed a repair call; ` +
+        `${count((row) => row.repair === "scored")} scored, ${count((row) => row.repair === "failed")} stayed unscored`,
+    );
+  }
   if (withTool) {
     console.log(
       `dm-eval: text and call in one response: ${count((row) => row.toolCall !== "none" && row.aiCalls === 1)}/${total}; ` +

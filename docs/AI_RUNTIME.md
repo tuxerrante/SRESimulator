@@ -1018,19 +1018,21 @@ prevention, rate-limit enforcement, and token-metrics recording.
 Master's pacing and scoring against a live model. It builds the real chat
 system prompt for the ARO Classic "Master Node Deleted" catalog scenario and
 replays a scripted six-turn player transcript of partial answers through the
-backend's OpenRouter runtime, streamed the way the chat route streams it: the
-`turn_feedback` tool offered, the phase fallback applied, and each reply sent
-back as history with the call it made.
+backend's OpenRouter runtime the way the chat route runs it in the mode
+`AI_TURN_FEEDBACK` selects (default `hybrid`, with the route's own repair
+call), the phase fallback applied, and each reply sent back as history the
+way the frontend sends it.
 
 Per turn it prints the phase reached and its source (`phase_source`: `tool`,
 a `marker` the model wrote, or the route's `fallback`), whether the model
-called `turn_feedback` (`tool_call`: `valid`, `invalid` or `none`), the
-scores the call and any inline markers carried (`tool_scores`,
-`inline_scores`), which of the two the UI scores from (`scored`), how many
-provider requests the turn took (`ai_calls`; 2 means the model sent the call
-without text and was asked again), whether the reply was nothing but code
-(`code_only`), the reply length (prose only) and the number of questions. The
-summary reports the inline-marker and tool counts apart.
+called `turn_feedback` in the stream (`tool_call`, tool mode), the scores
+the call and any inline markers carried (`tool_scores`, `inline_scores`),
+which one the UI scores from (`scored`: `inline`, `tool`, `repair` or
+`none`), whether a repair ran (`repair`: `none`, `scored` or `failed`), how
+many provider requests the turn took (`ai_calls`), whether the reply was
+nothing but code (`code_only`), the reply length (prose only) and the number
+of questions. The summary reports the score sources apart and the repair
+rate.
 
 The pass criterion is taken over all runs together, so one bad run is model
 variance rather than a failure: at least 90% of replies scored, and at most
@@ -1043,8 +1045,10 @@ reply on average.
 OPENROUTER_API_KEY=... OCI_OPENROUTER_MODEL=<slug> DM_EVAL_RUNS=5 make test-dm-eval
 ```
 
-`AI_TURN_FEEDBACK=markers` runs the same transcript with the inline-marker
-prompt instead, for a side-by-side comparison. The key is read from the
+`AI_TURN_FEEDBACK=markers` or `tool` runs the same transcript in that mode,
+for a side-by-side comparison. The eval turns the shared budget limiter off,
+so a repair is never refused half-way; every request is still counted. The
+key is read from the
 environment and never printed; without it the target prints a skip message
 and exits 0. The model comes from `DM_EVAL_MODEL`, else
 `OCI_OPENROUTER_MODEL_CHAT`, `OCI_OPENROUTER_MODEL`, `AI_OPENROUTER_MODEL_CHAT`
