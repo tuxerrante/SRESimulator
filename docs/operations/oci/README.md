@@ -425,7 +425,10 @@ the chart's own telemetry 7. The box has 2 vCPUs, which turns those 80 into
 Traefik, the four monitoring pods, completed `helm-install` jobs), so it sits
 near 400. Each further pod adds about 20 (some 16 from kube-state-metrics, 5
 per container from cAdvisor), and a rollout briefly doubles the app's pods,
-so expect 400 to 600: under a tenth of the cap. To see what grows, in
+so expect 400 to 600: under a tenth of the cap. The nightly backup
+([step 9](#9-back-up-the-database)) adds one series for its CronJob's last
+success and keeps the pods of its last three successful and three failed
+Jobs, about 16 series each from kube-state-metrics. To see what grows, in
 Explore:
 
 ```promql
@@ -668,9 +671,11 @@ rules, not built here:
 max(kube_job_status_failed{namespace="sre-simulator", job_name=~"neon-backup-.*"}) > 0
 ```
 
-The k8s-monitoring metric allowlist must include
-`kube_cronjob_status_last_successful_time` for the first rule. The same
-signal from the pod logs, if the metric is not shipped:
+Both metrics are in the kube-state-metrics allowlist of
+[helm/k8s-monitoring/values-oci.yaml](../../../helm/k8s-monitoring/values-oci.yaml)
+([step 8](#8-ship-metrics-and-logs-to-grafana-cloud)), which also watches
+CronJobs and Jobs. The same signal from the pod logs, which step 8 ships for
+the app namespace:
 
 ```logql
 absent_over_time({namespace="sre-simulator", container="dump"} |= "neon-backup: uploaded" [26h])
