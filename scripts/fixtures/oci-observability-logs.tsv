@@ -1,0 +1,39 @@
+# Sample pod log lines for scripts/oci-observability-redaction.test.sh.
+# Three tab-separated columns: namespace, what the container wrote, and what
+# must reach Loki ("DROPPED" when the line must not ship at all). Lines
+# starting with # are comments. The test wraps each input in a CRI record.
+#
+# [token-usage] usage lines: the dashboards parse them, so byte-for-byte.
+sre-simulator	[token-usage] route=chat model=openai/gpt-4.1-mini prompt=1200 completion=300 reasoning=0 total=1500 latency=2345ms	[token-usage] route=chat model=openai/gpt-4.1-mini prompt=1200 completion=300 reasoning=0 total=1500 latency=2345ms
+sre-simulator	[token-usage] route=command model=meta-llama/llama-3.3-70b-instruct:free deployment=or-1 prompt=10 completion=5 reasoning=2 cached=4 total=17 latency=999ms compacted=3msgs	[token-usage] route=command model=meta-llama/llama-3.3-70b-instruct:free deployment=or-1 prompt=10 completion=5 reasoning=2 cached=4 total=17 latency=999ms compacted=3msgs
+sre-simulator	[token-usage] route=scenario error="OpenRouter request timed out after 30000ms"	[token-usage] route=scenario error="OpenRouter request timed out after 30000ms"
+# A moderation refusal, as token-logger.ts sanitizes it (quotes become spaces).
+sre-simulator	[token-usage] route=chat error="{ error :{ message : Your input was flagged , code :403, metadata :{ reasons :[ harassment ], flagged_input : you are all useless, my name is Jane Doe , provider_name : OpenRouter }}}"	[token-usage] route=chat error="{ error :{ message : Your input was flagged , code :403, metadata <redacted>
+# The same body unsanitized, in a stream warning and in the scenario route's
+# no-Sentry fallback log.
+sre-simulator	[ai-runtime] OpenRouter stream ended early on route=chat: {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"error\":\"bad prompt: my card is 4111 1111\"}","provider_name":"Groq"}}}	[ai-runtime] OpenRouter stream ended early on route=chat: {"error":{"message":"Provider returned error","code":400,"metadata <redacted>
+sre-simulator	  message: 'OpenRouter request failed (403): {"error":{"message":"flagged","code":403,"metadata":{"flagged_input":"call me at home"}}}',	  message: 'OpenRouter request failed (403): {"error":{"message":"flagged","code":403,"metadata <redacted>
+sre-simulator	flagged_input: what a player typed	flagged_input <redacted>
+# util.inspect splits a logged object over lines; each is its own record.
+sre-simulator	Failed to record scenario gameplay telemetry {	Failed to record scenario gameplay telemetry {
+sre-simulator	  sessionTokenPrefix: 'a1b2c3d4',	  sessionTokenPrefix: '<redacted>',
+sre-simulator	  platform: 'aro',	  platform: 'aro',
+sre-simulator	  scenarioTitle: "The Sleeping Cluster: Bob's nodes",	  scenarioTitle: '<redacted>',
+sre-simulator	  scenarioTitle: 'Master Down'	  scenarioTitle: '<redacted>'
+sre-simulator	  error: Error: connect ECONNREFUSED 10.43.0.17:5432	  error: Error: connect ECONNREFUSED <ipv4>:5432
+sre-simulator	[metrics] gameplay recorded (in-memory only): session=abcd1234 state=started difficulty=easy	[metrics] gameplay recorded (in-memory only): session=<redacted> state=started difficulty=easy
+# Addresses in any form; lookalikes stay.
+sre-simulator	client 203.0.113.7 via 2001:db8::1, ::ffff:198.51.100.23 and fe80::1ff:fe23:4567:890a	client <ipv4> via <ipv6>, <ipv6>:<ipv4> and <ipv6>
+sre-simulator	full 2001:0db8:85a3:0000:0000:8a2e:0370:7334 loopback ::1	full <ipv6> loopback <ipv6>
+sre-simulator	Backend listening on port 8080	Backend listening on port 8080
+sre-simulator	[context-compactor] chat: compacted 4/10 messages, tokens 5000 -> 2000 at 10:11:12.345	[context-compactor] chat: compacted 4/10 messages, tokens 5000 -> 2000 at 10:11:12.345
+sre-simulator	alloy v1.22.1 chart 4.6.3 build 2026.12.13 node v24.11.0.1	alloy v1.22.1 chart 4.6.3 build 2026.12.13 node v24.11.0.1
+# kube-system and the release namespace: errors and warnings only, with
+# addresses redacted and the rest of the text kept.
+kube-system	I1213 10:00:00.000000       1 controller.go:123] Starting controller	DROPPED
+kube-system	E1213 10:00:01.000000       1 reflector.go:166] failed to list *v1.Pod: dial tcp 10.43.0.1:443: connect: connection refused	E1213 10:00:01.000000       1 reflector.go:166] failed to list *v1.Pod: dial tcp <ipv4>:443: connect: connection refused
+kube-system	W1213 10:00:02.000000       1 warnings.go:70] object has no metadata.name	W1213 10:00:02.000000       1 warnings.go:70] object has no metadata.name
+kube-system	2026-12-13T10:00:03Z INF Starting provider *acme.ChallengeTLSALPN	DROPPED
+kube-system	2026-12-13T10:00:04Z ERR Unable to obtain ACME certificate for domains error="acme: error: 429" providerName=letsencrypt.acme	2026-12-13T10:00:04Z ERR Unable to obtain ACME certificate for domains error="acme: error: 429" providerName=letsencrypt.acme
+monitoring	ts=2026-12-13T10:00:05Z level=info msg="finished node evaluation"	DROPPED
+monitoring	ts=2026-12-13T10:00:06Z level=warn msg="Failed to send batch, retrying" component_id=loki.write.grafanacloudlogs status=401	ts=2026-12-13T10:00:06Z level=warn msg="Failed to send batch, retrying" component_id=loki.write.grafanacloudlogs status=401
