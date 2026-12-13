@@ -32,7 +32,7 @@ export const MAX_TOTAL_SCORE = 100;
  * A game is bounded by the per-session AI turn cap (80 turns on Hard by
  * default). The prompt asks for at most 2 score markers per chat turn and a
  * command adds at most 2 built-in events, so a full Hard game that follows
- * the prompt records about 160. The bound and `MAX_SCORING_REASON_LENGTH`
+ * the prompt records about 160. The bound and `MAX_SCORING_REASON_BYTES`
  * keep a full completion payload under the 64 KiB `/api/gameplay` body
  * limit, which is also the browser's `sendBeacon`/`keepalive` budget.
  */
@@ -45,10 +45,13 @@ export const MAX_SCORING_EVENTS = 200;
 export const MAX_SCORING_EVENT_POINTS = MAX_SCORE_PER_DIMENSION;
 
 /**
- * Reason text is display-only. The Dungeon Master writes 20-140 characters;
- * the client shortens anything longer before it is recorded.
+ * Reason text is display-only. The Dungeon Master writes 20-140 characters
+ * of English. The bound is in bytes of the reason as it travels, JSON-escaped
+ * and UTF-8 encoded, so non-Latin text or escapes cannot push a full payload
+ * past the body limit. The client shortens anything longer before recording
+ * it.
  */
-export const MAX_SCORING_REASON_LENGTH = 160;
+export const MAX_SCORING_REASON_BYTES = 160;
 
 export function scoreToGrade(totalScore: number): string {
   if (totalScore >= 90) return "A";
@@ -108,12 +111,33 @@ export function computeScore(events: readonly unknown[]): Score {
   return score;
 }
 
+/** UTF-8 bytes of one code point once JSON-escaped. */
+function encodedBytes(char: string): number {
+  const escaped = JSON.stringify(char).slice(1, -1);
+  if (escaped !== char) return escaped.length; // escape sequences are ASCII
+  const codePoint = char.codePointAt(0) ?? 0;
+  if (codePoint < 0x80) return 1;
+  if (codePoint < 0x800) return 2;
+  return codePoint < 0x10000 ? 3 : 4;
+}
+
+/** UTF-8 bytes of a reason inside the JSON payload, quotes excluded. */
+export function scoringReasonBytes(reason: string): number {
+  let bytes = 0;
+  for (const char of reason) bytes += encodedBytes(char);
+  return bytes;
+}
+
+// Cuts on a code-point boundary: half a surrogate pair is invalid JSONB.
 function truncateReason(reason: string): string {
-  if (reason.length <= MAX_SCORING_REASON_LENGTH) return reason;
-  const cut = reason.slice(0, MAX_SCORING_REASON_LENGTH);
-  // Never leave half of a surrogate pair: Postgres JSONB rejects it.
-  const last = cut.charCodeAt(cut.length - 1);
-  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+  let bytes = 0;
+  let end = 0;
+  for (const char of reason) {
+    bytes += encodedBytes(char);
+    if (bytes > MAX_SCORING_REASON_BYTES) return reason.slice(0, end);
+    end += char.length;
+  }
+  return reason;
 }
 
 /**
@@ -199,10 +223,10 @@ export function validateScoringEvents(value: unknown): ScoringEventsValidation {
         `points must be an integer from 0 to ${MAX_SCORING_EVENT_POINTS}`,
       );
     }
-    if (typeof reason !== "string" || reason.length > MAX_SCORING_REASON_LENGTH) {
+    if (typeof reason !== "string" || scoringReasonBytes(reason) > MAX_SCORING_REASON_BYTES) {
       return invalid(
         `${path}.reason`,
-        `reason must be a string of at most ${MAX_SCORING_REASON_LENGTH} characters`,
+        `reason must be a string of at most ${MAX_SCORING_REASON_BYTES} bytes`,
       );
     }
     if (typeof timestamp !== "number" || !Number.isFinite(timestamp)) {

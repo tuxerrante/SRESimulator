@@ -1,10 +1,11 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { useGameStore } from "./gameStore";
+import { buildGameplayTelemetryPayload } from "@/lib/gameplayTelemetry";
 import type { Scenario } from "@shared/types/game";
 import type { ChatMessage } from "@shared/types/chat";
 import {
   MAX_SCORING_EVENTS,
-  MAX_SCORING_REASON_LENGTH,
+  MAX_SCORING_REASON_BYTES,
   validateScoringEvents,
   type ScoringEvent,
 } from "@shared/types/scoring";
@@ -312,7 +313,7 @@ describe("gameStore", () => {
 
       const { scoringEvents, score } = useGameStore.getState();
       expect(scoringEvents).toEqual([
-        { type: "bonus", dimension: "efficiency", points: 25, reason: "x".repeat(MAX_SCORING_REASON_LENGTH), timestamp: 1 },
+        { type: "bonus", dimension: "efficiency", points: 25, reason: "x".repeat(MAX_SCORING_REASON_BYTES), timestamp: 1 },
         { type: "penalty", dimension: "accuracy", points: 3, reason: "Kept", timestamp: 4 },
       ]);
       expect(validateScoringEvents(scoringEvents).ok).toBe(true);
@@ -321,14 +322,40 @@ describe("gameStore", () => {
     });
 
     it("never splits a surrogate pair when it shortens a reason", () => {
-      const reason = `${"x".repeat(MAX_SCORING_REASON_LENGTH - 1)}\u{1F525}tail`;
+      const reason = `${"x".repeat(MAX_SCORING_REASON_BYTES - 1)}\u{1F525}tail`;
       useGameStore.getState().addScoringEvent({
         type: "bonus", dimension: "safety", points: 1, reason, timestamp: 1,
       });
 
       expect(useGameStore.getState().scoringEvents[0].reason).toBe(
-        "x".repeat(MAX_SCORING_REASON_LENGTH - 1),
+        "x".repeat(MAX_SCORING_REASON_BYTES - 1),
       );
+    });
+
+    it("keeps a 200-event game with CJK reasons under the 64 KiB body limit", () => {
+      const store = useGameStore.getState();
+      store.startGame(mockScenario, "s".repeat(64));
+      for (let i = 0; i < 50; i++) {
+        store.addTerminalEntry({
+          id: `cmd-${i}`, command: "c".repeat(200), output: "", timestamp: i, exitCode: 0, type: "oc",
+        });
+      }
+      for (let i = 0; i < MAX_SCORING_EVENTS; i++) {
+        store.addScoringEvent({
+          type: "penalty",
+          dimension: "documentation",
+          points: 25,
+          reason: "障害の根本原因を特定しました".repeat(20),
+          timestamp: 1_765_650_000_000 + i,
+        });
+      }
+
+      const payload = buildGameplayTelemetryPayload(useGameStore.getState(), "completed");
+      const bytes = new TextEncoder().encode(JSON.stringify(payload)).length;
+
+      expect(payload.scoringEvents).toHaveLength(MAX_SCORING_EVENTS);
+      expect(validateScoringEvents(payload.scoringEvents).ok).toBe(true);
+      expect(bytes).toBeLessThan(64 * 1024);
     });
 
     it("stops recording at the submission bound, so the shown score is the submitted one", () => {

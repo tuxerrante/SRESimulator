@@ -5,7 +5,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import {
   MAX_SCORING_EVENTS,
-  MAX_SCORING_REASON_LENGTH,
+  MAX_SCORING_REASON_BYTES,
   scoreToGrade,
   type ScoringEvent,
 } from "../../../shared/types/scoring";
@@ -639,7 +639,7 @@ describe("gameplay routes", () => {
         type: "penalty",
         dimension: "documentation",
         points: 25,
-        reason: "r".repeat(MAX_SCORING_REASON_LENGTH),
+        reason: "r".repeat(MAX_SCORING_REASON_BYTES),
         timestamp: 1_765_650_000_000 + index,
       }),
     );
@@ -675,7 +675,10 @@ describe("gameplay routes", () => {
     ["fractional points", [scoringEvent({ points: 2.5 })], "scoringEvents[0].points"],
     ["negative points", [scoringEvent({ points: -3 })], "scoringEvents[0].points"],
     ["points above the dimension cap", [scoringEvent({ points: 26 })], "scoringEvents[0].points"],
-    ["a reason past the bound", [scoringEvent({ reason: "x".repeat(MAX_SCORING_REASON_LENGTH + 1) })], "scoringEvents[0].reason"],
+    ["a reason past the bound", [scoringEvent({ reason: "x".repeat(MAX_SCORING_REASON_BYTES + 1) })], "scoringEvents[0].reason"],
+    // 54 characters, 162 bytes: short in characters, too wide on the wire.
+    ["a CJK reason past the byte bound", [scoringEvent({ reason: "障".repeat(54) })], "scoringEvents[0].reason"],
+    ["a reason whose JSON escapes pass the byte bound", [scoringEvent({ reason: '"'.repeat(81) })], "scoringEvents[0].reason"],
     ["a missing timestamp", [{ ...scoringEvent(), timestamp: undefined }], "scoringEvents[0].timestamp"],
     ["a bad event after a good one", [scoringEvent(), { type: "bonus", points: 999 }], "scoringEvents[1].dimension"],
   ])("POST /api/gameplay rejects %s instead of dropping it", async (_label, scoringEvents, path) => {
