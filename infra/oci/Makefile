@@ -1,4 +1,5 @@
-.PHONY: help bootstrap init init-local validate test plan rebuild apply destroy kubeconfig ssh output output-public-ip
+.PHONY: help init reinit init-local validate test plan rebuild apply destroy state-backup migrate-state \
+        lock-probe kubeconfig ssh output output-public-ip
 
 OWNER_ALIAS ?=
 CONFIRM_APPLY ?=
@@ -96,10 +97,10 @@ export CONFIRM_DESTROY_RAW
 # The same allowlist the two guards above apply by hand, factored out because
 # OWNER_ALIAS and OCI_STATE_KEY are not the only values that reach a shell.
 # Every backend setting below is interpolated into a recipe -- into
-# `oci os bucket create --name "..."`, into terraform's -backend-config
-# arguments, into the endpoint URL -- and none of them was vetted, though the
-# two channels they arrive on are exactly the two the guards above exist for.
-# Both attacks were reproduced against recipes copied from this file:
+# terraform's double-quoted -backend-config arguments, into the endpoint URL,
+# into the lock probe's curl URL -- and the two channels they arrive on are
+# exactly the two the guards above exist for. Both attacks were reproduced
+# against recipes copied from this file:
 #
 #   OCI_STATE_NAMESPACE='$$(shell touch /tmp/pwned)'  runs while
 #   OCI_STATE_ENDPOINT expands -- a command-line assignment is a recursive
@@ -108,10 +109,8 @@ export CONFIRM_DESTROY_RAW
 #   OCI_STATE_BUCKET='x"; touch /tmp/pwned; echo "'  closes the double quote
 #   the recipe wrote and runs the rest as its own command.
 #
-# .oci-backend.env is the channel that makes this worth fixing rather than
-# noting: it is an operator-edited file make reads with no validation at all,
-# and the comment on OCI_STATE_KEY below already says so about one value while
-# the four beside it went unchecked.
+# .oci-backend.env is the channel that makes this worth vetting rather than
+# trusting: it is an operator-edited file make reads with no other validation.
 #
 # $(value ...) throughout, never the variable itself: reading a recursive
 # variable expands it, so any check that reads before it rejects has already
@@ -148,18 +147,32 @@ $$(error $(if $(4),$(4),$(1)) must be $(3); rejected: $$($(1)_RESIDUE))
 endif
 endef
 
-# S3-compatible backend against OCI Object Storage. Populate .oci-backend.env
-# from the console; it is gitignored and holds a Customer Secret Key pair.
+# S3-compatible backend against a Cloudflare R2 bucket, so the state outlives
+# the OCI tenancy it describes. Populate .oci-backend.env from
+# .oci-backend.env.example; it is gitignored and holds the R2 API token's
+# access key pair.
 OCI_BACKEND_ENV_FILE ?= .oci-backend.env
+# The pre-R2 settings (OCI Object Storage namespace, bucket and Customer Secret
+# Key), kept only for migrate-state to read the old state from. Rolling back
+# is `reinit` with OCI_BACKEND_ENV_FILE pointing at it.
+OCI_LEGACY_BACKEND_ENV_FILE ?= .oci-backend.env.legacy
 
 # Vetted before the read below rather than beside the others, because the
 # expansion that names the file happens there: a `$(shell ...)` in the path
 # would run at that point, before any guard placed after it could speak.
 $(eval $(call assert_shell_safe,OCI_BACKEND_ENV_FILE,$(OCI_SAFE_PATH),a path of alphanumerics plus -._/))
+$(eval $(call assert_shell_safe,OCI_LEGACY_BACKEND_ENV_FILE,$(OCI_SAFE_PATH),a path of alphanumerics plus -._/))
 
 OCI_STATE_BUCKET     ?=
+# The Cloudflare account that owns the bucket; the endpoint is composed from
+# it below. Not a secret, but it reaches a command line, so it is vetted.
+R2_ACCOUNT_ID        ?=
+# OCI Object Storage namespace: set only in the legacy file, where it composes
+# the old endpoint for migrate-state and for a rollback.
 OCI_STATE_NAMESPACE  ?=
-OCI_STATE_REGION     ?= eu-frankfurt-1
+# Empty means `auto` for R2 (the only region R2 accepts) and eu-frankfurt-1
+# for the legacy OCI bucket; resolved below once both are known.
+OCI_STATE_REGION     ?=
 # No shared fallback on an empty alias. The key used to fall back to
 # sre-simulator-free.tfstate, so two operators who both forgot OWNER_ALIAS
 # landed on one state object and the second apply proposed destroying the
@@ -288,8 +301,8 @@ override OCI_DOTENV_LINE := ^[[:blank:]]*(export[[:blank:]]+)?([A-Za-z_][A-Za-z0
 # Recipes read these values through $(...) expansion, never the environment.
 # Only variables that arrived from outside are unexported: `unexport` on an
 # undefined name defines it, which would defeat the `?=` and $(origin) checks.
-$(foreach v,OCI_STATE_KEY OCI_STATE_BUCKET OCI_STATE_NAMESPACE OCI_STATE_REGION \
-  OCI_STATE_COMPARTMENT_OCID OCI_STATE_ENDPOINT,\
+$(foreach v,OCI_STATE_KEY OCI_STATE_BUCKET R2_ACCOUNT_ID OCI_STATE_NAMESPACE OCI_STATE_REGION \
+  OCI_STATE_ENDPOINT STATE_BACKUP_STAMP,\
   $(if $(filter command% environment%,$(origin $(v))),$(eval unexport $(v))))
 
 ifneq ($(wildcard $(OCI_BACKEND_ENV_FILE)),)
@@ -340,9 +353,9 @@ endif
 endef
 
 $(eval $(call dotenv_bind,OCI_STATE_BUCKET))
+$(eval $(call dotenv_bind,R2_ACCOUNT_ID))
 $(eval $(call dotenv_bind,OCI_STATE_NAMESPACE))
 $(eval $(call dotenv_bind,OCI_STATE_REGION))
-$(eval $(call dotenv_bind,OCI_STATE_COMPARTMENT_OCID))
 $(eval $(call dotenv_bind,OCI_STATE_ENDPOINT))
 $(eval $(call dotenv_bind,AWS_ACCESS_KEY_ID))
 $(eval $(call dotenv_bind,AWS_SECRET_ACCESS_KEY))
@@ -356,9 +369,9 @@ $(eval $(call dotenv_bind,AWS_SECRET_ACCESS_KEY))
 # interpolated into a command line, so no quoting of theirs is ever parsed by
 # a shell, and a secret has no business being constrained to an alphabet.
 $(eval $(call assert_shell_safe,OCI_STATE_BUCKET,$(OCI_SAFE_NAME),alphanumeric plus -._))
+$(eval $(call assert_shell_safe,R2_ACCOUNT_ID,$(OCI_SAFE_ALNUM),alphanumeric))
 $(eval $(call assert_shell_safe,OCI_STATE_NAMESPACE,$(OCI_SAFE_NAME),alphanumeric plus -._))
 $(eval $(call assert_shell_safe,OCI_STATE_REGION,$(OCI_SAFE_NAME),alphanumeric plus -._))
-$(eval $(call assert_shell_safe,OCI_STATE_COMPARTMENT_OCID,$(OCI_SAFE_NAME),an OCID: alphanumeric plus -._))
 
 # Assigned after the include, and from the alias rather than from any of the
 # channels above: .oci-backend.env is an operator-edited file that make reads
@@ -379,19 +392,37 @@ export AWS_SECRET_ACCESS_KEY
 # backend.tf's skip_s3_checksum removes the SHA256 checksum Terraform asks for,
 # but not the AWS SDK's own default full-object CRC32 -- measured on Terraform
 # 1.16.3, PutObject still carries x-amz-checksum-crc32 with the flag set. This
-# is the SDK switch that removes it, and OCI's S3 shim is the reason to want it
-# gone. Overridable, because the day OCI starts honouring the header this
-# becomes an unnecessary weakening of an integrity check.
+# is the SDK switch that removes it. R2 lists full-object checksums as
+# CRC-64/NVME only (CRC-32 and SHA-256 are composite-only there), and OCI's S3
+# shim rejected the header outright, so both backends this file can point at
+# are reasons to want it gone. Overridable, because the day the bucket honours
+# the header this becomes an unnecessary weakening of an integrity check.
 AWS_REQUEST_CHECKSUM_CALCULATION ?= when_required
 export AWS_REQUEST_CHECKSUM_CALCULATION
+
+# Which backend the file describes is read from which key it sets: an R2
+# account ID, or the legacy OCI namespace. Both at once is refused rather than
+# resolved, because the answer decides which bucket the state is written to --
+# the usual way to get there is adding R2_ACCOUNT_ID to the old file instead of
+# moving that file to $(OCI_LEGACY_BACKEND_ENV_FILE).
+ifneq ($(and $(R2_ACCOUNT_ID),$(OCI_STATE_NAMESPACE)),)
+$(error $(OCI_BACKEND_ENV_FILE) sets both R2_ACCOUNT_ID and OCI_STATE_NAMESPACE. \
+R2 settings belong in $(OCI_BACKEND_ENV_FILE); move the old OCI Object Storage \
+settings to $(OCI_LEGACY_BACKEND_ENV_FILE), which migrate-state reads)
+endif
+
+# R2 has a single region, `auto`. The legacy OCI bucket keeps its old default.
+override OCI_STATE_REGION := $(if $(OCI_STATE_REGION),$(OCI_STATE_REGION),$(if $(OCI_STATE_NAMESPACE),eu-frankfurt-1,auto))
 
 # The endpoint is the one value that cannot be checked where it is written:
 # its default *is* a `$(...)` reference, so the `$$` rejection every other
 # guarded value gets would refuse this file's own text. Split instead --
 # whatever the operator supplied is vetted on its own, and the default is
-# composed afterwards, simply-expanded, out of a namespace and a region that
-# have already passed. `origin` rather than emptiness, because
-# `OCI_STATE_ENDPOINT=` is set-and-empty, which is not unset.
+# composed afterwards, simply-expanded, out of values that have already
+# passed. `origin` rather than emptiness, because `OCI_STATE_ENDPOINT=` is
+# set-and-empty, which is not unset. An explicit endpoint is also how an R2
+# bucket created with a jurisdiction is reached:
+# https://<account_id>.eu.r2.cloudflarestorage.com.
 ifeq ($(origin OCI_STATE_ENDPOINT),undefined)
 override OCI_STATE_ENDPOINT_GIVEN :=
 else
@@ -399,7 +430,32 @@ override OCI_STATE_ENDPOINT_GIVEN := $(value OCI_STATE_ENDPOINT)
 endif
 $(eval $(call assert_shell_safe,OCI_STATE_ENDPOINT_GIVEN,$(OCI_SAFE_URL),a URL of alphanumerics plus -._/:,OCI_STATE_ENDPOINT))
 
-override OCI_STATE_ENDPOINT := $(if $(OCI_STATE_ENDPOINT_GIVEN),$(OCI_STATE_ENDPOINT_GIVEN),https://$(OCI_STATE_NAMESPACE).compat.objectstorage.$(OCI_STATE_REGION).oraclecloud.com)
+override OCI_STATE_ENDPOINT := $(strip \
+  $(if $(OCI_STATE_ENDPOINT_GIVEN),$(OCI_STATE_ENDPOINT_GIVEN),\
+  $(if $(R2_ACCOUNT_ID),https://$(R2_ACCOUNT_ID).r2.cloudflarestorage.com,\
+  $(if $(OCI_STATE_NAMESPACE),https://$(OCI_STATE_NAMESPACE).compat.objectstorage.$(OCI_STATE_REGION).oraclecloud.com,))))
+
+# R2 has no object versioning, so the bucket cannot give back a state that a
+# bad apply overwrote. apply, destroy and migrate-state therefore pull the
+# current state into this directory first, one timestamped file per run, mode
+# 0600 (state carries the box's addresses and OCIDs). Gitignored.
+override STATE_BACKUP_DIR := .state-backups
+
+# The timestamp names the backup file, which is interpolated into a recipe, so
+# a caller-supplied one (migrate-state passes its own to the sub-make that
+# reads the legacy bucket, so both halves agree on the path) is vetted like
+# every other value. The default is a `$(shell ...)`, hence the split. The
+# random suffix keeps two runs in the same second (a scripted plan-and-apply
+# hit exactly that) from colliding; the backup refuses to overwrite an
+# existing file rather than lose one.
+ifeq ($(origin STATE_BACKUP_STAMP),undefined)
+override STATE_BACKUP_STAMP := $(shell date -u +%Y%m%dT%H%M%SZ)-$(shell od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
+else
+override STATE_BACKUP_STAMP_GIVEN := $(value STATE_BACKUP_STAMP)
+$(eval $(call assert_shell_safe,STATE_BACKUP_STAMP_GIVEN,$(OCI_SAFE_NAME),alphanumeric plus -._,STATE_BACKUP_STAMP))
+override STATE_BACKUP_STAMP := $(STATE_BACKUP_STAMP_GIVEN)
+endif
+override STATE_BACKUP_FILE := $(STATE_BACKUP_DIR)/$(patsubst %.tfstate,%,$(OCI_STATE_KEY))-$(STATE_BACKUP_STAMP).tfstate
 
 # A non-empty OWNER_ALIAS is not the same claim as the *right* OWNER_ALIAS.
 # `init` is the only target that records the state object key -- terraform
@@ -433,9 +489,61 @@ define assert_state_key_matches
 		echo "  OWNER_ALIAS expects:     $(OCI_STATE_KEY)"; \
 		echo "Terraform reads the recorded key, not the alias on this command"; \
 		echo "line, so the run would touch the other operator's state."; \
-		echo "Re-run: make oci-infra-init OWNER_ALIAS=$(OWNER_ALIAS_RAW) \\"; \
-		echo "          OCI_STATE_BUCKET=... OCI_STATE_NAMESPACE=..."; \
+		echo "Re-run: make oci-infra-reinit OWNER_ALIAS=$(OWNER_ALIAS_RAW)"; \
 		exit 1; \
+	fi
+endef
+
+# The recorded endpoint, read the same way as the key above. migrate-state
+# uses it to tell a checkout still bound to the old bucket from one that
+# already points where this file says.
+override RECORDED_ENDPOINT_CMD := tr ',{}' '\n\n\n' < .terraform/terraform.tfstate 2>/dev/null \
+	| sed -n 's/^[[:space:]]*"s3"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1
+
+# The env file holds the bucket's access key pair, so it should be readable by
+# its owner alone. Checked where the key is about to be used rather than at
+# parse time, so `help` and the dry runs still work on a loose file. `ls -lnL`
+# because it is the one permission reader BSD and GNU agree on; columns 5-10
+# are the group and other bits. /dev/null and a missing file are not regular
+# files and pass.
+define assert_env_file_private
+	@f="$(1)"; \
+	if [ -f "$$f" ]; then \
+		bits=$$(ls -lnL "$$f" | cut -c5-10); \
+		if [ "$$bits" != "------" ]; then \
+			echo "REFUSED: $$f holds the state bucket's access key and is readable"; \
+			echo "by group or others (mode $$(ls -lnL "$$f" | cut -c1-10))."; \
+			echo "Run: chmod 600 infra/oci/$$f"; \
+			exit 1; \
+		fi; \
+	fi
+endef
+
+# Pull the state the working copy is bound to into $(STATE_BACKUP_FILE). The
+# stand-in for object versioning, which R2 does not offer: a refused read
+# stops the target before anything is written, and an empty read (no state
+# stored yet, the first apply) leaves no empty file behind to be mistaken for
+# a backup. `terraform state pull` takes no lock, so it never blocks the
+# operation it protects.
+define state_backup
+	@set -e; umask 077; mkdir -p "$(STATE_BACKUP_DIR)"; \
+	out="$(STATE_BACKUP_FILE)"; \
+	if [ -e "$$out" ]; then \
+		echo "REFUSED: $$out already exists; not overwriting a backup."; \
+		exit 1; \
+	fi; \
+	if ! terraform state pull > "$$out.partial"; then \
+		rm -f "$$out.partial"; \
+		echo "REFUSED: could not read the current state, so it is not backed up."; \
+		echo "Nothing was changed."; \
+		exit 1; \
+	fi; \
+	if [ -s "$$out.partial" ]; then \
+		mv "$$out.partial" "$$out"; \
+		echo "State backed up to infra/oci/$$out"; \
+	else \
+		rm -f "$$out.partial"; \
+		echo "No state stored yet under $(OCI_STATE_KEY); nothing to back up."; \
 	fi
 endef
 
@@ -443,49 +551,19 @@ help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-24s\033[0m %s\n", $$1, $$2}'
 
-bootstrap: ## Create the Object Storage bucket that holds Terraform state (one-time)
-	@if [ -z "$(OCI_STATE_BUCKET)" ]; then \
-		echo "Set OCI_STATE_BUCKET to the bucket name to create."; \
-		exit 1; \
-	fi
-	@if [ -z "$(OCI_STATE_COMPARTMENT_OCID)" ]; then \
-		echo "Set OCI_STATE_COMPARTMENT_OCID to the compartment that should own the bucket."; \
-		exit 1; \
-	fi
-	@# --region, not the CLI profile's. Without it the bucket is created in
-	@# whatever region `oci setup config` last selected, while oci-infra-init
-	@# points the backend at OCI_STATE_REGION (default eu-frankfurt-1) through
-	@# OCI_STATE_ENDPOINT and -backend-config=region. When those differ the
-	@# create succeeds, prints the endpoint below for a region the bucket is
-	@# not in, and init fails looking for a bucket that does exist -- in the
-	@# other region. One flag makes the two halves of this file agree.
-	oci os bucket create \
-		--region "$(OCI_STATE_REGION)" \
-		--name "$(OCI_STATE_BUCKET)" \
-		--compartment-id "$(OCI_STATE_COMPARTMENT_OCID)" \
-		--versioning Enabled
-	@echo ""
-	@echo "Bucket ready. The S3-compatible endpoint is:"
-	@echo "  $(OCI_STATE_ENDPOINT)"
-	@echo ""
-	@echo "Now generate a Customer Secret Key (Identity > Users > your user >"
-	@echo "Customer Secret Keys) -- NOT the API signing key -- and write:"
-	@echo ""
-	@echo "  # $(OCI_BACKEND_ENV_FILE)"
-	@echo "  OCI_STATE_BUCKET=$(OCI_STATE_BUCKET)"
-	@echo "  OCI_STATE_NAMESPACE=$(OCI_STATE_NAMESPACE)"
-	@echo "  AWS_ACCESS_KEY_ID=<customer secret key id>"
-	@echo "  AWS_SECRET_ACCESS_KEY=<customer secret key>"
-	@echo ""
-	@echo "Then: make oci-infra-init OWNER_ALIAS=<alias>"
-	@echo ""
-	@echo "Pass OWNER_ALIAS to init as well as to plan/apply: it selects the"
-	@echo "state object key, and init is what records that key in .terraform/."
+# `reinit` is `init` with -reconfigure: it rebinds .terraform/ to the bucket
+# the env file names without copying state in either direction. That is what
+# a second checkout needs after the migration, and what a rollback to the old
+# bucket is. `override` for the reason TF_PLAN_REPLACE carries it: the flag
+# lands unquoted in terraform's argv.
+override TF_INIT_FLAGS :=
+reinit: override TF_INIT_FLAGS := -reconfigure
+reinit: init ## Re-point .terraform/ at the bucket in the env file, copying no state (-reconfigure)
 
-init: ## Initialize Terraform against the OCI Object Storage backend
-	@if [ -z "$(OCI_STATE_BUCKET)" ] || [ -z "$(OCI_STATE_NAMESPACE)" ]; then \
-		echo "OCI_STATE_BUCKET and OCI_STATE_NAMESPACE are required."; \
-		echo "Run 'make oci-infra-bootstrap' first, or populate $(OCI_BACKEND_ENV_FILE)."; \
+init: ## Initialize Terraform against the R2 state bucket
+	@if [ -z "$(OCI_STATE_BUCKET)" ] || [ -z "$(OCI_STATE_ENDPOINT)" ]; then \
+		echo "OCI_STATE_BUCKET and R2_ACCOUNT_ID are required."; \
+		echo "Copy .oci-backend.env.example to $(OCI_BACKEND_ENV_FILE) and fill it in."; \
 		echo ""; \
 		echo "To skip remote state entirely (validation/testing only):"; \
 		echo "  make test-infra"; \
@@ -503,7 +581,8 @@ init: ## Initialize Terraform against the OCI Object Storage backend
 		echo "  make test-infra"; \
 		exit 1; \
 	fi
-	terraform init \
+	$(call assert_env_file_private,$(OCI_BACKEND_ENV_FILE))
+	terraform init $(TF_INIT_FLAGS) \
 		-backend-config="bucket=$(OCI_STATE_BUCKET)" \
 		-backend-config="key=$(OCI_STATE_KEY)" \
 		-backend-config="region=$(OCI_STATE_REGION)" \
@@ -581,6 +660,7 @@ apply: ## Apply the saved plan (run oci-infra-plan first)
 		echo "Re-run with CONFIRM_APPLY=$(OWNER_ALIAS_RAW)"; \
 		exit 1; \
 	fi
+	$(state_backup)
 	terraform apply tfplan
 	@echo ""
 	@terraform output -raw post_apply_checklist 2>/dev/null || true
@@ -611,9 +691,168 @@ destroy: ## Destroy the free-tier box and its network
 	fi
 	@echo "NOTE: the reserved public IP is destroyed too. Point the DNS A record at"
 	@echo "the new one after any rebuild (direct edge: then make oci-dns-check)."
+	$(state_backup)
 	terraform destroy $(TF_VAR_FLAGS)
 
-kubeconfig: ## Fetch a kubeconfig that reaches the API through an SSH tunnel
+state-backup: ## Copy the current state to .state-backups/ (apply and destroy already do)
+	@if [ -z "$(OWNER_ALIAS_RAW)" ]; then \
+		echo "OWNER_ALIAS is required for oci-infra-state-backup."; \
+		exit 1; \
+	fi
+	$(assert_state_key_matches)
+	$(state_backup)
+
+# One-time move from the OCI Object Storage bucket to R2.
+#
+# Not `terraform init -migrate-state`. That runs both backends in one process
+# with one environment, so both read the same AWS_ACCESS_KEY_ID, and the old
+# bucket and the new one have different keys: measured on Terraform 1.16.3
+# against two S3 stubs, the migration stops at `InvalidAccessKeyId` listing the
+# old bucket with the new key. The ways round it put a secret where this file
+# never puts one -- `-backend-config=secret_key=...` is in argv *and* written
+# in plain text into .terraform/terraform.tfstate (measured), and a profile
+# needs a second credentials file.
+#
+# So the copy is made in steps, each with its own key pair: a sub-make reads
+# the old state with the legacy file's keys, `reinit` binds .terraform/ to R2
+# with this file's, and `terraform state push` writes the backup there. Push
+# keeps terraform's own guards -- it refuses a different lineage or a lower
+# serial, and -force is never passed -- so a bucket that already holds other
+# state is never overwritten. The old bucket is only ever read.
+#
+# Into an empty key, terraform writes the state under a *new* lineage with
+# serial 1 -- measured on 1.16.3 for `state push`, `state push -force` and
+# `init -migrate-state` alike -- so the read-back is compared with the backup
+# on everything except lineage, serial and terraform_version.
+#
+# The plan at the end is the verification: a state that lost a resource plans
+# a create for it. It compares against the live tenancy, so drift that
+# predates the migration shows up too; run oci-infra-plan before migrating to
+# know the baseline is clean.
+migrate-state: ## One-time: copy this alias's state from the old OCI bucket to R2, then plan (expects no changes)
+	@if [ -z "$(OWNER_ALIAS_RAW)" ]; then \
+		echo "OWNER_ALIAS is required for oci-infra-migrate-state."; \
+		exit 1; \
+	fi
+	$(assert_state_key_matches)
+	@if [ -z "$(OCI_STATE_BUCKET)" ] || [ -z "$(OCI_STATE_ENDPOINT)" ] || [ -n "$(OCI_STATE_NAMESPACE)" ]; then \
+		echo "$(OCI_BACKEND_ENV_FILE) must describe the R2 bucket (OCI_STATE_BUCKET,"; \
+		echo "R2_ACCOUNT_ID and the R2 token's key pair) before migrating to it."; \
+		exit 1; \
+	fi
+	@if [ ! -f "$(OCI_LEGACY_BACKEND_ENV_FILE)" ]; then \
+		echo "$(OCI_LEGACY_BACKEND_ENV_FILE) not found. It holds the old OCI Object Storage"; \
+		echo "settings (OCI_STATE_BUCKET, OCI_STATE_NAMESPACE, the Customer Secret Key pair);"; \
+		echo "migrate-state reads the old state with them."; \
+		exit 1; \
+	fi
+	$(call assert_env_file_private,$(OCI_BACKEND_ENV_FILE))
+	$(call assert_env_file_private,$(OCI_LEGACY_BACKEND_ENV_FILE))
+	@recorded=$$($(RECORDED_ENDPOINT_CMD)); \
+	if [ -z "$$recorded" ]; then \
+		echo "REFUSED: .terraform/ is not bound to a remote bucket, so there is no old state"; \
+		echo "to read. Bind it to the old bucket first:"; \
+		echo "  make oci-infra-reinit OWNER_ALIAS=$(OWNER_ALIAS_RAW) OCI_BACKEND_ENV_FILE=$(OCI_LEGACY_BACKEND_ENV_FILE)"; \
+		exit 1; \
+	fi; \
+	if [ "$$recorded" = "$(OCI_STATE_ENDPOINT)" ]; then \
+		echo "Nothing to migrate: .terraform/ already points at $$recorded."; \
+		exit 1; \
+	fi
+	@set -e; \
+	backup="$(STATE_BACKUP_FILE)"; \
+	readback="$(patsubst %.tfstate,%-readback.tfstate,$(STATE_BACKUP_FILE))"; \
+	rollback() { \
+		echo ""; \
+		echo "The old bucket was only read. To point this checkout back at it:"; \
+		echo "  make oci-infra-reinit OWNER_ALIAS=$(OWNER_ALIAS_RAW) OCI_BACKEND_ENV_FILE=$(OCI_LEGACY_BACKEND_ENV_FILE)"; \
+	}; \
+	body() { sed -e '/^  "lineage": /d' -e '/^  "serial": /d' -e '/^  "terraform_version": /d' "$$1"; }; \
+	echo "1/5 Backing up the state from the old bucket"; \
+	$(MAKE) --no-print-directory state-backup OWNER_ALIAS=$(OWNER_ALIAS_RAW) \
+		OCI_BACKEND_ENV_FILE=$(OCI_LEGACY_BACKEND_ENV_FILE) STATE_BACKUP_STAMP=$(STATE_BACKUP_STAMP); \
+	if [ ! -s "$$backup" ]; then \
+		echo "REFUSED: the old bucket holds no state under $(OCI_STATE_KEY); nothing to migrate."; \
+		exit 1; \
+	fi; \
+	echo "2/5 Binding .terraform/ to $(OCI_STATE_ENDPOINT)"; \
+	if ! $(MAKE) --no-print-directory reinit OWNER_ALIAS=$(OWNER_ALIAS_RAW); then rollback; exit 1; fi; \
+	echo "3/5 Writing $$backup to the new bucket"; \
+	if ! terraform state push "$$backup"; then \
+		echo "terraform refused the push. It never overwrites a state with another"; \
+		echo "lineage or a higher serial, so the new bucket was left as it was."; \
+		rollback; exit 1; \
+	fi; \
+	echo "4/5 Reading it back"; \
+	if ! (umask 077; terraform state pull > "$$readback"); then rollback; exit 1; fi; \
+	if [ "$$(body "$$backup")" != "$$(body "$$readback")" ]; then \
+		echo "REFUSED: the state read back from the new bucket differs from the backup:"; \
+		echo "  diff $$backup $$readback"; \
+		rollback; exit 1; \
+	fi; \
+	echo "5/5 Planning against the migrated state; expecting no changes"; \
+	rc=0; terraform plan $(TF_VAR_FLAGS) -input=false -detailed-exitcode || rc=$$?; \
+	case "$$rc" in \
+		0) ;; \
+		2) echo "REFUSED: the plan against the migrated state is not empty."; \
+		   echo "If oci-infra-plan showed the same changes before migrating, the state is"; \
+		   echo "fine and the drift is older; otherwise do not apply."; \
+		   rollback; exit 1 ;; \
+		*) echo "REFUSED: the plan failed."; rollback; exit 1 ;; \
+	esac; \
+	echo ""; \
+	echo "Migrated. The state for $(OCI_STATE_KEY) is now in $(OCI_STATE_BUCKET) at"; \
+	echo "$(OCI_STATE_ENDPOINT), and the plan against it is empty."; \
+	echo "Backup of the old state: infra/oci/$$backup"; \
+	echo "Keep $(OCI_LEGACY_BACKEND_ENV_FILE) and the old bucket until you are sure;"; \
+	echo "infra/oci/README.md says how to retire both."
+
+# What use_lockfile relies on, asked of the real bucket: a create with
+# `If-None-Match: *` must succeed once and then fail with 412 while the object
+# exists. The probe runs the lock's own lifecycle -- conditional PUT, GET,
+# DELETE -- on a throwaway key, so it also shows the token may read and delete,
+# which releasing a lock needs.
+#
+# curl signs the requests itself (--aws-sigv4). The key pair reaches it on
+# stdin as a curl config line written by the shell's printf builtin, so it is
+# never in an argv that `ps` can read; a quote or backslash in it would be
+# misread by that config syntax, so such a pair is refused rather than escaped.
+lock-probe: ## Check the state bucket honours If-None-Match, which state locking relies on
+	@if [ -z "$(OCI_STATE_BUCKET)" ] || [ -z "$(OCI_STATE_ENDPOINT)" ]; then \
+		echo "OCI_STATE_BUCKET and R2_ACCOUNT_ID are required."; \
+		exit 1; \
+	fi
+	$(call assert_env_file_private,$(OCI_BACKEND_ENV_FILE))
+	@set -e; \
+	if [ -z "$${AWS_ACCESS_KEY_ID:-}" ] || [ -z "$${AWS_SECRET_ACCESS_KEY:-}" ]; then \
+		echo "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are required ($(OCI_BACKEND_ENV_FILE))."; \
+		exit 1; \
+	fi; \
+	case "$$AWS_ACCESS_KEY_ID$$AWS_SECRET_ACCESS_KEY" in \
+		*'"'*|*'\'*) echo "REFUSED: the key pair contains a quote or a backslash."; exit 1 ;; \
+	esac; \
+	url="$(patsubst %/,%,$(OCI_STATE_ENDPOINT))/$(OCI_STATE_BUCKET)/tflock-probe-$$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"; \
+	probe() { \
+		printf 'user = "%s:%s"\n' "$$AWS_ACCESS_KEY_ID" "$$AWS_SECRET_ACCESS_KEY" | \
+			curl -sS -K - --aws-sigv4 "aws:amz:$(OCI_STATE_REGION):s3" \
+				-o /dev/null -w '%{http_code}' "$$@" "$$url" || true; \
+	}; \
+	create=$$(probe -X PUT -H 'If-None-Match: *' --data-binary ''); \
+	fetched=$$(probe -X GET); \
+	again=$$(probe -X PUT -H 'If-None-Match: *' --data-binary ''); \
+	delete=$$(probe -X DELETE); \
+	echo "conditional create:        $$create (want 200)"; \
+	echo "read:                      $$fetched (want 200)"; \
+	echo "second conditional create: $$again (want 412)"; \
+	echo "delete:                    $$delete (want 204)"; \
+	if [ "$$create" = 200 ] && [ "$$fetched" = 200 ] && [ "$$again" = 412 ] && [ "$$delete" = 204 ]; then \
+		echo "The bucket honours If-None-Match: use_lockfile locks are exclusive."; \
+	else \
+		echo "FAILED: use_lockfile cannot be trusted on this bucket; see infra/oci/README.md."; \
+		exit 1; \
+	fi
+
+kubeconfig:## Fetch a kubeconfig that reaches the API through an SSH tunnel
 	@set -e; \
 	IP=$$(terraform output -raw public_ip); \
 	USER=$$(terraform output -raw ssh_command | awk '{print $$2}' | cut -d@ -f1); \

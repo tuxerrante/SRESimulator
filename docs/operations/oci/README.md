@@ -57,35 +57,41 @@ repository.
 
 ### 2. Build or rebuild the box
 
-Remote state, once per tenancy. Terraform state lives in an Object Storage
-bucket reached through its S3-compatible endpoint
-([State backend](../../../infra/oci/README.md#state-backend)). The
-`oci-infra-*` targets read its settings from `infra/oci/.oci-backend.env`, a
+Remote state, once. Terraform state lives in a Cloudflare R2 bucket, off the
+OCI tenancy it describes
+([State backend](../../../infra/oci/README.md#state-backend)). Create the
+bucket and an **Object Read & Write** API token scoped to that bucket alone
+([steps](../../../infra/oci/README.md#bucket-and-token)), then copy
+`infra/oci/.oci-backend.env.example` to `infra/oci/.oci-backend.env`, a
 gitignored file of `KEY=VALUE` lines
-([format](../../../infra/oci/README.md#oci-backendenv-is-data-not-makefile-text)).
-Before the bootstrap it needs the bucket to create, the tenancy's Object
-Storage namespace (`oci os ns get`) and the compartment that owns the bucket:
+([format](../../../infra/oci/README.md#oci-backendenv-is-data-not-makefile-text)),
+and `chmod 600` it:
 
 ```bash
-OCI_STATE_BUCKET=<bucket>
-OCI_STATE_NAMESPACE=<namespace>
-OCI_STATE_COMPARTMENT_OCID=<compartment-ocid>
-# OCI_STATE_REGION=eu-frankfurt-1
+R2_ACCOUNT_ID=<cloudflare-account-id>
+OCI_STATE_BUCKET=sre-simulator-tfstate
+AWS_ACCESS_KEY_ID=<r2-token-access-key-id>
+AWS_SECRET_ACCESS_KEY=<r2-token-secret-access-key>
 ```
 
-`make oci-infra-bootstrap` creates the versioned bucket in `OCI_STATE_REGION`
-and prints the endpoint. Then generate a Customer Secret Key (Identity, Users,
-your user, Customer Secret Keys; not the API signing key) and add the pair to
-the same file, which Terraform's S3 backend reads as its credentials:
+Check that the bucket honours the conditional create the state lock is built
+on; the second create must answer `412`:
 
 ```bash
-AWS_ACCESS_KEY_ID=<customer-secret-key-id>
-AWS_SECRET_ACCESS_KEY=<customer-secret-key>
+make oci-infra-lock-probe
 ```
 
-The targets also export `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`,
-which OCI's S3 endpoint needs; a `terraform` command run by hand must export it
-too.
+The targets also export `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`; a
+`terraform` command run by hand must export it too. R2 has no object
+versioning, so `oci-infra-apply` and `oci-infra-destroy` save the current
+state to `infra/oci/.state-backups/` before they write
+([why](../../../infra/oci/README.md#no-versioning-so-a-backup-before-every-write)).
+
+A checkout whose state is still in the OCI Object Storage bucket moves it once
+with `make oci-infra-migrate-state OWNER_ALIAS=<alias>`
+([steps, verification and rollback](../../../infra/oci/README.md#moving-the-state-off-oci-object-storage)).
+Any other checkout already bound to a different bucket re-binds with
+`make oci-infra-reinit OWNER_ALIAS=<alias>`.
 
 First build: `oci-infra-init` once per checkout, then plan (details in
 [Usage](../../../infra/oci/README.md#usage)):
@@ -601,8 +607,11 @@ order.
 
 | Target | What it does |
 | --- | --- |
-| `make oci-infra-bootstrap` | One-time: creates the Object Storage bucket for Terraform state |
-| `make oci-infra-init` | Terraform init against that backend (`OWNER_ALIAS=`) |
+| `make oci-infra-init` | Terraform init against the R2 state bucket in `infra/oci/.oci-backend.env` (`OWNER_ALIAS=`) |
+| `make oci-infra-reinit` | Re-binds this checkout to the bucket in the env file without copying state (`-reconfigure`; `OWNER_ALIAS=`) |
+| `make oci-infra-lock-probe` | Checks that the state bucket answers a second `If-None-Match: *` create with `412`, which the state lock relies on |
+| `make oci-infra-migrate-state` | One-time: copies the state from the old OCI bucket to R2, reads it back and plans, expecting no changes (`OWNER_ALIAS=`) |
+| `make oci-infra-state-backup` | Saves the current state to `infra/oci/.state-backups/`; apply and destroy do this themselves (`OWNER_ALIAS=`) |
 | `make oci-infra-plan` | Plans the box (`OWNER_ALIAS=`) |
 | `make oci-infra-rebuild` | Plans a replacement of the instance, wiping the cluster (`OWNER_ALIAS=`) |
 | `make oci-infra-apply` | Applies the saved plan (`OWNER_ALIAS=`, `CONFIRM_APPLY=`) and prints the post-apply checklist |

@@ -440,7 +440,7 @@ run_case "$TMP_DIR/out" "OCI_EDGE=direct oci_dns_check 'bad host;id' $BOX_IP"
 assert_contains "is not a DNS hostname" "$TMP_DIR/out"
 
 # Without an explicit address the box's comes from Terraform state, read
-# through infra/oci's Makefile so the Object Storage credentials it loads from
+# through infra/oci's Makefile so the state-bucket credentials it loads from
 # the backend env file reach terraform.
 printf 'AWS_ACCESS_KEY_ID=test-key-id\nAWS_SECRET_ACCESS_KEY=test-secret\n' >"$TMP_DIR/backend.env"
 : >"$FAKE_TF_LOG"

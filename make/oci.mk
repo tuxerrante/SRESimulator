@@ -123,8 +123,9 @@ export OCI_GRAFANA_PROM_URL OCI_GRAFANA_PROM_USER OCI_GRAFANA_LOKI_URL OCI_GRAFA
 export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_SECRET_KEY OCI_OPENROUTER_MODEL OCI_AUTH_SECRET_NAME OCI_OPENROUTER_MODEL_CHAT OCI_OPENROUTER_MODEL_COMMAND OCI_OPENROUTER_MODEL_SCENARIO OCI_OPENROUTER_MODEL_PROBE
 
 .PHONY: oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status oci-maintenance-on \
-        oci-maintenance-off $(OCI_OBSERVABILITY_GOALS) oci-infra-bootstrap \
-        oci-infra-init oci-infra-plan oci-infra-rebuild oci-infra-apply oci-infra-destroy \
+        oci-maintenance-off $(OCI_OBSERVABILITY_GOALS) \
+        oci-infra-init oci-infra-reinit oci-infra-plan oci-infra-rebuild oci-infra-apply oci-infra-destroy \
+        oci-infra-state-backup oci-infra-migrate-state oci-infra-lock-probe \
         oci-infra-output oci-ssh oci-kubeconfig
 
 # On the OCI box there is no separate e2e namespace: OCI_NAMESPACE is the
@@ -311,17 +312,20 @@ oci-observability-down: ## Uninstall k8s-monitoring (REQUIRES CONFIRMATION – t
 # of infra/oci/Makefile (`make -C infra/oci help`), which holds the
 # OWNER_ALIAS, CONFIRM_* and state-key guards.
 # ──────────────────────────────────────────────
-oci-infra-bootstrap: ## One-time: create the Object Storage bucket for Terraform state
-oci-infra-init: ## Terraform init against the Object Storage backend (OWNER_ALIAS=...)
+oci-infra-init: ## Terraform init against the R2 state bucket (OWNER_ALIAS=...)
+oci-infra-reinit: ## Re-point this checkout at the bucket in the env file, copying no state (OWNER_ALIAS=...)
 oci-infra-plan: ## Terraform plan for the box (OWNER_ALIAS=...)
 oci-infra-rebuild: ## Terraform plan that replaces the box and wipes the cluster; then oci-infra-apply
 oci-infra-apply: ## Apply the saved plan (OWNER_ALIAS=... CONFIRM_APPLY=...)
 oci-infra-destroy: ## Destroy the box and its network (OWNER_ALIAS=... CONFIRM_DESTROY=...)
+oci-infra-state-backup: ## Copy the current state to infra/oci/.state-backups/ (OWNER_ALIAS=...)
+oci-infra-migrate-state: ## One-time: copy the state from the old OCI bucket to R2 and plan (OWNER_ALIAS=...)
+oci-infra-lock-probe: ## Check the state bucket honours If-None-Match, which state locking needs
 oci-infra-output: ## Show all OCI Terraform outputs
 oci-ssh: ## SSH into the box
 oci-kubeconfig: ## Fetch a kubeconfig that reaches the API through an SSH tunnel
 
-$(addprefix oci-infra-,bootstrap init plan rebuild apply destroy output): oci-infra-%:
+$(addprefix oci-infra-,init reinit plan rebuild apply destroy state-backup migrate-state lock-probe output): oci-infra-%:
 	$(MAKE) -C infra/oci $*
 
 oci-ssh oci-kubeconfig: oci-%:
