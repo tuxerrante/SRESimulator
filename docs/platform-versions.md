@@ -102,11 +102,17 @@ the expected page title (a made-up topic under the same prefix returns 404).
   [ARO migration guide](https://learn.microsoft.com/en-us/azure/openshift/howto-sdn-to-ovn):
   the migration only applies to 4.16 and older, so no current docs page fits.
 - `EgressNetworkPolicy`, `NetNamespace` and `HostSubnet` belong to OpenShift
-  SDN, which is gone from 4.17. The DNS and egress IP entries now use
-  `EgressFirewall` (`k8s.ovn.org/v1`, named `default`,
-  [EgressFirewall CR](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/networking-nw_egress_firewall_object))
-  and the `k8s.ovn.org/egress-assignable` node label
+  SDN, which is gone from 4.17. The egress IP entry now uses the
+  `k8s.ovn.org/egress-assignable` node label
   ([label a node for egress IPs](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/networking-nw_egress_ips_node)).
+- The DNS resolution entry no longer injects the failure with a namespace
+  egress policy: CoreDNS runs in `openshift-dns`, so a policy in the
+  application namespace never touches its upstream forwarding. The entry now
+  blocks UDP and TCP port 53 from the cluster subnets to the VNet's custom DNS
+  server with an outbound NSG rule, which is the path ARO nodes' dnsmasq and
+  CoreDNS actually use ([ARO custom DNS](https://learn.microsoft.com/en-us/azure/openshift/howto-custom-dns),
+  [bring your own NSG](https://learn.microsoft.com/en-us/azure/openshift/howto-bring-nsg),
+  [`dns-default` DaemonSet on release-4.21](https://github.com/openshift/cluster-dns-operator/blob/release-4.21/pkg/manifests/assets/dns/daemonset.yaml)).
 - The ARO HCP platform notes gained the upgrade model and the node pool taint
   semantics; the AKS notes gained the `UpgradeFailed` drain behaviour and the
   LocalDNS default from 1.37.

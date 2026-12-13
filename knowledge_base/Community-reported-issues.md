@@ -90,45 +90,46 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
 ### DNS Resolution Failure from Pods
 
 - **Difficulty:** Medium
-- **Symptoms:** Pods cannot resolve external DNS names. `nslookup` from inside pods returns `SERVFAIL` or times out. CoreDNS pods may be running but returning errors. Cluster-internal DNS (service names) may still work.
-- **Root Cause:** CoreDNS forward plugin sends external queries upstream (node's `/etc/resolv.conf`). If upstream DNS is unreachable, misconfigured, or blocked by an EgressFirewall (especially a `Deny` rule for `0.0.0.0/0`), all external DNS resolution fails. CoreDNS has a 6-second timeout; if a forwarded request is lost, it responds with SERVFAIL for that name/type for 40 seconds due to dnsmasq queueing.
+- **Symptoms:** Pods cannot resolve external names: `nslookup` of a public name returns `SERVFAIL` or times out, while cluster names such as `kubernetes.default.svc.cluster.local` still resolve. The `dns-default` pods in `openshift-dns` stay Running, but their logs show forward errors for the external names, such as `read udp <pod-ip>:<port>-><upstream-ip>:53: i/o timeout`.
+- **Root Cause:** CoreDNS (the `dns-default` DaemonSet, on the pod network with `dnsPolicy: Default`) answers the cluster domain itself and forwards every other name to the upstreams in the node's `/etc/resolv.conf`. On ARO each node runs dnsmasq, which forwards to the DNS servers the virtual network hands out by DHCP: a custom DNS server when one is set on the VNet. A network security group on the master and worker subnets, or a firewall on their egress route, that stops UDP and TCP port 53 to that server makes every forwarded query time out, while names in the cluster domain keep resolving because CoreDNS never forwards them.
 - **Fix:**
-  1. Verify upstream DNS connectivity from CoreDNS pods (both TCP and UDP)
-  2. Check the namespace's EgressFirewall isn't blocking DNS traffic
-  3. Configure per-zone DNS forwarding in the DNS Operator
-  4. Ensure firewall allows UDP/TCP port 53 outbound
+  1. Read the upstream the nodes forward to: `oc debug node/<node> -- chroot /host cat /etc/resolv.conf.dnsmasq`
+  2. Find the denying rule from Azure: `az network watcher test-ip-flow -g <cluster-resource-group> --vm <node-vm> --direction Outbound --protocol UDP --local <node-ip>:* --remote <dns-ip>:53` (repeat with `--protocol TCP`); the result names the rule that denies the flow
+  3. Allow UDP and TCP port 53 from the master and worker subnets to the DNS server in the cluster's preconfigured NSG or the firewall policy, and remove the deny rule
+  4. Keep NSG deny rules away from traffic between the master and worker subnets, which breaks the cluster outright
 - **Diagnostic Commands:**
 
   ```bash
   oc get pods -n openshift-dns
   oc get dns.operator/default -o yaml
-  oc logs -n openshift-dns <coredns-pod>
-  # Test from a pod:
-  oc exec <pod> -- nslookup google.com
+  oc logs -n openshift-dns ds/dns-default -c dns
+  # From a pod: the cluster name resolves, the external name does not
+  oc exec <pod> -- nslookup kubernetes.default.svc.cluster.local
+  oc exec <pod> -- nslookup example.com
+  # The upstream the node's dnsmasq forwards to
+  oc debug node/<node> -- chroot /host cat /etc/resolv.conf.dnsmasq
   ```
 
-- **Injection Method:**
-  1. Apply an EgressFirewall that blocks all outbound traffic (OVN-Kubernetes requires the name `default`):
+- **Injection Method:** (lab cluster only)
+  1. Use a cluster created with `--enable-preconfigured-nsg` whose VNet points at a custom DNS server, so you own the NSG on the cluster subnets.
+  2. Add an outbound deny for port 53 (UDP and TCP) to that server, from the master and worker subnets:
 
-     ```yaml
-     apiVersion: k8s.ovn.org/v1
-     kind: EgressFirewall
-     metadata:
-       name: default
-     spec:
-       egress:
-         - type: Deny
-           to:
-             cidrSelector: 0.0.0.0/0
+     ```bash
+     az network nsg rule create -g <vnet-resource-group> --nsg-name <cluster-nsg> \
+       -n deny-dns-upstream --priority 100 --direction Outbound --access Deny \
+       --protocol '*' --source-address-prefixes <master-subnet-cidr> <worker-subnet-cidr> \
+       --destination-address-prefixes <dns-ip> --destination-port-ranges 53
      ```
 
-  2. External DNS resolution from pods in that namespace fails immediately
-  3. Note: This also blocks access to the OpenShift API servers
+  3. External lookups from pods return `SERVFAIL` or time out while cluster names keep resolving. The nodes lose external name resolution too, so image pulls by public registry name start failing: delete the rule after the exercise.
 
 - **References:**
   - [Red Hat Solution 3804501: Troubleshooting OCP 4 DNS](https://access.redhat.com/solutions/3804501)
   - [Red Hat Solution 7015390: CoreDNS SERVFAIL Timeouts on ARO](https://access.redhat.com/solutions/7015390)
-  - [OpenShift 4.21 Docs: EgressFirewall custom resource](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/networking-nw_egress_firewall_object)
+  - [Azure Red Hat OpenShift: Configure a custom DNS resolver](https://learn.microsoft.com/en-us/azure/openshift/howto-custom-dns)
+  - [Azure Red Hat OpenShift: Bring your own NSG](https://learn.microsoft.com/en-us/azure/openshift/howto-bring-nsg)
+  - [Azure Network Watcher: IP flow verify](https://learn.microsoft.com/en-us/azure/network-watcher/diagnose-vm-network-traffic-filtering-problem-cli)
+  - [CoreDNS forward plugin](https://coredns.io/plugins/forward/)
 
 ## Security & Access Control
 

@@ -373,13 +373,16 @@
   oc get pods -n openshift-dns
   oc get dns.operator/default -o yaml
   oc logs -n openshift-dns <coredns-pod>
-  # Test DNS from inside a pod:
-  oc debug node/<node> -- nslookup kubernetes.default.svc.cluster.local
+  # Test DNS from inside a pod (a node debug shell uses the node's dnsmasq, not CoreDNS):
+  oc exec <pod> -- nslookup kubernetes.default.svc.cluster.local
+  oc exec <pod> -- nslookup example.com
+  # The upstream the node's dnsmasq forwards to
+  oc debug node/<node> -- chroot /host cat /etc/resolv.conf.dnsmasq
   ```
 
 - **Resolution Options:**
   - Configure per-zone DNS forwarding in the DNS Operator to bypass problematic upstream resolvers.
-  - Ensure the EgressFirewall allows DNS traffic (both UDP and TCP).
+  - Ensure the cluster subnets' NSG and any egress firewall allow UDP and TCP port 53 to the upstream DNS servers.
   - Tune CoreDNS cache duration to reduce upstream load.
 - **References:**
   - [Red Hat Solution 3804501: Troubleshooting OCP 4 DNS](https://access.redhat.com/solutions/3804501)
