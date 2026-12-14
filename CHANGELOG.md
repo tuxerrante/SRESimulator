@@ -17,6 +17,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   session-token prefixes and IP addresses redacted on the node. The write token
   reaches the cluster only from stdin. `make test-oci-observability` proves the
   redaction in a real Alloy.
+- Nightly encrypted backup of the Neon database to Cloudflare R2: a CronJob
+  on the OCI box runs `pg_dump --format=custom` against Neon's direct host,
+  encrypts the dump with age to the owner's public key and uploads it; R2
+  lifecycle rules handle retention. `make oci-backup-secret`, `-deploy`,
+  `-template`, `-run` and `-status` manage it, and
+  `make oci-backup-restore-drill` restores the newest dump into a throwaway
+  local Postgres and times it. The R2 key pair reaches the cluster only from
+  stdin, and the age private key stays in 1Password. Images and the age
+  release are pinned in `versions.env`; CI checks the age tarball digest.
 
 ### Changed (Unreleased)
 

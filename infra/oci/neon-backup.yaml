@@ -1,0 +1,211 @@
+---
+# Nightly encrypted dump of the Neon database to Cloudflare R2. Rendered and
+# applied by `make oci-backup-deploy` (scripts/oci-backup.sh), which replaces
+# each double-underscore placeholder with a value from versions.env or
+# .env.oci after checking it against a strict pattern. Runbook:
+# docs/operations/oci/README.md, step 9.
+#
+# One pod per night, in the app's namespace so it can read Secret neon-db:
+#   init  `tools`  (rclone image) copies the static rclone binary and the
+#                  sha256-checked age release binary into an emptyDir;
+#   main  `dump`   (postgres image) runs pg_dump | age into a file, then rclone
+#                  uploads that file to R2.
+# The plaintext dump only ever exists in the pipe: what reaches the emptyDir
+# and R2 is age ciphertext for the owner's public key, whose private half is
+# kept off the cluster. Retention is an R2 lifecycle rule, not this job.
+#
+# The job connects to Neon once a night; Neon's Free compute wakes for it and
+# suspends again five idle minutes later. A failed run is a failed Job, which
+# kube-state-metrics reports; nothing retries it beyond backoffLimit.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: neon-backup
+  namespace: __NAMESPACE__
+  labels:
+    app.kubernetes.io/name: neon-backup
+    app.kubernetes.io/part-of: sre-simulator
+spec:
+  # 03:17 UTC: the quietest hour for EU and US players, off the full hour.
+  schedule: "17 3 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  # A box that was down at 03:17 still runs the night's dump if it is back
+  # within the hour.
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: neon-backup
+        app.kubernetes.io/part-of: sre-simulator
+    spec:
+      # One retry, seconds later, while Neon is still awake from the first
+      # attempt.
+      backoffLimit: 1
+      activeDeadlineSeconds: 1200
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: neon-backup
+            app.kubernetes.io/part-of: sre-simulator
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            # The postgres image's own user; the rclone image runs as root
+            # by default, and needs nothing that root gives it here.
+            runAsUser: 70
+            runAsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: tools
+              image: __RCLONE_IMAGE__
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  cp /usr/local/bin/rclone /tools/rclone
+                  base="https://github.com/FiloSottile/age/releases/download"
+                  url="$base/$AGE_VERSION/age-$AGE_VERSION-linux-arm64.tar.gz"
+                  wget -q -O /work/age.tar.gz "$url"
+                  echo "$AGE_SHA256  /work/age.tar.gz" | sha256sum -c -s - || {
+                    echo "neon-backup: age $AGE_VERSION sha256 mismatch" >&2
+                    exit 1
+                  }
+                  tar -xzf /work/age.tar.gz -C /work age/age
+                  mv /work/age/age /tools/age
+                  rm -rf /work/age /work/age.tar.gz
+              env:
+                - name: AGE_VERSION
+                  value: "__AGE_VERSION__"
+                - name: AGE_SHA256
+                  value: "__AGE_SHA256__"
+              securityContext: &container-security
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
+                - name: work
+                  mountPath: /work
+          containers:
+            - name: dump
+              image: __PG_IMAGE__
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu -o pipefail
+                  umask 077
+                  export PATH="/tools:$PATH"
+                  started=$(date +%s)
+                  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+                  name="neon-$stamp.pgdump.age"
+                  # neon-db holds the pooled URL. Neon advises against
+                  # pg_dump through its PgBouncer; the direct host is the
+                  # same endpoint ID without "-pooler".
+                  direct=$(printf '%s' "$NEON_URL" \
+                    | sed -E 's#^(.*@[^.:/@]*)-pooler\.#\1.#')
+                  unset NEON_URL
+                  # The password leaves the URL for PGPASSWORD, so no
+                  # process listing shows it in pg_dump's argv. libpq
+                  # percent-decodes a URL password; PGPASSWORD is raw.
+                  dburl=$direct
+                  rest=${direct#*://}
+                  case "$rest" in
+                    *@*)
+                      userinfo=${rest%@*}
+                      dburl="${direct%%://*}://${userinfo%%:*}@${rest##*@}"
+                      case "$userinfo" in
+                        *:*)
+                          PGPASSWORD=$(printf '%b' "$(printf '%s' \
+                            "${userinfo#*:}" \
+                            | sed 's/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')")
+                          export PGPASSWORD ;;
+                      esac
+                      unset userinfo ;;
+                  esac
+                  unset direct rest
+                  pg_dump --version
+                  pg_dump --format=custom --no-password \
+                    --lock-wait-timeout=60s --dbname="$dburl" \
+                    | age --encrypt --recipient "$AGE_RECIPIENT" \
+                        --output "$HOME/$name"
+                  unset PGPASSWORD
+                  bytes=$(wc -c <"$HOME/$name" | tr -d ' ')
+                  rclone copyto "$HOME/$name" "r2:$R2_BUCKET/neon/$name"
+                  rm -f "$HOME/$name"
+                  took=$(($(date +%s) - started))
+                  echo "neon-backup: uploaded neon/$name" \
+                    "($bytes bytes) in ${took}s"
+              env:
+                - name: NEON_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: __DB_SECRET__
+                      key: connection-string
+                - name: PGCONNECT_TIMEOUT
+                  value: "30"
+                - name: AGE_RECIPIENT
+                  value: "__AGE_RECIPIENT__"
+                - name: R2_BUCKET
+                  value: "__R2_BUCKET__"
+                - name: HOME
+                  value: /work
+                # rclone reads the whole remote from RCLONE_CONFIG_R2_*;
+                # no config file.
+                - name: RCLONE_CONFIG
+                  value: /dev/null
+                - name: RCLONE_CONFIG_R2_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_R2_PROVIDER
+                  value: Cloudflare
+                - name: RCLONE_CONFIG_R2_ENDPOINT
+                  value: "__R2_ENDPOINT__"
+                # A token scoped to one bucket may not list or create
+                # buckets.
+                - name: RCLONE_CONFIG_R2_NO_CHECK_BUCKET
+                  value: "true"
+                - name: RCLONE_CONFIG_R2_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: neon-backup-r2
+                      key: access-key-id
+                - name: RCLONE_CONFIG_R2_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: neon-backup-r2
+                      key: secret-access-key
+              securityContext: *container-security
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
+                  readOnly: true
+                - name: work
+                  mountPath: /work
+          volumes:
+            - name: tools
+              emptyDir:
+                sizeLimit: 64Mi
+            # Ciphertext only. Neon Free caps a project at 0.5 GB.
+            - name: work
+              emptyDir:
+                sizeLimit: 1Gi

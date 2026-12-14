@@ -144,12 +144,15 @@ clusterMetrics:
         - machine_memory_bytes
 
   # Pod phase, readiness, restarts and why, requests and limits, Deployment
-  # and node state, PVCs and ResourceQuotas.
+  # and node state, PVCs and ResourceQuotas, failed Jobs, and when each
+  # CronJob last succeeded (the nightly Neon backup's "no success in 26h"
+  # alert, docs/operations/oci/README.md, step 9).
   kube-state-metrics:
     enabled: true
     metricsTuning:
       useDefaultAllowList: false
       includeMetrics:
+        - kube_cronjob_status_last_successful_time
         - kube_daemonset_status_desired_number_scheduled
         - kube_daemonset_status_number_ready
         - kube_deployment_spec_replicas
@@ -287,6 +290,7 @@ telemetryServices:
     # Only the object kinds the allowlist above reads, so kube-state-metrics
     # neither watches nor holds the rest in memory.
     collectors:
+      - cronjobs
       - daemonsets
       - deployments
       - jobs

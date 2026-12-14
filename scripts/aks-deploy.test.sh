@@ -2334,8 +2334,10 @@ for key in ("push-by-digest=true", "name-canonical=true", "push=true"):
 PY_INNER
 }
 
+# Usage: run_bun_version_single_source_check [root]
+# root defaults to the repository; the fixture check passes a throwaway one.
 run_bun_version_single_source_check() {
-  python3 - "$ROOT_DIR" <<'PY'
+  python3 - "${1:-$ROOT_DIR}" <<'PY'
 import pathlib
 import subprocess
 import sys
@@ -2381,8 +2383,12 @@ for relative in tracked_files:
         text = path.read_text()
     except UnicodeDecodeError:
         continue
-    if bun_version in text:
-        failures.append(relative)
+    # Only a line that names Bun pins it (BUN_VERSION=, bun-version:,
+    # oven/bun:...). Another tool's pin can share the number, such as
+    # AGE_VERSION=v1.4.0 in versions.env, and must not trip this.
+    for number, line in enumerate(text.splitlines(), 1):
+        if bun_version in line and "bun" in line.lower():
+            failures.append("%s:%d: %s" % (relative, number, line.strip()))
 
 if failures:
     print(
@@ -2394,6 +2400,34 @@ if failures:
     )
     sys.exit(1)
 PY
+}
+
+# The Bun literal guard flags a Bun pin and ignores another tool's pin that
+# happens to share the version number.
+run_bun_version_guard_scope_check() {
+  local fixture="$TMP_DIR/bun-guard-fixture" out="$TMP_DIR/bun-guard.out" dir
+  rm -rf "$fixture"
+  mkdir -p "$fixture/backend" "$fixture/frontend" "$fixture/ci"
+  git -C "$fixture" init -q
+  printf '9.8.7\n' >"$fixture/.bun-version"
+  for dir in backend frontend; do
+    printf 'ARG BUN_VERSION=9.8.7\n' >"$fixture/$dir/Dockerfile"
+  done
+  printf '# renovate: datasource=github-releases depName=FiloSottile/age\nAGE_VERSION=v9.8.7\n' \
+    >"$fixture/versions.env"
+  git -C "$fixture" add -A
+  if ! run_bun_version_single_source_check "$fixture" >"$out" 2>&1; then
+    cat "$out" >&2
+    fail "an unrelated pin with the Bun version number must not trip the Bun guard"
+  fi
+
+  printf 'with:\n  bun-version: 9.8.7\n' >"$fixture/ci/workflow.yml"
+  git -C "$fixture" add -A
+  if run_bun_version_single_source_check "$fixture" >"$out" 2>&1; then
+    fail "a literal bun-version pin outside .bun-version must trip the Bun guard"
+  fi
+  assert_contains "ci/workflow.yml:2: bun-version: 9.8.7" "$out"
+  assert_not_contains "versions.env" "$out"
 }
 
 run_geneva_suppression_gate_scope_check() {
@@ -2471,6 +2505,7 @@ main() {
   run_e2e_image_cache_check
   run_workflow_buildx_cache_order_check
   run_bun_version_single_source_check
+  run_bun_version_guard_scope_check
   run_multi_arch_release_check
   run_e2e_route_refresh_rejects_prod_namespace_check
   run_makefile_gateway_defaults_check

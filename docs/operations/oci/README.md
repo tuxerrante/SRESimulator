@@ -425,7 +425,10 @@ the chart's own telemetry 7. The box has 2 vCPUs, which turns those 80 into
 Traefik, the four monitoring pods, completed `helm-install` jobs), so it sits
 near 400. Each further pod adds about 20 (some 16 from kube-state-metrics, 5
 per container from cAdvisor), and a rollout briefly doubles the app's pods,
-so expect 400 to 600: under a tenth of the cap. To see what grows, in
+so expect 400 to 600: under a tenth of the cap. The nightly backup
+([step 9](#9-back-up-the-database)) adds one series for its CronJob's last
+success and keeps the pods of its last three successful and three failed
+Jobs, about 16 series each from kube-state-metrics. To see what grows, in
 Explore:
 
 ```promql
@@ -478,6 +481,211 @@ runs its pod-log pipeline in the pinned Alloy over
 multiline records included: a line that should be redacted, kept or dropped
 and is not fails it.
 
+### 9. Back up the database
+
+Only the Neon database is backed up. Everything else is rebuilt rather than
+restored: the Secret values are in 1Password, the chart and configuration in
+Git, and a lost box is replaced by [step 2](#2-build-or-rebuild-the-box), then
+`make oci-secrets`, `make oci-deploy`, `make oci-backup-secret` and
+`make oci-backup-deploy`. The k3s datastore is not backed up.
+
+There are two ways back, for different accidents:
+
+- **Neon's own restore window**, first, for a bad migration, a deleted row or
+  a wrong `UPDATE`. On the Free plan it reaches back up to 6 hours, limited
+  to 1 GB of change history (Launch: 7 days, Scale: 30 days;
+  [plans](https://neon.com/docs/introduction/plans)). Restore a branch to a
+  point in time in the Neon console
+  ([instant restore](https://neon.com/docs/manage/backups)); nothing here is
+  involved.
+- **The nightly dump in Cloudflare R2**, for anything older, or for losing the
+  Neon project or account. It lives on Cloudflare, so it also survives losing
+  the OCI tenancy.
+
+A CronJob in the app's namespace (so it can read Secret `neon-db`) runs at
+03:17 UTC. Its pod copies two static binaries into an `emptyDir` in an init
+container from the pinned rclone image: rclone itself, and the age release
+tarball checked against the sha256 in [versions.env](../../../versions.env).
+The main container, from the pinned postgres image, then runs
+`pg_dump --format=custom` against Neon's direct (unpooled) host, which it
+derives from the pooled URL in `neon-db` by dropping `-pooler` from the
+endpoint ID, because Neon advises against `pg_dump` through its PgBouncer.
+The password is taken out of the URL and handed to `pg_dump` in
+`PGPASSWORD`, so it never appears in a process listing.
+It pipes the dump straight into `age`, encrypted to your public key, and
+uploads the file as `neon/neon-<UTC timestamp>.pgdump.age`. The plaintext
+exists only in the pipe; the private key never reaches the cluster. The job
+connects to Neon once a night, so the Free compute wakes once and suspends
+five idle minutes later; add no other periodic access. Custom format,
+because it is compressed, can be listed (`pg_restore --list`, which the drill
+uses to read the server version) and lets a restore drop Neon's roles and
+grants with `--no-owner --no-privileges` at restore time.
+
+#### Owner setup, once
+
+1. **Enable R2** on the Cloudflare account that holds the Turnstile widget
+   (dashboard, R2 Object Storage). The dashboard may ask for a payment method;
+   the usage here stays inside the free tier of 10 GB-month of Standard
+   storage, 1 million Class A and 10 million Class B operations a month
+   ([pricing](https://developers.cloudflare.com/r2/pricing/)).
+2. **Create the bucket**, Standard storage class (the free tier does not
+   cover Infrequent Access). In the dashboard, or:
+
+   ```bash
+   npx wrangler r2 bucket create <bucket>
+   ```
+
+3. **Add the lifecycle rule** that deletes dumps after 30 days and cleans up
+   uploads that never completed. In the dashboard: the bucket, Settings,
+   Object Lifecycle Rules, Add rule, prefix `neon/`. Or:
+
+   ```bash
+   npx wrangler r2 bucket lifecycle add <bucket> expire-neon-dumps neon/ \
+     --expire-days 30 --abort-multipart-days 1
+   ```
+
+   R2 deletes an expired object within about a day
+   ([lifecycle rules](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)).
+   Retention is this rule's job, not the job's: the cluster's token then
+   never needs to list or delete. If a lifecycle rule is not an option, the
+   same 30 days can be pruned by hand with
+   `rclone delete --min-age 30d r2:<bucket>/neon/` and the read and write
+   token.
+
+   Optional, recommended: a
+   [bucket lock](https://developers.cloudflare.com/r2/buckets/bucket-locks/)
+   so that a token stolen from the cluster cannot delete or overwrite the
+   last week of dumps. A lock wins over the lifecycle rule, so keep it
+   shorter than 30 days:
+
+   ```bash
+   npx wrangler r2 bucket lock add <bucket> keep-neon-dumps neon/ --retention-days 7
+   ```
+
+4. **Create two R2 API tokens** (R2, Manage API tokens, Create Account API
+   token), both with **Specify bucket(s)** set to `<bucket>` only, the
+   narrowest scope R2 offers
+   ([tokens](https://developers.cloudflare.com/r2/api/tokens/)):
+   - `neon-backup-r2`, permission **Object Read & Write**, for the cluster.
+     R2 has no write-only permission.
+   - `neon-backup-r2-read`, permission **Object Read only**, for the restore
+     drill and a recovery.
+
+   Each shows its S3 **Access Key ID** (32 hex characters) and **Secret
+   Access Key** (64 hex characters) once. Save each pair in its own
+   1Password item, in fields named `access-key-id` and `secret-access-key`,
+   without spaces in the item name.
+5. **Generate the age key pair straight into 1Password**, so the private key
+   never touches a disk, then print its public recipient from there:
+
+   ```bash
+   age-keygen 2>/dev/null \
+     | jq -Rs '{title: "neon-backup-age", category: "PASSWORD", fields: [{id: "password",
+         type: "CONCEALED", purpose: "PASSWORD", label: "password",
+         value: (split("\n") | map(select(startswith("AGE-SECRET-KEY-"))) | first)}]}' \
+     | op item create --vault <vault> -
+   op read op://<vault>/neon-backup-age/password | age-keygen -y
+   ```
+
+   `age-keygen` makes a post-quantum hybrid key by default (`age1pq1...`, about
+   2000 characters), which suits a backup kept for weeks; it needs age 1.3 or
+   later to decrypt. Losing this key loses every dump: 1Password is its only
+   copy.
+6. **Fill in `.env.oci`** ([.env.oci.example](../../../.env.oci.example)):
+   `OCI_BACKUP_R2_ACCOUNT_ID` (dashboard, Account home, Account ID),
+   `OCI_BACKUP_R2_BUCKET`, `OCI_BACKUP_AGE_RECIPIENT` (the line the last
+   command printed), `OCI_BACKUP_OP_AGE_KEY=op://<vault>/neon-backup-age/password`
+   and `OCI_BACKUP_OP_R2_READ_ITEM=op://<vault>/neon-backup-r2-read`. A
+   bucket in the EU jurisdiction also needs
+   `OCI_BACKUP_R2_ENDPOINT=https://<account-id>.eu.r2.cloudflarestorage.com`.
+
+#### Deploy and the first run
+
+```bash
+{ op read op://<vault>/neon-backup-r2/access-key-id
+  op read op://<vault>/neon-backup-r2/secret-access-key; } | make oci-backup-secret
+make oci-backup-deploy
+make oci-backup-run
+make oci-backup-status
+```
+
+`oci-backup-secret` reads the ID on the first line and the secret on the
+second (or prompts for both, without echo, on a terminal), refuses anything
+that is not 32 and 64 hex characters before it touches the cluster, and
+stores Secret `neon-backup-r2` the way `make oci-secrets` does: through files
+in a private temp dir, never argv. It replaces an existing one; the next run
+uses it. `oci-backup-deploy` checks that both Secrets hold their keys, then
+applies [infra/oci/neon-backup.yaml](../../../infra/oci/neon-backup.yaml)
+with the pinned images and the `.env.oci` values substituted;
+`make oci-backup-template` prints the same render without a cluster.
+
+`oci-backup-run` starts one Job from the CronJob, waits for it and prints its
+log, which must end with
+`neon-backup: uploaded neon/neon-<timestamp>.pgdump.age (<n> bytes) in <s>s`.
+This is the one extra wake of the Neon compute. `oci-backup-status` shows the
+schedule, the last scheduled and last successful times, the recent Jobs and
+the R2 Secret's key names.
+
+`make oci-down` deletes the namespace, the CronJob and `neon-backup-r2` with
+it; rerun `oci-backup-secret` and `oci-backup-deploy` after the next deploy.
+
+#### Restore drill
+
+```bash
+make oci-backup-restore-drill
+```
+
+It needs docker, rclone, age 1.3 or later and a signed-in 1Password CLI. It
+lists `neon/` with the read-only token from `OCI_BACKUP_OP_R2_READ_ITEM`,
+downloads the newest dump (`OCI_BACKUP_DRILL_OBJECT=<name>` picks another),
+reads the age key with `op read` into its own memory, and pipes the
+decrypted archive into a throwaway Postgres container of the major version
+the dump was taken from, with no network. It then prints the row count of
+every table and the applied migrations, names any migration in this checkout
+the dump predates, and ends with the time taken per phase. It refuses a
+`DOCKER_HOST` or docker context that is not this machine, calls no kubectl,
+and takes no database URL, so it cannot restore into production.
+
+The pinned postgres image restores into a server of its own major. A dump
+from Neon Postgres 17 restores into `postgres:17-alpine`, by tag. The drill
+refuses a dump from 16 or older, because the pinned `pg_restore` writes SQL
+those servers reject. A dump from a newer major means
+`NEON_BACKUP_PG_IMAGE_TAG` is behind, and the nightly `pg_dump` fails with
+`server version mismatch` before then. The drill checks `DOCKER_HOST` and
+the docker context (`DOCKER_CONTEXT` or the current one), and both must be
+this machine.
+
+Run the drill after the first backup and after every bump of
+`NEON_BACKUP_PG_IMAGE_TAG` or `AGE_VERSION`, and write the total time down:
+it is the restore part of the recovery time in
+[Recovery](#database-lost-restore-into-a-new-neon-project). Against a local
+stand-in for R2 and a seeded database of about 5,000 rows (a 175 KB dump)
+the drill takes about 3 seconds, the same on a Postgres 17 or 18 source;
+the size of a Neon Free database (0.5 GB at most) keeps it within minutes.
+
+#### Alerts (for the Grafana alert slice)
+
+The alert follows the latest run: it fires when the CronJob's last success is
+more than 26 hours old (a night plus slack) and clears at the next success.
+Failed Jobs are not a condition of their own, because kube-state-metrics keeps
+reporting the three the CronJob retains after a later run succeeds. Suggested
+rule, not built here:
+
+```promql
+time() - kube_cronjob_status_last_successful_time{namespace="sre-simulator", cronjob="neon-backup"} > 26 * 3600
+```
+
+The metric is in the kube-state-metrics allowlist of
+[helm/k8s-monitoring/values-oci.yaml](../../../helm/k8s-monitoring/values-oci.yaml)
+([step 8](#8-ship-metrics-and-logs-to-grafana-cloud)), which also watches
+CronJobs. It has no series until the first success, so start the alert after
+`make oci-backup-run`. The same signal from the pod logs, which step 8 ships for
+the app namespace:
+
+```logql
+absent_over_time({namespace="sre-simulator", container="dump"} |= "neon-backup: uploaded" [26h])
+```
+
 ## Profile and runtime auth
 
 `helm/sre-simulator/values-oci.yaml` deploys the backend on Neon Postgres
@@ -528,15 +736,22 @@ answer 403 `github_required`.
 | `OCI_MAINTENANCE_LEAD_SECONDS` | no | Wait between switching the banner on and `helm upgrade`; default 45, `0` skips it |
 | `OCI_GRAFANA_PROM_URL`, `OCI_GRAFANA_LOKI_URL` | for `oci-observability-deploy` | The Grafana Cloud stack's Prometheus remote-write and Loki push URLs; `https://` |
 | `OCI_GRAFANA_PROM_USER`, `OCI_GRAFANA_LOKI_USER` | for `oci-observability-deploy` | The numeric user (instance ID) of each |
+| `OCI_BACKUP_R2_ACCOUNT_ID` | backups | Cloudflare account ID; the R2 endpoint is `https://<id>.r2.cloudflarestorage.com` |
+| `OCI_BACKUP_R2_BUCKET` | backups | R2 bucket for the nightly dumps, under prefix `neon/` |
+| `OCI_BACKUP_R2_ENDPOINT` | no | Overrides the endpoint, for an EU jurisdiction bucket |
+| `OCI_BACKUP_AGE_RECIPIENT` | backups | age public key every dump is encrypted to |
+| `OCI_BACKUP_OP_AGE_KEY` | drill | `op://` reference to the age private key |
+| `OCI_BACKUP_OP_R2_READ_ITEM` | drill | `op://vault/item` of the read-only R2 key pair (fields `access-key-id`, `secret-access-key`) |
+| `OCI_BACKUP_DRILL_OBJECT` | no | Dump the drill restores instead of the newest, e.g. `neon-20261213T031700Z.pgdump.age` |
 
 [.env.oci.example](../../../.env.oci.example) lists every key above except
-the per-run switches `TAG`, `OCI_SKIP_PUBLIC_PROBE`, `OCI_SECRETS_REPLACE` and
-`OCI_MAINTENANCE_*`;
+the per-run switches `TAG`, `OCI_SKIP_PUBLIC_PROBE`, `OCI_SECRETS_REPLACE`,
+`OCI_MAINTENANCE_*` and `OCI_BACKUP_DRILL_OBJECT`;
 any other key in `.env.oci` is refused, and a malformed line is refused by
 number. `.env.oci` is gitignored. make reads it as `KEY=VALUE` data only when
 `oci-secrets`, `oci-deploy`, `oci-refresh`, `oci-down`, `oci-dns-check`,
-`oci-status`, `oci-maintenance-on`/`-off` or an `oci-observability-*` target
-runs, and binds its values to those targets alone: a typo in it
+`oci-status`, `oci-maintenance-on`/`-off`, or an `oci-observability-*` or
+`oci-backup-*` target runs, and binds its values to those targets alone: a typo in it
 never blocks `oci-infra-*`, and `make azure-prod-deploy oci-status` still
 hands Azure its own `DB_SECRET_NAME`. Precedence, highest first: the command
 line, the environment, `.env.oci` (`OCI_ENV_FILE=` points elsewhere), then
@@ -636,6 +851,12 @@ order.
 | `make oci-observability-template` | Renders that release locally, with placeholders when `.env.oci` has no endpoints; no cluster |
 | `make oci-observability-status` | Shows the release, the `monitoring` pods and the token Secret's key names |
 | `make oci-observability-down` | Asks for the release name, then uninstalls it; the Secret and namespace stay |
+| `make oci-backup-secret` | Reads the R2 Access Key ID and Secret Access Key from stdin (one per line) or a no-echo prompt, checks their shape, creates or replaces Secret `neon-backup-r2` |
+| `make oci-backup-deploy` | Checks the `.env.oci` inputs and both Secrets, then applies the nightly backup CronJob with the pinned images |
+| `make oci-backup-template` | Prints that CronJob as `oci-backup-deploy` would apply it, without a cluster |
+| `make oci-backup-run` | Starts one Job from the CronJob now, waits for it and prints its log |
+| `make oci-backup-status` | Shows the schedule, last scheduled and last successful run, recent Jobs and the R2 Secret's key names |
+| `make oci-backup-restore-drill` | Downloads the newest dump, decrypts it with the age key from 1Password, restores it into a throwaway local container and prints row counts, migrations and the time taken. Local Docker only, never the cluster |
 
 The box is aarch64: a tag whose manifest has no `linux/arm64` entry is refused
 before Helm, because it would otherwise crashloop with `exec format error`.
@@ -675,3 +896,65 @@ before Helm, because it would otherwise crashloop with `exec format error`.
 - **Maintenance banner still up after a failed deploy**: expected; it clears
   at the time the deploy printed. Once the site is healthy,
   `make oci-maintenance-off`.
+- **Backup Job failed**: `make oci-backup-status`, then
+  `kubectl -n sre-simulator logs job/<name> --all-containers`.
+  `sha256 mismatch` in the `tools` container: `AGE_VERSION` moved without
+  `AGE_LINUX_ARM64_SHA256` (`bash scripts/check-age-release-digest.sh` prints
+  the right one). `server version mismatch` from `pg_dump`: Neon runs a newer
+  major than `NEON_BACKUP_PG_IMAGE_TAG`; bump it. `403` or `SignatureDoesNotMatch`
+  from rclone: the token or its bucket scope; create a new one and rerun
+  `make oci-backup-secret`. Then `make oci-backup-run`.
+- **Data changed by mistake, minutes or hours ago**: Neon's restore window
+  first ([step 9](#9-back-up-the-database)); the R2 dumps are a night apart.
+
+### Database lost: restore into a new Neon project
+
+For a deleted Neon project or a lost Neon account. The cluster is untouched
+and only needs the new connection string.
+
+1. `make oci-backup-restore-drill`. It proves the newest dump decrypts and
+   restores, and prints its object name, database name and server major.
+2. Create a Neon project with that Postgres major or a newer one, and in it a
+   database with that name. Copy both connection strings: the direct one
+   (Connection pooling off) for the restore, the pooled one (host contains
+   `-pooler`) for the app.
+3. Restore. The R2 keys and the age key come from 1Password into the
+   environment or a pipe; the Neon URL is typed without echo and reaches
+   `pg_restore` only inside the container:
+
+   The endpoint is the one the job uploads to, read from its render, so an
+   `OCI_BACKUP_R2_ENDPOINT` override in `.env.oci` (an EU-jurisdiction
+   bucket) applies here too:
+
+   ```bash
+   obj=neon-<timestamp>.pgdump.age   # the name the drill printed
+   endpoint=$(make -s oci-backup-template \
+     | sed -n '/name: RCLONE_CONFIG_R2_ENDPOINT/{n;s/.*value: "\(.*\)"/\1/p;}')
+   dir=$(mktemp -d) && chmod 700 "$dir"
+   RCLONE_CONFIG=/dev/null RCLONE_CONFIG_R2_TYPE=s3 RCLONE_CONFIG_R2_PROVIDER=Cloudflare \
+   RCLONE_CONFIG_R2_ENDPOINT="$endpoint" \
+   RCLONE_CONFIG_R2_ACCESS_KEY_ID="$(op read op://<vault>/neon-backup-r2-read/access-key-id)" \
+   RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$(op read op://<vault>/neon-backup-r2-read/secret-access-key)" \
+     rclone copyto "r2:<bucket>/neon/$obj" "$dir/$obj"
+   read -rs NEON_DIRECT_URL && export NEON_DIRECT_URL
+   age --decrypt --identity <(op read op://<vault>/neon-backup-age/password) "$dir/$obj" \
+     | docker run --rm -i -e NEON_DIRECT_URL \
+         "docker.io/library/postgres:$(sed -n 's/^NEON_BACKUP_PG_IMAGE_TAG=//p' versions.env)" \
+         sh -c 'pg_restore --no-owner --no-privileges --exit-on-error -d "$NEON_DIRECT_URL"'
+   unset NEON_DIRECT_URL
+   ```
+
+   Then delete `$dir`.
+4. Point the app at it: `make oci-secrets OCI_SECRETS_REPLACE=neon-db` with
+   the new **pooled** URL. It replaces Secret `neon-db` and restarts the
+   backend, whose startup applies any migration the dump predates.
+5. `make oci-refresh`, which must end with `Probe status: 200`, then play one
+   game. The backup CronJob reads the same Secret, so the next night dumps
+   the new project; `make oci-backup-run` confirms it now.
+
+Recovery time: the drill's total (download plus restore) plus about 5 minutes
+to create the project, about 5 for `oci-secrets` and `oci-refresh`, and the
+time to notice. For a Neon Free database of at most 0.5 GB the expected total
+is **15 to 30 minutes once someone is at the keyboard**; the data lost is at
+most the day since the last nightly dump (RPO 24 hours). These are the inputs
+for the hosting fallback plan.

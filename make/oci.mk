@@ -21,8 +21,10 @@
 OCI_ENV_FILE ?= .env.oci
 override OCI_OBSERVABILITY_GOALS := oci-observability-secret oci-observability-deploy \
   oci-observability-template oci-observability-status oci-observability-down
+override OCI_BACKUP_GOALS := oci-backup-secret oci-backup-deploy oci-backup-template oci-backup-run \
+  oci-backup-status oci-backup-restore-drill
 override OCI_ENV_GOALS := oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status \
-  oci-maintenance-on oci-maintenance-off $(OCI_OBSERVABILITY_GOALS)
+  oci-maintenance-on oci-maintenance-off $(OCI_OBSERVABILITY_GOALS) $(OCI_BACKUP_GOALS)
 # `\#` stays a backslash inside a function call from GNU make 4.3 on, and `#`
 # starts a comment there before it; a variable holding `#` works in both.
 override OCI_HASH := \#
@@ -109,6 +111,17 @@ OCI_GRAFANA_PROM_USER ?=
 OCI_GRAFANA_LOKI_URL ?=
 OCI_GRAFANA_LOKI_USER ?=
 
+# Nightly Neon dump to Cloudflare R2 (oci-backup-*). Not secret, but specific
+# to the owner's accounts, so they live in .env.oci; scripts/oci-backup.sh
+# checks each one. The R2 key pair is not among them: oci-backup-secret reads
+# it from stdin, and the drill reads its own from 1Password.
+OCI_BACKUP_R2_ACCOUNT_ID ?=
+OCI_BACKUP_R2_BUCKET ?=
+OCI_BACKUP_R2_ENDPOINT ?=
+OCI_BACKUP_AGE_RECIPIENT ?=
+OCI_BACKUP_OP_AGE_KEY ?=
+OCI_BACKUP_OP_R2_READ_ITEM ?=
+
 # Maintenance banner around oci-deploy / oci-refresh; see scripts/oci-deploy.sh.
 # Empty means the defaults there: on, 15 minutes, a 45-second lead.
 OCI_MAINTENANCE_BANNER ?=
@@ -118,12 +131,14 @@ OCI_MAINTENANCE_LEAD_SECONDS ?=
 
 export OCI_EDGE OCI_INGRESS_HOST OCI_PUBLIC_IP OCI_SKIP_PUBLIC_PROBE OCI_SECRETS_REPLACE
 export OCI_MAINTENANCE_BANNER OCI_MAINTENANCE_MINUTES OCI_MAINTENANCE_MESSAGE OCI_MAINTENANCE_LEAD_SECONDS
+export OCI_BACKUP_R2_ACCOUNT_ID OCI_BACKUP_R2_BUCKET OCI_BACKUP_R2_ENDPOINT OCI_BACKUP_AGE_RECIPIENT \
+  OCI_BACKUP_OP_AGE_KEY OCI_BACKUP_OP_R2_READ_ITEM
 export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQUIRED_PLATFORM OCI_KUBE_API_SERVER OCI_KUBE_CONTEXT
 export OCI_GRAFANA_PROM_URL OCI_GRAFANA_PROM_USER OCI_GRAFANA_LOKI_URL OCI_GRAFANA_LOKI_USER
 export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_SECRET_KEY OCI_OPENROUTER_MODEL OCI_AUTH_SECRET_NAME OCI_OPENROUTER_MODEL_CHAT OCI_OPENROUTER_MODEL_COMMAND OCI_OPENROUTER_MODEL_SCENARIO OCI_OPENROUTER_MODEL_PROBE
 
 .PHONY: oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status oci-maintenance-on \
-        oci-maintenance-off $(OCI_OBSERVABILITY_GOALS) \
+        oci-maintenance-off $(OCI_OBSERVABILITY_GOALS) $(OCI_BACKUP_GOALS) \
         oci-infra-init oci-infra-reinit oci-infra-plan oci-infra-rebuild oci-infra-apply oci-infra-destroy \
         oci-infra-state-backup oci-infra-migrate-state oci-infra-lock-probe \
         oci-infra-output oci-ssh oci-kubeconfig
@@ -305,6 +320,29 @@ oci-observability-status: ## Show the k8s-monitoring release, its pods and the t
 
 oci-observability-down: ## Uninstall k8s-monitoring (REQUIRES CONFIRMATION – type the release name)
 	@bash scripts/oci-observability.sh down
+
+# ──────────────────────────────────────────────
+# Backups: a nightly CronJob dumps the Neon database, encrypts it with age
+# and uploads it to Cloudflare R2. scripts/oci-backup.sh does the work; the
+# steps are in docs/operations/oci/README.md, step 9.
+# ──────────────────────────────────────────────
+oci-backup-secret: ## Store the R2 key pair from stdin, ID then secret ({ op read ...; op read ...; } | make oci-backup-secret)
+	@bash scripts/oci-backup.sh secret
+
+oci-backup-deploy: ## Apply the nightly Neon-to-R2 backup CronJob with the inputs from .env.oci
+	@bash scripts/oci-backup.sh deploy
+
+oci-backup-template: ## Render the backup CronJob locally (no cluster), to read or diff before a deploy
+	@bash scripts/oci-backup.sh template
+
+oci-backup-run: ## Run one backup now, as a Job from the CronJob, and print its log
+	@bash scripts/oci-backup.sh run
+
+oci-backup-status: ## Show the backup CronJob, its last success, recent Jobs and the R2 Secret's key names
+	@bash scripts/oci-backup.sh status
+
+oci-backup-restore-drill: ## Restore the latest dump into a throwaway local Postgres and time it (never production)
+	@bash scripts/oci-backup.sh restore-drill
 
 # ──────────────────────────────────────────────
 # Terraform root infra/oci: a separate root from the Azure one, with its own
