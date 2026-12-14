@@ -219,6 +219,35 @@ describe('usage exporter', () => {
     assert.equal(linearForecast(6, new Date('2026-11-16T00:00:00Z')), 12);
   });
 
+  test('a non-JSON 200 logs status and size, never the body', async () => {
+    const leaky = `<html>${TOKENS['github-token']} echoed back</html>`;
+    const server = http.createServer((_, res) => res.writeHead(200, { 'Content-Type': 'text/html' }).end(leaky));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { metrics, logs } = await run(config({ USAGE_OPENROUTER_API_URL: `http://127.0.0.1:${server.address().port}` }));
+      assert.equal(metrics['usage_exporter_source_up{source="openrouter"}'], 0);
+      const line = logs.find((l) => l.startsWith('source=openrouter'));
+      assert.match(line, /reason="HTTP 200 from \/key: not JSON \(\d+ bytes\)"/);
+      assert.equal(logs.join('\n').includes('echoed'), false, 'no body text in the log');
+      assert.equal(logs.join('\n').includes(TOKENS['github-token']), false);
+    } finally {
+      server.close();
+    }
+  });
+
+  test('a token without USAGE_GITHUB_USER disables GitHub with one warning, no error', async () => {
+    const cfg = config({ USAGE_GITHUB_USER: '' });
+    const state = createState();
+    const first = await run(cfg, state);
+    const second = await run(cfg, state);
+    assert.equal(second.metrics['usage_exporter_source_enabled{source="github"}'], 0);
+    assert.equal(second.metrics['usage_exporter_source_errors_total{source="github"}'], 0);
+    assert.equal(requests.some((r) => r.url.startsWith('/gh/')), false);
+    const warnings = [...first.logs, ...second.logs].filter((l) => l.includes('USAGE_GITHUB_USER is empty'));
+    assert.equal(warnings.length, 1, 'warned once, not on every refresh');
+    assert.equal(second.metrics['usage_exporter_source_up{source="openrouter"}'], 1);
+  });
+
   test('refresh interval below a minute is refused', () => {
     assert.throws(() => loadConfig({ USAGE_REFRESH_SECONDS: '5' }), /at least 60/);
   });

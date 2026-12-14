@@ -821,12 +821,19 @@ min(usage_openrouter_limit_remaining_usd{cluster="sre-simulator-oci"}) < 1
 min(usage_openrouter_free_model_requests{cluster="sre-simulator-oci", kind="remaining"}) < 100
 ```
 
-No data: a source that stopped succeeding, and the exporter gone altogether.
+No data: a source that stopped succeeding, an enabled source that has never
+succeeded since the pod started (so it has no last-success series at all), and
+the exporter gone altogether.
 
 ```promql
 time() - max by (source) (usage_exporter_source_last_success_timestamp_seconds{cluster="sre-simulator-oci"}) > 3 * 3600
+max by (source) (usage_exporter_source_enabled{cluster="sre-simulator-oci"} == 1)
+  unless on (source) max by (source) (usage_exporter_source_last_success_timestamp_seconds{cluster="sre-simulator-oci"})
 absent(usage_exporter_refresh_interval_seconds{cluster="sre-simulator-oci"})
 ```
+
+Give the second rule a `for:` longer than one poll (say 2h), so a pod that has
+just started is not reported before its first poll.
 
 GitHub's usage report is not real-time and a month's first days carry little
 data, so the forecast swings early on; give the forecast rule a `for:` of a

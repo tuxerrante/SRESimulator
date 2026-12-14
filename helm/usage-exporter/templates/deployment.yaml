@@ -32,6 +32,9 @@ spec:
         # The node image's unprivileged `node` user.
         runAsUser: 1000
         runAsGroup: 1000
+        # Projected Secret files are owned by root; fsGroup gives them group
+        # 1000 so the 0440 mode below lets the exporter read them.
+        fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -89,7 +92,7 @@ spec:
         # exporter reads them on every poll, so a rotation needs no restart.
         - name: credentials
           projected:
-            defaultMode: 0400
+            defaultMode: 0440
             sources:
               - secret:
                   name: {{ .Values.github.secretName | quote }}

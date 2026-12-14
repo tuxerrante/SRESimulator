@@ -53,8 +53,8 @@ async function readCredential(dir, name) {
 }
 
 class HttpError extends Error {
-  constructor(status, url) {
-    super(`HTTP ${status} from ${new URL(url).pathname}`);
+  constructor(status, url, detail = '') {
+    super(`HTTP ${status} from ${new URL(url).pathname}${detail}`);
     this.status = status;
   }
 }
@@ -70,7 +70,14 @@ async function getJson(url, headers) {
     await res.arrayBuffer().catch(() => {});
     throw new HttpError(res.status, url);
   }
-  return res.json();
+  // Parsed here rather than with res.json(): a SyntaxError message quotes the
+  // body, which may echo request details, so only status and size are kept.
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new HttpError(res.status, url, `: not JSON (${Buffer.byteLength(text)} bytes)`);
+  }
 }
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
@@ -109,7 +116,6 @@ async function listPublicRepos(cfg, headers) {
 }
 
 export async function collectGithub(cfg, token, now) {
-  if (!cfg.user) throw new Error('USAGE_GITHUB_USER is empty');
   const headers = {
     Accept: 'application/vnd.github+json',
     Authorization: `Bearer ${token}`,
@@ -245,15 +251,22 @@ export async function collectOpenrouter(cfg, key) {
 
 // --- state and rendering ----------------------------------------------------
 
+// missing(cfg) names an input the source needs besides its credential; while
+// one is missing the source is off and warned about once, not polled.
 export const SOURCES = [
-  { name: 'github', credential: 'github-token', collect: (c, k, now) => collectGithub(c.github, k, now) },
+  {
+    name: 'github',
+    credential: 'github-token',
+    missing: (c) => (c.github.user ? '' : 'USAGE_GITHUB_USER is empty'),
+    collect: (c, k, now) => collectGithub(c.github, k, now),
+  },
   { name: 'openrouter', credential: 'openrouter-api-key', collect: (c, k) => collectOpenrouter(c.openrouter, k) },
 ];
 
 export function createState() {
   const state = new Map();
   for (const s of SOURCES) {
-    state.set(s.name, { enabled: false, up: 0, lastSuccess: undefined, errors: 0, samples: [] });
+    state.set(s.name, { enabled: false, up: 0, lastSuccess: undefined, errors: 0, samples: [], warned: '' });
   }
   return state;
 }
@@ -269,7 +282,12 @@ export async function refresh(cfg, state, now = new Date(), log = console.log) {
         credential = '';
         log(`source=${source.name} result=error reason="cannot read credential: ${err.code ?? 'unknown'}"`);
       }
-      st.enabled = credential !== '';
+      const missing = credential !== '' && source.missing ? source.missing(cfg) : '';
+      if (missing && st.warned !== missing) {
+        log(`source=${source.name} result=disabled reason="${missing}"`);
+      }
+      st.warned = missing;
+      st.enabled = credential !== '' && !missing;
       if (!st.enabled) {
         st.up = 0;
         st.samples = [];

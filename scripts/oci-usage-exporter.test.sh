@@ -22,6 +22,8 @@ assert_not_contains() {
   if grep -Fq -- "$1" "$2"; then fail "did not expect '$1' in $2"; fi
 }
 
+# The real helm, for the chart render check; the fake below shadows it.
+REAL_HELM="$(command -v helm)"
 BIN="$TMP_DIR/bin"
 mkdir -p "$BIN"
 
@@ -184,6 +186,18 @@ assert_contains 'secretName: "openrouter"' "$FAKE_HELM_VALUES"
 assert_contains 'secretKey: "api-key"' "$FAKE_HELM_VALUES"
 assert_not_contains "--set" "$FAKE_HELM_LOG"
 [ ! -s "$FAKE_LOG" ] || fail "template must not call kubectl: $(cat "$FAKE_LOG")"
+
+# --- chart: uid 1000 can read the projected Secret files ----------------------
+# They are root-owned; fsGroup 1000 plus a group-readable mode is what lets the
+# non-root exporter open them.
+rendered="$("$REAL_HELM" template usage-exporter "$ROOT_DIR/helm/usage-exporter" --set image.tag=t)"
+[ "$(yq 'select(.kind == "Deployment") | .spec.template.spec.securityContext.fsGroup' <<<"$rendered")" = 1000 ] ||
+  fail "the pod must set fsGroup 1000"
+[ "$(yq 'select(.kind == "Deployment") | .spec.template.spec.securityContext.runAsUser' <<<"$rendered")" = 1000 ] ||
+  fail "the pod must run as uid 1000"
+mode="$(yq 'select(.kind == "Deployment") | .spec.template.spec.volumes[] | select(.name == "credentials") | .projected.defaultMode' <<<"$rendered")"
+[ $((mode & 040)) -ne 0 ] || fail "the credential files must be group-readable, got mode $mode"
+[ $((mode & 004)) -eq 0 ] || fail "the credential files must not be world-readable, got mode $mode"
 
 # --- deploy: inputs are validated before the cluster -------------------------
 for case in \
