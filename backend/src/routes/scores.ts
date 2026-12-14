@@ -9,32 +9,14 @@ import {
   type PlatformId,
 } from "../../../shared/types/platform";
 import type { LeaderboardEntry } from "../../../shared/types/leaderboard";
-import {
-  MAX_SCORE_PER_DIMENSION,
-  MAX_TOTAL_SCORE,
-  type Score,
-  scoreToGrade,
-} from "../../../shared/types/scoring";
+import { computeScore, scoreToGrade } from "../../../shared/types/scoring";
 
 export const scoresRouter = Router();
 const PERSISTENT_LEADERBOARD_ENABLED = process.env.PERSISTENT_LEADERBOARD_ENABLED === "true";
 
 const VALID_DIFFICULTIES: Difficulty[] = ["easy", "medium", "hard"];
-const SCORE_DIMENSIONS = [
-  "efficiency",
-  "safety",
-  "documentation",
-  "accuracy",
-] as const;
-type ScoreDimension = (typeof SCORE_DIMENSIONS)[number];
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-const isBoundedScoreValue = (value: number, max: number): boolean =>
-  Number.isFinite(value) && value >= 0 && value <= max;
-
-function isScoreDimension(value: unknown): value is ScoreDimension {
-  return typeof value === "string" && SCORE_DIMENSIONS.includes(value as ScoreDimension);
-}
 
 function parsePlatformQuery(value: unknown): PlatformId | null {
   if (typeof value !== "string") {
@@ -43,55 +25,6 @@ function parsePlatformQuery(value: unknown): PlatformId | null {
   return PLATFORM_IDS.includes(value as PlatformId)
     ? (value as PlatformId)
     : null;
-}
-
-function calculateScoreFromEvents(rawEvents: unknown): Score | null {
-  if (!Array.isArray(rawEvents)) {
-    return null;
-  }
-
-  const score: Score = {
-    efficiency: 0,
-    safety: 0,
-    documentation: 0,
-    accuracy: 0,
-    total: 0,
-  };
-
-  for (const rawEvent of rawEvents) {
-    if (!isRecord(rawEvent)) {
-      continue;
-    }
-    const type = rawEvent.type;
-    const dimension = rawEvent.dimension;
-    const points = rawEvent.points;
-    if (
-      (type !== "bonus" && type !== "penalty") ||
-      !isScoreDimension(dimension) ||
-      typeof points !== "number" ||
-      // Points are whole numbers by design (score markers are parsed with
-      // parseInt, built-in bonuses are integers) and every score column is
-      // INTEGER. A fraction can only come from a hand-built request, so it
-      // is ignored like a negative value rather than stored or rounded.
-      !Number.isInteger(points) ||
-      points < 0
-    ) {
-      continue;
-    }
-    const delta = type === "bonus" ? points : -points;
-    score[dimension] = Math.max(
-      0,
-      Math.min(MAX_SCORE_PER_DIMENSION, score[dimension] + delta),
-    );
-  }
-
-  score.total =
-    score.efficiency + score.safety + score.documentation + score.accuracy;
-  if (!isBoundedScoreValue(score.total, MAX_TOTAL_SCORE)) {
-    return null;
-  }
-
-  return score;
 }
 
 scoresRouter.get("/", async (req: Request, res: Response) => {
@@ -214,11 +147,11 @@ scoresRouter.post("/", async (req: Request, res: Response) => {
       return;
     }
 
-    const score = calculateScoreFromEvents(gameplayRecord.scoringEvents);
-    if (!score) {
+    if (!Array.isArray(gameplayRecord.scoringEvents)) {
       res.status(409).json({ error: "Completion telemetry has invalid scoring data" });
       return;
     }
+    const score = computeScore(gameplayRecord.scoringEvents);
     const commandCount = Number.isFinite(gameplayRecord.commandCount)
       ? Math.max(0, Math.trunc(gameplayRecord.commandCount ?? 0))
       : (gameplayRecord.commandsExecuted?.length ?? 0);

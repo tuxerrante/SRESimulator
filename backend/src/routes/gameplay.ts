@@ -6,8 +6,17 @@ import { getScenarioRateLimitKey, gameplayTelemetryRateLimit } from "../lib/rate
 import { matchesSharedSecret } from "../lib/shared-secret";
 import { getSessionIdleTimeoutMs } from "../lib/session-limits";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
-import type { GameplayLifecycleState } from "../../../shared/types/gameplay";
+import {
+  validateTelemetryCommands,
+  type GameplayLifecycleState,
+} from "../../../shared/types/gameplay";
 import { PLATFORM_IDS, type PlatformId } from "../../../shared/types/platform";
+import {
+  computeScore,
+  scoreToGrade,
+  validateScoringEvents,
+  type TelemetryFieldError,
+} from "../../../shared/types/scoring";
 
 export const gameplayRouter = Router();
 
@@ -15,10 +24,6 @@ const GAMEPLAY_ADMIN_TOKEN_HEADER = "x-gameplay-admin-token";
 const GAMEPLAY_ADMIN_VARY_HEADERS = "Authorization, X-Gameplay-Admin-Token";
 const GAMEPLAY_ADMIN_AUTH_KEY = "auth";
 const GAMEPLAY_ADMIN_ANON_KEY = "anon";
-const MAX_COMMANDS = 50;
-const MAX_COMMAND_LENGTH = 200;
-const MAX_SCORING_EVENTS = 50;
-const MAX_SCORING_EVENTS_JSON_LENGTH = 2000;
 const MAX_METADATA_KEYS = 20;
 const MAX_METADATA_JSON_LENGTH = 2000;
 const DANGEROUS_METADATA_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -39,8 +44,6 @@ interface GameplayEventBody {
   scoringEvents?: unknown;
   chatMessageCount?: unknown;
   durationMs?: unknown;
-  scoreTotal?: unknown;
-  grade?: unknown;
   metadata?: unknown;
 }
 
@@ -67,35 +70,12 @@ function sanitizeNumber(value: unknown): number | undefined {
   return Math.max(0, Math.round(parsed));
 }
 
-function sanitizeCommands(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .slice(0, MAX_COMMANDS)
-    .filter((item): item is string => typeof item === "string")
-    .map((item) => item.trim())
-    .map((item) => item.slice(0, MAX_COMMAND_LENGTH))
-    .filter(Boolean);
-}
-
-function sanitizeScoringEvents(value: unknown): unknown[] {
-  if (!Array.isArray(value)) return [];
-  const events = value
-    .slice(0, MAX_SCORING_EVENTS)
-    .filter((item) => typeof item === "object" && item !== null);
-
-  const sanitized: unknown[] = [];
-  let totalLength = 2;
-
-  for (const event of events) {
-    const serialized = JSON.stringify(event);
-    if (!serialized) continue;
-    const nextLength = totalLength + serialized.length + (sanitized.length > 0 ? 1 : 0);
-    if (nextLength > MAX_SCORING_EVENTS_JSON_LENGTH) break;
-    sanitized.push(event);
-    totalLength = nextLength;
-  }
-
-  return sanitized;
+function rejectInvalidField(res: Response, error: TelemetryFieldError): void {
+  res.status(400).json({
+    error: error.message,
+    code: error.code === "too_many" ? "too_many" : "invalid_request",
+    fields: [error],
+  });
 }
 
 function sanitizeMetadata(value: unknown): Record<string, unknown> {
@@ -194,6 +174,25 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
       return;
     }
 
+    // Omitted means none yet; anything else, null included, must pass as a
+    // whole. The leaderboard replays the event list, so a cut or emptied
+    // list would cost the player points they earned, and lifecycle dedup
+    // would then refuse the corrected retry.
+    const scoring = validateScoringEvents(
+      body.scoringEvents === undefined ? [] : body.scoringEvents,
+    );
+    if (!scoring.ok) {
+      rejectInvalidField(res, scoring.error);
+      return;
+    }
+    const commands = validateTelemetryCommands(
+      body.commandsExecuted === undefined ? [] : body.commandsExecuted,
+    );
+    if (!commands.ok) {
+      rejectInvalidField(res, commands.error);
+      return;
+    }
+
     // Read past the idle timeout (the hard TTL still applies) so an idle
     // session can still have its recorded completion acknowledged below: the
     // score screen waits for that ack before it submits, and scoring is
@@ -228,6 +227,10 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
       return;
     }
 
+    const completed = body.lifecycleState === "completed";
+    // Derived from the events, never taken from the client.
+    const scoreTotal = completed ? computeScore(scoring.events).total : undefined;
+
     await getMetricsStore().recordGameplay({
       sessionToken: body.sessionToken,
       platform: session.platform,
@@ -239,13 +242,13 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
       scenarioTitle: session.scenarioTitle,
       lifecycleState: body.lifecycleState,
       commandCount: sanitizeNumber(body.commandCount),
-      commandsExecuted: sanitizeCommands(body.commandsExecuted),
-      scoringEvents: sanitizeScoringEvents(body.scoringEvents),
+      commandsExecuted: commands.commands,
+      scoringEvents: scoring.events,
       chatMessageCount: sanitizeNumber(body.chatMessageCount),
       durationMs: sanitizeNumber(body.durationMs),
-      scoreTotal: sanitizeNumber(body.scoreTotal),
-      grade: sanitizeString(body.grade, 5),
-      completed: body.lifecycleState === "completed",
+      scoreTotal,
+      grade: scoreTotal === undefined ? undefined : scoreToGrade(scoreTotal),
+      completed,
       metadata: sanitizeMetadata(body.metadata),
     });
 

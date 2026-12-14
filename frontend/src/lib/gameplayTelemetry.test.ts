@@ -10,7 +10,7 @@ import {
   shouldSendAbandonmentEvent,
 } from "./gameplayTelemetry";
 import type { GameStatus, Scenario } from "@shared/types/game";
-import type { Score, ScoringEvent } from "@shared/types/scoring";
+import { MAX_SCORING_EVENTS, type Score, type ScoringEvent } from "@shared/types/scoring";
 import type { TerminalEntry } from "@shared/types/terminal";
 import type { InvestigationPhase } from "@shared/types/chat";
 
@@ -130,11 +130,12 @@ describe("buildGameplayTelemetryPayload", () => {
       commandCount: 1,
       chatMessageCount: 2,
       durationMs: 10_000,
-      scoreTotal: 84,
-      grade: "B",
       commandsExecuted: ["oc get nodes"],
       scoringEvents: state.scoringEvents,
     });
+    // The server derives the total and grade from the events.
+    expect(payload).not.toHaveProperty("scoreTotal");
+    expect(payload).not.toHaveProperty("grade");
     expect(payload.metadata).toMatchObject({
       currentPhase: "facts",
       phaseHistory: ["reading", "context", "facts"],
@@ -150,8 +151,8 @@ describe("buildGameplayTelemetryPayload", () => {
     const payload = buildGameplayTelemetryPayload(state, "started", 2_500);
 
     expect(payload.lifecycleState).toBe("started");
-    expect(payload.scoreTotal).toBeUndefined();
-    expect(payload.grade).toBeUndefined();
+    expect(payload).not.toHaveProperty("scoreTotal");
+    expect(payload).not.toHaveProperty("grade");
     expect(payload.durationMs).toBe(1_500);
   });
 
@@ -257,6 +258,40 @@ describe("sendGameplayTelemetryEvent", () => {
 
     expect(sendBeacon).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not send scoring events the server would reject", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    const sendBeacon = vi.fn().mockReturnValue(true);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    Object.defineProperty(globalThis, "fetch", {
+      value: fetchMock,
+      configurable: true,
+    });
+    Object.defineProperty(globalThis, "navigator", {
+      value: { sendBeacon },
+      configurable: true,
+    });
+
+    await expect(sendGameplayTelemetryEvent({
+      sessionToken: "session-123",
+      platform: "aro-classic",
+      lifecycleState: "completed",
+      scoringEvents: Array.from({ length: MAX_SCORING_EVENTS + 1 }, (_, index) => ({
+        type: "bonus",
+        dimension: "safety",
+        points: 1,
+        reason: "filler",
+        timestamp: index,
+      })),
+    }, { preferBeacon: false })).resolves.toBe(false);
+
+    expect(sendBeacon).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.stringContaining("invalid field"),
+      expect.objectContaining({ code: "too_many" }),
+    );
   });
 
   it("returns false when fallback fetch fails", async () => {
