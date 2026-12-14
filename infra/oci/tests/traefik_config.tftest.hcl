@@ -680,4 +680,11 @@ run "the_flushed_ruleset_is_persisted_and_the_save_is_verified" {
     condition     = can(regex("(?s)iptables -F INPUT.*nft list ruleset.*hook input.*sh /opt/k3s-install.sh server", local.cloud_init))
     error_message = "After the INPUT flush and before k3s starts, the bootstrap must check nftables input hooks for a reject or drop the flush could not reach."
   }
+
+  # The check reads only the hooked chain, so a jump or goto out of it must
+  # fail closed; otherwise a deny one chain away passes unseen.
+  assert {
+    condition     = strcontains(local.cloud_init, "input && /(^|[[:space:]])(jump|goto)[[:space:]]/ { print; next }")
+    error_message = "The nftables input-hook check must fail closed on a jump or goto to a chain it does not inspect."
+  }
 }

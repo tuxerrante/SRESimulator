@@ -202,14 +202,19 @@ write_files:
       # below -- so any reject, or any drop other than the pod-CIDR SSH rule
       # just inserted, on an input hook belongs to the image and fails the
       # boot here instead of at the first public request.
+      #
+      # Only the hooked chain's own rules are read, so a jump or goto out of
+      # it fails closed too: a deny in the chain it reaches would otherwise
+      # pass unseen, and the flushed INPUT chain has no jumps of its own.
       if command -v nft >/dev/null 2>&1; then
         input_denies="$(nft list ruleset | awk '
           /^[[:space:]]*chain / { input = 0 }
           /hook input/ { input = 1; if (/policy drop/) print; next }
+          input && /(^|[[:space:]])(jump|goto)[[:space:]]/ { print; next }
           input && /reject|drop/ && index($0, "ip saddr ${k3s_pod_cidr} tcp dport 22") == 0 { print }
         ')"
         if [ -n "$${input_denies}" ]; then
-          log "an nftables input hook still rejects or drops traffic after the iptables flush:"
+          log "an nftables input hook still rejects, drops or jumps to another chain after the iptables flush:"
           printf '%s\n' "$${input_denies}"
           log "the image ships a firewall outside iptables; remove it before k3s starts"
           exit 1

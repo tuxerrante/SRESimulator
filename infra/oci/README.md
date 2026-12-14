@@ -176,7 +176,8 @@ On 24.04 and 26.04 `iptables` is `iptables-nft`, so the flush empties the
 nftables `ip filter` table the image's rules load into. A deny shipped as a
 native nftables table would survive it, so after the flush and before k3s
 starts the bootstrap lists every nftables input hook and fails the boot on any
-reject, `policy drop` or drop other than the pod-CIDR SSH rule below.
+reject, `policy drop` or drop other than the pod-CIDR SSH rule below, and on
+any `jump` or `goto` out of the hooked chain, since it does not follow them.
 
 #### What the NSG does not cover
 

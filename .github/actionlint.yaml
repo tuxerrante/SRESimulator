@@ -1,3 +1,4 @@
+---
 # GitHub-hosted labels newer than actionlint's built-in list. They are not
 # self-hosted; this key is actionlint's only way to accept an unknown label.
 # ubuntu-26.04-arm: GA since 2026-09-17,
