@@ -279,6 +279,28 @@ podLogsViaLoki:
     }
     // END sre-simulator redaction stages
 
+# The usage exporter (helm/usage-exporter, README step 10): GitHub Actions
+# and OpenRouter usage. Discovered by its k8s.grafana.com/scrape pod
+# annotation, in the app namespace only and by its name label only, so an
+# annotation on any other pod scrapes nothing. The allowlist keeps the
+# exporter's usage_* series (about 40) plus the scrape's own `up`.
+annotationAutodiscovery:
+  enabled: true
+  collector: alloy
+  # Placeholder for the app namespace; the generated values file sets it.
+  namespaces: [sre-simulator]
+  labelSelectors:
+    app.kubernetes.io/name: usage-exporter
+  services:
+    enabled: false
+  # The exporter takes no credential. Left on, Alloy would send its own
+  # service account token to every pod it discovers here.
+  bearerToken:
+    enabled: false
+  metricsTuning:
+    includeMetrics:
+      - usage_.*
+
 # Self-reporting sends one info series a day about this chart; it is what the
 # Grafana Cloud Kubernetes app reads to show the install.
 selfReporting:

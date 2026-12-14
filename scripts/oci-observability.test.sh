@@ -220,6 +220,9 @@ assert_contains 'url: "https://prometheus-prod-0-example.grafana.net/api/prom/pu
 assert_contains "usernameFrom: '\"111111\"'" "$FAKE_HELM_VALUES"
 assert_contains "usernameFrom: '\"222222\"'" "$FAKE_HELM_VALUES"
 assert_contains 'namespaces: ["sre-sim-test", "kube-system", "monitoring"]' "$FAKE_HELM_VALUES"
+# The usage exporter is discovered in the app namespace only.
+grep -Fqx '  namespaces: ["sre-sim-test"]' <<<"$(grep -A1 -x 'annotationAutodiscovery:' "$FAKE_HELM_VALUES")" ||
+  fail "annotationAutodiscovery must be limited to the app namespace: $(cat "$FAKE_HELM_VALUES")"
 assert_contains "tag: \"${alloy_pin%@*}\"" "$FAKE_HELM_VALUES"
 assert_contains "digest: \"${alloy_pin#*@}\"" "$FAKE_HELM_VALUES"
 assert_not_contains "$TOKEN" "$FAKE_HELM_LOG"

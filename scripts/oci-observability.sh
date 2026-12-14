@@ -111,6 +111,8 @@ destinations:
       usernameFrom: '"$loki_user"'
 podLogsViaLoki:
   namespaces: ["$app_ns", "kube-system", "$OBS_NAMESPACE"]
+annotationAutodiscovery:
+  namespaces: ["$app_ns"]
 collectors:
   alloy:
     image:
