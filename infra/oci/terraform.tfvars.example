@@ -46,6 +46,7 @@ availability_domain_index = 0
 # aiops_reader_enabled = true
 # tenancy_ocid         = "ocid1.tenancy.oc1..aaaaaaaa_replace_me"
 # aiops_reader_email   = "you+aiops@example.com"
+# aiops_reader_idcs_endpoint = "https://idcs-...identity.oraclecloud.com"  # default: the Default domain
 # aiops_reader_api_public_key = <<-EOT
 #   -----BEGIN PUBLIC KEY-----
 #   ...

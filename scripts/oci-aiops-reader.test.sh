@@ -53,7 +53,7 @@ grant_re='^ +"(inspect|read) [a-z-]+ in (tenancy|\$\{local\.aiops_reader_scope\}
 while IFS= read -r grant; do
   [[ "$grant" =~ $grant_re ]] ||
     fail "reader grant is not one inspect/read on one type: $grant"
-  if grep -Eiq 'secret|vault|key|bucket|object|instance-family|console-histor|instance-agent' \
+  if grep -Eiq 'secret|vault|key|bucket|object|-family|console-histor|instance-agent|ipsec|cpe|drg|cross-connect|virtual-circuit|peering' \
       <<<"$grant"; then
     fail "reader grant names a forbidden resource type: $grant"
   fi
@@ -73,7 +73,16 @@ assert_contains 'statements     = local.aiops_reader_statements' "$READER_TF"
 # Only the public half of the key is ever an input.
 assert_not_contains 'key_file' "$READER_TF"
 assert_not_contains 'private_key' "$READER_TF"
-assert_contains 'key_value = trimspace(var.aiops_reader_api_public_key)' "$READER_TF"
+assert_contains 'key           = trimspace(var.aiops_reader_api_public_key)' "$READER_TF"
+
+# API keys are the only credential the reader user may hold.
+awk '/capabilities_user \{/,/\}/' "$READER_TF" >"$TMP_DIR/caps.tf"
+assert_contains 'can_use_api_keys                 = true' "$TMP_DIR/caps.tf"
+for cap in auth_tokens console_password customer_secret_keys db_credentials \
+    oauth2client_credentials smtp_credentials; do
+  grep -Eq "can_use_${cap} += false$" "$TMP_DIR/caps.tf" ||
+    fail "the reader user must have can_use_${cap} = false"
+done
 
 # The check runs through make, and the shell suite runs this file.
 assert_contains 'oci-aiops-reader-check:' "$ROOT_DIR/make/oci.mk"
@@ -130,8 +139,10 @@ case "$cmd" in
   "os ns get") echo fakens ;;
   "vault secret list") printf '%s\n' "${FAKE_SECRET:-}" ;;
   "compute console-history list") printf '%s\n' "${FAKE_HISTORY:-}" ;;
+  "network ip-sec-connection list") printf '%s\n' "${FAKE_IPSEC:-}" ;;
+  "network ip-sec-tunnel list") printf '%s\n' "${FAKE_TUNNEL:-}" ;;
   "iam domain list") echo Default ;;
-  "os object get"|"secrets secret-bundle get"|"compute console-history get-content") refuse ;;
+  "os object get"|"secrets secret-bundle get"|"compute console-history get-content"|"network ip-sec-psk get") refuse ;;
   *) echo '{"data": []}' ;;
 esac
 EOF
@@ -156,6 +167,8 @@ run_check() {
     OWNER_ALIAS=jdoe \
     FAKE_SECRET=ocid1.vaultsecret.oc1..aaaaaaaasecret \
     FAKE_HISTORY=ocid1.consolehistory.oc1..aaaaaaaahistory \
+    FAKE_IPSEC=ocid1.ipsecconnection.oc1..aaaaaaaaipsec \
+    FAKE_TUNNEL=ocid1.ipsectunnel.oc1..aaaaaaaatunnel \
     "$@" bash "$SCRIPT" >"$OUT" 2>&1 || rc=$?
   [ "$rc" -eq "$expected" ] || fail "expected exit $expected, got $rc: $(cat "$OUT")"
 }
@@ -166,6 +179,7 @@ assert_contains "All checks passed." "$OUT"
 assert_contains "os object get (state)" "$OUT"
 assert_contains "secrets secret-bundle get" "$OUT"
 assert_contains "compute console-history get-content" "$OUT"
+assert_contains "network ip-sec-psk get                                         ok (refused)" "$OUT"
 assert_contains "--profile sre-reader --auth api_key --cli-rc-file /dev/null --no-retry" "$LOG"
 assert_not_contains "--profile DEFAULT" "$LOG"
 assert_contains "--name jdoe-free-sre-simulator.tfstate" "$LOG"
@@ -201,7 +215,8 @@ assert_contains "skipped (OCI_STATE_BUCKET=none)" "$OUT"
 assert_not_contains "os object get" "$LOG"
 
 # --- a denial that succeeds fails the check, and its body never prints ------
-for granted in os-object-get secrets-secret-bundle-get compute-console-history-get-content; do
+for granted in os-object-get secrets-secret-bundle-get compute-console-history-get-content \
+    network-ip-sec-psk-get; do
   run_check 1 FAKE_GRANTED="$granted"
   assert_contains "SUCCEEDED, the policy grants it" "$OUT"
   assert_not_contains "SECRET-BODY-MUST-NOT-LEAK" "$OUT"
@@ -216,6 +231,34 @@ run_check 1 FAKE_BROKEN=network-vcn-list
 assert_contains "FAIL: expected to be allowed" "$OUT"
 
 # --- nothing to refuse is reported, not silently passed ---------------------
+# --- a listing that times out fails the check; it never skips the probe ----
+for listing in vault-secret-list compute-console-history-list \
+    network-ip-sec-connection-list network-ip-sec-tunnel-list; do
+  run_check 1 FAKE_BROKEN="$listing"
+  assert_contains "FAIL: discovery failed, probe not run" "$OUT"
+  assert_contains "connection timed out" "$OUT"
+  assert_not_contains "All checks passed." "$OUT"
+  assert_not_contains "skipped (no" "$OUT"
+done
+
+# A known OCID runs the probe even when the listing itself is refused.
+run_check 0 FAKE_BROKEN=compute-console-history-list \
+  OCI_AIOPS_CONSOLE_HISTORY_OCID=ocid1.consolehistory.oc1..aaaaaaaaknown
+assert_contains "--instance-console-history-id ocid1.consolehistory.oc1..aaaaaaaaknown" "$LOG"
+assert_not_contains "console-history list" "$LOG"
+
+# Output that is not an OCID is a failed discovery, not an empty one.
+run_check 1 FAKE_SECRET="<html>proxy error</html>"
+assert_contains "not an OCID" "$OUT"
+
+# The CLI's own empty-result notice is an empty listing.
+run_check 0 FAKE_SECRET="Query returned empty result, no output to show."
+assert_contains "skipped (no secret in the compartment)" "$OUT"
+
+run_check 0 FAKE_IPSEC=
+assert_contains "skipped (no IPSec connection)" "$OUT"
+assert_not_contains "ip-sec-tunnel list" "$LOG"
+
 run_check 0 FAKE_SECRET= FAKE_HISTORY=
 assert_contains "skipped (no secret in the compartment)" "$OUT"
 assert_contains "skipped (no console history)" "$OUT"

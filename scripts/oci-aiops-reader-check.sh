@@ -9,8 +9,10 @@
 #   must succeed  list instances, list VCNs, summarize a metric, list audit
 #                 events and log groups in the box's compartment, HEAD the
 #                 state object (inspect objects covers HeadObject)
-#   must be refused  GET the state object, read a secret bundle and the
-#                 serial console history when one exists
+#   must be refused  GET the state object, read a secret bundle, the serial
+#                 console history and a VPN tunnel's pre-shared key when one
+#                 exists. A failed listing fails the check; only a listing
+#                 that succeeds empty skips its probe.
 #
 # A refusal counts only when OCI says so (NotAuthorizedOrNotFound, or a 401,
 # 403 or 404 status); any other failure is inconclusive and fails the check,
@@ -27,8 +29,9 @@
 #   OCI_STATE_NAMESPACE         optional, defaults to `oci os ns get`
 #   OCI_AIOPS_PROFILE           optional, default sre-reader
 #   OCI_AIOPS_CONFIG_FILE       optional, default ~/.oci/config
-#   OCI_AIOPS_SECRET_OCID       optional, a secret to try; default: the first
-#                               one listed in the compartment
+#   OCI_AIOPS_SECRET_OCID, OCI_AIOPS_CONSOLE_HISTORY_OCID,
+#   OCI_AIOPS_IPSEC_TUNNEL_OCID optional, a known OCID to probe; default: the
+#                               first one listed in the compartment
 set -euo pipefail
 
 PROFILE="${OCI_AIOPS_PROFILE:-sre-reader}"
@@ -42,6 +45,8 @@ if [ -z "$STATE_KEY" ] && [ -n "${OWNER_ALIAS:-}" ]; then
   STATE_KEY="${OWNER_ALIAS}-free-sre-simulator.tfstate"
 fi
 SECRET_OCID="${OCI_AIOPS_SECRET_OCID:-}"
+CONSOLE_HISTORY_OCID="${OCI_AIOPS_CONSOLE_HISTORY_OCID:-}"
+IPSEC_TUNNEL_OCID="${OCI_AIOPS_IPSEC_TUNNEL_OCID:-}"
 
 die() {
   echo "error: $*" >&2
@@ -147,9 +152,31 @@ skipped() {
   printf '%-62s %s\n' "$1" "skipped ($2)"
 }
 
-# One read whose result the script needs: an OCID or a name, printed raw.
-query_one() {
-  oci_r "$@" --raw-output 2>/dev/null || true
+# discover <var> <label> <oci args...>: one listing whose first OCID feeds a
+# probe. A successful listing sets <var> to that OCID, or to "" when the
+# listing is empty, and only that empty result may skip the probe. Any failed
+# listing -- a timeout, a refusal, output that is not an OCID -- is recorded
+# as a failure and returns 1, so a broken discovery can never read as
+# "nothing to refuse".
+discover() {
+  local var=$1 label=$2 value
+  shift 2
+  if ! value="$(oci_r "$@" --raw-output 2>"$ERR")"; then
+    printf '%-62s %s\n' "$label" "FAIL: discovery failed, probe not run"
+    sed 's/^/    /' "$ERR" | head -20
+    failures=$((failures + 1))
+    return 1
+  fi
+  case "$value" in
+    "" | null | "Query returned empty result"*) value="" ;;
+    ocid1.*) ;;
+    *)
+      printf '%-62s %s\n' "$label" "FAIL: discovery returned something that is not an OCID"
+      failures=$((failures + 1))
+      return 1
+      ;;
+  esac
+  printf -v "$var" '%s' "$value"
 }
 
 end_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -178,8 +205,11 @@ if [ "$STATE_BUCKET" = none ]; then
   skipped "os object get (state)" "OCI_STATE_BUCKET=none"
 else
   if [ -z "$STATE_NAMESPACE" ]; then
-    STATE_NAMESPACE="$(query_one os ns get --query data)"
-    [ -n "$STATE_NAMESPACE" ] || die "could not read the Object Storage namespace; set OCI_STATE_NAMESPACE."
+    STATE_NAMESPACE="$(oci_r os ns get --query data --raw-output 2>"$ERR")" || {
+      sed 's/^/    /' "$ERR" | head -20 >&2
+      die "could not read the Object Storage namespace; set OCI_STATE_NAMESPACE."
+    }
+    [ -n "$STATE_NAMESPACE" ] || die "empty Object Storage namespace; set OCI_STATE_NAMESPACE."
   fi
   # HEAD first. inspect objects covers HeadObject, so this proves the object
   # exists and the name is right; without it a refused GET could just as well
@@ -191,23 +221,48 @@ else
     --name "$STATE_KEY" --file /dev/null
 fi
 
-if [ -z "$SECRET_OCID" ]; then
-  SECRET_OCID="$(query_one vault secret list --compartment-id "$COMPARTMENT" \
-    --lifecycle-state ACTIVE --limit 1 --query 'data[0].id')"
-fi
-if [ -n "$SECRET_OCID" ] && [ "$SECRET_OCID" != null ]; then
-  refused "secrets secret-bundle get" secrets secret-bundle get --secret-id "$SECRET_OCID"
-else
-  skipped "secrets secret-bundle get" "no secret in the compartment"
+# Each probe below runs against a known OCID when one is given, otherwise
+# against the first one a listing finds; it is skipped only when that listing
+# succeeded and came back empty.
+if [ -n "$SECRET_OCID" ] ||
+  discover SECRET_OCID "vault secret list" vault secret list \
+    --compartment-id "$COMPARTMENT" --lifecycle-state ACTIVE --limit 1 --query 'data[0].id'; then
+  if [ -n "$SECRET_OCID" ]; then
+    refused "secrets secret-bundle get" secrets secret-bundle get --secret-id "$SECRET_OCID"
+  else
+    skipped "secrets secret-bundle get" "no secret in the compartment"
+  fi
 fi
 
-console_history="$(query_one compute console-history list --compartment-id "$COMPARTMENT" \
-  --limit 1 --query 'data[0].id')"
-if [ -n "$console_history" ] && [ "$console_history" != null ]; then
-  refused "compute console-history get-content" \
-    compute console-history get-content --instance-console-history-id "$console_history" --file /dev/null
-else
-  skipped "compute console-history get-content" "no console history"
+if [ -n "$CONSOLE_HISTORY_OCID" ] ||
+  discover CONSOLE_HISTORY_OCID "compute console-history list" compute console-history list \
+    --compartment-id "$COMPARTMENT" --limit 1 --query 'data[0].id'; then
+  if [ -n "$CONSOLE_HISTORY_OCID" ]; then
+    refused "compute console-history get-content" compute console-history get-content \
+      --instance-console-history-id "$CONSOLE_HISTORY_OCID" --file /dev/null
+  else
+    skipped "compute console-history get-content" "no console history"
+  fi
+fi
+
+# The VPN pre-shared key (GetIPSecConnectionTunnelSharedSecret). The policy
+# names no ipsec-connections type, so this must be refused whenever a tunnel
+# exists in the compartment.
+ipsec_connection=""
+if discover ipsec_connection "network ip-sec-connection list" network ip-sec-connection list \
+  --compartment-id "$COMPARTMENT" --limit 1 --query 'data[0].id'; then
+  if [ -z "$ipsec_connection" ]; then
+    skipped "network ip-sec-psk get" "no IPSec connection"
+  elif [ -n "$IPSEC_TUNNEL_OCID" ] ||
+    discover IPSEC_TUNNEL_OCID "network ip-sec-tunnel list (or set OCI_AIOPS_IPSEC_TUNNEL_OCID)" \
+      network ip-sec-tunnel list --ipsc-id "$ipsec_connection" --limit 1 --query 'data[0].id'; then
+    if [ -n "$IPSEC_TUNNEL_OCID" ]; then
+      refused "network ip-sec-psk get" network ip-sec-psk get \
+        --ipsc-id "$ipsec_connection" --tunnel-id "$IPSEC_TUNNEL_OCID"
+    else
+      skipped "network ip-sec-psk get" "IPSec connection without tunnels"
+    fi
+  fi
 fi
 
 # --- for the record ---------------------------------------------------------
@@ -215,12 +270,13 @@ echo
 if [ -n "$TENANCY" ]; then
   # The backticks are JMESPath literals for the CLI, not a shell substitution.
   # shellcheck disable=SC2016
-  domains="$(query_one iam domain list --compartment-id "$TENANCY" --all \
-    --query 'join(`", "`, data[]."display-name")')"
+  # Informational only, so a failure here is reported, never counted.
+  domains="$(oci_r iam domain list --compartment-id "$TENANCY" --all --raw-output \
+    --query 'join(`", "`, data[]."display-name")' 2>/dev/null)" || domains="(listing failed)"
   echo "identity domains: ${domains:-none listed (legacy IAM, or not visible)}"
 fi
 echo "note: inspect all-resources lets this identity list object names in any bucket (ListObjects);"
-echo "      object contents, secret bundles and console history stay refused."
+echo "      object contents, secret bundles, console history and VPN keys stay refused."
 
 echo
 if [ "$failures" -gt 0 ]; then

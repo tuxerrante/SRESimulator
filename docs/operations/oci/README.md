@@ -856,14 +856,14 @@ few hours.
 For an assistant or a script that should look at the tenancy without your
 admin key: an IAM user whose policy lists everything, reads the box's
 instance, network, metrics, logs and audit events, and cannot read secrets,
-object contents or the serial console. It is off unless
+object contents, VPN keys or the serial console. It is off unless
 `aiops_reader_enabled = true`. The steps are in
 [AIOps read-only identity](../../../infra/oci/README.md#aiops-read-only-identity):
 
 1. generate an RSA key pair locally and keep the private half in `~/.oci`;
 2. set `aiops_reader_enabled`, `tenancy_ocid`, `aiops_reader_email` and the
    **public** PEM in `aiops_reader_api_public_key`;
-3. plan (exactly 6 to add, nothing for the box) and apply as in step 2;
+3. plan (exactly 4 to add, nothing for the box) and apply as in step 2;
 4. write the `[sre-reader]` profile from `aiops_reader_user_ocid` and
    `aiops_reader_fingerprint` (`make oci-infra-output`);
 5. run the acceptance check, which signs only as that profile and fails if a
@@ -1054,7 +1054,7 @@ order.
 | `make oci-usage-exporter-status` | Shows the release, the pod, each source's Secret key and the last poll results |
 | `make oci-usage-exporter-down` | Asks for the release name, then uninstalls it; the Secrets stay |
 
-| `make oci-aiops-reader-check` | Signs as the read-only `[sre-reader]` profile only (refuses `DEFAULT` and any other user) and checks that the instance, VCN, metric, audit and log reads work while the state object, secret bundles and console history are refused ([step 11](#11-optional-a-read-only-oci-identity-for-aiops)) |
+| `make oci-aiops-reader-check` | Signs as the read-only `[sre-reader]` profile only (refuses `DEFAULT` and any other user) and checks that the instance, VCN, metric, audit and log reads work while the state object, secret bundles, console history and VPN keys are refused, and fails if a listing it needs fails ([step 11](#11-optional-a-read-only-oci-identity-for-aiops)) |
 
 The box is aarch64: a tag whose manifest has no `linux/arm64` entry is refused
 before Helm, because it would otherwise crashloop with `exec format error`.

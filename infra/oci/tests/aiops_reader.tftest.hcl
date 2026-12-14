@@ -33,9 +33,24 @@ mock_provider "oci" {
     }
   }
 
-  mock_resource "oci_identity_group" {
+  mock_data "oci_identity_domains" {
     defaults = {
-      id = "ocid1.group.oc1..aaaaaaaaaiopsreaders"
+      domains = [
+        { url = "https://idcs-0123456789abcdef.identity.oraclecloud.com:443" },
+      ]
+    }
+  }
+
+  mock_resource "oci_identity_domains_group" {
+    defaults = {
+      ocid = "ocid1.group.oc1..aaaaaaaaaiopsreaders"
+    }
+  }
+
+  mock_resource "oci_identity_domains_user" {
+    defaults = {
+      id   = "aiopsreaderscimid"
+      ocid = "ocid1.user.oc1..aaaaaaaaaiopsreader"
     }
   }
 }
@@ -60,14 +75,13 @@ run "reader_is_off_by_default" {
 
   assert {
     condition = (
-      length(oci_identity_group.aiops_reader) == 0 &&
-      length(oci_identity_user.aiops_reader) == 0 &&
-      length(oci_identity_user_group_membership.aiops_reader) == 0 &&
-      length(oci_identity_user_capabilities_management.aiops_reader) == 0 &&
-      length(oci_identity_api_key.aiops_reader) == 0 &&
+      length(data.oci_identity_domains.aiops_reader_default) == 0 &&
+      length(oci_identity_domains_group.aiops_reader) == 0 &&
+      length(oci_identity_domains_user.aiops_reader) == 0 &&
+      length(oci_identity_domains_api_key.aiops_reader) == 0 &&
       length(oci_identity_policy.aiops_reader) == 0
     )
-    error_message = "With aiops_reader_enabled unset, no IAM resource may be planned."
+    error_message = "With aiops_reader_enabled unset, no IAM resource may be planned and no domain looked up."
   }
 
   assert {
@@ -77,10 +91,11 @@ run "reader_is_off_by_default" {
 }
 
 # ---------------------------------------------------------------------------
-# Enabled: the identity, and above all what the policy grants.
+# Enabled: the identity, and above all what it may hold and what the policy
+# grants.
 # ---------------------------------------------------------------------------
 
-run "reader_identity_lives_in_the_tenancy" {
+run "reader_identity_is_api_key_only" {
   command = apply
 
   variables {
@@ -92,40 +107,71 @@ run "reader_identity_lives_in_the_tenancy" {
 
   assert {
     condition = (
-      oci_identity_group.aiops_reader[0].compartment_id == "ocid1.tenancy.oc1..aaaaaaaatenancy" &&
-      oci_identity_user.aiops_reader[0].compartment_id == "ocid1.tenancy.oc1..aaaaaaaatenancy" &&
-      oci_identity_policy.aiops_reader[0].compartment_id == "ocid1.tenancy.oc1..aaaaaaaatenancy"
+      data.oci_identity_domains.aiops_reader_default[0].compartment_id == "ocid1.tenancy.oc1..aaaaaaaatenancy" &&
+      data.oci_identity_domains.aiops_reader_default[0].display_name == "Default"
     )
-    error_message = "IAM users, groups and a policy with an `in tenancy` statement belong to the root compartment."
+    error_message = "The reader belongs in the tenancy's Default identity domain."
   }
 
   assert {
-    condition     = oci_identity_user.aiops_reader[0].email == "aiops@example.com"
-    error_message = "Identity-domain tenancies refuse a user without an email."
+    condition = alltrue([
+      oci_identity_domains_user.aiops_reader[0].idcs_endpoint == "https://idcs-0123456789abcdef.identity.oraclecloud.com:443",
+      oci_identity_domains_group.aiops_reader[0].idcs_endpoint == "https://idcs-0123456789abcdef.identity.oraclecloud.com:443",
+      oci_identity_domains_api_key.aiops_reader[0].idcs_endpoint == "https://idcs-0123456789abcdef.identity.oraclecloud.com:443",
+    ])
+    error_message = "User, group and key must all live in the looked-up domain."
   }
 
   assert {
-    condition     = !strcontains(oci_identity_api_key.aiops_reader[0].key_value, "PRIVATE")
+    condition     = oci_identity_policy.aiops_reader[0].compartment_id == "ocid1.tenancy.oc1..aaaaaaaatenancy"
+    error_message = "A policy with an `in tenancy` statement belongs to the root compartment."
+  }
+
+  assert {
+    condition = (
+      anytrue([
+        for e in oci_identity_domains_user.aiops_reader[0].emails :
+        e.value == "aiops@example.com" && e.primary
+      ])
+    )
+    error_message = "Identity domains refuse a user without a primary email."
+  }
+
+  assert {
+    condition     = !strcontains(oci_identity_domains_api_key.aiops_reader[0].key, "PRIVATE")
     error_message = "Only the public key may reach the API key resource."
   }
 
   assert {
     condition = (
-      oci_identity_user_capabilities_management.aiops_reader[0].can_use_api_keys &&
-      !oci_identity_user_capabilities_management.aiops_reader[0].can_use_auth_tokens &&
-      !oci_identity_user_capabilities_management.aiops_reader[0].can_use_console_password &&
-      !oci_identity_user_capabilities_management.aiops_reader[0].can_use_customer_secret_keys &&
-      !oci_identity_user_capabilities_management.aiops_reader[0].can_use_smtp_credentials
+      one(oci_identity_domains_api_key.aiops_reader[0].user).ocid == "ocid1.user.oc1..aaaaaaaaaiopsreader" &&
+      one(oci_identity_domains_api_key.aiops_reader[0].user).value == "aiopsreaderscimid"
     )
-    error_message = "The reader may hold an API key and nothing else: no console password, auth token, Customer Secret Key or SMTP credential."
+    error_message = "The API key must belong to the reader user."
+  }
+
+  # Every credential a domain user can create for itself, by name, so a
+  # capability the provider adds later shows up here as a decision.
+  assert {
+    condition = (
+      one(oci_identity_domains_user.aiops_reader[0].urnietfparamsscimschemasoracleidcsextensioncapabilities_user).can_use_api_keys &&
+      !one(oci_identity_domains_user.aiops_reader[0].urnietfparamsscimschemasoracleidcsextensioncapabilities_user).can_use_auth_tokens &&
+      !one(oci_identity_domains_user.aiops_reader[0].urnietfparamsscimschemasoracleidcsextensioncapabilities_user).can_use_console_password &&
+      !one(oci_identity_domains_user.aiops_reader[0].urnietfparamsscimschemasoracleidcsextensioncapabilities_user).can_use_customer_secret_keys &&
+      !one(oci_identity_domains_user.aiops_reader[0].urnietfparamsscimschemasoracleidcsextensioncapabilities_user).can_use_db_credentials &&
+      !one(oci_identity_domains_user.aiops_reader[0].urnietfparamsscimschemasoracleidcsextensioncapabilities_user).can_use_oauth2client_credentials &&
+      !one(oci_identity_domains_user.aiops_reader[0].urnietfparamsscimschemasoracleidcsextensioncapabilities_user).can_use_smtp_credentials
+    )
+    error_message = "The reader may hold an API key and nothing else: no console password, auth token, Customer Secret Key, SMTP credential, DB password or OAuth2 client credential."
   }
 
   assert {
     condition = (
-      oci_identity_user_group_membership.aiops_reader[0].group_id == oci_identity_group.aiops_reader[0].id &&
-      oci_identity_user_group_membership.aiops_reader[0].user_id == oci_identity_user.aiops_reader[0].id
+      length(oci_identity_domains_group.aiops_reader[0].members) == 1 &&
+      one(oci_identity_domains_group.aiops_reader[0].members).type == "User" &&
+      one(oci_identity_domains_group.aiops_reader[0].members).ocid == "ocid1.user.oc1..aaaaaaaaaiopsreader"
     )
-    error_message = "The reader user must be a member of the reader group."
+    error_message = "The reader user, and only it, must be a member of the reader group."
   }
 }
 
@@ -143,13 +189,23 @@ run "policy_grants_exactly_the_reviewed_set" {
   # "AIOps read-only identity" section says why each line is there.
   assert {
     condition = jsonencode(oci_identity_policy.aiops_reader[0].statements) == jsonencode([
-      "Allow group id ocid1.group.oc1..aaaaaaaaaiopsreaders to inspect all-resources in tenancy",
-      "Allow group id ocid1.group.oc1..aaaaaaaaaiopsreaders to read instances in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
-      "Allow group id ocid1.group.oc1..aaaaaaaaaiopsreaders to read virtual-network-family in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
-      "Allow group id ocid1.group.oc1..aaaaaaaaaiopsreaders to read metrics in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
-      "Allow group id ocid1.group.oc1..aaaaaaaaaiopsreaders to read log-groups in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
-      "Allow group id ocid1.group.oc1..aaaaaaaaaiopsreaders to read log-content in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
-      "Allow group id ocid1.group.oc1..aaaaaaaaaiopsreaders to read audit-events in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+      for grant in [
+        "inspect all-resources in tenancy",
+        "read instances in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+        "read vcns in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+        "read subnets in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+        "read security-lists in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+        "read route-tables in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+        "read network-security-groups in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+        "read internet-gateways in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+        "read nat-gateways in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+        "read public-ips in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+        "read vnics in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+        "read metrics in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+        "read log-groups in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+        "read log-content in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+        "read audit-events in compartment id ocid1.compartment.oc1..aaaaaaaacompartment",
+      ] : "Allow group id ocid1.group.oc1..aaaaaaaaaiopsreaders to ${grant}"
     ])
     error_message = "The reader policy changed. Review it against the README before updating this list."
   }
@@ -167,9 +223,9 @@ run "policy_grants_exactly_the_reviewed_set" {
   assert {
     condition = alltrue([
       for s in oci_identity_policy.aiops_reader[0].statements :
-      !can(regex("(secret|vault|key|bucket|object|instance-family|console-histor|instance-agent|all-resources in compartment)", lower(s)))
+      !can(regex("(secret|vault|key|bucket|object|-family|console-histor|instance-agent|ipsec|cpe|drg|cross-connect|virtual-circuit|peering|all-resources in compartment)", lower(s)))
     ])
-    error_message = "The reader must not be granted anything on secret-family, vaults, keys, buckets, objects, instance-family, console histories or Run Command."
+    error_message = "The reader must not be granted any *-family, secrets, vaults, keys, buckets, objects, console histories, Run Command, or VPN/DRG/FastConnect types."
   }
 
   assert {
@@ -197,8 +253,28 @@ run "compartment_that_is_the_tenancy_reads_in_tenancy" {
   }
 
   assert {
-    condition     = oci_identity_user.aiops_reader[0].compartment_id == "ocid1.tenancy.oc1..aaaaaaaatenancy"
+    condition     = oci_identity_policy.aiops_reader[0].compartment_id == "ocid1.tenancy.oc1..aaaaaaaatenancy"
     error_message = "Without tenancy_ocid, a tenancy compartment_ocid is the tenancy."
+  }
+}
+
+run "explicit_domain_skips_the_lookup" {
+  command = apply
+
+  variables {
+    aiops_reader_enabled        = true
+    tenancy_ocid                = "ocid1.tenancy.oc1..aaaaaaaatenancy"
+    aiops_reader_idcs_endpoint  = "https://idcs-fedcba9876543210.identity.oraclecloud.com"
+    aiops_reader_email          = "aiops@example.com"
+    aiops_reader_api_public_key = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAexamplePublicKeyBody0000\n-----END PUBLIC KEY-----\n"
+  }
+
+  assert {
+    condition = (
+      length(data.oci_identity_domains.aiops_reader_default) == 0 &&
+      oci_identity_domains_user.aiops_reader[0].idcs_endpoint == "https://idcs-fedcba9876543210.identity.oraclecloud.com"
+    )
+    error_message = "aiops_reader_idcs_endpoint must be used as given, without a Default-domain lookup."
   }
 }
 

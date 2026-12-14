@@ -783,16 +783,14 @@ to a plan until it is turned on.
 
 | Resource | Notes |
 | --- | --- |
-| Group `<alias>-free-aiops-readers` | In the root compartment, where IAM groups live |
-| User `<alias>-free-aiops-reader` | Email required (see Identity domains below) |
-| User capabilities | API keys only: no console password, auth token, Customer Secret Key or SMTP credential, so a leaked key cannot be traded for another credential |
-| Group membership | The user in the group |
+| User `<alias>-free-aiops-reader` | In the tenancy's Default identity domain; primary email required. Capabilities: API keys only. Console password, auth token, Customer Secret Key, SMTP credential, database password and OAuth2 client credential are all off, so a leaked key cannot be traded for another credential |
+| Group `<alias>-free-aiops-readers` | Same domain, with the user as its only member |
 | API key | Takes a **public** key PEM; the private key never leaves the owner's machine and never reaches tfvars, a plan or state |
 | Policy `<alias>-free-aiops-reader` | Attached to the tenancy, because one statement is tenancy-wide |
 
 ### What the policy grants
 
-The group is named by OCID (`group id <ocid>`), which works in both IAM models
+The group is named by OCID (`group id <ocid>`)
 ([policy subject](https://docs.oracle.com/en-us/iaas/Content/Identity/policysyntax/subject.htm)).
 `<box>` is `compartment id <compartment_ocid>`, or `tenancy` when
 `compartment_ocid` is the tenancy itself.
@@ -801,7 +799,7 @@ The group is named by OCID (`group id <ocid>`), which works in both IAM models
 | --- | --- |
 | `inspect all-resources in tenancy` | List anything, "without access to any confidential information or user-specified metadata" ([verbs](https://docs.oracle.com/en-us/iaas/Content/Identity/policieshow/Verbs.htm)) |
 | `read instances in <box>` | List the box and its state. Not `instance-family`: see below |
-| `read virtual-network-family in <box>` | VCN, subnet, NSG rules, route tables, public IP |
+| `read` on `vcns`, `subnets`, `security-lists`, `route-tables`, `network-security-groups`, `internet-gateways`, `nat-gateways`, `public-ips`, `vnics` in `<box>`, one statement each | The box's network. Not `virtual-network-family`: see below |
 | `read metrics in <box>` | `SummarizeMetricsData` ([Monitoring policy reference](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/monitoringpolicyreference.htm)) |
 | `read log-groups in <box>` | Log search needs read on the log group as well as on the content ([searching logs](https://docs.oracle.com/en-us/iaas/Content/Logging/Concepts/searchinglogs.htm)) |
 | `read log-content in <box>` | `ListSearchLogs` ([Logging policy reference](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/loggingpolicyreference.htm)) |
@@ -826,6 +824,16 @@ family would add `console-histories` and `instance-images`, which together with
 **`cloud-init.yaml.tftpl` must never carry a secret.** Today it holds the SSH
 public key, the ACME contact address and pinned versions.
 
+**Why networking type by type.** `virtual-network-family` includes
+`ipsec-connections`, and `read` on it grants
+`IPSEC_CONNECTION_DEVICE_CONFIG_READ`, which covers
+`GetIPSecConnectionTunnelSharedSecret`: the VPN pre-shared key
+([Core Services details](https://docs.oracle.com/en-us/iaas/Content/Identity/policyreference/corepolicyreference_topic-Details_for_Verb__ResourceType_Combinations.htm),
+[resource types](https://docs.oracle.com/en-us/iaas/Content/Identity/policyreference/corepolicyreference_topic-ResourceTypes.htm)).
+The grants name only the types the box uses; `cpes`, the `drg-*` types,
+`ipsec-connections`, cross-connects, virtual circuits and peering stay at
+inspect.
+
 **What `inspect all-resources` still shows.** Inspect is not nothing. It lists
 object *names* in every bucket (`inspect objects` covers `ListObjects` and
 `HeadObject`, not `GetObject`:
@@ -840,26 +848,29 @@ with per-family inspects; `oci os object list` on the state bucket is therefore
 
 ### Identity domains
 
-The `oci_identity_*` resources call the IAM API, and in a tenancy with identity
-domains "operations submitted to those endpoints only work for resources in the
-Default identity domain"
-([IAM with identity domains](https://docs.oracle.com/en-us/iaas/Content/Identity/conversion/introduction.htm)).
-So the same resources work in a legacy tenancy and in the Default domain of an
-identity-domain tenancy, which is every tenancy created in recent years. A
-user in any other domain would need the `oci_identity_domains_*` resources,
-which this root does not create. Identity-domain tenancies refuse a user with
-no email, so `aiops_reader_email` is required.
+The user, group and key are `oci_identity_domains_*` resources. Only an
+identity-domain user carries every credential capability: the legacy
+`oci_identity_user_capabilities_management` can switch off console
+passwords, auth tokens, Customer Secret Keys and SMTP credentials, but not
+database passwords or OAuth2 client credentials, which a domain user has by
+default
+([user capabilities](https://docs.oracle.com/en/learn/automate-iam-user-capability-management/index.html)).
+So this root needs a tenancy with identity domains, which is every tenancy
+created in recent years; a legacy IAM tenancy is not supported. The domain is
+the tenancy's `Default`, looked up by name, unless
+`aiops_reader_idcs_endpoint` names another; a missing `Default` domain stops
+the plan with that explanation.
 
-To see which model a tenancy uses, list its domains with your admin profile
+To see the tenancy's domains and their URLs, list them with your admin
+profile
 ([viewing identity domains](https://docs.oracle.com/en-us/iaas/Content/Identity/domains/to-view-identity-domains.htm)):
 
 ```bash
 oci iam domain list --compartment-id <tenancy-ocid> --all \
-  --query 'data[].{name:"display-name", type:type}' --output table
+  --query 'data[].{name:"display-name", url:url}' --output table
 ```
 
-A `Default` row means identity domains, and the reader lands in `Default`. The
-acceptance check prints the same list as the reader.
+The acceptance check prints the same list as the reader.
 
 ### Owner steps
 
@@ -886,8 +897,8 @@ acceptance check prints the same list as the reader.
    ```
 
 3. Plan and apply with your admin profile. The plan must show exactly
-   `Plan: 6 to add, 0 to change, 0 to destroy`, all six `aiops_reader`
-   resources, and nothing for the box:
+   `Plan: 4 to add, 0 to change, 0 to destroy`: the domain user, group and
+   API key and the policy, and nothing for the box:
 
    ```bash
    make oci-infra-plan  OWNER_ALIAS=<alias>
@@ -923,9 +934,13 @@ acceptance check prints the same list as the reader.
    `OCI_CLI_*` override. It must show the instance, VCN, metric, audit and log
    group reads allowed, `HEAD` of the state object allowed (proving the object
    exists, since OCI answers a missing object and a refused one alike), and
-   `GET` of it refused, as well as a secret bundle and the serial console
-   history when the compartment has one. A refusal counts only when OCI
-   answers with an authorization error; anything else fails the check. Set
+   `GET` of it refused, as well as a secret bundle, the serial console
+   history and a VPN tunnel's pre-shared key when the compartment has one. A
+   refusal counts only when OCI answers with an authorization error, and a
+   listing that fails (a timeout, a refusal) fails the check rather than
+   skipping its probe; `OCI_AIOPS_SECRET_OCID`,
+   `OCI_AIOPS_CONSOLE_HISTORY_OCID` and `OCI_AIOPS_IPSEC_TUNNEL_OCID` probe a
+   known resource directly. Set
    `OCI_STATE_BUCKET=none` when state is not in OCI Object Storage.
 
 To rotate the key, generate a new pair, replace the public PEM and apply: the
@@ -952,7 +967,7 @@ requests.
 | --- | --- |
 | `terraform fmt -check -recursive` from `infra/` | both roots, including this nested one |
 | `init -backend=false`, `validate`, `test` in `infra/` | the Azure root, which no workflow ran before |
-| `init -backend=false`, `validate`, `test` here | 136 test cases, all on `mock_provider` |
+| `init -backend=false`, `validate`, `test` here | 137 test cases, all on `mock_provider` |
 | render `local.cloud_init`, then `bash -n` + `shellcheck` | the bootstrap script the instance actually boots |
 
 The last step is worth explaining. It renders through `terraform console`
