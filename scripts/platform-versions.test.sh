@@ -108,6 +108,8 @@ value() { sed -n "s/^$1=//p" <<<"$versions"; }
   fail "K8S_MONITORING_CHART must be X.Y.Z@sha256:<64 hex>"
 [[ "$(value ALLOY_IMAGE_TAG)" =~ ^v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]] ||
   fail "ALLOY_IMAGE_TAG must be vX.Y.Z@sha256:<64 hex>"
+[[ "$(value USAGE_EXPORTER_NODE_IMAGE)" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpine@sha256:[0-9a-f]{64}$ ]] ||
+  fail "USAGE_EXPORTER_NODE_IMAGE must be X.Y.Z-alpine@sha256:<64 hex>"
 [ "$(value K3S_IMAGE)" = "docker.io/rancher/k3s:$(value K3S_VERSION | tr + -)" ] ||
   fail "K3S_IMAGE must be derived from K3S_VERSION with + replaced by -"
 
@@ -123,7 +125,7 @@ done
   fail "AGE_LINUX_ARM64_SHA256 must be 64 lowercase hex characters"
 
 for key in K3S_VERSION TRAEFIK_IMAGE_TAG K8S_MONITORING_CHART ALLOY_IMAGE_TAG \
-    NEON_BACKUP_PG_IMAGE_TAG NEON_BACKUP_RCLONE_IMAGE_TAG AGE_VERSION; do
+    NEON_BACKUP_PG_IMAGE_TAG NEON_BACKUP_RCLONE_IMAGE_TAG AGE_VERSION USAGE_EXPORTER_NODE_IMAGE; do
   above="$(awk -v key="$key" 'index($0, key "=") == 1 { print prev; exit } { prev = $0 }' "$VERSIONS_FILE")"
   [[ "$above" == '# renovate: datasource='* ]] ||
     fail "$key must be directly preceded by a '# renovate: datasource=...' line"
@@ -157,6 +159,7 @@ assert_job_contains terraform-validate \
 for key in NEON_BACKUP_PG_IMAGE_TAG NEON_BACKUP_RCLONE_IMAGE_TAG AGE_VERSION AGE_LINUX_ARM64_SHA256; do
   assert_contains "$key" "$ROOT_DIR/scripts/oci-backup.sh"
 done
+assert_contains 'USAGE_EXPORTER_NODE_IMAGE' "$ROOT_DIR/scripts/oci-usage-exporter.sh"
 # The pins have to be read before the cluster that uses K3S_IMAGE.
 load_line="$(grep -nF -- 'bash scripts/platform-versions.sh' "$GATE_SCRIPT" | head -1 | cut -d: -f1)"
 image_line="$(grep -nF -- '--image "${K3S_IMAGE}"' "$GATE_SCRIPT" | head -1 | cut -d: -f1)"

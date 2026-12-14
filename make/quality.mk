@@ -19,7 +19,7 @@ LIVE_E2E_VIEWER_PREFIX ?= live-e2e
 
 .PHONY: fmt lint lint-unused-exports lint-hooks security test test-shell test-integration test-infra \
         test-e2e-install test-e2e-live test-e2e-local test-postgres test-mssql test-smoke-mssql \
-        test-smoke-postgres test-dm-eval test-oci-observability check
+        test-smoke-postgres test-dm-eval test-oci-observability test-oci-usage-exporter check
 
 # terraform fmt -recursive from infra/ covers the nested infra/oci/ root too.
 fmt: ## Auto-fix formatting: eslint, markdownlint, terraform fmt (both roots)
@@ -109,6 +109,8 @@ test-shell: ## Run shell regression tests
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/oci-secrets.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/oci-observability.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/oci-backup.test.sh
+	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/oci-usage-exporter.test.sh
+	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" node --test scripts/usage-exporter.test.mjs
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/cleanup-old-worktrees.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash infra/scripts/cluster-capacity-report.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/docker-image-slimming.test.sh
@@ -174,6 +176,14 @@ test-oci-observability: ## Validate the k8s-monitoring render and prove its log 
 	@set -eo pipefail; \
 	bash scripts/oci-observability.sh template | kubeconform -strict -summary -ignore-missing-schemas -skip Alloy
 	bash scripts/oci-observability-redaction.test.sh
+
+# Runs the exporter against the fake upstream in scripts/usage-exporter.test.mjs,
+# then renders helm/usage-exporter with the versions.env pin and checks it
+# against the Kubernetes schemas. Needs node, helm and kubeconform; no cluster.
+test-oci-usage-exporter: ## Test the usage exporter against fake API responses and validate its chart render
+	node --test scripts/usage-exporter.test.mjs
+	@set -eo pipefail; \
+	bash scripts/oci-usage-exporter.sh template | kubeconform -strict -summary
 
 # Live model, so opt-in and never in CI or `check`: it skips with a message when
 # OPENROUTER_API_KEY is unset. The key is read from the environment only and
