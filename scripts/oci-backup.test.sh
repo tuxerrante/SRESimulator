@@ -506,7 +506,10 @@ assert_work_dir_removed
 reset_fakes
 run_drill "$TMP_DIR/out" FAKE_DUMP_SERVER=16.4
 [ "$CASE_RC" -ne 0 ] || fail "a Postgres 16 dump must be refused"
-assert_contains "the dump comes from Postgres 16; the drill restores dumps from Postgres 17 or newer" "$TMP_DIR/out"
+assert_contains "the dump comes from Postgres 16; the drill restores dumps from Postgres 17 or newer and does not support older ones" "$TMP_DIR/out"
+# An archive from the pinned pg_dump cannot be read by an older pg_restore,
+# so the message must not send the operator to one.
+assert_not_contains "restore by hand with a pg_restore of major" "$TMP_DIR/out"
 assert_not_contains "docker run -d" "$FAKE_LOG"
 
 # Postgres 17 is still restored, into a server of its own major.

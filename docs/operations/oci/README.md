@@ -922,11 +922,17 @@ and only needs the new connection string.
    environment or a pipe; the Neon URL is typed without echo and reaches
    `pg_restore` only inside the container:
 
+   The endpoint is the one the job uploads to, read from its render, so an
+   `OCI_BACKUP_R2_ENDPOINT` override in `.env.oci` (an EU-jurisdiction
+   bucket) applies here too:
+
    ```bash
    obj=neon-<timestamp>.pgdump.age   # the name the drill printed
+   endpoint=$(make -s oci-backup-template \
+     | sed -n '/name: RCLONE_CONFIG_R2_ENDPOINT/{n;s/.*value: "\(.*\)"/\1/p;}')
    dir=$(mktemp -d) && chmod 700 "$dir"
    RCLONE_CONFIG=/dev/null RCLONE_CONFIG_R2_TYPE=s3 RCLONE_CONFIG_R2_PROVIDER=Cloudflare \
-   RCLONE_CONFIG_R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com \
+   RCLONE_CONFIG_R2_ENDPOINT="$endpoint" \
    RCLONE_CONFIG_R2_ACCESS_KEY_ID="$(op read op://<vault>/neon-backup-r2-read/access-key-id)" \
    RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$(op read op://<vault>/neon-backup-r2-read/secret-access-key)" \
      rclone copyto "r2:<bucket>/neon/$obj" "$dir/$obj"

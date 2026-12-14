@@ -489,7 +489,7 @@ cmd_restore_drill() {
   # one) that a Postgres 16 or older server rejects, and --exit-on-error stops
   # there.
   if [ "$major" -lt "$BK_DRILL_MIN_MAJOR" ]; then
-    die "the dump comes from Postgres $major; the drill restores dumps from Postgres $BK_DRILL_MIN_MAJOR or newer. Upgrade the Neon project, or restore by hand with a pg_restore of major $major."
+    die "the dump comes from Postgres $major; the drill restores dumps from Postgres $BK_DRILL_MIN_MAJOR or newer and does not support older ones. Only a pg_restore at least as new as the pg_dump that wrote the archive can read it, so an older pg_restore is not an option; upgrade the Neon project to Postgres $BK_DRILL_MIN_MAJOR or newer."
   fi
   server_image="$(pg_image)"
   if [ "$major" != "$(pg_image_major)" ]; then
