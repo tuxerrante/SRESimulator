@@ -289,33 +289,79 @@ verbatim on every platform. The live E2E gate is the regression net — it fails
 the AKS run if the assistant emits any `oc` command or renders a wrong-CLI block
 (see `scripts/playwright-live-e2e.mjs`).
 
-### Reply markers
+### Turn feedback: phase and score
 
-Every chat reply must end with exactly one `[PHASE:<phase>]` line, even when
-the phase is unchanged, plus one or two `[SCORE:...]` lines for what the
-player just did. The frontend (`extractPhase` in `frontend/src/lib/chat-markers.ts`)
-and the context compactor read the first phase marker and keep the current
-phase when there is none; repeating an unchanged phase is a no-op. Because the
-short-reply rules compete with the marker lines, `buildSystemPrompt` puts the
-marker rule in the last section of the system prompt, after the knowledge
-base, for recency.
+Every chat reply reports the phase it leaves the player in, one or two scores
+for what the player just did, and whether the scenario is resolved. How it
+reports them depends on the provider (`getTurnFeedbackMode` in
+`backend/src/lib/ai-runtime.ts`):
 
-Some free models still drop the markers, and the frontend sends the raw reply
-back as history, so one markerless reply teaches the model to keep leaving
-them out. The chat route therefore watches the streamed text
-(`backend/src/lib/phase-marker-fallback.ts`) and, when a reply that completed
-or was cut short by a spent budget carried no phase marker, streams
-`\n[PHASE:<current phase>]` before `[DONE]`. That restates the phase the
-request was made in and never advances it; only the model moves the
-investigation forward. Code-only replies are left as they are and get the
-marker too.
+- **`hybrid`** (the default on OpenRouter and Azure OpenAI): the `markers`
+  prompt, with no tool schema in the streamed request. Only when the finished
+  reply carries no valid `[SCORE:...]` does the route make one small
+  non-streamed request (`backend/src/lib/turn-feedback-repair.ts`) with the
+  same history plus that reply, a short scoring-only system prompt and
+  `tool_choice` naming `turn_feedback`. It reserves its own budget slot first
+  (`reserveOptionalAiRequest`: minute window, viewer share, day) and is
+  skipped when any of them is spent; it sends exactly once (no 429 backoff,
+  no fallback resend) and runs inside the chat timeout, before
+  the phase fallback and `[DONE]`. Only its scores are used, sent as one
+  `data: {"feedback": ...}` frame; the phase and resolution stay the reply's
+  own. A failed or invalid repair leaves the turn unscored.
+- **`tool`** (`AI_TURN_FEEDBACK=tool`): the streamed request offers
+  `turn_feedback` (`backend/src/lib/turn-feedback-tool.ts`) with
+  `{ phase, scores: [{ dimension, points, reason }], resolved }`; the
+  transport reassembles the call from its `delta.tool_calls` fragments and the
+  route sends its validated arguments as the `feedback` frame. On the free
+  production model it scored only half the replies, so it is not the default.
+- **`markers`** (Vertex, whose adapter has no tools, or
+  `AI_TURN_FEEDBACK=markers`): the reply ends with `[PHASE:<phase>]`, one or
+  two `[SCORE:dimension:+/-points:reason]` lines and `[RESOLVED]` when solved,
+  which the frontend parses and hides. No repair.
 
-There is no fallback for `[SCORE:...]` markers or for the sentence that should
-go with a command: the backend cannot know what the player earned or what a
-command will show, and an invented score would end up on the leaderboard. A
-reply without a score marker scores nothing, so the marker rule itself says a
-reply is never just a code block: after a command, one sentence on what it
-will show, then the markers.
+`buildSystemPrompt` puts the closing rule for each mode in the last section
+of the system prompt, after the knowledge base, for recency. Neither mode asks
+for a different phase than the current one unless the model advances it.
+
+**One verdict per reply.** `resolveTurnFeedback`
+(`shared/types/turn-feedback.ts`) takes the scores from the call when it
+carried a valid one and from inline markers otherwise, never both, so a model
+that writes markers and also calls the tool is scored once. The frontend
+(`scoreTurn` in `frontend/src/lib/chat-markers.ts`) applies it only after the
+stream ended cleanly, and keeps the feedback on the message so the next
+request sends the reply back as history with it; in `tool` mode the backend
+replays it as an assistant tool call plus the tool's `Recorded.`
+acknowledgement, otherwise as the marker lines the reply text lacked. Saved
+transcripts with inline markers still parse the same way, and the context
+compactor reads both.
+
+**Validation, never repair.** A score with an unknown dimension, a fractional,
+zero or out-of-range value (the scale is -5..+5), or no reason is dropped; a
+call with more than two scores keeps none; an unknown phase is left out. An
+invalid call scores nothing and sends no frame. The same check runs on the
+history the client sends back, so a client cannot write the model's history.
+
+**A call without text.** Whether a model writes text and calls the tool in one
+response is up to the model. When a response is only the call, the transport
+sends the call's acknowledgement back with `tool_choice: "none"` and streams
+that second response's text. It costs one more request on those turns only,
+charged to the budget like any other resend; `make test-dm-eval` reports how
+often it happens.
+
+**Phase fallback.** When a reply neither called the tool with a phase nor
+carried a phase marker, the chat route
+(`backend/src/lib/phase-marker-fallback.ts`) streams `\n[PHASE:<current phase>]`
+before `[DONE]`, also when the reply was cut short by a spent budget. That
+restates the phase the request was made in and never advances it; only the
+model moves the investigation forward. Code-only replies get it too.
+
+There is no fallback for a score or for the sentence that should go with a
+command: the backend cannot know what the player earned or what a command will
+show, and an invented score would end up on the leaderboard. The simulated
+reply that stands in for a spent budget therefore reports no feedback at all;
+only `AI_MOCK_MODE` sends a fixed `+1 efficiency`, so the browser gate covers
+the scoring path. The closing rule says a reply is never just a code block:
+after a command, one sentence on what it will show.
 
 ---
 
@@ -970,32 +1016,46 @@ prevention, rate-limit enforcement, and token-metrics recording.
 ### DM pacing eval
 
 `make test-dm-eval` (`scripts/dm-eval.mjs`) is an opt-in check of the Dungeon
-Master's pacing against a live model. It builds the real chat system prompt
-for the ARO Classic "Master Node Deleted" catalog scenario, replays a scripted
-six-turn player transcript of partial answers through the backend's OpenRouter
-runtime, and prints per turn the phase reached, whether the reply the UI
-receives carried a phase marker (`phase_marker`, after the chat route's
-fallback) and whether the model wrote one itself (`model_marker`), the number
-of score markers, whether the model replied with nothing but code
-(`code_only`), the reply length (prose only) and the number of questions
-asked. A run passes when every reply the UI receives carries a phase marker,
-all but at most one carry a score marker (scoring is the game's real-time
-feedback; one miss is tolerated as model variance), Reading and Context are
-both done within 4 player turns, and the DM asks at most one question per
-reply on average; `model_marker` and `code_only` are reported, not gated.
-`DM_EVAL_RUNS=N` repeats the transcript N times and reports the pass rate;
-the target fails unless every run passes.
+Master's pacing and scoring against a live model. It builds the real chat
+system prompt for the ARO Classic "Master Node Deleted" catalog scenario and
+replays a scripted six-turn player transcript of partial answers through the
+backend's OpenRouter runtime the way the chat route runs it in the mode
+`AI_TURN_FEEDBACK` selects (default `hybrid`, with the route's own repair
+call), the phase fallback applied, and each reply sent back as history the
+way the frontend sends it.
+
+Per turn it prints the phase reached and its source (`phase_source`: `tool`,
+a `marker` the model wrote, or the route's `fallback`), whether the model
+called `turn_feedback` in the stream (`tool_call`, tool mode), the scores
+the call and any inline markers carried (`tool_scores`, `inline_scores`),
+which one the UI scores from (`scored`: `inline`, `tool`, `repair` or
+`none`), whether a repair ran (`repair`: `none`, `scored` or `failed`), how
+many provider requests the turn took (`ai_calls`), whether the reply was
+nothing but code (`code_only`), the reply length (prose only) and the number
+of questions. The summary reports the score sources apart and the repair
+rate.
+
+The pass criterion is taken over all runs together, so one bad run is model
+variance rather than a failure: at least 90% of replies scored, and at most
+1.3 provider requests per turn on average. Every run must also pass the
+phase and pacing checks: every reply ends up with a phase, Reading and Context
+are both done within 4 player turns, and the DM asks at most one question per
+reply on average.
 
 ```bash
-OPENROUTER_API_KEY=... OCI_OPENROUTER_MODEL=<slug> DM_EVAL_RUNS=3 make test-dm-eval
+OPENROUTER_API_KEY=... OCI_OPENROUTER_MODEL=<slug> DM_EVAL_RUNS=5 make test-dm-eval
 ```
 
-The key is read from the environment and never printed; without it the target
-prints a skip message and exits 0. The model comes from `DM_EVAL_MODEL`, else
+`AI_TURN_FEEDBACK=markers` or `tool` runs the same transcript in that mode,
+for a side-by-side comparison. The eval turns the shared budget limiter off,
+so a repair is never refused half-way; every request is still counted. The
+key is read from the
+environment and never printed; without it the target prints a skip message
+and exits 0. The model comes from `DM_EVAL_MODEL`, else
 `OCI_OPENROUTER_MODEL_CHAT`, `OCI_OPENROUTER_MODEL`, `AI_OPENROUTER_MODEL_CHAT`
-or `AI_OPENROUTER_MODEL`. `DM_EVAL_VERBOSE=1` also prints each reply. Each run
-spends six requests of the shared free-tier budget, and the target is not part
-of CI or `make check`.
+or `AI_OPENROUTER_MODEL`. `DM_EVAL_VERBOSE=1` also prints each reply and its
+feedback. Each run spends at least six requests of the shared free-tier
+budget, and the target is not part of CI or `make check`.
 
 ---
 
@@ -1015,6 +1075,7 @@ of CI or `make check`.
 | Per-viewer share | `AI_VIEWER_DAILY_SHARE_PERCENT` (default `10`), `AI_VIEWER_DAILY_MIN` (default `10`) |
 | Session limits | `SESSION_IDLE_TIMEOUT_MS` (default `7200000`), `SESSION_AI_TURN_CAP_EASY` / `_MEDIUM` / `_HARD` (defaults `40` / `60` / `80`) |
 | Reasoning | `AI_REASONING_EFFORT` (`low` / `medium` / `high`) global default; per-route `AI_REASONING_EFFORT_<ROUTE>` (e.g. `_CHAT`, `_COMMAND`, `_SCENARIO`) overrides it. The `command` route defaults to `low`. Applies to Azure (`reasoning_effort`) and OpenRouter (`reasoning.effort`). |
+| Turn feedback | `AI_TURN_FEEDBACK`: `hybrid` (default where the provider has tools: inline markers plus a score repair call), `tool` or `markers`. A provider without tools always uses `markers`. See Turn feedback above. |
 | Token budgets | `AI_MAX_CHAT_TOKENS` (default `16384`), `AI_MAX_COMMAND_TOKENS` (default `8192`) |
 | Compaction tuning | `COMPACTION_TOKEN_BUDGET`, `COMPACTION_TAIL_MESSAGES` |
 | Rate limiting | `AI_RATE_LIMIT_WINDOW_MS`, `AI_RATE_LIMIT_MAX`, `AI_BUDGET_READ_RATE_LIMIT_MAX`, `AI_LIVE_PROBE_RATE_LIMIT_MAX`, `AI_RATE_LIMIT_REDIS_URL` |

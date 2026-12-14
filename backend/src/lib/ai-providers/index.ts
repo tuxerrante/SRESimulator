@@ -1,13 +1,28 @@
 import type { AiProvider } from "../ai-config";
 import { buildAzureOpenAiTarget } from "./azure-openai";
 import { buildOpenRouterTarget } from "./openrouter";
-import { callOpenAiCompatible, streamOpenAiCompatible } from "./openai-compatible";
+import {
+  callOpenAiCompatible,
+  callOpenAiCompatibleToolCall,
+  streamOpenAiCompatible,
+} from "./openai-compatible";
 import { generateVertexText, streamVertexText } from "./vertex";
-import type { AiTextRequest, OpenAiCompatibleTarget } from "./types";
+import type { AiTextRequest, AiToolCallEvent, OpenAiCompatibleTarget } from "./types";
 
 export interface AiProviderAdapter {
   generate(request: AiTextRequest): Promise<string>;
-  stream(request: AiTextRequest): AsyncGenerator<string, void, void>;
+  stream(request: AiTextRequest): AsyncGenerator<string | AiToolCallEvent, void, void>;
+  /**
+   * Whether `stream` sends `request.tools` and yields the model's calls as
+   * AiToolCallEvents. An adapter without it ignores the tools, so a caller
+   * that needs the result asks for it some other way (the chat route falls
+   * back to inline reply markers).
+   */
+  supportsTools?: boolean;
+  /** A non-streamed request forced to call `request.toolChoice.name`. */
+  generateToolCall?(
+    request: AiTextRequest & { toolChoice: { name: string } },
+  ): Promise<AiToolCallEvent | null>;
   /**
    * Whether a keep-alive request spends a quota shared by every player rather
    * than just warming a per-deployment cold path. `warmupAiModel` skips those
@@ -30,6 +45,8 @@ function openAiCompatibleAdapter(
   return {
     generate: (request) => callOpenAiCompatible(buildTarget(request), request),
     stream: (request) => streamOpenAiCompatible(buildTarget(request), request),
+    generateToolCall: (request) => callOpenAiCompatibleToolCall(buildTarget(request), request),
+    supportsTools: true,
   };
 }
 

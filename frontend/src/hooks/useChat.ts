@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { useGameStore } from "@/stores/gameStore";
-import { extractPhase, extractScoreMarkers, extractResolved } from "@/lib/chat-markers";
+import { scoreTurn } from "@/lib/chat-markers";
 import { buildTelemetryHeaders } from "@/lib/telemetry/request-context";
 import { captureFrontendError } from "@/lib/telemetry/capture";
 import {
@@ -11,9 +11,12 @@ import {
   REQUEST_ID_HEADER,
 } from "@shared/telemetry/constants";
 import type { ChatMessage } from "@shared/types/chat";
+import { sanitizeTurnFeedback, type TurnFeedback } from "@shared/types/turn-feedback";
 
 const TIMEOUT_ERROR_MESSAGE =
   "The request timed out before the Dungeon Master could reply. Please try again.";
+const INCOMPLETE_STREAM_MESSAGE =
+  "The Dungeon Master's reply was cut off before it finished. Please try again.";
 
 class ChatRequestError extends Error {
   readonly retryable: boolean;
@@ -75,6 +78,7 @@ export function useChat() {
     currentPhase,
     addMessage,
     updateLastAssistantMessage,
+    setLastAssistantFeedback,
     setStreaming,
     setPhase,
     addScoringEvent,
@@ -96,13 +100,22 @@ export function useChat() {
         messages[messages.length - 2]?.role === "user" &&
         messages[messages.length - 2]?.content === trimmedContent;
 
-      let chatMessages: Array<{ role: "user" | "assistant"; content: string }>;
+      let chatMessages: Array<{
+        role: "user" | "assistant";
+        content: string;
+        feedback?: TurnFeedback;
+      }>;
+      // An earlier reply goes back with the turn_feedback call it made, so
+      // the model's history shows it calling the tool on every reply.
+      const toHistory = (message: ChatMessage) => ({
+        role: message.role,
+        content: message.content,
+        ...(message.feedback ? { feedback: message.feedback } : {}),
+      });
 
       if (shouldReuseFailedTurn) {
         updateLastAssistantMessage("");
-        chatMessages = messages
-          .slice(0, -1)
-          .map((message) => ({ role: message.role, content: message.content }));
+        chatMessages = messages.slice(0, -1).map(toHistory);
       } else {
         const userMessage: ChatMessage = {
           id: crypto.randomUUID(),
@@ -121,10 +134,7 @@ export function useChat() {
         addMessage(assistantMessage);
 
         chatMessages = [
-          ...messages.map((message) => ({
-            role: message.role,
-            content: message.content,
-          })),
+          ...messages.map(toHistory),
           { role: userMessage.role, content: userMessage.content },
         ];
       }
@@ -173,6 +183,10 @@ export function useChat() {
         // The backend ends a session that has spent its AI turns with a fixed
         // closing message and this flag; the game ends exactly as on [RESOLVED].
         let sessionLimitReached = false;
+        // The reply's turn_feedback call, from its single `feedback` frame.
+        // Applied only once the stream has finished cleanly, like inline
+        // markers, so a reply that fails part-way scores nothing.
+        let toolFeedback: TurnFeedback | null = null;
 
         const processBufferedEvents = () => {
           while (true) {
@@ -193,6 +207,10 @@ export function useChat() {
               if (parsed.error) throw new Error(parsed.error);
               if (parsed.sessionLimitReached === true) {
                 sessionLimitReached = true;
+                continue;
+              }
+              if (parsed.feedback !== undefined) {
+                toolFeedback ??= sanitizeTurnFeedback(parsed.feedback);
                 continue;
               }
               if (parsed.reasoning) {
@@ -222,17 +240,24 @@ export function useChat() {
           if (streamDone) break;
         }
 
-        // Post-stream processing
-        const phase = extractPhase(accumulated);
-        if (phase) setPhase(phase);
+        // A stream that closed before [DONE] is an unfinished turn: nothing
+        // it carried, feedback included, is scored or ends the game.
+        if (!streamDone) {
+          throw new ChatRequestError(INCOMPLETE_STREAM_MESSAGE, true);
+        }
 
-        const scoreEvents = extractScoreMarkers(accumulated);
-        for (const event of scoreEvents) {
+        // Post-stream processing: one verdict per reply, from its
+        // turn_feedback call or else from inline markers, never both.
+        const turn = scoreTurn(accumulated, toolFeedback);
+        if (toolFeedback) setLastAssistantFeedback(toolFeedback);
+        if (turn.phase) setPhase(turn.phase);
+
+        for (const event of turn.events) {
           addScoringEvent(event);
         }
-        if (scoreEvents.length > 0) recalculateScore();
+        if (turn.events.length > 0) recalculateScore();
 
-        if (sessionLimitReached || extractResolved(accumulated)) endGame();
+        if (sessionLimitReached || turn.resolved) endGame();
         setRetryMessage(null);
       } catch (error) {
         captureFrontendError(error, {
@@ -261,6 +286,7 @@ export function useChat() {
       currentPhase,
       addMessage,
       updateLastAssistantMessage,
+      setLastAssistantFeedback,
       setStreaming,
       setPhase,
       addScoringEvent,

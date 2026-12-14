@@ -146,6 +146,39 @@ describe("compactHistory", () => {
     expect(result.retainedState?.phase).toBe("context");
   });
 
+  it("reads phase and scores from a replayed turn_feedback call, once per reply", () => {
+    const messages: AiTextMessage[] = [
+      { role: "user", content: "I read the ticket." },
+      {
+        role: "assistant",
+        // A stray inline marker next to the call is not counted a second time.
+        content: "Good. [SCORE:accuracy:+5:inline copy]",
+        toolCall: {
+          name: "turn_feedback",
+          arguments: JSON.stringify({
+            phase: "facts",
+            scores: [{ dimension: "safety", points: 3, reason: "dashboard first" }],
+          }),
+        },
+      },
+      ...makeMessages(18, 2000),
+    ];
+    const result = compactHistory(messages, 0, 3000);
+
+    expect(result.retainedState?.phase).toBe("facts");
+    expect(result.retainedState?.summaryOfDiscussion).toBe("Score safety: +3 (dashboard first)");
+  });
+
+  it("counts a replayed tool call toward the history size", () => {
+    const plain: AiTextMessage[] = [{ role: "assistant", content: "ok" }];
+    const withCall: AiTextMessage[] = [{
+      role: "assistant",
+      content: "ok",
+      toolCall: { name: "turn_feedback", arguments: '{"phase":"facts","scores":[]}' },
+    }];
+    expect(estimateMessagesTokens(withCall)).toBeGreaterThan(estimateMessagesTokens(plain));
+  });
+
   it("extracts commands from code blocks", () => {
     const messages: AiTextMessage[] = [
       { role: "assistant", content: "Try running:\n```oc\noc get nodes\n```\n[PHASE:facts]" },

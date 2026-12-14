@@ -199,7 +199,10 @@ describe("full game flow: scenario -> chat -> command -> scores", () => {
     for (const chunk of result.chunks) {
       const parsed = JSON.parse(chunk) as Record<string, unknown>;
       expect(
-        "text" in parsed || "reasoning" in parsed || "error" in parsed,
+        "text" in parsed ||
+        "feedback" in parsed ||
+        "reasoning" in parsed ||
+        "error" in parsed,
       ).toBe(true);
     }
   });

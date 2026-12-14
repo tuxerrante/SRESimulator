@@ -1,4 +1,5 @@
 import type { CompatibleCommandType } from "./platform";
+import type { TurnFeedback } from "./turn-feedback";
 
 export type MessageRole = "user" | "assistant";
 
@@ -9,6 +10,11 @@ export interface ChatMessage {
   timestamp: number;
   phase?: InvestigationPhase;
   commands?: ExtractedCommand[];
+  /**
+   * The `turn_feedback` call the model made with this reply, kept so the
+   * reply goes back as history with its call (the backend re-validates it).
+   */
+  feedback?: TurnFeedback;
 }
 
 export interface ExtractedCommand {

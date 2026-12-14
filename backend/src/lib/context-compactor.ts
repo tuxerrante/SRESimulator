@@ -1,6 +1,11 @@
 import { encode } from "gpt-tokenizer";
 import type { AiTextMessage } from "./ai-runtime";
 import { extractFacts, extractHypotheses } from "./nlp-extract";
+import {
+  TURN_FEEDBACK_TOOL_NAME,
+  parseTurnFeedbackArguments,
+  resolveTurnFeedback,
+} from "../../../shared/types/turn-feedback";
 
 /**
  * Best-effort retained state extracted during history compaction.
@@ -43,6 +48,8 @@ export function estimateMessagesTokens(messages: AiTextMessage[]): number {
   let total = 0;
   for (const m of messages) {
     total += estimateTokens(m.content) + 4;
+    // A replayed tool call goes out as a call plus its acknowledgement.
+    if (m.toolCall) total += estimateTokens(m.toolCall.arguments) + 12;
   }
   return total;
 }
@@ -79,9 +86,14 @@ function extractRetainedState(messages: AiTextMessage[]): RetainedState {
 
   for (const msg of messages) {
     const content = msg.content;
+    // A reply's verdict is its turn_feedback call when it made one, its
+    // inline markers otherwise; resolveTurnFeedback never reads both.
+    const toolFeedback = msg.toolCall?.name === TURN_FEEDBACK_TOOL_NAME
+      ? parseTurnFeedbackArguments(msg.toolCall.arguments)
+      : null;
+    const verdict = resolveTurnFeedback(content, toolFeedback);
 
-    const phaseMatch = content.match(/\[PHASE:(\w+)\]/);
-    if (phaseMatch) phase = phaseMatch[1];
+    if (verdict.phase) phase = verdict.phase;
 
     extractCommandsFromContent(content, commandsSet);
 
@@ -113,10 +125,9 @@ function extractRetainedState(messages: AiTextMessage[]): RetainedState {
         }
       }
 
-      const scorePattern = /\[SCORE:(\w+):([+-]\d+):([^\]]+)\]/g;
-      let scoreMatch;
-      while ((scoreMatch = scorePattern.exec(content)) !== null) {
-        summaryParts.push(`Score ${scoreMatch[1]}: ${scoreMatch[2]} (${scoreMatch[3]})`);
+      for (const score of verdict.scores) {
+        const signed = score.points >= 0 ? `+${score.points}` : `${score.points}`;
+        summaryParts.push(`Score ${score.dimension}: ${signed} (${score.reason})`);
       }
     }
   }

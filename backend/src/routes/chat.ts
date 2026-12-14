@@ -8,15 +8,19 @@ import {
   markAiBudgetDegraded,
   rejectWithAiBudgetRefusal,
 } from "../lib/ai-budget";
-import { generateMockChatResponse } from "../lib/mock-ai";
+import { generateMockChatResponse, generateMockTurnFeedback } from "../lib/mock-ai";
 import {
   streamAiText,
+  getTurnFeedbackMode,
   AiQuotaExhaustedError,
   AiThrottledError,
   AiReasoningRetryEvent,
+  AiToolCallEvent,
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
 import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
+import { needsScoreRepair, repairTurnScores } from "../lib/turn-feedback-repair";
+import { TURN_FEEDBACK_TOOL, toModelHistoryMessage } from "../lib/turn-feedback-tool";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
@@ -31,6 +35,11 @@ import {
 import { isScenario } from "../lib/scenario-validation";
 import type { Scenario } from "../../../shared/types/game";
 import type { InvestigationPhase } from "../../../shared/types/chat";
+import {
+  TURN_FEEDBACK_TOOL_NAME,
+  parseTurnFeedbackArguments,
+  type TurnFeedback,
+} from "../../../shared/types/turn-feedback";
 
 const MAX_CHAT_TOKENS_RAW = Number.parseInt(
   process.env.AI_MAX_CHAT_TOKENS ?? "16384",
@@ -53,13 +62,38 @@ const VALID_PHASES: InvestigationPhase[] = [
 
 interface ChatRequestBody {
   sessionToken: string;
-  messages: { role: "user" | "assistant"; content: string }[];
+  /**
+   * `feedback` is the turn feedback the client recorded for an assistant
+   * reply; it is validated before it reaches the model (see
+   * toModelHistoryMessage) and never read for scoring.
+   */
+  messages: { role: "user" | "assistant"; content: string; feedback?: unknown }[];
   scenario: Scenario | null;
   currentPhase: InvestigationPhase;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function sseFrame(payload: unknown): string {
+  return `data: ${JSON.stringify(payload)}\n\n`;
+}
+
+/**
+ * A reply the backend writes itself: AI_MOCK_MODE, or a spent budget. Mock
+ * mode reports turn feedback like a model would, so the browser gate covers
+ * the scoring path. A budget fallback sends none: no model judged the turn,
+ * so it awards nothing and the phase stays where it is.
+ */
+function writeSimulatedReply(
+  res: Response,
+  phase: InvestigationPhase,
+  platform: Parameters<typeof generateMockChatResponse>[0],
+  { withFeedback }: { withFeedback: boolean },
+): void {
+  res.write(sseFrame({ text: generateMockChatResponse(platform) }));
+  if (withFeedback) res.write(sseFrame({ feedback: generateMockTurnFeedback(phase) }));
 }
 
 function getChatTimeoutMs(): number {
@@ -142,11 +176,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
       res.flushHeaders();
-      const mockText = generateMockChatResponse(
-        currentPhase,
-        session.platform,
-      );
-      res.write(`data: ${JSON.stringify({ text: mockText })}\n\n`);
+      writeSimulatedReply(res, currentPhase, session.platform, { withFeedback: true });
       res.write("data: [DONE]\n\n");
       res.end();
       return;
@@ -228,8 +258,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
       res.flushHeaders();
-      const mockText = generateMockChatResponse(currentPhase, session.platform);
-      res.write(`data: ${JSON.stringify({ text: mockText })}\n\n`);
+      writeSimulatedReply(res, currentPhase, session.platform, { withFeedback: false });
       res.write(
         `data: ${JSON.stringify({ degraded: true, degradedReason: "quota_exhausted" })}\n\n`,
       );
@@ -246,15 +275,18 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       messages[messages.length - 1]?.content,
     ].filter(Boolean) as string[];
     const knowledgeBase = queryKnowledgeSections(sections, queryTerms, 8000);
+    const feedbackMode = getTurnFeedbackMode(readiness.provider);
+    const withTool = feedbackMode === "tool";
     const systemPrompt = buildSystemPrompt(
       knowledgeBase,
       scenario,
       currentPhase,
       profile,
+      feedbackMode,
     );
     const systemPromptTokens = estimateTokens(systemPrompt);
 
-    const rawMessages = messages.map((m) => ({ role: m.role as "user" | "assistant", content: m.content }));
+    const rawMessages = messages.map((m) => toModelHistoryMessage(m, feedbackMode));
     const compaction = compactHistory(rawMessages, systemPromptTokens);
 
     if (compaction.compacted) {
@@ -284,6 +316,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       budgetViewerKey: viewerKey,
       cacheKey: scenario?.title ?? "no-scenario",
       signal: streamController.signal,
+      ...(withTool ? { tools: [TURN_FEEDBACK_TOOL] } : {}),
       compactionMeta: {
         compacted: compaction.compacted,
         compactedMessageCount: compaction.compactedCount,
@@ -301,8 +334,17 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     // "not valid for AKS" and made non-runnable by the frontend, and the
     // `/command` route rejects a mismatched CLI with HTTP 409.
     let streamedText = false;
+    let replyText = "";
+    // The first valid `turn_feedback` call of the reply (streamed in tool
+    // mode, a repair in hybrid mode), sent to the client as one `feedback`
+    // frame. A second call, or one with arguments that fail validation, is
+    // dropped: the client scores a reply once, and an invalid call scores
+    // nothing rather than a guess.
+    let feedback: TurnFeedback | null = null;
     const phaseFallback = createPhaseMarkerFallback(currentPhase);
     const writePhaseFallback = () => {
+      // A phase from the tool call is as good as a marker in the text.
+      if (feedback?.phase) return;
       const text = phaseFallback.fallbackChunk();
       if (text) res.write(`data: ${JSON.stringify({ text })}\n\n`);
     };
@@ -312,11 +354,34 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           res.write(`data: ${JSON.stringify({ reasoning: true })}\n\n`);
           continue;
         }
+        if (chunk instanceof AiToolCallEvent) {
+          if (feedback || chunk.name !== TURN_FEEDBACK_TOOL_NAME) continue;
+          feedback = parseTurnFeedbackArguments(chunk.args);
+          if (feedback) {
+            res.write(sseFrame({ feedback }));
+          } else {
+            console.warn("[chat] turn_feedback call with invalid arguments; the turn is not scored from it");
+          }
+          continue;
+        }
         streamedText = true;
         aiTurn.markAnswered();
         phaseFallback.observe(chunk);
+        replyText += chunk;
         const data = JSON.stringify({ text: chunk });
         res.write(`data: ${data}\n\n`);
+      }
+      // Hybrid: a reply that came back without a valid score gets one forced
+      // turn_feedback call, inside the same timeout and client-close signal.
+      if (feedbackMode === "hybrid" && needsScoreRepair(replyText)) {
+        feedback = await repairTurnScores({
+          history: compaction.messages,
+          reply: replyText,
+          scenario,
+          viewerKey,
+          signal: streamController.signal,
+        });
+        if (feedback) res.write(sseFrame({ feedback }));
       }
       writePhaseFallback();
       res.write("data: [DONE]\n\n");
@@ -338,8 +403,9 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           `[chat] AI budget exhausted (${error.scope}); returning simulated response`,
         );
         if (!streamedText) {
-          const mockText = generateMockChatResponse(currentPhase, session.platform);
-          res.write(`data: ${JSON.stringify({ text: mockText })}\n\n`);
+          // A feedback frame the model already sent before the budget ran
+          // out stands: that call was its judgement of the turn.
+          writeSimulatedReply(res, currentPhase, session.platform, { withFeedback: false });
         } else {
           writePhaseFallback();
         }

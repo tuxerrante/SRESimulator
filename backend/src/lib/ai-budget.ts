@@ -795,6 +795,76 @@ export async function chargeAiBudget(
 }
 
 /**
+ * Reserve a slot for an optional provider request the route may skip, such as
+ * the chat route's score repair.
+ *
+ * The same windows as `chargeAiBudget`, in the same order and with the same
+ * hand-backs, but nothing to answer: the reply has already been streamed, so
+ * a spent minute, share or day, or a store it cannot read, is simply `false`
+ * and the caller does not make the request. Unlike `chargeAiProviderRetry`,
+ * which records a request already in flight, this refuses before anything is
+ * sent.
+ */
+export async function reserveOptionalAiRequest(
+  options: ChargeAiBudgetOptions = {},
+): Promise<boolean> {
+  if (!isAiGlobalBudgetEnabled()) {
+    return true;
+  }
+
+  const minuteMax = getGlobalMinuteMax();
+  warmOpenRouterDailyLimit();
+  const dailyMax = getGlobalDailyMax();
+  const nowMs = Date.now();
+  const viewerDayKey = resolveViewerDayKey(options.viewerKey, nowMs);
+
+  let minute;
+  let viewer;
+  let day;
+  try {
+    minute = await consumeSharedWindow(MINUTE_KEY, MINUTE_MS, minuteMax, nowMs);
+    rememberWindow("minute", {
+      limit: minuteMax,
+      remaining: minute.decision.remaining,
+      resetAtMs: minute.decision.resetAtMs,
+    });
+    if (!minute.decision.allowed) {
+      return false;
+    }
+    if (viewerDayKey) {
+      viewer = await consumeSharedWindow(
+        viewerDayKey,
+        DAY_MS,
+        getViewerDailyMax(dailyMax),
+        nowMs,
+      );
+      if (!viewer.decision.allowed) {
+        await releaseChargedMinute(minute, minuteMax);
+        return false;
+      }
+    }
+    day = await consumeSharedWindow(dayKeyForUtcDate(nowMs), DAY_MS, dailyMax, nowMs);
+    rememberWindow("daily", {
+      limit: dailyMax,
+      remaining: day.decision.remaining,
+      resetAtMs: nextUtcMidnightMs(nowMs),
+    });
+  } catch (error) {
+    await releaseChargedMinute(minute, minuteMax);
+    await releaseChargedViewer(viewer, viewerDayKey);
+    logLine("warn", "[ai-budget] budget store unavailable, skipping an optional request", infraErrorFields(error));
+    return false;
+  }
+
+  if (day.decision.allowed) {
+    return true;
+  }
+  await releaseChargedMinute(minute, minuteMax);
+  await releaseChargedViewer(viewer, viewerDayKey);
+  return false;
+}
+
+/**
  * Charge the shared account for a provider request the route did not pay for.
  *
  * `chargeAiBudget` charges one slot and the route then makes *one* call --

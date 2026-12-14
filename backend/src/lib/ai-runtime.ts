@@ -16,14 +16,47 @@ export {
   AiReasoningExhaustedError,
   AiReasoningRetryEvent,
   AiThrottledError,
+  AiToolCallEvent,
 } from "./ai-providers/types";
 export type {
   AiCompactionMeta,
   AiTextMessage,
   AiTextRequest,
+  AiToolDefinition,
 } from "./ai-providers/types";
 
-import type { AiTextRequest } from "./ai-providers/types";
+import type { AiTextRequest, AiToolCallEvent } from "./ai-providers/types";
+import type { AiProvider } from "./ai-config";
+
+/**
+ * How a chat reply hands back its phase and scores (`AI_TURN_FEEDBACK`):
+ * - `markers`: inline `[PHASE:...]`/`[SCORE:...]` lines in the reply text.
+ * - `tool`: a `turn_feedback` call the model makes next to its text.
+ * - `hybrid` (the default where the provider has tools): the markers prompt,
+ *   plus one forced `turn_feedback` call only when a reply carried no valid
+ *   score (lib/turn-feedback-repair.ts).
+ * A provider whose adapter has no tools always gets `markers`.
+ */
+export type TurnFeedbackMode = "tool" | "markers" | "hybrid";
+
+export function getTurnFeedbackMode(provider: AiProvider | undefined): TurnFeedbackMode {
+  const requested = process.env.AI_TURN_FEEDBACK?.trim().toLowerCase();
+  if (requested === "markers") return "markers";
+  if (!provider || !getProviderAdapter(provider)?.supportsTools) return "markers";
+  return requested === "tool" ? "tool" : "hybrid";
+}
+
+/**
+ * One non-streamed request forced to call `request.toolChoice.name`; null
+ * when the model did not make the call or the provider cannot force one.
+ */
+export async function generateAiToolCall(
+  request: AiTextRequest & { toolChoice: { name: string } },
+): Promise<AiToolCallEvent | null> {
+  const readiness = assertAiReadyForRuntime();
+  const provider = getProviderAdapter(readiness.provider);
+  return provider.generateToolCall ? provider.generateToolCall(request) : null;
+}
 
 export async function generateAiText(request: AiTextRequest): Promise<string> {
   const readiness = assertAiReadyForRuntime();
@@ -84,7 +117,7 @@ export function warmupAiModel(route: AiRoute = "command"): void {
 
 export async function* streamAiText(
   request: AiTextRequest
-): AsyncGenerator<string | AiReasoningRetryEvent, void, void> {
+): AsyncGenerator<string | AiReasoningRetryEvent | AiToolCallEvent, void, void> {
   const readiness = assertAiReadyForRuntime();
   const provider = getProviderAdapter(readiness.provider);
   try {

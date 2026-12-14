@@ -11,6 +11,7 @@ import {
   type CompatibleCommandType,
   type PlatformId,
 } from "../../../shared/types/platform";
+import type { TurnFeedback } from "../../../shared/types/turn-feedback";
 import { utcOffsetMinutes, utcDaysAgo } from "./sim-clock";
 
 const REGION = "westus3";
@@ -140,10 +141,8 @@ export function generateMockScenario(
 }
 
 export function generateMockChatResponse(
-  phase: InvestigationPhase,
   platform: PlatformId = DEFAULT_PLATFORM_ID,
 ): string {
-  const markerPhase = phase || "reading";
   const primaryCli = PLATFORM_PROFILES[platform].primaryCli;
   const command = `${primaryCli} get nodes`;
   const reference = PLATFORM_DOCUMENTATION_REFERENCES[platform][0];
@@ -159,10 +158,21 @@ export function generateMockChatResponse(
     `[${reference.label}](${reference.url})`,
     "",
     "**Next step:** use `/api/ai/probe?live=true` with AI_MOCK_MODE disabled to verify real connectivity.",
-    "",
-    `[PHASE:${markerPhase}]`,
-    "[SCORE:efficiency:+1:Validated mock AI chat path]",
   ].join("\n");
+}
+
+/**
+ * What a mock reply reports next to its text, in the same `feedback` frame a
+ * live `turn_feedback` call produces, so AI_MOCK_MODE (and the free-e2e
+ * browser gate that runs on it) exercises the real scoring path. The phase is
+ * restated, never advanced.
+ */
+export function generateMockTurnFeedback(phase: InvestigationPhase): TurnFeedback {
+  return {
+    phase: phase || "reading",
+    scores: [{ dimension: "efficiency", points: 1, reason: "Validated mock AI chat path" }],
+    resolved: false,
+  };
 }
 
 function extractDeleteTarget(trimmed: string): { resource: string; name: string } {

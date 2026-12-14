@@ -114,7 +114,10 @@ describe("SSE stream integrity under concurrent sessions", () => {
         for (const chunk of result.chunks) {
           const parsed = JSON.parse(chunk);
           expect(
-            "text" in parsed || "reasoning" in parsed || "error" in parsed,
+            "text" in parsed ||
+            "feedback" in parsed ||
+            "reasoning" in parsed ||
+            "error" in parsed,
           ).toBe(true);
         }
       }
@@ -211,11 +214,13 @@ describe("independent session responses", () => {
       expect(resultA.chunks.length).toBeGreaterThan(0);
       expect(resultB.chunks.length).toBeGreaterThan(0);
 
+      // The reply text and its turn feedback: the mock answers the same text
+      // to both and tells them apart by the phase it restates.
       const extractText = (chunks: string[]) =>
         chunks
           .map((c) => {
             const parsed = JSON.parse(c);
-            return parsed.text ?? "";
+            return (parsed.text ?? "") + (parsed.feedback ? JSON.stringify(parsed.feedback) : "");
           })
           .join("");
 

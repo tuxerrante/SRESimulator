@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   touch: vi.fn(),
   chargeAiBudget: vi.fn(),
   markAiBudgetDegraded: vi.fn(),
+  reserveOptionalAiRequest: vi.fn(),
+  generateAiToolCall: vi.fn(),
 }));
 
 // The two stubs are the seams this suite drives; everything else stays real.
@@ -35,6 +37,7 @@ vi.mock("../lib/ai-budget", async () => {
     ...actual,
     chargeAiBudget: mocks.chargeAiBudget,
     markAiBudgetDegraded: mocks.markAiBudgetDegraded,
+    reserveOptionalAiRequest: mocks.reserveOptionalAiRequest,
   };
 });
 
@@ -45,6 +48,7 @@ vi.mock("../lib/knowledge", () => ({
 
 vi.mock("../lib/prompts/system", () => ({
   buildSystemPrompt: mocks.buildSystemPrompt,
+  buildScoreRepairPrompt: () => "repair prompt",
 }));
 
 vi.mock("../lib/ai-config", () => ({
@@ -52,15 +56,20 @@ vi.mock("../lib/ai-config", () => ({
   shouldDegradeOnQuotaExhausted: mocks.shouldDegradeOnQuotaExhausted,
 }));
 
-vi.mock("../lib/mock-ai", () => ({
-  generateMockChatResponse: mocks.generateMockChatResponse,
-}));
+vi.mock("../lib/mock-ai", async () => {
+  const actual = await vi.importActual<typeof import("../lib/mock-ai")>("../lib/mock-ai");
+  return {
+    ...actual,
+    generateMockChatResponse: mocks.generateMockChatResponse,
+  };
+});
 
 vi.mock("../lib/ai-runtime", async () => {
   const actual = await vi.importActual<typeof import("../lib/ai-runtime")>("../lib/ai-runtime");
   return {
     ...actual,
     streamAiText: mocks.streamAiText,
+    generateAiToolCall: mocks.generateAiToolCall,
   };
 });
 
@@ -77,7 +86,13 @@ vi.mock("../lib/storage", () => ({
   getSessionStore: mocks.getSessionStore,
 }));
 
-import { AiQuotaExhaustedError, AiReasoningRetryEvent, AiThrottledError } from "../lib/ai-runtime";
+import {
+  AiQuotaExhaustedError,
+  AiReasoningRetryEvent,
+  AiThrottledError,
+  AiToolCallEvent,
+} from "../lib/ai-runtime";
+import { TURN_FEEDBACK_TOOL } from "../lib/turn-feedback-tool";
 import { aiRateLimit } from "../lib/rate-limit";
 import { chatRouter } from "./chat";
 
@@ -499,6 +514,248 @@ describe("chatRouter", () => {
     });
   });
 
+  describe("turn_feedback tool", () => {
+    const VALID_ARGS = JSON.stringify({
+      phase: "context",
+      scores: [{ dimension: "documentation", points: 3, reason: "Spotted the key facts" }],
+      resolved: false,
+    });
+    const originalMode = process.env.AI_TURN_FEEDBACK;
+
+    beforeEach(() => {
+      mocks.getAiReadiness.mockReturnValue({ ready: true, mockMode: false, provider: "openrouter" });
+      process.env.AI_TURN_FEEDBACK = "tool";
+    });
+
+    afterEach(() => {
+      if (originalMode === undefined) delete process.env.AI_TURN_FEEDBACK;
+      else process.env.AI_TURN_FEEDBACK = originalMode;
+    });
+
+    async function streamBody(
+      chunks: Array<string | AiToolCallEvent>,
+      body: Record<string, unknown> = {},
+    ): Promise<string> {
+      mocks.streamAiText.mockImplementation(async function* () {
+        yield* chunks;
+      });
+      let raw = "";
+      await withChatServer(async (url) => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...defaultChatBody(), ...body }),
+        });
+        expect(response.status).toBe(200);
+        raw = await response.text();
+      });
+      return raw;
+    }
+
+    const feedbackFrames = (raw: string) =>
+      raw.split("\n\n").filter((frame) => frame.startsWith('data: {"feedback"'));
+
+    it("offers the tool, asks the prompt for it and sends one feedback frame from a valid call", async () => {
+      const raw = await streamBody(["Good catch.", new AiToolCallEvent("turn_feedback", VALID_ARGS)]);
+
+      expect(mocks.streamAiText.mock.calls[0][0].tools).toEqual([TURN_FEEDBACK_TOOL]);
+      expect(mocks.buildSystemPrompt.mock.calls[0][4]).toBe("tool");
+      expect(feedbackFrames(raw)).toEqual([`data: ${JSON.stringify({ feedback: JSON.parse(VALID_ARGS) })}`]);
+      // The call carried the phase, so no fallback marker is added to the text.
+      expect(raw).not.toContain("[PHASE:");
+      expect(raw.endsWith("data: [DONE]\n\n")).toBe(true);
+    });
+
+    it("sends no feedback for invalid arguments, and falls back to the phase marker", async () => {
+      const raw = await streamBody([
+        "Good catch.",
+        new AiToolCallEvent("turn_feedback", '{"phase":"context","scores":[{"dimension":"luck","points":3,"reason":"x"}]'),
+      ]);
+
+      expect(feedbackFrames(raw)).toEqual([]);
+      expect(raw).toContain(`data: ${JSON.stringify({ text: "\n[PHASE:reading]" })}\n\n`);
+    });
+
+    it("does not let an empty call shut out a valid one after it", async () => {
+      const raw = await streamBody([
+        "Good catch.",
+        new AiToolCallEvent("turn_feedback", "{}"),
+        new AiToolCallEvent("turn_feedback", VALID_ARGS),
+      ]);
+
+      expect(feedbackFrames(raw)).toEqual([`data: ${JSON.stringify({ feedback: JSON.parse(VALID_ARGS) })}`]);
+    });
+
+    it("scores a reply once when the model calls the tool twice", async () => {
+      const second = JSON.stringify({
+        phase: "facts",
+        scores: [{ dimension: "accuracy", points: 5, reason: "Again" }],
+      });
+      const raw = await streamBody([
+        "Good catch.",
+        new AiToolCallEvent("turn_feedback", VALID_ARGS),
+        new AiToolCallEvent("turn_feedback", second),
+      ]);
+
+      expect(feedbackFrames(raw)).toHaveLength(1);
+      expect(raw).not.toContain("Again");
+    });
+
+    it("replays kept, validated feedback into the model's history", async () => {
+      const kept = JSON.parse(VALID_ARGS);
+      await streamBody(["ok"], {
+        messages: [
+          { role: "user", content: "hello" },
+          { role: "assistant", content: "Welcome.", feedback: kept },
+          { role: "user", content: "next" },
+          { role: "assistant", content: "Hmm.", feedback: { scores: [{ dimension: "safety", points: 99, reason: "x" }] } },
+          { role: "user", content: "more" },
+        ],
+      });
+
+      const history = mocks.compactHistory.mock.calls[0][0];
+      expect(history[1]).toEqual({
+        role: "assistant",
+        content: "Welcome.",
+        toolCall: { name: "turn_feedback", arguments: VALID_ARGS },
+      });
+      // An out-of-range score from the client is stripped, never replayed.
+      expect(history[3]).toEqual({ role: "assistant", content: "Hmm." });
+    });
+
+    it.each([
+      ["AI_TURN_FEEDBACK=markers", "openrouter", "markers"],
+      ["a provider without tool calling", "vertex", "tool"],
+    ])("keeps inline markers with %s", async (_label, provider, mode) => {
+      mocks.getAiReadiness.mockReturnValue({ ready: true, mockMode: false, provider });
+      process.env.AI_TURN_FEEDBACK = mode;
+
+      await streamBody(["ok [PHASE:facts]"], {
+        messages: [
+          { role: "user", content: "hello" },
+          { role: "assistant", content: "Welcome.", feedback: JSON.parse(VALID_ARGS) },
+          { role: "user", content: "next" },
+        ],
+      });
+
+      expect(mocks.streamAiText.mock.calls[0][0]).not.toHaveProperty("tools");
+      expect(mocks.buildSystemPrompt.mock.calls[0][4]).toBe("markers");
+      // Kept feedback goes back as the marker lines the reply text lacked.
+      expect(mocks.compactHistory.mock.calls[0][0][1]).toEqual({
+        role: "assistant",
+        content: "Welcome.\n[PHASE:context]\n[SCORE:documentation:+3:Spotted the key facts]",
+      });
+    });
+  });
+
+  describe("hybrid turn feedback (the default with a tool-capable provider)", () => {
+    const REPAIR_ARGS = JSON.stringify({
+      phase: "theory",
+      scores: [{ dimension: "safety", points: 3, reason: "Checked dashboards first" }],
+      resolved: true,
+    });
+    const originalMode = process.env.AI_TURN_FEEDBACK;
+
+    beforeEach(() => {
+      mocks.getAiReadiness.mockReturnValue({ ready: true, mockMode: false, provider: "openrouter" });
+      mocks.reserveOptionalAiRequest.mockResolvedValue(true);
+      delete process.env.AI_TURN_FEEDBACK;
+    });
+
+    afterEach(() => {
+      if (originalMode === undefined) delete process.env.AI_TURN_FEEDBACK;
+      else process.env.AI_TURN_FEEDBACK = originalMode;
+    });
+
+    async function streamBody(chunks: string[]): Promise<string> {
+      mocks.streamAiText.mockImplementation(async function* () {
+        yield* chunks;
+      });
+      let raw = "";
+      await withChatServer(async (url) => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(defaultChatBody()),
+        });
+        expect(response.status).toBe(200);
+        raw = await response.text();
+      });
+      return raw;
+    }
+
+    it("streams the markers prompt with no tool schema", async () => {
+      await streamBody(["Nice. [PHASE:context]\n[SCORE:documentation:+2:Key facts]"]);
+
+      expect(mocks.buildSystemPrompt.mock.calls[0][4]).toBe("hybrid");
+      expect(mocks.streamAiText.mock.calls[0][0]).not.toHaveProperty("tools");
+    });
+
+    it("leaves a reply that carries a valid score alone: no repair call", async () => {
+      const raw = await streamBody(["Nice. [PHASE:context]\n[SCORE:documentation:+2:Key facts]"]);
+
+      expect(mocks.generateAiToolCall).not.toHaveBeenCalled();
+      expect(mocks.reserveOptionalAiRequest).not.toHaveBeenCalled();
+      expect(raw).not.toContain('"feedback"');
+    });
+
+    it("repairs a reply without a score with one forced turn_feedback call, before [DONE]", async () => {
+      mocks.generateAiToolCall.mockResolvedValue(new AiToolCallEvent("turn_feedback", REPAIR_ARGS));
+
+      const raw = await streamBody(["Good catch. ", "What does the Dashboard show?"]);
+
+      expect(mocks.reserveOptionalAiRequest).toHaveBeenCalledTimes(1);
+      expect(mocks.generateAiToolCall).toHaveBeenCalledTimes(1);
+      const request = mocks.generateAiToolCall.mock.calls[0][0];
+      expect(request.tools).toEqual([TURN_FEEDBACK_TOOL]);
+      expect(request.toolChoice).toEqual({ name: "turn_feedback" });
+      expect(request.singleAttempt).toBe(true);
+      expect(request.signal).toBeInstanceOf(AbortSignal);
+      expect(request.messages.at(-2)).toEqual({
+        role: "assistant",
+        content: "Good catch. What does the Dashboard show?",
+      });
+      expect(request.messages.at(-1).role).toBe("user");
+      // Only the scores are taken: the phase and the resolution stay the
+      // reply's own, so the phase fallback still restates the current phase.
+      const frames = raw.split("\n\n");
+      const feedbackAt = frames.indexOf(
+        `data: ${JSON.stringify({ feedback: { scores: JSON.parse(REPAIR_ARGS).scores, resolved: false } })}`,
+      );
+      expect(feedbackAt).toBeGreaterThan(0);
+      expect(frames.indexOf("data: [DONE]")).toBeGreaterThan(feedbackAt);
+      expect(raw).toContain(`data: ${JSON.stringify({ text: "\n[PHASE:reading]" })}`);
+    });
+
+    it.each([
+      ["the repair call fails", () => mocks.generateAiToolCall.mockRejectedValue(new Error("upstream 500"))],
+      ["the model does not make the call", () => mocks.generateAiToolCall.mockResolvedValue(null)],
+      [
+        "the call's scores are invalid",
+        () => mocks.generateAiToolCall.mockResolvedValue(
+          new AiToolCallEvent("turn_feedback", '{"scores":[{"dimension":"luck","points":9,"reason":"x"}]}'),
+        ),
+      ],
+    ])("leaves the turn unscored when %s", async (_label, arrange) => {
+      arrange();
+
+      const raw = await streamBody(["Good catch."]);
+
+      expect(raw).not.toContain('"feedback"');
+      expect(raw.endsWith("data: [DONE]\n\n")).toBe(true);
+    });
+
+    it("skips the repair when the budget or the viewer's share refuses it", async () => {
+      mocks.reserveOptionalAiRequest.mockResolvedValue(false);
+
+      const raw = await streamBody(["Good catch."]);
+
+      expect(mocks.reserveOptionalAiRequest).toHaveBeenCalledWith({ viewerKey: expect.any(String) });
+      expect(mocks.generateAiToolCall).not.toHaveBeenCalled();
+      expect(raw).not.toContain('"feedback"');
+    });
+  });
+
   it("reuses the rate-limit session lookup on hot chat requests", async () => {
     const sessionToken = "11111111-1111-4111-8111-111111111111";
     mocks.getAiReadiness.mockReturnValue({ ready: true, mockMode: true });
@@ -756,6 +1013,10 @@ describe("chatRouter", () => {
       expect(response.status).toBe(200);
       const body = await response.text();
       expect(body).toContain('data: {"text":"simulated mentor reply"}');
+      // No model judged this turn, so the stand-in reports no feedback and
+      // awards nothing.
+      expect(body).not.toContain('"feedback"');
+      expect(body).not.toContain("[SCORE:");
       expect(body).toContain('data: {"degraded":true,"degradedReason":"quota_exhausted"}');
       expect(body).toContain("data: [DONE]");
       expect(body).not.toContain('"error"');
