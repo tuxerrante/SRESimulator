@@ -346,7 +346,9 @@ other compartments count against it and the excess is billed
 
 OpenRouter spend per key and model is on the
 [activity page](https://openrouter.ai/activity). Neon usage against the plan
-limits is in the Neon console ([plans](https://neon.com/pricing)).
+limits is in the Neon console ([plans](https://neon.com/pricing)). Step 10
+exports the OpenRouter numbers and GitHub Actions usage to Grafana Cloud;
+Neon and OCI cost stay here.
 
 ### 8. Ship metrics and logs to Grafana Cloud
 
@@ -686,6 +688,150 @@ the app namespace:
 absent_over_time({namespace="sre-simulator", container="dump"} |= "neon-backup: uploaded" [26h])
 ```
 
+### 10. Usage exporter: GitHub Actions and OpenRouter
+
+[helm/usage-exporter](../../../helm/usage-exporter) polls two bills once
+an hour and serves them as Prometheus gauges; Alloy from step 8 scrapes it
+through its `k8s.grafana.com/scrape` pod annotation and ships the `usage_*`
+series (about 40) to Grafana Cloud. The exporter is
+[one dependency-free Node script](../../../helm/usage-exporter/files/exporter.mjs)
+mounted from a ConfigMap into the official `node` image pinned in
+[versions.env](../../../versions.env) (`USAGE_EXPORTER_NODE_IMAGE`), so there
+is no image of ours to build or publish. It runs in `OCI_NAMESPACE`, the only
+namespace that holds Secret `openrouter`, as a non-root user with a read-only
+root filesystem and no service account token; its NetworkPolicy admits only
+the `monitoring` namespace and lets out only DNS and HTTPS. It uses about
+20 MiB of memory.
+
+| Source | API | Credential |
+| --- | --- | --- |
+| GitHub Actions | `GET /users/<user>/settings/billing/usage` for the current UTC month, plus `GET /users/<user>/repos` to tell public repositories apart | Fine-grained PAT, Secret `usage-exporter-github` |
+| OpenRouter | `GET https://openrouter.ai/api/v1/key` | The app's own key, Secret `openrouter` (`OCI_OPENROUTER_SECRET_NAME` / `_KEY`), mounted read-only |
+
+Neon is left out: it offers no read-only API key, and its narrowest one (a
+project-scoped key) still has Editor rights on the project, too broad to keep
+in the cluster just to read usage. Check compute hours against the plan in the
+[Neon console](https://console.neon.tech) by hand.
+
+OCI cost is not exported. The Usage API needs OCI request signing with an
+instance-principal session token, which means the OCI SDK or a hand-written
+signer plus a dynamic group and an IAM policy, for a number the €1 budget
+alarm already guards. Step 7 stays the way to read it.
+
+#### Tokens the owner creates
+
+- **GitHub**: a fine-grained personal access token on the account, with
+  **Account permissions → Plan: Read-only** and nothing else; repository
+  access can stay at "Public repositories". The usage report lists every
+  repository by name, and the exporter tells the public ones apart from the
+  account's public repository list, so no repository permission is needed.
+  Set an expiry and a calendar reminder to rotate it.
+- **OpenRouter**: none. The exporter reuses the app's key. `limit_remaining`
+  exists only when the key has a credit limit, so give the key a limit in the
+  OpenRouter dashboard if the credit-low query below should ever fire.
+
+#### Deploy
+
+Put the GitHub account into `.env.oci` as `OCI_USAGE_GITHUB_USER`. Then,
+with the 1Password CLI:
+
+```bash
+op read 'op://<vault>/<github-item>/token' | make oci-usage-exporter-secret
+make oci-usage-exporter-deploy
+make oci-observability-deploy   # once, so Alloy picks up the scrape config
+make oci-usage-exporter-status
+```
+
+`oci-usage-exporter-secret` uses the same code as `oci-observability-secret`:
+it reads stdin (or prompts without echo), refuses an empty or multi-line value
+before touching the cluster, creates or replaces Secret `usage-exporter-github`
+(key `token`) in `OCI_NAMESPACE` and prints the key names. Rotation is the
+same command; the exporter reads its credential files on every poll, so it
+picks the new token up at the next poll without a restart. A source without
+its Secret, key or input is off (`usage_exporter_source_enabled` 0), not an
+error. `oci-usage-exporter-deploy` prints which sources are on, by Secret key
+name, then runs `helm upgrade --install`. `oci-usage-exporter-template`
+renders the chart locally, and `oci-usage-exporter-status` shows the pod, the
+sources and the last poll result per source (`source=github result=ok
+series=12`, or an HTTP status; never a body or a token).
+
+#### Metrics
+
+Every series carries `cluster="sre-simulator-oci"` and
+`job="integrations/usage-exporter"`. Amounts are USD and month-to-date for
+the UTC month.
+
+| Metric | Labels | Meaning |
+| --- | --- | --- |
+| `usage_exporter_source_enabled` | `source` | 1 when the source has its credential and input |
+| `usage_exporter_source_up` | `source` | 1 when the last poll succeeded; a failed poll keeps the previous values |
+| `usage_exporter_source_last_success_timestamp_seconds` | `source` | Unix time of the last good poll |
+| `usage_exporter_source_errors_total` | `source` | Failed polls since the pod started |
+| `usage_github_actions_included_used_usd` | | Gross USD of Actions **minutes in private repositories**: what draws on the plan's included $12 |
+| `usage_github_actions_included_forecast_usd` | | Linear month-end forecast of the above (absent in a month's first hour) |
+| `usage_github_actions_amount_usd` | `sku`, `kind` (`gross`, `discount`, `net`) | All Actions SKUs, public repositories and storage included |
+| `usage_github_actions_quantity` | `sku`, `unit` | Gross quantity per SKU (`minutes` for runners) |
+| `usage_github_actions_repo_amount_usd`, `usage_github_actions_repo_quantity` | `repository`, `visibility`, `unit` | The per-repository breakdown |
+| `usage_openrouter_usage_usd`, `usage_openrouter_byok_usage_usd` | `window` (`all`, `daily`, `weekly`, `monthly`) | Credit used by the key; windows are the current UTC day, week, month |
+| `usage_openrouter_limit_usd`, `usage_openrouter_limit_remaining_usd` | | The key's credit limit and what is left; absent when the key has no limit |
+| `usage_openrouter_free_tier` | | 1 for a free-tier key |
+| `usage_openrouter_free_model_requests` | `kind` (`used`, `limit`, `remaining`) | `:free` model requests in the current UTC day |
+
+#### Queries for dashboards and alert rules
+
+Thresholds are the plan allowances on
+[GitHub's Actions billing page](https://docs.github.com/en/billing/concepts/product-billing/github-actions);
+change the numbers here when the plan changes.
+`max()` collapses the series a restart briefly duplicates.
+
+GitHub Actions, month-to-date and its forecast:
+
+```promql
+max(usage_github_actions_included_used_usd{cluster="sre-simulator-oci"})
+max(usage_github_actions_included_forecast_usd{cluster="sre-simulator-oci"})
+```
+
+The same forecast in PromQL alone, for a panel that should not depend on the
+exporter's arithmetic (it divides by zero in a month's first hour):
+
+```promql
+max(usage_github_actions_included_used_usd{cluster="sre-simulator-oci"})
+  / ((day_of_month() - 1 + hour() / 24) / days_in_month())
+```
+
+Alert at 75% of the included $12, the trigger for a self-hosted runner, and
+when the month is on course to pass 100%:
+
+```promql
+max(usage_github_actions_included_used_usd{cluster="sre-simulator-oci"}) >= 0.75 * 12
+max(usage_github_actions_included_forecast_usd{cluster="sre-simulator-oci"}) > 12
+```
+
+Where the minutes go:
+
+```promql
+sort_desc(max by (repository, visibility) (usage_github_actions_repo_quantity{cluster="sre-simulator-oci", unit="minutes"}))
+```
+
+OpenRouter credit low (needs a key limit, see above), and free-model requests
+running out for the day:
+
+```promql
+min(usage_openrouter_limit_remaining_usd{cluster="sre-simulator-oci"}) < 1
+min(usage_openrouter_free_model_requests{cluster="sre-simulator-oci", kind="remaining"}) < 100
+```
+
+No data: a source that stopped succeeding, and the exporter gone altogether.
+
+```promql
+time() - max by (source) (usage_exporter_source_last_success_timestamp_seconds{cluster="sre-simulator-oci"}) > 3 * 3600
+absent(usage_exporter_refresh_interval_seconds{cluster="sre-simulator-oci"})
+```
+
+GitHub's usage report is not real-time and a month's first days carry little
+data, so the forecast swings early on; give the forecast rule a `for:` of a
+few hours.
+
 ## Profile and runtime auth
 
 `helm/sre-simulator/values-oci.yaml` deploys the backend on Neon Postgres
@@ -743,6 +889,7 @@ answer 403 `github_required`.
 | `OCI_BACKUP_OP_AGE_KEY` | drill | `op://` reference to the age private key |
 | `OCI_BACKUP_OP_R2_READ_ITEM` | drill | `op://vault/item` of the read-only R2 key pair (fields `access-key-id`, `secret-access-key`) |
 | `OCI_BACKUP_DRILL_OBJECT` | no | Dump the drill restores instead of the newest, e.g. `neon-20261213T031700Z.pgdump.age` |
+| `OCI_USAGE_GITHUB_USER` | for the usage exporter's GitHub source | Account whose Actions billing usage `oci-usage-exporter-deploy` reads; empty leaves that source off |
 
 [.env.oci.example](../../../.env.oci.example) lists every key above except
 the per-run switches `TAG`, `OCI_SKIP_PUBLIC_PROBE`, `OCI_SECRETS_REPLACE`,
@@ -750,8 +897,8 @@ the per-run switches `TAG`, `OCI_SKIP_PUBLIC_PROBE`, `OCI_SECRETS_REPLACE`,
 any other key in `.env.oci` is refused, and a malformed line is refused by
 number. `.env.oci` is gitignored. make reads it as `KEY=VALUE` data only when
 `oci-secrets`, `oci-deploy`, `oci-refresh`, `oci-down`, `oci-dns-check`,
-`oci-status`, `oci-maintenance-on`/`-off`, or an `oci-observability-*` or
-`oci-backup-*` target runs, and binds its values to those targets alone: a typo in it
+`oci-status`, `oci-maintenance-on`/`-off`, or an `oci-observability-*`,
+`oci-backup-*` or `oci-usage-exporter-*` target runs, and binds its values to those targets alone: a typo in it
 never blocks `oci-infra-*`, and `make azure-prod-deploy oci-status` still
 hands Azure its own `DB_SECRET_NAME`. Precedence, highest first: the command
 line, the environment, `.env.oci` (`OCI_ENV_FILE=` points elsewhere), then
@@ -857,6 +1004,11 @@ order.
 | `make oci-backup-run` | Starts one Job from the CronJob now, waits for it and prints its log |
 | `make oci-backup-status` | Shows the schedule, last scheduled and last successful run, recent Jobs and the R2 Secret's key names |
 | `make oci-backup-restore-drill` | Downloads the newest dump, decrypts it with the age key from 1Password, restores it into a throwaway local container and prints row counts, migrations and the time taken. Local Docker only, never the cluster |
+| `make oci-usage-exporter-secret` | Reads the GitHub token from stdin (or a no-echo prompt), refuses an empty or multi-line one before touching the cluster, then checks the context and creates or replaces Secret `usage-exporter-github` in `OCI_NAMESPACE`; prints the key names |
+| `make oci-usage-exporter-deploy` | Checks the inputs, the context and the namespace, reports which sources have their Secret key, then installs or upgrades `helm/usage-exporter` on the pinned `node` image |
+| `make oci-usage-exporter-template` | Renders that release locally; no cluster |
+| `make oci-usage-exporter-status` | Shows the release, the pod, each source's Secret key and the last poll results |
+| `make oci-usage-exporter-down` | Asks for the release name, then uninstalls it; the Secrets stay |
 
 The box is aarch64: a tag whose manifest has no `linux/arm64` entry is refused
 before Helm, because it would otherwise crashloop with `exec format error`.

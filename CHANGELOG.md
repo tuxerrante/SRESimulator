@@ -26,6 +26,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   local Postgres and times it. The R2 key pair reaches the cluster only from
   stdin, and the age private key stays in 1Password. Images and the age
   release are pinned in `versions.env`; CI checks the age tarball digest.
+- `make oci-usage-exporter-secret`, `-deploy`, `-template`, `-status` and
+  `-down` run an hourly usage exporter on the OCI box: GitHub Actions included
+  usage (month-to-date, per repository, month-end forecast) and OpenRouter
+  credit as `usage_*` metrics that Alloy scrapes and ships to Grafana Cloud.
+  It is one dependency-free Node script on the pinned `node` image. The
+  runbook (step 10) lists the queries for the cost alerts.
 
 ### Changed (Unreleased)
 
