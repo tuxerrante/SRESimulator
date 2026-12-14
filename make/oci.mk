@@ -406,3 +406,13 @@ ifneq ($(filter oci-infra-rebuild,$(MAKECMDGOALS)),)
 $(error oci-infra-plan and oci-infra-rebuild each write tfplan; run one of them)
 endif
 endif
+
+# ──────────────────────────────────────────────
+# Read-only AIOps identity (infra/oci, aiops_reader_enabled). Signs only as
+# the reader profile and refuses DEFAULT; every input reaches the script
+# through the environment, never through recipe text. See
+# infra/oci/README.md, "AIOps read-only identity".
+# ──────────────────────────────────────────────
+.PHONY: oci-aiops-reader-check
+oci-aiops-reader-check: ## Check the AIOps reader profile: reads allowed, state object, secrets and console history refused (OCI_AIOPS_USER_OCID= OCI_AIOPS_COMPARTMENT_OCID= OCI_STATE_BUCKET= OWNER_ALIAS=)
+	@bash scripts/oci-aiops-reader-check.sh

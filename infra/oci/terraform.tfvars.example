@@ -40,3 +40,14 @@ availability_domain_index = 0
 # with OCI_EDGE=direct (docs/operations/oci/README.md). It is also the setting
 # for a bring-up before DNS exists.
 # restrict_ingress_to_cloudflare = false
+
+# Optional read-only AIOps identity (README.md, "AIOps read-only identity").
+# Paste the PUBLIC key only; a value containing PRIVATE KEY is refused.
+# aiops_reader_enabled = true
+# tenancy_ocid         = "ocid1.tenancy.oc1..aaaaaaaa_replace_me"
+# aiops_reader_email   = "you+aiops@example.com"
+# aiops_reader_api_public_key = <<-EOT
+#   -----BEGIN PUBLIC KEY-----
+#   ...
+#   -----END PUBLIC KEY-----
+# EOT
