@@ -61,6 +61,12 @@ export interface AiTextRequest {
    * sent. `{ name }` forces a call to that tool (generateAiToolCall).
    */
   toolChoice?: "none" | { name: string };
+  /**
+   * Send exactly one HTTP request: no 429 backoff, no field-spelling or
+   * effort fallback, no fallback deployment. For an optional call that paid
+   * for one budget slot and is worth less than a wait (the score repair).
+   */
+  singleAttempt?: boolean;
   /** @internal Override the reasoning effort on retry. */
   _reasoningEffortOverride?: string;
   /**

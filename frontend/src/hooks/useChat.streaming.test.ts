@@ -176,6 +176,24 @@ describe("useChat streaming", () => {
       expect(state.messages[3]?.feedback).toBeUndefined();
     });
 
+    it("skips an empty feedback frame instead of latching it", async () => {
+      stubFetch([
+        'data: {"text":"Nice."}\n\n',
+        'data: {"feedback":{}}\n\n',
+        `data: ${JSON.stringify({ feedback })}\n\n`,
+        "data: [DONE]\n\n",
+      ]);
+
+      const { result } = renderHook(() => useChat());
+      await act(async () => {
+        await result.current.sendMessage("hello");
+      });
+
+      const state = useGameStore.getState();
+      expect(state.scoringEvents).toHaveLength(2);
+      expect(state.messages[1]?.feedback).toEqual(feedback);
+    });
+
     it("applies only the first feedback frame of a reply", async () => {
       stubFetch([
         'data: {"text":"Nice."}\n\n',
@@ -225,6 +243,25 @@ describe("useChat streaming", () => {
       });
 
       expect(useGameStore.getState().status).toBe("completed");
+    });
+
+    it("commits nothing, and offers a retry, when the stream closes before [DONE]", async () => {
+      stubFetch([
+        'data: {"text":"Well done."}\n\n',
+        `data: ${JSON.stringify({ feedback: { ...feedback, resolved: true } })}\n\n`,
+      ]);
+
+      const { result } = renderHook(() => useChat());
+      await act(async () => {
+        await result.current.sendMessage("Recreated the machine");
+      });
+
+      const state = useGameStore.getState();
+      expect(state.scoringEvents).toHaveLength(0);
+      expect(state.status).not.toBe("completed");
+      expect(state.messages[1]?.feedback).toBeUndefined();
+      expect(state.messages[1]?.content).toContain("cut off");
+      expect(result.current.canRetryLastMessage).toBe(true);
     });
 
     it("records nothing when the stream fails after the frame", async () => {

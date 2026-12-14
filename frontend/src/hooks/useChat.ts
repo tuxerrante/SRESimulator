@@ -15,6 +15,8 @@ import { sanitizeTurnFeedback, type TurnFeedback } from "@shared/types/turn-feed
 
 const TIMEOUT_ERROR_MESSAGE =
   "The request timed out before the Dungeon Master could reply. Please try again.";
+const INCOMPLETE_STREAM_MESSAGE =
+  "The Dungeon Master's reply was cut off before it finished. Please try again.";
 
 class ChatRequestError extends Error {
   readonly retryable: boolean;
@@ -236,6 +238,12 @@ export function useChat() {
           buffer += decoder.decode(value, { stream: true });
           processBufferedEvents();
           if (streamDone) break;
+        }
+
+        // A stream that closed before [DONE] is an unfinished turn: nothing
+        // it carried, feedback included, is scored or ends the game.
+        if (!streamDone) {
+          throw new ChatRequestError(INCOMPLETE_STREAM_MESSAGE, true);
         }
 
         // Post-stream processing: one verdict per reply, from its

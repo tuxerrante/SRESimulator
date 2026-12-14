@@ -200,6 +200,27 @@ describe("streamed tool calls (OpenAI-compatible transport)", () => {
     expect(body.tool_choice).toEqual({ type: "function", function: { name: "turn_feedback" } });
   });
 
+  it.each([
+    // A long Retry-After: the request must fail at once, not wait it out.
+    ["a 429", () => new Response('{"error":{"message":"rate limited"}}', { status: 429, headers: { "retry-after": "30" } })],
+    [
+      "a rejected reasoning field",
+      () => new Response('{"error":{"message":"Unsupported parameter: reasoning"}}', { status: 400 }),
+    ],
+  ])("sends a single-attempt request once, even after %s", async (_label, respond) => {
+    const fetchMock = vi.fn().mockImplementation(async () => respond());
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(generateAiToolCall({
+      ...REQUEST,
+      tools: [TOOL],
+      toolChoice: { name: "turn_feedback" },
+      singleAttempt: true,
+      _reasoningEffortOverride: "low",
+    })).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("returns null, and does not retry, when the forced call is not made", async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
       choices: [{ message: { content: "I would rather chat." } }],

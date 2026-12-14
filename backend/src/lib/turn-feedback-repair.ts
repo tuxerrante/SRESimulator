@@ -55,6 +55,9 @@ export async function repairTurnScores(options: {
       budgetViewerKey: options.viewerKey,
       tools: [TURN_FEEDBACK_TOOL],
       toolChoice: { name: TURN_FEEDBACK_TOOL.name },
+      // One reserved slot buys one send: a throttle or a rejected field ends
+      // the repair rather than retrying it.
+      singleAttempt: true,
       _reasoningEffortOverride: "low",
     });
     const feedback = call ? parseTurnFeedbackArguments(call.args) : null;

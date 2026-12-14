@@ -59,15 +59,24 @@ describe("turn feedback validation", () => {
   });
 
   it("leaves out an unknown phase rather than guessing one", () => {
-    expect(sanitizeTurnFeedback({ phase: "fixing", scores: [] })).toEqual({
-      scores: [],
+    expect(sanitizeTurnFeedback({ phase: "fixing", scores: [score("safety", 1, "ok")] })).toEqual({
+      scores: [{ dimension: "safety", points: 1, reason: "ok" }],
       resolved: false,
     });
   });
 
+  it.each([
+    ["an empty object", {}],
+    ["a misspelled call", { phse: "facts", score: [score("safety", 2)] }],
+    ["an unknown phase and no valid score", { phase: "fixing", scores: [score("luck", 2)] }],
+    ["only a resolution", { scores: [], resolved: true }],
+  ])("returns nothing for %s, so it cannot shut out a valid call", (_label, value) => {
+    expect(sanitizeTurnFeedback(value)).toBeNull();
+  });
+
   it("treats only a literal true as resolved", () => {
-    expect(sanitizeTurnFeedback({ scores: [], resolved: "true" })?.resolved).toBe(false);
-    expect(sanitizeTurnFeedback({ scores: [], resolved: true })?.resolved).toBe(true);
+    expect(sanitizeTurnFeedback({ phase: "action", scores: [], resolved: "true" })?.resolved).toBe(false);
+    expect(sanitizeTurnFeedback({ phase: "action", scores: [], resolved: true })?.resolved).toBe(true);
   });
 
   it("bounds the reason length", () => {
@@ -99,8 +108,8 @@ describe("turn feedback validation", () => {
     // The schema's bounds are accepted, one step past them is not.
     expect(sanitizeTurnFeedback({ scores: [score("safety", maximum)] })?.scores).toHaveLength(1);
     expect(sanitizeTurnFeedback({ scores: [score("safety", minimum)] })?.scores).toHaveLength(1);
-    expect(sanitizeTurnFeedback({ scores: [score("safety", maximum + 1)] })?.scores).toHaveLength(0);
-    expect(sanitizeTurnFeedback({ scores: [score("safety", minimum - 1)] })?.scores).toHaveLength(0);
+    expect(sanitizeTurnFeedback({ scores: [score("safety", maximum + 1)] })).toBeNull();
+    expect(sanitizeTurnFeedback({ scores: [score("safety", minimum - 1)] })).toBeNull();
   });
 });
 

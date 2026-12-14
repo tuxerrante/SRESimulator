@@ -576,6 +576,16 @@ describe("chatRouter", () => {
       expect(raw).toContain(`data: ${JSON.stringify({ text: "\n[PHASE:reading]" })}\n\n`);
     });
 
+    it("does not let an empty call shut out a valid one after it", async () => {
+      const raw = await streamBody([
+        "Good catch.",
+        new AiToolCallEvent("turn_feedback", "{}"),
+        new AiToolCallEvent("turn_feedback", VALID_ARGS),
+      ]);
+
+      expect(feedbackFrames(raw)).toEqual([`data: ${JSON.stringify({ feedback: JSON.parse(VALID_ARGS) })}`]);
+    });
+
     it("scores a reply once when the model calls the tool twice", async () => {
       const second = JSON.stringify({
         phase: "facts",
@@ -610,7 +620,7 @@ describe("chatRouter", () => {
         toolCall: { name: "turn_feedback", arguments: VALID_ARGS },
       });
       // An out-of-range score from the client is stripped, never replayed.
-      expect(JSON.parse(history[3].toolCall.arguments)).toEqual({ scores: [], resolved: false });
+      expect(history[3]).toEqual({ role: "assistant", content: "Hmm." });
     });
 
     it.each([
@@ -699,6 +709,7 @@ describe("chatRouter", () => {
       const request = mocks.generateAiToolCall.mock.calls[0][0];
       expect(request.tools).toEqual([TURN_FEEDBACK_TOOL]);
       expect(request.toolChoice).toEqual({ name: "turn_feedback" });
+      expect(request.singleAttempt).toBe(true);
       expect(request.signal).toBeInstanceOf(AbortSignal);
       expect(request.messages.at(-2)).toEqual({
         role: "assistant",

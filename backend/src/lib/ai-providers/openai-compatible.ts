@@ -289,6 +289,11 @@ async function runOpenAiCompatibleRequest(
   // request the shared budget has not seen, so it is charged here rather than
   // at any one of the four sites that can cause it.
   const sent = (request._providerRequestCount ?? 0) + 1;
+  if (sent > 1 && request.singleAttempt) {
+    // Refused before anything is sent or charged: the one request this call
+    // paid for has been made.
+    throw new Error(`${target.providerLabel} single-attempt request would need a resend`);
+  }
   request._providerRequestCount = sent;
   if (sent > 1) {
     await chargeAiProviderRetry({ viewerKey: request.budgetViewerKey });
@@ -423,7 +428,7 @@ async function requestOpenAiCompatibleResponse(
           }
         }
 
-        if (attempt < RETRY_MAX_ATTEMPTS - 1) {
+        if (attempt < RETRY_MAX_ATTEMPTS - 1 && !request.singleAttempt) {
           const delay = retryDelayMs(attempt, response.headers.get("retry-after"));
           const route = request.route ?? "unknown";
           console.warn(

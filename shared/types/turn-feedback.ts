@@ -85,7 +85,8 @@ function sanitizeScore(value: unknown): TurnScore | null {
  * fractional, zero or out-of-range value, or no reason is dropped; more than
  * TURN_SCORE_MAX_ENTRIES scores drops them all, since there is no telling
  * which ones the model meant. An unknown phase is left out rather than
- * guessed. Returns null when the value is not feedback at all.
+ * guessed. Returns null when the value is not feedback at all, or carries
+ * neither a valid phase nor a valid score.
  */
 export function sanitizeTurnFeedback(value: unknown): TurnFeedback | null {
   if (!isRecord(value)) return null;
@@ -104,6 +105,10 @@ export function sanitizeTurnFeedback(value: unknown): TurnFeedback | null {
       if (score) feedback.scores.push(score);
     }
   }
+  // Nothing usable, such as `{}` or a misspelled call, is no feedback at all:
+  // the route and the client keep the first non-null feedback of a reply, so
+  // an empty one would shut out a valid call behind it.
+  if (!feedback.phase && feedback.scores.length === 0) return null;
   return feedback;
 }
 

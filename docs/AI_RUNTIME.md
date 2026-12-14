@@ -303,7 +303,8 @@ reports them depends on the provider (`getTurnFeedbackMode` in
   same history plus that reply, a short scoring-only system prompt and
   `tool_choice` naming `turn_feedback`. It reserves its own budget slot first
   (`reserveOptionalAiRequest`: minute window, viewer share, day) and is
-  skipped when any of them is spent; it runs inside the chat timeout, before
+  skipped when any of them is spent; it sends exactly once (no 429 backoff,
+  no fallback resend) and runs inside the chat timeout, before
   the phase fallback and `[DONE]`. Only its scores are used, sent as one
   `data: {"feedback": ...}` frame; the phase and resolution stay the reply's
   own. A failed or invalid repair leaves the turn unscored.
