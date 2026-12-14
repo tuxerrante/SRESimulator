@@ -7,7 +7,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Added (Unreleased)
+## [0.8.0] - 2026-12-14
+
+### Added (0.8.0)
 
 - `make oci-observability-secret`, `-deploy`, `-template`, `-status` and
   `-down` ship the OCI box's k3s metrics and pod logs to Grafana Cloud with
@@ -16,7 +18,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   errors from `kube-system`, with provider error bodies, scenario titles,
   session-token prefixes and IP addresses redacted on the node. The write token
   reaches the cluster only from stdin. `make test-oci-observability` proves the
-  redaction in a real Alloy.
+  redaction in a real Alloy. ([#449](https://github.com/tuxerrante/SRESimulator/pull/449))
 - Nightly encrypted backup of the Neon database to Cloudflare R2: a CronJob
   on the OCI box runs `pg_dump --format=custom` against Neon's direct host,
   encrypts the dump with age to the owner's public key and uploads it; R2
@@ -26,14 +28,49 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   local Postgres and times it. The R2 key pair reaches the cluster only from
   stdin, and the age private key stays in 1Password. Images and the age
   release are pinned in `versions.env`; CI checks the age tarball digest.
+  ([#450](https://github.com/tuxerrante/SRESimulator/pull/450))
 - `make oci-usage-exporter-secret`, `-deploy`, `-template`, `-status` and
   `-down` run an hourly usage exporter on the OCI box: GitHub Actions included
   usage (month-to-date, per repository, month-end forecast) and OpenRouter
   credit as `usage_*` metrics that Alloy scrapes and ships to Grafana Cloud.
   It is one dependency-free Node script on the pinned `node` image. The
   runbook (step 10) lists the queries for the cost alerts.
+  ([#456](https://github.com/tuxerrante/SRESimulator/pull/456))
+- Hybrid Dungeon Master scoring: the reply keeps its inline markers, and only
+  when it ends without a valid score the backend makes one repair call that
+  forces the `turn_feedback` tool. Scores come only from validated tool
+  arguments and are never invented. `AI_TURN_FEEDBACK=markers|tool|hybrid`
+  selects the mode (Vertex stays on markers); `make test-dm-eval` gates on
+  at least 90% of replies scored and at most 1.3 AI calls per turn.
+  ([#453](https://github.com/tuxerrante/SRESimulator/pull/453))
+- One source for platform versions, `shared/platform-versions.ts`: ARO
+  Classic 4.20–4.21, ARO HCP 4.20–5.0 and AKS 1.35–1.37. Every catalog
+  scenario declares `validVersions`, and the loader refuses a version outside
+  its window. Six scenarios and the knowledge base now match current platform
+  behaviour (OVN-Kubernetes instead of OpenShift SDN, 4.21 docs).
+  ([#448](https://github.com/tuxerrante/SRESimulator/pull/448))
+- Opt-in read-only OCI identity for AIOps (`aiops_reader_enabled`): an
+  identity-domain user with API keys only, `inspect` on the tenancy and
+  per-resource `read` in the box's compartment, without `user_data` or VPN
+  pre-shared keys. `make oci-aiops-reader-check` proves the reads work and
+  that the state object, secret bundles and console history are refused; an
+  unauthenticated answer fails the check. Runbook step 11.
+  ([#455](https://github.com/tuxerrante/SRESimulator/pull/455))
 
-### Changed (Unreleased)
+### Changed (0.8.0)
+
+- **Breaking:** the OCI Terraform state moves to Cloudflare R2. The
+  `oci-infra-bootstrap` target and `OCI_STATE_COMPARTMENT_OCID` are removed,
+  and `.oci-backend.env` now holds the R2 bucket, endpoint and key pair (it is
+  refused if group or others can read it). Run `make oci-infra-lock-probe`,
+  then `make oci-infra-migrate-state` once; `apply` and `destroy` first write
+  a local state backup because R2 has no object versioning.
+  ([#451](https://github.com/tuxerrante/SRESimulator/pull/451))
+- The OCI box defaults to Ubuntu 26.04 LTS (`ubuntu_version`); the running
+  box keeps 24.04 until a deliberate rebuild. `oci-shape-e2e` runs on
+  `ubuntu-26.04-arm`, and the bootstrap fails if an nftables input hook still
+  rejects or drops after the iptables flush.
+  ([#454](https://github.com/tuxerrante/SRESimulator/pull/454))
 
 - Backend logs write one line per record, an event name and a JSON object of
   picked fields (`backend/src/lib/log-line.ts`), instead of inspected objects
@@ -41,6 +78,21 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   and the provider's error code and message, never the response body, and the
   scenario route's unexpected-failure log no longer carries the error message
   or the scenario title.
+  ([#449](https://github.com/tuxerrante/SRESimulator/pull/449))
+
+### Fixed (0.8.0)
+
+- **Breaking for API clients:** the leaderboard scores the full event list.
+  `POST /api/gameplay` truncated `scoringEvents` at about 13 events, so a
+  60-event game scored 15 on the leaderboard against 51 in the game. It now
+  answers 400 above 200 events or for an invalid event instead of
+  truncating, and derives the total and grade server-side with the same
+  `shared/types/scoring.ts` the client uses.
+  ([#452](https://github.com/tuxerrante/SRESimulator/pull/452))
+- The Dungeon Master no longer answers with a bare code block: the prompt
+  requires one sentence after a command, so the turn carries its score.
+  `make test-dm-eval` reports code-only replies.
+  ([#446](https://github.com/tuxerrante/SRESimulator/pull/446))
 
 ## [0.7.0] - 2026-12-13
 
