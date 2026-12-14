@@ -774,6 +774,179 @@ low-traffic demo.
 
 Do not paper over it with a `stress-ng` keepalive cron.
 
+## AIOps read-only identity
+
+`aiops_reader.tf` creates, when `aiops_reader_enabled = true`, an IAM identity
+that an assistant or a script can use to look at the tenancy without being
+able to change it or read its secrets. It is off by default and adds nothing
+to a plan until it is turned on.
+
+| Resource | Notes |
+| --- | --- |
+| User `<alias>-free-aiops-reader` | In the tenancy's Default identity domain; primary email required. Capabilities: API keys only. Console password, auth token, Customer Secret Key, SMTP credential, database password and OAuth2 client credential are all off, so a leaked key cannot be traded for another credential |
+| Group `<alias>-free-aiops-readers` | Same domain, with the user as its only member |
+| API key | Takes a **public** key PEM; the private key never leaves the owner's machine and never reaches tfvars, a plan or state |
+| Policy `<alias>-free-aiops-reader` | Attached to the tenancy, because one statement is tenancy-wide |
+
+### What the policy grants
+
+The group is named by OCID (`group id <ocid>`)
+([policy subject](https://docs.oracle.com/en-us/iaas/Content/Identity/policysyntax/subject.htm)).
+`<box>` is `compartment id <compartment_ocid>`, or `tenancy` when
+`compartment_ocid` is the tenancy itself.
+
+| Statement | Why |
+| --- | --- |
+| `inspect all-resources in tenancy` | List anything, "without access to any confidential information or user-specified metadata" ([verbs](https://docs.oracle.com/en-us/iaas/Content/Identity/policieshow/Verbs.htm)) |
+| `read instances in <box>` | List the box and its state. Not `instance-family`: see below |
+| `read` on `vcns`, `subnets`, `security-lists`, `route-tables`, `network-security-groups`, `internet-gateways`, `nat-gateways`, `public-ips`, `vnics` in `<box>`, one statement each | The box's network. Not `virtual-network-family`: see below |
+| `read metrics in <box>` | `SummarizeMetricsData` ([Monitoring policy reference](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/monitoringpolicyreference.htm)) |
+| `read log-groups in <box>` | Log search needs read on the log group as well as on the content ([searching logs](https://docs.oracle.com/en-us/iaas/Content/Logging/Concepts/searchinglogs.htm)) |
+| `read log-content in <box>` | `ListSearchLogs` ([Logging policy reference](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/loggingpolicyreference.htm)) |
+| `read audit-events in <box>` | `ListEvents` ([Audit policy reference](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/auditpolicyreference.htm)) |
+
+Nothing names `secret-family`, vaults, keys, buckets or objects beyond the
+tenancy-wide inspect. `tests/aiops_reader.tftest.hcl` pins the exact list and
+refuses any write verb or sensitive type, and `scripts/oci-aiops-reader.test.sh`
+(run by `make test-shell`) asserts the same on the source without needing the
+provider.
+
+**Why `read instances` and not `read instance-family`.** `inspect instances`
+covers no instance API at all, and `read instances` (`INSTANCE_READ`) covers
+`ListInstances` and `GetInstance`, which "include any user-provided metadata
+added to the instance"
+([Core Services details](https://docs.oracle.com/en-us/iaas/Content/Identity/policyreference/corepolicyreference_topic-Details_for_Verb__ResourceType_Combinations.htm)).
+No permission separates the metadata from the rest of the instance, so a reader
+that can see the box can see its `user_data` and `ssh_authorized_keys`. The
+family would add `console-histories` and `instance-images`, which together with
+`instances` make `ShowConsoleHistoryData`, the serial console log, readable;
+`read instances` alone does not. The consequence is a rule for this root:
+**`cloud-init.yaml.tftpl` must never carry a secret.** Today it holds the SSH
+public key, the ACME contact address and pinned versions.
+
+**Why networking type by type.** `virtual-network-family` includes
+`ipsec-connections`, and `read` on it grants
+`IPSEC_CONNECTION_DEVICE_CONFIG_READ`, which covers
+`GetIPSecConnectionTunnelSharedSecret`: the VPN pre-shared key
+([Core Services details](https://docs.oracle.com/en-us/iaas/Content/Identity/policyreference/corepolicyreference_topic-Details_for_Verb__ResourceType_Combinations.htm),
+[resource types](https://docs.oracle.com/en-us/iaas/Content/Identity/policyreference/corepolicyreference_topic-ResourceTypes.htm)).
+The grants name only the types the box uses; `cpes`, the `drg-*` types,
+`ipsec-connections`, cross-connects, virtual circuits and peering stay at
+inspect.
+
+**What `inspect all-resources` still shows.** Inspect is not nothing. It lists
+object *names* in every bucket (`inspect objects` covers `ListObjects` and
+`HeadObject`, not `GetObject`:
+[Object Storage reference](https://docs.oracle.com/en-us/iaas/Content/Identity/policyreference/objectstoragepolicyreference.htm)),
+secret names but not their contents (`GetSecretBundle` needs
+`SECRET_BUNDLE_READ`:
+[Vault reference](https://docs.oracle.com/en-us/iaas/Content/Identity/policyreference/keypolicyreference.htm)),
+policy statements in full, the contents of security lists and route tables, and
+users and groups. If any of that is too much, replace the tenancy-wide inspect
+with per-family inspects; `oci os object list` on the state bucket is therefore
+*allowed* by design, and the acceptance check below refuses `GetObject` instead.
+
+### Identity domains
+
+The user, group and key are `oci_identity_domains_*` resources. Only an
+identity-domain user carries every credential capability: the legacy
+`oci_identity_user_capabilities_management` can switch off console
+passwords, auth tokens, Customer Secret Keys and SMTP credentials, but not
+database passwords or OAuth2 client credentials, which a domain user has by
+default
+([user capabilities](https://docs.oracle.com/en/learn/automate-iam-user-capability-management/index.html)).
+So this root needs a tenancy with identity domains, which is every tenancy
+created in recent years; a legacy IAM tenancy is not supported. The domain is
+the tenancy's `Default`, looked up by name, unless
+`aiops_reader_idcs_endpoint` names another; a missing `Default` domain stops
+the plan with that explanation.
+
+To see the tenancy's domains and their URLs, list them with your admin
+profile
+([viewing identity domains](https://docs.oracle.com/en-us/iaas/Content/Identity/domains/to-view-identity-domains.htm)):
+
+```bash
+oci iam domain list --compartment-id <tenancy-ocid> --all \
+  --query 'data[].{name:"display-name", url:url}' --output table
+```
+
+The acceptance check prints the same list as the reader.
+
+### Owner steps
+
+1. Generate the key pair locally. Only the public half goes to Terraform:
+
+   ```bash
+   umask 077
+   openssl genrsa -out ~/.oci/sre-reader.pem 2048
+   openssl rsa -pubout -in ~/.oci/sre-reader.pem -out ~/.oci/sre-reader_public.pem
+   ```
+
+2. Turn it on in `terraform.tfvars`, pasting the **public** PEM; a value
+   containing `PRIVATE KEY` is refused by validation:
+
+   ```hcl
+   aiops_reader_enabled = true
+   tenancy_ocid         = "<tenancy-ocid>"   # the tenancy line of ~/.oci/config
+   aiops_reader_email   = "<you+aiops@example.com>"
+   aiops_reader_api_public_key = <<-EOT
+     -----BEGIN PUBLIC KEY-----
+     ...
+     -----END PUBLIC KEY-----
+   EOT
+   ```
+
+3. Plan and apply with your admin profile. The plan must show exactly
+   `Plan: 4 to add, 0 to change, 0 to destroy`: the domain user, group and
+   API key and the policy, and nothing for the box:
+
+   ```bash
+   make oci-infra-plan  OWNER_ALIAS=<alias>
+   make oci-infra-apply OWNER_ALIAS=<alias> CONFIRM_APPLY=<alias>
+   make oci-infra-output
+   ```
+
+4. Add the reader profile to `~/.oci/config` from the outputs
+   `aiops_reader_user_ocid` and `aiops_reader_fingerprint`:
+
+   ```ini
+   [sre-reader]
+   user=<aiops_reader_user_ocid>
+   fingerprint=<aiops_reader_fingerprint>
+   tenancy=<tenancy-ocid>
+   region=eu-frankfurt-1
+   key_file=~/.oci/sre-reader.pem
+   ```
+
+5. Run the acceptance check. IAM changes can take a minute or two to
+   propagate, so a first `NotAuthorizedOrNotFound` on an allowed read means
+   wait and retry:
+
+   ```bash
+   make oci-aiops-reader-check \
+     OCI_AIOPS_USER_OCID=<aiops_reader_user_ocid> \
+     OCI_AIOPS_COMPARTMENT_OCID=<aiops_reader_compartment_ocid> \
+     OCI_STATE_BUCKET=<bucket> OWNER_ALIAS=<alias>
+   ```
+
+   It signs only as `[sre-reader]` (`OCI_AIOPS_PROFILE` to rename it), refuses
+   `DEFAULT` and any profile whose `user=` is not the reader, and clears every
+   `OCI_CLI_*` override. It must show the instance, VCN, metric, audit and log
+   group reads allowed, `HEAD` of the state object allowed (proving the object
+   exists, since OCI answers a missing object and a refused one alike), and
+   `GET` of it refused, as well as a secret bundle, the serial console
+   history and a VPN tunnel's pre-shared key when the compartment has one. A
+   refusal counts only when OCI answers with an authorization error, and a
+   listing that fails (a timeout, a refusal) fails the check rather than
+   skipping its probe; `OCI_AIOPS_SECRET_OCID`,
+   `OCI_AIOPS_CONSOLE_HISTORY_OCID` and `OCI_AIOPS_IPSEC_TUNNEL_OCID` probe a
+   known resource directly. Set
+   `OCI_STATE_BUCKET=none` when state is not in OCI Object Storage.
+
+To rotate the key, generate a new pair, replace the public PEM and apply: the
+key resource is replaced, and the fingerprint output changes with it. To
+remove the identity, set `aiops_reader_enabled = false` and apply.
+
 ## Why apply is not automated in CI
 
 Automating `terraform apply` here would mean storing a tenancy-wide API signing
@@ -794,7 +967,7 @@ requests.
 | --- | --- |
 | `terraform fmt -check -recursive` from `infra/` | both roots, including this nested one |
 | `init -backend=false`, `validate`, `test` in `infra/` | the Azure root, which no workflow ran before |
-| `init -backend=false`, `validate`, `test` here | 127 test cases, all on `mock_provider` |
+| `init -backend=false`, `validate`, `test` here | 137 test cases, all on `mock_provider` |
 | render `local.cloud_init`, then `bash -n` + `shellcheck` | the bootstrap script the instance actually boots |
 
 The last step is worth explaining. It renders through `terraform console`
