@@ -51,8 +51,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   ([#448](https://github.com/tuxerrante/SRESimulator/pull/448))
 - Opt-in read-only OCI identity for AIOps (`aiops_reader_enabled`): an
   identity-domain user with API keys only, `inspect` on the tenancy and
-  per-resource `read` in the box's compartment, without `user_data` or VPN
-  pre-shared keys. `make oci-aiops-reader-check` proves the reads work and
+  per-resource `read` in the box's compartment, without VPN pre-shared keys.
+  `read instances` includes `user_data`, so cloud-init must stay free of
+  secrets. `make oci-aiops-reader-check` proves the reads work and
   that the state object, secret bundles and console history are refused; an
   unauthenticated answer fails the check. Runbook step 11.
   ([#455](https://github.com/tuxerrante/SRESimulator/pull/455))
