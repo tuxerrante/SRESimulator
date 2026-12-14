@@ -14,8 +14,9 @@
 #                 exists. A failed listing fails the check; only a listing
 #                 that succeeds empty skips its probe.
 #
-# A refusal counts only when OCI says so (NotAuthorizedOrNotFound, or a 401,
-# 403 or 404 status); any other failure is inconclusive and fails the check,
+# A refusal counts only when OCI says so (NotAuthorizedOrNotFound, or a 403
+# or 404 status); any other failure, a 401 NotAuthenticated included, is
+# inconclusive and fails the check,
 # because a network error must not read as a working policy. The response body
 # of a call that should be refused is never printed or kept: if the policy is
 # wrong, it is the secret.
@@ -139,7 +140,10 @@ refused() {
   if oci_r "$@" >/dev/null 2>"$ERR"; then
     printf '%-62s %s\n' "$label" "FAIL: SUCCEEDED, the policy grants it"
     failures=$((failures + 1))
-  elif grep -Eq 'NotAuthorized|"status": (401|403|404)' "$ERR"; then
+  elif grep -q NotAuthenticated "$ERR"; then
+    printf '%-62s %s\n' "$label" "FAIL: not authenticated, so the policy was not tested"
+    failures=$((failures + 1))
+  elif grep -Eq 'NotAuthorized|"status": (403|404)' "$ERR"; then
     printf '%-62s %s\n' "$label" "ok (refused)"
   else
     printf '%-62s %s\n' "$label" "FAIL: failed, but not with an authorization error"

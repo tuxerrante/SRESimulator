@@ -226,6 +226,9 @@ done
 run_check 1 FAKE_REFUSE_ERROR="RequestException: connection timed out"
 assert_contains "not with an authorization error" "$OUT"
 
+run_check 1 FAKE_REFUSE_ERROR='ServiceError: {"code": "NotAuthenticated", "status": 401}'
+assert_contains "not authenticated" "$OUT"
+
 # --- an allowed read that fails, fails the check -----------------------------
 run_check 1 FAKE_BROKEN=network-vcn-list
 assert_contains "FAIL: expected to be allowed" "$OUT"
