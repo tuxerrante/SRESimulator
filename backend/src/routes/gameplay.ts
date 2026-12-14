@@ -174,15 +174,20 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
       return;
     }
 
-    // Omitted means no events yet; anything else must pass as a whole. The
-    // leaderboard replays this list, so a cut list would cost the player
-    // points they earned.
-    const scoring = validateScoringEvents(body.scoringEvents ?? []);
+    // Omitted means none yet; anything else, null included, must pass as a
+    // whole. The leaderboard replays the event list, so a cut or emptied
+    // list would cost the player points they earned, and lifecycle dedup
+    // would then refuse the corrected retry.
+    const scoring = validateScoringEvents(
+      body.scoringEvents === undefined ? [] : body.scoringEvents,
+    );
     if (!scoring.ok) {
       rejectInvalidField(res, scoring.error);
       return;
     }
-    const commands = validateTelemetryCommands(body.commandsExecuted ?? []);
+    const commands = validateTelemetryCommands(
+      body.commandsExecuted === undefined ? [] : body.commandsExecuted,
+    );
     if (!commands.ok) {
       rejectInvalidField(res, commands.error);
       return;

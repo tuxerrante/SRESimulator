@@ -673,6 +673,7 @@ describe("gameplay routes", () => {
 
   it.each([
     ["a non-array list", "oc get nodes", "commandsExecuted", "invalid_request"],
+    ["a null list", null, "commandsExecuted", "invalid_request"],
     ["more commands than the bound", Array.from({ length: MAX_TELEMETRY_COMMANDS + 1 }, () => "oc get nodes"), "commandsExecuted", "too_many"],
     ["a non-string command", ["oc get nodes", 12], "commandsExecuted[1]", "invalid_request"],
     ["a command past the byte bound", ["c".repeat(MAX_TELEMETRY_COMMAND_BYTES + 1)], "commandsExecuted[0]", "invalid_request"],
@@ -699,6 +700,7 @@ describe("gameplay routes", () => {
 
   it.each([
     ["a non-array list", "nope", "scoringEvents"],
+    ["a null list", null, "scoringEvents"],
     ["a non-object event", ["bad-event"], "scoringEvents[0]"],
     ["an unknown type", [scoringEvent({ type: "refund" as ScoringEvent["type"] })], "scoringEvents[0].type"],
     ["an unknown dimension", [scoringEvent({ dimension: "speed" as ScoringEvent["dimension"] })], "scoringEvents[0].dimension"],
@@ -728,6 +730,32 @@ describe("gameplay routes", () => {
       fields: [expect.objectContaining({ path, code: "invalid" })],
     });
     expect(await getMetricsStore().getPlayerHistory("bad-events")).toHaveLength(0);
+  });
+
+  it("POST /api/gameplay refuses a null event list so a corrected completion still records the score", async () => {
+    const token = await getSessionStore().create("hard", "Etcd Quorum Loss");
+    const app = createApp();
+
+    const nulled = await httpRequest(app, "POST", "/api/gameplay", {
+      sessionToken: token,
+      lifecycleState: "completed",
+      nickname: "null-retry",
+      scoringEvents: null,
+    });
+    expect(nulled.status).toBe(400);
+
+    const retried = await httpRequest(app, "POST", "/api/gameplay", {
+      sessionToken: token,
+      lifecycleState: "completed",
+      nickname: "null-retry",
+      scoringEvents: buildSixtyEventGame(),
+    });
+    expect(retried.status).toBe(202);
+    expect(retried.body.deduped).toBeUndefined();
+
+    const history = await getMetricsStore().getPlayerHistory("null-retry");
+    expect(history).toHaveLength(1);
+    expect(history[0].scoreTotal).toBe(SIXTY_EVENT_GAME_SCORE.total);
   });
 
   it("a 60-event game scores the same on the client and on the leaderboard", async () => {
