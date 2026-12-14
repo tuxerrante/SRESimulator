@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "usage-exporter.labels" . | nindent 4 }}
+data:
+  exporter.mjs: |-
+    {{- .Files.Get "files/exporter.mjs" | nindent 4 }}

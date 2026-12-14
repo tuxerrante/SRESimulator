@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "usage-exporter.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # One poller: a second replica, even briefly during a rollout, would double
+  # every API call.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "usage-exporter.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "usage-exporter.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/script: {{ .Files.Get "files/exporter.mjs" | sha256sum }}
+        {{- if .Values.scrape.annotations }}
+        k8s.grafana.com/scrape: "true"
+        k8s.grafana.com/job: "integrations/usage-exporter"
+        k8s.grafana.com/metrics.portNumber: {{ .Values.port | quote }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        # The node image's unprivileged `node` user.
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: exporter
+          image: {{ include "usage-exporter.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["node", "--max-old-space-size=64", "/app/exporter.mjs"]
+          env:
+            - name: USAGE_LISTEN_PORT
+              value: {{ .Values.port | quote }}
+            - name: USAGE_REFRESH_SECONDS
+              value: {{ .Values.refreshSeconds | quote }}
+            - name: USAGE_SECRETS_DIR
+              value: /var/run/secrets/usage
+            - name: USAGE_GITHUB_USER
+              value: {{ .Values.github.user | quote }}
+            - name: USAGE_GITHUB_API_VERSION
+              value: {{ .Values.github.apiVersion | quote }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.port }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 60
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: script
+              mountPath: /app
+              readOnly: true
+            - name: credentials
+              mountPath: /var/run/secrets/usage
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: {{ .Release.Name }}
+        # Every source is optional: a missing Secret or key turns that source
+        # off (usage_exporter_source_enabled 0) instead of blocking the pod.
+        # The kubelet refreshes these files when a Secret is replaced, and the
+        # exporter reads them on every poll, so a rotation needs no restart.
+        - name: credentials
+          projected:
+            defaultMode: 0400
+            sources:
+              - secret:
+                  name: {{ .Values.github.secretName | quote }}
+                  optional: true
+                  items:
+                    - key: {{ .Values.github.secretKey | quote }}
+                      path: github-token
+              - secret:
+                  name: {{ .Values.openrouter.secretName | quote }}
+                  optional: true
+                  items:
+                    - key: {{ .Values.openrouter.secretKey | quote }}
+                      path: openrouter-api-key
