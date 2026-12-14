@@ -23,8 +23,11 @@ override OCI_OBSERVABILITY_GOALS := oci-observability-secret oci-observability-d
   oci-observability-template oci-observability-status oci-observability-down
 override OCI_BACKUP_GOALS := oci-backup-secret oci-backup-deploy oci-backup-template oci-backup-run \
   oci-backup-status oci-backup-restore-drill
+override OCI_USAGE_EXPORTER_GOALS := oci-usage-exporter-secret oci-usage-exporter-deploy \
+  oci-usage-exporter-template oci-usage-exporter-status oci-usage-exporter-down
 override OCI_ENV_GOALS := oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status \
-  oci-maintenance-on oci-maintenance-off $(OCI_OBSERVABILITY_GOALS) $(OCI_BACKUP_GOALS)
+  oci-maintenance-on oci-maintenance-off $(OCI_OBSERVABILITY_GOALS) $(OCI_BACKUP_GOALS) \
+  $(OCI_USAGE_EXPORTER_GOALS)
 # `\#` stays a backslash inside a function call from GNU make 4.3 on, and `#`
 # starts a comment there before it; a variable holding `#` works in both.
 override OCI_HASH := \#
@@ -122,6 +125,10 @@ OCI_BACKUP_AGE_RECIPIENT ?=
 OCI_BACKUP_OP_AGE_KEY ?=
 OCI_BACKUP_OP_R2_READ_ITEM ?=
 
+# Usage exporter input for oci-usage-exporter-deploy: the GitHub account whose
+# Actions billing usage is read. Not secret; empty leaves that source off.
+OCI_USAGE_GITHUB_USER ?=
+
 # Maintenance banner around oci-deploy / oci-refresh; see scripts/oci-deploy.sh.
 # Empty means the defaults there: on, 15 minutes, a 45-second lead.
 OCI_MAINTENANCE_BANNER ?=
@@ -135,10 +142,11 @@ export OCI_BACKUP_R2_ACCOUNT_ID OCI_BACKUP_R2_BUCKET OCI_BACKUP_R2_ENDPOINT OCI_
   OCI_BACKUP_OP_AGE_KEY OCI_BACKUP_OP_R2_READ_ITEM
 export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQUIRED_PLATFORM OCI_KUBE_API_SERVER OCI_KUBE_CONTEXT
 export OCI_GRAFANA_PROM_URL OCI_GRAFANA_PROM_USER OCI_GRAFANA_LOKI_URL OCI_GRAFANA_LOKI_USER
+export OCI_USAGE_GITHUB_USER
 export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_SECRET_KEY OCI_OPENROUTER_MODEL OCI_AUTH_SECRET_NAME OCI_OPENROUTER_MODEL_CHAT OCI_OPENROUTER_MODEL_COMMAND OCI_OPENROUTER_MODEL_SCENARIO OCI_OPENROUTER_MODEL_PROBE
 
 .PHONY: oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status oci-maintenance-on \
-        oci-maintenance-off $(OCI_OBSERVABILITY_GOALS) $(OCI_BACKUP_GOALS) \
+        oci-maintenance-off $(OCI_OBSERVABILITY_GOALS) $(OCI_BACKUP_GOALS) $(OCI_USAGE_EXPORTER_GOALS) \
         oci-infra-init oci-infra-reinit oci-infra-plan oci-infra-rebuild oci-infra-apply oci-infra-destroy \
         oci-infra-state-backup oci-infra-migrate-state oci-infra-lock-probe \
         oci-infra-output oci-ssh oci-kubeconfig
@@ -343,6 +351,26 @@ oci-backup-status: ## Show the backup CronJob, its last success, recent Jobs and
 
 oci-backup-restore-drill: ## Restore the latest dump into a throwaway local Postgres and time it (never production)
 	@bash scripts/oci-backup.sh restore-drill
+
+# ──────────────────────────────────────────────
+# Usage exporter: GitHub Actions and OpenRouter usage as metrics that Alloy
+# ships to Grafana Cloud. scripts/oci-usage-exporter.sh does the work; the
+# steps are in docs/operations/oci/README.md, step 10.
+# ──────────────────────────────────────────────
+oci-usage-exporter-secret: ## Store the usage exporter's GitHub token from stdin (op read ... | make oci-usage-exporter-secret)
+	@bash scripts/oci-usage-exporter.sh secret
+
+oci-usage-exporter-deploy: ## Install or upgrade the usage exporter in OCI_NAMESPACE
+	@bash scripts/oci-usage-exporter.sh deploy
+
+oci-usage-exporter-template: ## Render the usage exporter locally (no cluster)
+	@bash scripts/oci-usage-exporter.sh template
+
+oci-usage-exporter-status: ## Show the usage exporter release, pod, its sources' Secret key names and last polls
+	@bash scripts/oci-usage-exporter.sh status
+
+oci-usage-exporter-down: ## Uninstall the usage exporter (REQUIRES CONFIRMATION – type the release name)
+	@bash scripts/oci-usage-exporter.sh down
 
 # ──────────────────────────────────────────────
 # Terraform root infra/oci: a separate root from the Azure one, with its own

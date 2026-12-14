@@ -1,0 +1,64 @@
+{
+  "usageItems": [
+    {
+      "date": "2026-12-01T00:00:00Z",
+      "product": "actions",
+      "sku": "actions_linux",
+      "quantity": 300,
+      "unitType": "Minutes",
+      "pricePerUnit": 0.006,
+      "grossAmount": 1.8,
+      "discountAmount": 1.8,
+      "netAmount": 0,
+      "organizationName": "",
+      "repositoryName": "example-user/private-app"
+    },
+    {
+      "date": "2026-12-02T00:00:00Z",
+      "product": "actions",
+      "sku": "actions_linux",
+      "quantity": 200,
+      "unitType": "Minutes",
+      "pricePerUnit": 0.006,
+      "grossAmount": 1.2,
+      "discountAmount": 1.2,
+      "netAmount": 0,
+      "repositoryName": "example-user/private-app"
+    },
+    {
+      "date": "2026-12-02T00:00:00Z",
+      "product": "actions",
+      "sku": "actions_linux",
+      "quantity": 1000,
+      "unitType": "Minutes",
+      "pricePerUnit": 0.006,
+      "grossAmount": 6,
+      "discountAmount": 6,
+      "netAmount": 0,
+      "repositoryName": "example-user/public-app"
+    },
+    {
+      "date": "2026-12-03T00:00:00Z",
+      "product": "actions",
+      "sku": "actions_storage",
+      "quantity": 12,
+      "unitType": "GigabyteHours",
+      "pricePerUnit": 0.0003,
+      "grossAmount": 0.0036,
+      "discountAmount": 0.0036,
+      "netAmount": 0,
+      "repositoryName": "example-user/private-app"
+    },
+    {
+      "date": "2026-12-03T00:00:00Z",
+      "product": "copilot",
+      "sku": "copilot_premium_request",
+      "quantity": 5,
+      "unitType": "Requests",
+      "pricePerUnit": 0.04,
+      "grossAmount": 0.2,
+      "discountAmount": 0.2,
+      "netAmount": 0
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+---
+# Usage exporter on the OCI box. Installed by `make oci-usage-exporter-deploy`
+# (scripts/oci-usage-exporter.sh) into the app namespace, the only one that
+# holds Secret `openrouter`. The script sets image.tag and image.digest from
+# versions.env and github.user from .env.oci; the runbook is
+# docs/operations/oci/README.md, step 10.
+#
+# Shape: files/exporter.mjs, a dependency-free Node script, runs from a
+# ConfigMap on the pinned official node image. Nothing of ours is built or
+# published, and the image is the same Node major the app runs on.
+
+image:
+  repository: docker.io/library/node
+  # From USAGE_EXPORTER_NODE_IMAGE (<tag>@<digest>); the digest wins on pull.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# Seconds between polls of each API. Scrapes only read the cache, so Alloy's
+# 60s scrape never reaches the providers.
+refreshSeconds: 3600
+port: 9464
+
+github:
+  # Account whose billing usage is read:
+  # GET /users/<user>/settings/billing/usage.
+  user: ""
+  apiVersion: "2022-11-28"
+  # A fine-grained PAT with the read-only "Plan" user permission, written by
+  # `make oci-usage-exporter-secret`.
+  secretName: usage-exporter-github
+  secretKey: token
+
+openrouter:
+  # The app's own key, mounted as a file: the Secret and key the release
+  # reads (ai.openrouter.credentials in helm/sre-simulator/values-oci.yaml).
+  secretName: openrouter
+  secretKey: api-key
+
+# Alloy's annotation autodiscovery (helm/k8s-monitoring/values-oci.yaml)
+# scrapes pods with these annotations in the app namespace.
+scrape:
+  annotations: true
+
+networkPolicy:
+  enabled: true
+  # Only pods in this namespace (Alloy's) may scrape the exporter.
+  scraperNamespace: monitoring
+
+resources:
+  requests:
+    cpu: 5m
+    memory: 48Mi
+  limits:
+    memory: 128Mi

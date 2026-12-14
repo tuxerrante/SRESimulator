@@ -8,18 +8,17 @@
 #   status    make oci-observability-status    release, pods, Secret key names
 #   down      make oci-observability-down      uninstall (typed confirmation)
 #
-# The token reaches the cluster only from stdin, through a file in a private
-# temp dir that is removed on exit: never argv, an env file or an annotation.
-# A replace goes through `kubectl replace`, so no last-applied-configuration
-# annotation keeps a copy. The stack's endpoints and instance IDs are not
+# The token reaches the cluster only from stdin, through
+# scripts/oci-addon-common.sh: never argv, an env file or an annotation. The
+# stack's endpoints and instance IDs are not
 # secret but are specific to the owner's account, so they come from .env.oci
 # (gitignored) and reach Helm in a generated values file, never this repo.
 set -euo pipefail
 
 OBS_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OBS_ROOT_DIR="$(cd "$OBS_SCRIPT_DIR/.." && pwd)"
-# shellcheck source=scripts/oci-deploy.sh
-source "$OBS_SCRIPT_DIR/oci-deploy.sh"
+# shellcheck source=scripts/oci-addon-common.sh
+source "$OBS_SCRIPT_DIR/oci-addon-common.sh"
 
 # Fixed rather than configurable: the log stages in the values file name the
 # release namespace, because the chart's tpl context cannot see it.
@@ -33,36 +32,9 @@ OBS_VERSIONS_FILE="${VERSIONS_FILE:-$OBS_ROOT_DIR/versions.env}"
 # The DaemonSet the operator creates from the Alloy object in the chart.
 OBS_ALLOY_DAEMONSET="$OBS_RELEASE-alloy"
 
-die() {
-  echo "error: $*" >&2
-  exit 1
-}
-
-kc() {
-  kubectl --context "$OCI_KUBE_CONTEXT" "$@"
-}
-
-cleanup() {
-  if [ -n "${OBS_TTY_SAVED:-}" ]; then stty "$OBS_TTY_SAVED" </dev/tty || true; fi
-  if [ -n "${OBS_WORK_DIR:-}" ]; then rm -rf "$OBS_WORK_DIR"; fi
-}
-
-make_work_dir() {
-  umask 077
-  trap cleanup EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  OBS_WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oci-observability.XXXXXX")"
-  chmod 700 "$OBS_WORK_DIR"
-}
-
 # Usage: pin <KEY>
-# Prints a value from versions.env, the single home of the platform pins.
 pin() {
-  local value
-  value="$(sed -n "s/^$1=//p" "$OBS_VERSIONS_FILE")"
-  [ -n "$value" ] || die "$1 is not set in $OBS_VERSIONS_FILE"
-  printf '%s' "$value"
+  oci_pin "$OBS_VERSIONS_FILE" "$1"
 }
 
 # Usage: chart_ref
@@ -139,6 +111,8 @@ destinations:
       usernameFrom: '"$loki_user"'
 podLogsViaLoki:
   namespaces: ["$app_ns", "kube-system", "$OBS_NAMESPACE"]
+annotationAutodiscovery:
+  namespaces: ["$app_ns"]
 collectors:
   alloy:
     image:
@@ -157,91 +131,22 @@ require_endpoints() {
   fi
 }
 
-# Usage: secret_state
-# Sets OBS_SECRET_STATE to present or absent. Any error but NotFound stops the
-# run, so a dropped tunnel never reads as "absent" and leads to a create.
-secret_state() {
-  local out
-  if out=$(kc -n "$OBS_NAMESPACE" get "secret/$OBS_SECRET" -o name 2>&1); then
-    OBS_SECRET_STATE=present
-    return 0
-  fi
-  case "$out" in
-    *"(NotFound)"*) OBS_SECRET_STATE=absent ;;
-    *) die "cannot check whether secret/$OBS_SECRET exists: $out" ;;
-  esac
-}
-
-# shellcheck disable=SC2016 # a kubectl go-template, not shell expansion
-KEY_NAMES_TEMPLATE='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}'
-
-secret_key_names() {
-  kc -n "$OBS_NAMESPACE" get secret "$OBS_SECRET" -o "go-template=$KEY_NAMES_TEMPLATE"
-}
-
-# Usage: read_token <dest-file>
-# A terminal gets a prompt with echo off; a pipe (`op read ... |`) is read
-# whole, and one trailing newline is dropped by the command substitution.
-read_token() {
-  local dest=$1 value
-  if [ -t 0 ]; then
-    printf 'Grafana Cloud write token for %s/%s: ' "$OBS_NAMESPACE" "$OBS_SECRET" >/dev/tty
-    OBS_TTY_SAVED=$(stty -g </dev/tty)
-    stty -echo </dev/tty
-    IFS= read -r value </dev/tty || true
-    stty "$OBS_TTY_SAVED" </dev/tty
-    OBS_TTY_SAVED=""
-    printf '\n' >/dev/tty
-  else
-    value="$(cat)"
-  fi
-  if [ -z "$value" ]; then
-    die "empty token on stdin; nothing was written."
-  fi
-  # Printable, no whitespace: catches a pasted multi-line blob or a stray
-  # space before Grafana Cloud rejects it with a bare 401.
-  if ! [[ "$value" =~ ^[[:graph:]]+$ ]]; then
-    die "the token must be one line with no spaces or control characters; nothing was written."
-  fi
-  printf '%s' "$value" >"$dest"
-}
-
 cmd_secret() {
-  local token_file
-  make_work_dir
-  token_file="$OBS_WORK_DIR/$OBS_SECRET_KEY"
-  # Read before touching the cluster: an empty pipe changes nothing.
-  read_token "$token_file"
-  cluster_login || exit 1
-  # ensure_namespace, from kube-deploy-common.sh, calls "$KUBE_CLI".
-  # shellcheck disable=SC2034
-  KUBE_CLI=kc
-  ensure_namespace "$OBS_NAMESPACE"
-  secret_state
-  if [ "$OBS_SECRET_STATE" = present ]; then
-    kc -n "$OBS_NAMESPACE" create secret generic "$OBS_SECRET" \
-        "--from-file=$OBS_SECRET_KEY=$token_file" --dry-run=client -o yaml \
-      | kc -n "$OBS_NAMESPACE" replace -f - >/dev/null
-    echo "Replaced secret '$OBS_SECRET' in namespace '$OBS_NAMESPACE'."
+  stdin_secret_store "$OBS_NAMESPACE" "$OBS_SECRET" "$OBS_SECRET_KEY" "Grafana Cloud write token"
+  if [ "$STDIN_SECRET_STATE" = present ]; then
     echo "Alloy re-reads it within a minute; no restart needed."
-  else
-    kc -n "$OBS_NAMESPACE" create secret generic "$OBS_SECRET" \
-        "--from-file=$OBS_SECRET_KEY=$token_file" >/dev/null
-    echo "Created secret '$OBS_SECRET' in namespace '$OBS_NAMESPACE'."
   fi
-  rm -f "$token_file"
-  echo "Keys present (values not shown): $(secret_key_names | tr '\n' ' ')"
 }
 
 cmd_template() {
   local overlay mode=placeholders
-  make_work_dir
+  oci_work_dir oci-observability
   require_cli helm || exit 1
   if [ -n "${OCI_GRAFANA_PROM_URL:-}${OCI_GRAFANA_LOKI_URL:-}" ]; then
     require_endpoints
     mode=endpoints
   fi
-  overlay="$OBS_WORK_DIR/overlay.yaml"
+  overlay="$OCI_WORK_DIR/overlay.yaml"
   write_overlay "$overlay" "$mode"
   helm template "$OBS_RELEASE" "$(chart_ref)" -n "$OBS_NAMESPACE" \
     --values "$OBS_VALUES_FILE" --values "$overlay"
@@ -249,17 +154,17 @@ cmd_template() {
 
 cmd_deploy() {
   local overlay keys i
-  make_work_dir
+  oci_work_dir oci-observability
   require_endpoints
   require_cli helm || exit 1
-  overlay="$OBS_WORK_DIR/overlay.yaml"
+  overlay="$OCI_WORK_DIR/overlay.yaml"
   write_overlay "$overlay" endpoints
   cluster_login || exit 1
-  secret_state
-  if [ "$OBS_SECRET_STATE" = absent ]; then
+  stdin_secret_state "$OBS_NAMESPACE" "$OBS_SECRET"
+  if [ "$STDIN_SECRET_STATE" = absent ]; then
     die "secret/$OBS_SECRET is missing in namespace $OBS_NAMESPACE; run make oci-observability-secret first."
   fi
-  keys="$(secret_key_names)"
+  keys="$(stdin_secret_key_names "$OBS_NAMESPACE" "$OBS_SECRET")"
   if ! grep -qx "$OBS_SECRET_KEY" <<<"$keys"; then
     die "secret/$OBS_SECRET has no '$OBS_SECRET_KEY' key; rerun make oci-observability-secret."
   fi
@@ -295,9 +200,9 @@ cmd_status() {
   echo "Pods:"
   kc -n "$OBS_NAMESPACE" get pods -o wide 2>/dev/null || echo "  (no pods)"
   echo ""
-  secret_state
-  if [ "$OBS_SECRET_STATE" = present ]; then
-    echo "Secret '$OBS_SECRET' keys (values not shown): $(secret_key_names | tr '\n' ' ')"
+  stdin_secret_state "$OBS_NAMESPACE" "$OBS_SECRET"
+  if [ "$STDIN_SECRET_STATE" = present ]; then
+    echo "Secret '$OBS_SECRET' keys (values not shown): $(stdin_secret_key_names "$OBS_NAMESPACE" "$OBS_SECRET" | tr '\n' ' ')"
   else
     echo "Secret '$OBS_SECRET' is missing."
   fi
