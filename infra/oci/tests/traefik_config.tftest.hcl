@@ -579,7 +579,8 @@ run "the_ssh_key_cannot_escape_its_yaml_scalar" {
 # Supply chain and host firewall.
 #
 # All three properties below were measured on a real Ubuntu 24.04 box with a
-# real iptables-persistent before they were written, and each of the string
+# real iptables-persistent before they were written (the iptables-save forms
+# are unchanged on 26.04's iptables-nft 1.8.11), and each of the string
 # forms asserted here is one a first guess got wrong. They are locked because
 # every one of them fails silently: a stale pin installs a different
 # installer, an unverified download is a root shell from the internet, and a
@@ -670,5 +671,20 @@ run "the_flushed_ruleset_is_persisted_and_the_save_is_verified" {
   assert {
     condition     = strcontains(local.cloud_init, "-A INPUT -s 10.42.0.0/16.*--dport 22 -j DROP")
     error_message = "The persisted pod-CIDR drop must be verified too; a save that lost it is only discovered on the next reboot."
+  }
+
+  # The flush only reaches what iptables can see. A deny shipped as a native
+  # nftables table survives it and closes :80/:443 silently, so the boot
+  # checks every input hook after the flush and before k3s adds its own rules.
+  assert {
+    condition     = can(regex("(?s)iptables -F INPUT.*nft list ruleset.*hook input.*sh /opt/k3s-install.sh server", local.cloud_init))
+    error_message = "After the INPUT flush and before k3s starts, the bootstrap must check nftables input hooks for a reject or drop the flush could not reach."
+  }
+
+  # The check reads only the hooked chain, so a jump or goto out of it must
+  # fail closed; otherwise a deny one chain away passes unseen.
+  assert {
+    condition     = strcontains(local.cloud_init, "input && /(^|[[:space:]])(jump|goto)[[:space:]]/ { print; next }")
+    error_message = "The nftables input-hook check must fail closed on a jump or goto to a chain it does not inspect."
   }
 }

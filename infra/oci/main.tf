@@ -37,7 +37,8 @@ data "oci_identity_availability_domains" "ads" {
   }
 }
 
-# Canonical Ubuntu 24.04 for aarch64. Filtering by shape is what restricts the
+# Canonical Ubuntu (var.ubuntu_version, 26.04 by default) for aarch64. The
+# newest image of that release wins. Filtering by shape is what restricts the
 # result to arm64 images; there is no separate architecture filter.
 data "oci_core_images" "ubuntu_arm" {
   compartment_id           = var.compartment_ocid

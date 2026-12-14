@@ -1117,8 +1117,9 @@ jobs:
   # preserves the client IP, and nothing else in CI exercises it.
   #
   # A GitHub-hosted Linux runner is already a VM, so k3s is installed
-  # directly on it rather than nested inside another one. ubuntu-24.04-arm
-  # is free for public repositories and matches the A1.Flex architecture.
+  # directly on it rather than nested inside another one. ubuntu-26.04-arm
+  # is free for public repositories, matches the A1.Flex architecture and
+  # runs the same Ubuntu release as the box (variables.tf ubuntu_version).
   #
   # Three bugs found on a local aarch64 dry-run VM are the reason this job
   # exists. Two of them are only visible here:
@@ -1133,7 +1134,7 @@ jobs:
   #     does.
   # ---------------------------------------------------------------------
   oci-shape-e2e:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 25
     permissions:
       contents: read

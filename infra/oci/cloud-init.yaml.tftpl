@@ -179,7 +179,7 @@ write_files:
       # README.md documents the wider defence-in-depth alternative for
       # operators who want two full enforcement layers.
       # -------------------------------------------------------------------
-      log "flushing the host INPUT chain; the NSG is the firewall"
+      log "flushing the host INPUT chain; the NSG is the firewall ($(iptables -V))"
       iptables -P INPUT ACCEPT
       iptables -P FORWARD ACCEPT
       iptables -F INPUT
@@ -190,6 +190,37 @@ write_files:
         ip6tables -P FORWARD ACCEPT
         ip6tables -F INPUT
         ip6tables -F FORWARD
+      fi
+
+      # The flush reaches only what the iptables command can see. On Ubuntu
+      # 24.04 and 26.04 that command is iptables-nft, so the image's saved
+      # rules live in nftables' ip/ip6 filter tables and are gone now. A deny
+      # an image ships as a native nftables table instead (an inet table
+      # loaded by nftables.service, say) is invisible to iptables, survives
+      # the flush, and leaves :80 and :443 closed while this script reports
+      # success. Nothing else has written netfilter rules yet -- k3s starts
+      # below -- so any reject, or any drop other than the pod-CIDR SSH rule
+      # just inserted, on an input hook belongs to the image and fails the
+      # boot here instead of at the first public request.
+      #
+      # Only the hooked chain's own rules are read, so a jump or goto out of
+      # it fails closed too: a deny in the chain it reaches would otherwise
+      # pass unseen, and the flushed INPUT chain has no jumps of its own.
+      if command -v nft >/dev/null 2>&1; then
+        input_denies="$(nft list ruleset | awk '
+          /^[[:space:]]*chain / { input = 0 }
+          /hook input/ { input = 1; if (/policy drop/) print; next }
+          input && /(^|[[:space:]])(jump|goto)[[:space:]]/ { print; next }
+          input && /reject|drop/ && index($0, "ip saddr ${k3s_pod_cidr} tcp dport 22") == 0 { print }
+        ')"
+        if [ -n "$${input_denies}" ]; then
+          log "an nftables input hook still rejects, drops or jumps to another chain after the iptables flush:"
+          printf '%s\n' "$${input_denies}"
+          log "the image ships a firewall outside iptables; remove it before k3s starts"
+          exit 1
+        fi
+      else
+        log "nft is not installed; only the iptables view of the host firewall was checked"
       fi
 
       # No "|| true". This is the only step that carries the flush across a

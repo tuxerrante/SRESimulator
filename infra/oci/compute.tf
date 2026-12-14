@@ -97,19 +97,19 @@ locals {
   # gzip, not plain base64, because plain base64 does not fit. OCI caps the
   # combined metadata and extendedMetadata objects at 32,000 bytes (stated on
   # the Console's initialization-script field), and the rendered cloud-config
-  # is 27,136 bytes -- mostly the 12,632-byte Traefik manifest embedded in it
-  # -- which base64 inflates to 36,184. Measured with `terraform console`, not
-  # estimated. The instance would have been refused at launch, and no test
+  # is over 32 KB on its own -- mostly the Traefik manifest embedded in it --
+  # before base64 inflates it by a third. `terraform console` prints the
+  # current sizes. The instance would have been refused at launch, and no test
   # here could have caught it: every one of them is mock_provider-backed, so
   # nothing weighs the metadata the API would have rejected.
   #
   # Safe because cloud-init decompresses user data before it decides what it
-  # is. Verified against the cloud-init that ships in the Ubuntu 24.04 image
-  # this box boots, not against the documentation: DataSourceOracle base64
+  # is. Verified against the cloud-init that ships in Ubuntu 24.04 and in
+  # 26.04 (26.2), not against the documentation: DataSourceOracle base64
   # decodes the metadata value into raw bytes, hands it to `convert_string`,
   # and `convert_string` runs `util.decomp_gzip(bdata, decode=False)` before
-  # the MIME/cloud-config test. This exact payload was decompressed by that
-  # function back to the same 27,136 bytes, beginning `#cloud-config`.
+  # the MIME/cloud-config test. The rendered payload decompresses through
+  # that function back to the full cloud-config, beginning `#cloud-config`.
   #
   # `base64gzip` writes a zero mtime into the gzip header, so the value is
   # stable across runs -- checked, because an unstable one would show a
