@@ -1224,9 +1224,18 @@ assert_contains "sed -n '/^if ! command -v k3s /,/^fi\$/p'" "$SHAPE_FILE"
 assert_contains "'sha256sum -c -'" "$SHAPE_FILE"
 assert_contains "'curl -sfL -o /opt/k3s-install.sh'" "$SHAPE_FILE"
 
-# The runner must be the free arm64 image. The box is aarch64, and the point
-# of the job is to run the shape on the architecture that ships.
-assert_contains 'runs-on: ubuntu-24.04-arm' "$SHAPE_FILE"
+# The runner must be the free arm64 image of the box's Ubuntu release. The box
+# is aarch64, and the point of the job is to run the shape on the architecture
+# and the userland that ship: the label follows ubuntu_version's default.
+UBUNTU_DEFAULT="$(
+  awk '
+    /^variable "ubuntu_version" \{/ { inblock = 1 }
+    inblock && $1 == "default" { gsub(/"/, "", $3); print $3; exit }
+  ' "$ROOT_DIR/infra/oci/variables.tf"
+)"
+[ -n "$UBUNTU_DEFAULT" ] ||
+  fail "could not read ubuntu_version's default from infra/oci/variables.tf"
+assert_contains "runs-on: ubuntu-${UBUNTU_DEFAULT}-arm" "$SHAPE_FILE"
 
 # The job must install the *shared* config, and must prove it did: the diff
 # is what stops a CI-only tweak from making a red job green.

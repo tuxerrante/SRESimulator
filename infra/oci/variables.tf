@@ -167,9 +167,9 @@ variable "boot_volume_size_gbs" {
 }
 
 variable "ubuntu_version" {
-  description = "Canonical Ubuntu release to select from the OCI image catalogue."
+  description = "Canonical Ubuntu release to select from the OCI image catalogue. The bootstrap runs on 24.04 and 26.04; the running box keeps its image until a rebuild (source_id is in ignore_changes)."
   type        = string
-  default     = "24.04"
+  default     = "26.04"
 }
 
 # ---------------------------------------------------------------------------

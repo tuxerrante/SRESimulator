@@ -128,6 +128,18 @@ saved plan:
 make oci-infra-apply OWNER_ALIAS=<alias> CONFIRM_APPLY=<alias>
 ```
 
+A rebuild also moves the box to the newest image of `ubuntu_version`
+(26.04 by default): the running instance ignores image changes, so only a
+replacement picks up a new release. Check that `terraform.tfvars` does not
+pin `ubuntu_version`, and do it in a quiet window, since the site is down
+from the apply until the deploy below. The full sequence is
+`oci-infra-rebuild` and `oci-infra-apply`, `oci-kubeconfig` (step 3),
+`oci-secrets` (step 4) and `oci-deploy TAG=<current tag>` (step 5), then the
+deploy target of any add-on running on the box. The reserved IP and the DNS
+record survive; the SSH host key does not, so check its fingerprint in step 3.
+After the deploy, the box must report `VERSION_ID="26.04"`, the node `Ready`
+and the public probe `Probe status: 200`.
+
 "Out of host capacity" is the common failure here; see
 [the fix](../../../infra/oci/README.md#expect-out-of-host-capacity). The apply
 ends with a post-apply checklist for the chosen edge.
@@ -156,10 +168,10 @@ otherwise answer `no` and find out why:
 
 ```bash
 ssh-keygen -R <ip>
-ssh sre@<ip> 'sudo cloud-init status --wait; k3s --version; sudo k3s kubectl get nodes'
+ssh sre@<ip> 'sudo cloud-init status --wait; grep VERSION_ID /etc/os-release; k3s --version; sudo k3s kubectl get nodes'
 ```
 
-Expect `status: done`, the `K3S_VERSION` from
+Expect `status: done`, the `ubuntu_version` release (`VERSION_ID="26.04"`), the `K3S_VERSION` from
 [versions.env](../../../versions.env), and the node `Ready`. `make oci-ssh`
 opens an interactive shell on the box for the same checks.
 

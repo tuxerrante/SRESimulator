@@ -172,6 +172,12 @@ traffic both hit `-i lo -j ACCEPT` and prove nothing):
 So the hazard is specifically **inbound traffic to the hostNetwork ingress**.
 Pod networking and DNS are unaffected either way.
 
+On 24.04 and 26.04 `iptables` is `iptables-nft`, so the flush empties the
+nftables `ip filter` table the image's rules load into. A deny shipped as a
+native nftables table would survive it, so after the flush and before k3s
+starts the bootstrap lists every nftables input hook and fails the boot on any
+reject, `policy drop` or drop other than the pod-CIDR SSH rule below.
+
 #### What the NSG does not cover
 
 An NSG filters traffic crossing the instance's VNIC. Traffic from a pod to a
@@ -283,9 +289,9 @@ in a different way, so each is locked by an assertion in
 
 `compute.tf` sets `user_data = base64gzip(local.cloud_init)`, not
 `base64encode`. OCI caps `metadata` plus `extendedMetadata` at 32,000 bytes and
-enforces it at launch; the rendered cloud-config is 27,136 bytes — mostly the
-12,632-byte Traefik manifest embedded in it — which plain base64 inflates to
-36,184. Gzipped it is 13,356, and 13,452 with the SSH key beside it.
+enforces it at launch; the rendered cloud-config is over 32 KB on its own —
+mostly the Traefik manifest embedded in it — and plain base64 inflates it by a
+third. Gzipped it is about 15 KB, SSH key included.
 
 That refusal would have arrived *after* `terraform apply` had created the VCN,
 the subnet, the NSG and the reserved IP, quoting a byte count rather than the
@@ -295,11 +301,11 @@ check is on the sum, because `ssh_authorized_keys` shares the same budget.
 Two things make the compression safe rather than clever:
 
 - cloud-init decompresses user data **before** it decides what the payload is.
-  Verified against the cloud-init that ships in the Ubuntu 24.04 image this box
-  boots, not against its documentation: `DataSourceOracle` base64-decodes the
+  Verified against the cloud-init that ships in Ubuntu 24.04 and 26.04 (26.2),
+  not against its documentation: `DataSourceOracle` base64-decodes the
   metadata value and hands the raw bytes to `convert_string`, which runs
   `util.decomp_gzip(bdata, decode=False)` ahead of the MIME/cloud-config test.
-  This exact payload round-tripped back to the same 27,136 bytes beginning
+  The rendered payload round-trips back to the full cloud-config beginning
   `#cloud-config`.
 - `base64gzip` writes a zero mtime into the gzip header, so the value is stable
   across runs. An unstable one would show a `user_data` diff on every plan and
@@ -811,8 +817,10 @@ or a source address quietly rewritten on the way in — and those are precisely
 the three failures the aarch64 dry-run VM found. So a second merge-blocking
 job, `oci-shape-e2e`, boots the real thing.
 
-It runs on `ubuntu-24.04-arm`: a free GitHub-hosted runner for public
-repositories, 4 vCPU / 16 GB, and the same architecture as A1.Flex. The runner
+It runs on `ubuntu-26.04-arm`: a free GitHub-hosted runner for public
+repositories, 4 vCPU / 16 GB, the same architecture as A1.Flex and the same
+Ubuntu release as `ubuntu_version`. It runs the k3s install block, not the
+whole bootstrap: apt, the firewall flush and the swap file run only on the box. The runner
 *is* a Linux VM, so k3s is installed directly on it rather than nested inside
 another one.
 
