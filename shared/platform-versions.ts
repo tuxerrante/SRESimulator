@@ -55,7 +55,7 @@ function defineWindow(definition: WindowDefinition): PlatformVersionWindow {
 export const PLATFORM_VERSION_WINDOWS: Record<PlatformId, PlatformVersionWindow> = {
   openshift: defineWindow({
     product: "OpenShift",
-    minors: ["4.21", "5.0"],
+    minors: ["4.21", "4.22", "5.0"],
     sampleUpgrade: { from: "5.0.3", to: "5.0.4" },
     sources: [
       "https://access.redhat.com/support/policy/updates/openshift",
