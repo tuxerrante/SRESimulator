@@ -206,8 +206,8 @@ Instead of sending the entire knowledge base (~75 KB, ~18K tokens) on
 every chat request, the backend parses KB files into sections at startup
 and selects only the sections relevant to the current scenario and user
 message. The investigation methodology (`sre-investigation-techniques.md`)
-is always included. ARO Classic additionally loads the two repo-owned
-OpenShift issue catalogs, while AKS and ARO HCP exclude those Classic-only
+is always included. OpenShift additionally loads the two repo-owned
+OpenShift issue catalogs, while AKS and ARO HCP exclude those OpenShift-only
 files. Every session then adds the matching
 `knowledge_base/platforms/<platform>/platform-operations.md` bundle before
 retrieval ranking runs. Relevant sections are selected by keyword scoring
@@ -266,7 +266,7 @@ clean and then rejecting a mismatch at the edges:
 
 1. **Scoped knowledge base:** the OpenShift-heavy files
    (`Openshift-clusters-alerts-resolutions.md`, `Community-reported-issues.md`)
-   are listed only in the ARO Classic profile and are **never** loaded for an
+   are listed only in the OpenShift profile and are **never** loaded for an
    AKS session (see `knowledgeFiles` in `backend/src/lib/platform-profiles.ts`).
    The one shared file, `knowledge_base/sre-investigation-techniques.md`, is kept
    CLI-neutral. An AKS session therefore receives a knowledge base with zero
@@ -1017,7 +1017,8 @@ prevention, rate-limit enforcement, and token-metrics recording.
 
 `make test-dm-eval` (`scripts/dm-eval.mjs`) is an opt-in check of the Dungeon
 Master's pacing and scoring against a live model. It builds the real chat
-system prompt for the ARO Classic "Master Node Deleted" catalog scenario and
+system prompt for the OpenShift "Master Node Deleted" catalog scenario
+(`openshift-easy-master-node-deleted`) and
 replays a scripted six-turn player transcript of partial answers through the
 backend's OpenRouter runtime the way the chat route runs it in the mode
 `AI_TURN_FEEDBACK` selects (default `hybrid`, with the route's own repair

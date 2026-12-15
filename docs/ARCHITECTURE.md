@@ -33,13 +33,18 @@ signal handling continue to use the existing Node toolchain.
 `PlatformId` is a gameplay dimension stored on each simulated session. Supported
 gameplay platforms are:
 
-- `aro-classic`
+- `openshift` (self-managed OpenShift Container Platform on Azure)
 - `aro-hcp`
 - `aks`
 
+Saved rows may still carry the retired ARO Classic id. `LEGACY_PLATFORM_ID` in
+`shared/types/platform.ts` is the only place that names it: such rows render
+read-only as "ARO Classic (legacy)" on the leaderboard and the admin view, a
+live session on it reads as absent, and the scenario route never accepts it.
+
 This is intentionally separate from deployment concerns like
 `CLUSTER_FLAVOR` or `PROD_CLUSTER_FLAVOR`. The simulator can run on AKS while
-presenting an ARO Classic or ARO HCP session, and no runtime path should infer
+presenting an OpenShift or ARO HCP session, and no runtime path should infer
 gameplay platform from host cluster flavor.
 
 ---
@@ -56,10 +61,10 @@ SRESimulator/
 ├── helm/sre-simulator/                   # AKS/ARO deployment manifests
 ├── knowledge_base/                       # Reference docs loaded into AI context
 │   ├── sre-investigation-techniques.md
-│   ├── Openshift-clusters-alerts-resolutions.md # ARO Classic only
-│   ├── Community-reported-issues.md             # ARO Classic only
+│   ├── Openshift-clusters-alerts-resolutions.md # OpenShift only
+│   ├── Community-reported-issues.md             # OpenShift only
 │   └── platforms/                        # Platform-specific gameplay bundles
-│       ├── aro-classic/
+│       ├── openshift/
 │       ├── aro-hcp/
 │       └── aks/
 ├── docs/
