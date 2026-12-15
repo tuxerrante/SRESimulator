@@ -28,6 +28,9 @@ function looksLikeKubeName(name: string): boolean {
 export function extractResourceIdentifiers(scenario: Scenario): string[] {
   const text = scenarioTextBlob(scenario);
   const found = new Set<string>();
+  for (const name of scenario.platformContext?.machineNames ?? []) {
+    if (looksLikeKubeName(name)) found.add(name);
+  }
 
   const patterns: RegExp[] = [
     /\bnode\/([a-zA-Z0-9][a-zA-Z0-9.-]*)\b/g,
@@ -49,7 +52,12 @@ export function extractResourceIdentifiers(scenario: Scenario): string[] {
     found.add(cluster);
   }
 
-  return [...found].slice(0, MAX_IDENTIFIERS);
+  // The bare-name pattern also matches the tail of a longer name
+  // (`x7k2p-master-0` inside `ocp-prod-x7k2p-master-0`); keep only full names.
+  const ids = [...found];
+  return ids
+    .filter((id) => !ids.some((other) => other !== id && other.endsWith(`-${id}`)))
+    .slice(0, MAX_IDENTIFIERS);
 }
 
 /** Paragraph appended to command scenario context: newline, short guidance, then comma-separated identifiers; empty when none. */
@@ -129,6 +137,36 @@ function replaceAngleBracketPlaceholders(
  * Best-effort resolution of `<...>` placeholders in a user command using scenario-derived
  * names so the model receives a concrete command string.
  */
+const HARD_FAILURE = /\b(?:failed|fail|unreachable|not found|does not exist|NotFound)\b/i;
+const SOFT_FAILURE = /(?:Degraded|NotReady)/;
+
+/**
+ * The scenario's declared machines, most clearly broken first, so a generic
+ * remediation placeholder (`<machine-name>`, `<master>`, `<node-name>`) lands
+ * on the failed resource and never on a healthy quorum member. A machine only
+ * counts when an event or alert line naming it carries failure evidence;
+ * hard failures (Failed, unreachable) outrank a Degraded or NotReady state.
+ */
+function rankByFailureEvidence(scenario: Scenario): string[] {
+  const lines = [
+    ...scenario.clusterContext.recentEvents,
+    ...scenario.clusterContext.alerts.map((alert) => alert.message),
+  ];
+  const scored = (scenario.platformContext?.machineNames ?? [])
+    .map((name) => ({
+      name,
+      score: lines
+        .filter((line) => line.includes(name))
+        .reduce(
+          (best, line) =>
+            Math.max(best, HARD_FAILURE.test(line) ? 3 : SOFT_FAILURE.test(line) ? 1 : 0),
+          0,
+        ),
+    }))
+    .filter((entry) => entry.score > 0);
+  return scored.sort((a, b) => b.score - a.score).map((entry) => entry.name);
+}
+
 export function resolveAngleBracketPlaceholders(
   command: string,
   scenario: Scenario | null,
@@ -141,9 +179,33 @@ export function resolveAngleBracketPlaceholders(
   const masters = [...ids]
     .filter((id) => /master/i.test(id))
     .sort(compareResourceIdentifiers);
+  const affected = rankByFailureEvidence(scenario);
+  const affectedMasters = affected.filter((id) => /master/i.test(id));
 
   return replaceAngleBracketPlaceholders(command, (full, inner) => {
-    const key = inner.trim().toLowerCase();
+    // `_` is a word character, so `healthy_node` would slip past `\b` checks.
+    const key = inner.trim().toLowerCase().replace(/_/g, "-");
+
+    // An explicit identifier (`<master-0>`, a full Machine name) names its
+    // target; resolve it as written before any role or failure ranking.
+    const explicit = ids.find((id) => {
+      const lower = id.toLowerCase();
+      return lower === key || lower.endsWith(`-${key}`);
+    });
+    if (explicit) return explicit;
+
+    if (
+      /\b(?:healthy|surviving|good|working|running)\b/i.test(key) &&
+      /node|machine|master|worker|control[- ]?plane|member/i.test(key)
+    ) {
+      // An explicit healthy target must never land on the broken member.
+      const pool = /\bmaster\b|control[- ]?plane/i.test(key)
+        ? masters
+        : /worker/i.test(key)
+          ? workers
+          : [...workers, ...masters];
+      return pool.find((id) => !affected.includes(id)) ?? full;
+    }
 
     const workerNum = key.match(/worker\D*(\d+)/i);
     if (workerNum) {
@@ -161,7 +223,7 @@ export function resolveAngleBracketPlaceholders(
     }
 
     if (/\bmaster\b/i.test(key)) {
-      return masters[0] ?? (cluster ? `${cluster}-master-0` : full);
+      return affectedMasters[0] ?? masters[0] ?? (cluster ? `${cluster}-master-0` : full);
     }
 
     if (/(^|[^a-z])machine([^a-z]|$)/i.test(key) && /worker/i.test(key)) {
@@ -169,11 +231,11 @@ export function resolveAngleBracketPlaceholders(
     }
 
     if (/(machine|machine-name|machines)/i.test(key)) {
-      return workers[0] ?? masters[0] ?? cluster ?? full;
+      return affected[0] ?? workers[0] ?? masters[0] ?? cluster ?? full;
     }
 
     if (/(node|node-name|hostname)/i.test(key)) {
-      return workers[0] ?? masters[0] ?? cluster ?? full;
+      return affected[0] ?? workers[0] ?? masters[0] ?? cluster ?? full;
     }
 
     const bySubstring = key.length > 2

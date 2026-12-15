@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "fs";
+import { join } from "path";
 import type { Scenario } from "../../../../shared/types/game";
 import {
   extractResourceIdentifiers,
@@ -55,6 +57,115 @@ describe("extractResourceIdentifiers", () => {
   it("includes cluster name when valid", () => {
     const ids = extractResourceIdentifiers(makeScenario());
     expect(ids).toContain("aro-prod-payments-eus2-01");
+  });
+
+  it("keeps full machine names and drops their suffix-only matches", () => {
+    const base = makeScenario();
+    const ids = extractResourceIdentifiers(
+      makeScenario({
+        platformContext: { machineNames: ["ocp-prod-h5w9d-master-0", "ocp-prod-h5w9d-master-1"] },
+        clusterContext: {
+          ...base.clusterContext,
+          recentEvents: ["machine ocp-prod-h5w9d-master-1 phase Failed"],
+        },
+      }),
+    );
+    expect(ids).toContain("ocp-prod-h5w9d-master-0");
+    expect(ids).toContain("ocp-prod-h5w9d-master-1");
+    expect(ids).not.toContain("h5w9d-master-0");
+    expect(ids).not.toContain("h5w9d-master-1");
+  });
+});
+
+describe("resolveAngleBracketPlaceholders with a failed machine", () => {
+  it("resolves remediation placeholders to the machine the alert names", () => {
+    const base = makeScenario();
+    const scenario = makeScenario({
+      platformContext: {
+        machineNames: ["ocp-prod-x7k2p-master-0", "ocp-prod-x7k2p-master-1", "ocp-prod-x7k2p-master-2"],
+      },
+      clusterContext: {
+        ...base.clusterContext,
+        recentEvents: [],
+        alerts: [
+          {
+            name: "MachineWithNoRunningPhase",
+            severity: "warning",
+            message: "machine ocp-prod-x7k2p-master-2 is in phase: Failed",
+            firingTime: "2026-03-27T12:44:30Z",
+          },
+        ],
+      },
+    });
+    expect(
+      resolveAngleBracketPlaceholders("oc delete machine <machine-name> -n openshift-machine-api", scenario),
+    ).toBe("oc delete machine ocp-prod-x7k2p-master-2 -n openshift-machine-api");
+    expect(resolveAngleBracketPlaceholders("oc describe machine <master>", scenario)).toBe(
+      "oc describe machine ocp-prod-x7k2p-master-2",
+    );
+  });
+});
+
+function catalogScenario(file: string): Scenario {
+  return JSON.parse(
+    readFileSync(join(__dirname, "../../../../scenarios/openshift", file), "utf-8"),
+  ) as Scenario;
+}
+
+describe("resolveAngleBracketPlaceholders on the OpenShift catalog", () => {
+  it.each([
+    ["easy/master-node-deleted.json", "oc delete machine <machine-name> -n openshift-machine-api", "ocp-prod-eastus2-04-x7k2p-master-2"],
+    ["hard/etcd-quorum-loss.json", "oc delete machine <machine-name> -n openshift-machine-api", "ocp-prod-centralus-03-h5w9d-master-1"],
+    ["medium/mco-permissions-drift.json", "oc debug node/<node-name>", "ocp-stage-westeurope-02-r8m4t-worker-westeurope1-b2xnd"],
+  ])("%s resolves %s to the broken resource", (file, command, expected) => {
+    expect(resolveAngleBracketPlaceholders(command, catalogScenario(file))).toContain(expected);
+  });
+
+  it("keeps an explicit healthy target off the failed member", () => {
+    const resolved = resolveAngleBracketPlaceholders(
+      "oc debug node/<healthy-master> -- chroot /host /usr/local/bin/cluster-backup.sh /home/core/assets/backup",
+      catalogScenario("easy/master-node-deleted.json"),
+    );
+    expect(resolved).not.toContain("master-2");
+    expect(resolved).toMatch(/ocp-prod-eastus2-04-x7k2p-master-[01]/);
+  });
+
+  it("keeps an explicit machine identifier as written", () => {
+    const scenario = catalogScenario("easy/master-node-deleted.json");
+    expect(resolveAngleBracketPlaceholders("oc describe node <master-0>", scenario)).toBe(
+      "oc describe node ocp-prod-eastus2-04-x7k2p-master-0",
+    );
+    expect(
+      resolveAngleBracketPlaceholders("oc describe node <ocp-prod-eastus2-04-x7k2p-master-0>", scenario),
+    ).toBe("oc describe node ocp-prod-eastus2-04-x7k2p-master-0");
+  });
+
+  it("treats underscore qualifiers like hyphenated ones", () => {
+    const resolved = resolveAngleBracketPlaceholders(
+      "oc debug node/<healthy_node>",
+      catalogScenario("easy/master-node-deleted.json"),
+    );
+    expect(resolved).not.toContain("master-2");
+    expect(resolved).not.toContain("<healthy_node>");
+  });
+
+  it("keeps an explicit healthy worker off the degraded worker", () => {
+    const resolved = resolveAngleBracketPlaceholders(
+      "oc debug node/<healthy-worker>",
+      catalogScenario("medium/mco-permissions-drift.json"),
+    );
+    expect(resolved).not.toContain("b2xnd");
+    expect(resolved).toMatch(/r8m4t-worker-westeurope1-(?:6k9vq|p7hzc)/);
+  });
+
+  it("leaves healthy-sounding placeholders for other resources alone", () => {
+    const scenario = catalogScenario("easy/master-node-deleted.json");
+    expect(resolveAngleBracketPlaceholders("oc exec <running-pod> -- hostname", scenario)).toBe(
+      "oc exec <running-pod> -- hostname",
+    );
+    expect(resolveAngleBracketPlaceholders("cd <working-directory>", scenario)).toBe(
+      "cd <working-directory>",
+    );
   });
 });
 
