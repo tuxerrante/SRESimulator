@@ -288,7 +288,7 @@ describe("chatRouter", () => {
   beforeEach(() => {
     const sessionScenario = {
       id: "scenario_test_easy",
-      platform: "aro-classic",
+      platform: "openshift",
       title: "Test Scenario",
       difficulty: "easy",
       description: "Test scenario description",
@@ -341,7 +341,7 @@ describe("chatRouter", () => {
     });
     mocks.sessionGet.mockResolvedValue({
       token: "session-123",
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioId: "scenario_test_easy",
       scenarioTitle: "Test Scenario",
@@ -965,7 +965,7 @@ describe("chatRouter", () => {
   it("rejects invalid stored session scenario payloads", async () => {
     mocks.sessionGet.mockResolvedValueOnce({
       token: "session-123",
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioId: "scenario_test_easy",
       scenarioTitle: "Test Scenario",
@@ -1144,7 +1144,7 @@ describe("chatRouter", () => {
 describe("chatRouter session AI turn cap", () => {
   const sessionScenario = {
     id: "scenario_test_easy",
-    platform: "aro-classic",
+    platform: "openshift",
     title: "Test Scenario",
     difficulty: "easy",
     description: "Test scenario description",
@@ -1173,7 +1173,7 @@ describe("chatRouter session AI turn cap", () => {
   function liveSession(overrides: Record<string, unknown> = {}) {
     return {
       token: "session-123",
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioId: "scenario_test_easy",
       scenarioTitle: "Test Scenario",

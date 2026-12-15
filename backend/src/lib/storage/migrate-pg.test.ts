@@ -83,6 +83,7 @@ describe("runPgMigrations", () => {
       ["001_init.sql"],
       ["002_session_ai_turns_and_activity.sql"],
       ["003_maintenance_window.sql"],
+      ["004_openshift_platform.sql"],
     ]);
     expect(texts().some((t) => t.includes("CREATE TABLE IF NOT EXISTS sessions"))).toBe(true);
   });
@@ -93,6 +94,7 @@ describe("runPgMigrations", () => {
         "001_init.sql",
         "002_session_ai_turns_and_activity.sql",
         "003_maintenance_window.sql",
+        "004_openshift_platform.sql",
       ],
     });
 

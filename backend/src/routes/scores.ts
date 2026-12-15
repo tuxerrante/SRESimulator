@@ -5,8 +5,9 @@ import { captureBackendRouteError } from "../lib/telemetry/capture";
 import type { Difficulty } from "../../../shared/types/game";
 import {
   DEFAULT_PLATFORM_ID,
-  PLATFORM_IDS,
-  type PlatformId,
+  STORED_PLATFORM_IDS,
+  isStoredPlatformId,
+  type StoredPlatformId,
 } from "../../../shared/types/platform";
 import type { LeaderboardEntry } from "../../../shared/types/leaderboard";
 import { computeScore, scoreToGrade } from "../../../shared/types/scoring";
@@ -18,13 +19,9 @@ const VALID_DIFFICULTIES: Difficulty[] = ["easy", "medium", "hard"];
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-function parsePlatformQuery(value: unknown): PlatformId | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  return PLATFORM_IDS.includes(value as PlatformId)
-    ? (value as PlatformId)
-    : null;
+// Read-only views accept the retired id too, so its saved rows stay listable.
+function parsePlatformQuery(value: unknown): StoredPlatformId | null {
+  return isStoredPlatformId(value) ? value : null;
 }
 
 scoresRouter.get("/", async (req: Request, res: Response) => {
@@ -44,7 +41,7 @@ scoresRouter.get("/", async (req: Request, res: Response) => {
     }
     if (req.query.platform !== undefined && requestedPlatform === null) {
       res.status(400).json({
-        error: `Invalid platform. Must be ${PLATFORM_IDS.join(", ")}.`,
+        error: `Invalid platform. Must be ${STORED_PLATFORM_IDS.join(", ")}.`,
       });
       return;
     }

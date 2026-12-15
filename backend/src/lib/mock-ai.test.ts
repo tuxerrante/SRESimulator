@@ -17,10 +17,10 @@ import { sanitizeTurnFeedback } from "../../../shared/types/turn-feedback";
 describe("generateMockScenario", () => {
   it("returns a valid scenario for each difficulty", () => {
     for (const difficulty of ["easy", "medium", "hard"] as const) {
-      const scenario = generateMockScenario(difficulty, "aro-classic");
+      const scenario = generateMockScenario(difficulty, "openshift");
 
-      expect(scenario.id).toBe(`aro-classic-scenario-mock-${difficulty}`);
-      expect(scenario.platform).toBe("aro-classic");
+      expect(scenario.id).toBe(`openshift-scenario-mock-${difficulty}`);
+      expect(scenario.platform).toBe("openshift");
       expect(scenario.difficulty).toBe(difficulty);
       expect(scenario.incidentTicket.clusterName).toBe(
         scenario.clusterContext.name
@@ -31,20 +31,20 @@ describe("generateMockScenario", () => {
   });
 
   it("uses Sev4 for easy, Sev3 for medium, Sev2 for hard", () => {
-    expect(generateMockScenario("easy", "aro-classic").incidentTicket.severity).toBe("Sev4");
-    expect(generateMockScenario("medium", "aro-classic").incidentTicket.severity).toBe("Sev3");
-    expect(generateMockScenario("hard", "aro-classic").incidentTicket.severity).toBe("Sev2");
+    expect(generateMockScenario("easy", "openshift").incidentTicket.severity).toBe("Sev4");
+    expect(generateMockScenario("medium", "openshift").incidentTicket.severity).toBe("Sev3");
+    expect(generateMockScenario("hard", "openshift").incidentTicket.severity).toBe("Sev2");
   });
 
   it("scales node count by difficulty", () => {
-    expect(generateMockScenario("easy", "aro-classic").clusterContext.nodeCount).toBe(6);
-    expect(generateMockScenario("medium", "aro-classic").clusterContext.nodeCount).toBe(9);
-    expect(generateMockScenario("hard", "aro-classic").clusterContext.nodeCount).toBe(12);
+    expect(generateMockScenario("easy", "openshift").clusterContext.nodeCount).toBe(6);
+    expect(generateMockScenario("medium", "openshift").clusterContext.nodeCount).toBe(9);
+    expect(generateMockScenario("hard", "openshift").clusterContext.nodeCount).toBe(12);
   });
 
   it("generates reportedTime within the past 1-7 days", () => {
     const before = Date.now();
-    const scenario = generateMockScenario("easy", "aro-classic");
+    const scenario = generateMockScenario("easy", "openshift");
     const after = Date.now();
     const reported = new Date(scenario.incidentTicket.reportedTime).getTime();
     const oneDayMs = 86_400_000;
@@ -54,11 +54,11 @@ describe("generateMockScenario", () => {
   });
 
   it("uses critical severity alert for hard difficulty", () => {
-    expect(generateMockScenario("hard", "aro-classic").clusterContext.alerts[0].severity).toBe(
+    expect(generateMockScenario("hard", "openshift").clusterContext.alerts[0].severity).toBe(
       "critical"
     );
     expect(
-      generateMockScenario("easy", "aro-classic").clusterContext.alerts[0].severity
+      generateMockScenario("easy", "openshift").clusterContext.alerts[0].severity
     ).toBe("warning");
   });
 
@@ -113,7 +113,7 @@ describe("generateMockChatResponse per platform", () => {
   it.each([
     ["aks", "```kubectl", "kubectl get nodes", "azure/aks/"],
     ["aro-hcp", "```oc", "oc get nodes", "azure/openshift/"],
-    ["aro-classic", "```oc", "oc get nodes", "azure/openshift/"],
+    ["openshift", "```oc", "oc get nodes", "access.redhat.com/support/policy/updates/openshift"],
   ] as const)(
     "includes a safe command and reference for %s",
     (platform, fence, command, reference) => {
@@ -226,7 +226,7 @@ describe("generateMockCommandOutput", () => {
   });
 
   it("keeps the mock machine list aligned with the mock scenario region", () => {
-    const scenario = generateMockScenario("medium", "aro-classic");
+    const scenario = generateMockScenario("medium", "openshift");
     const output = generateMockCommandOutput("oc get machines -A", "oc");
     const region = scenario.incidentTicket.region;
 
@@ -281,7 +281,7 @@ describe("generateMockCommandOutput", () => {
   it("prints kubelets that match the session scenario's cluster version", () => {
     // A Classic catalog session on 4.20 runs Kubernetes 1.33, one minor
     // behind the platform sample; kubelets must not run ahead of it.
-    const session = { platform: "aro-classic" as const, clusterVersion: "4.20.49" };
+    const session = { platform: "openshift" as const, clusterVersion: "4.20.49" };
     const nodes = generateMockCommandOutput("oc get nodes", "oc", session);
     const pod = generateMockCommandOutput("oc describe pod monitor-abc12", "oc", session);
 
@@ -304,7 +304,7 @@ describe("generateMockCommandOutput", () => {
     expect(aks).toContain(" v1.35.9");
     expect(aks).not.toContain("vv");
     const classic = generateMockCommandOutput("oc describe pod monitor-abc12", "oc", {
-      platform: "aro-classic",
+      platform: "openshift",
       clusterVersion: "v4.20.49",
     });
     expect(classic).toContain("quay.io/openshift/mock-image:v4.20");
@@ -312,10 +312,10 @@ describe("generateMockCommandOutput", () => {
   });
 
   it("falls back to the platform sample when the session version is unusable", () => {
-    const sampleKubelet = kubernetesMinorOf("aro-classic", PLATFORM_VERSION_WINDOWS["aro-classic"].sampleUpgrade.to);
+    const sampleKubelet = kubernetesMinorOf("openshift", PLATFORM_VERSION_WINDOWS.openshift.sampleUpgrade.to);
     for (const clusterVersion of [undefined, "latest", "4.99.1"]) {
       expect(
-        generateMockCommandOutput("oc get nodes", "oc", { platform: "aro-classic", clusterVersion }),
+        generateMockCommandOutput("oc get nodes", "oc", { platform: "openshift", clusterVersion }),
       ).toContain(`v${sampleKubelet}.0+mock`);
     }
   });
@@ -323,7 +323,7 @@ describe("generateMockCommandOutput", () => {
   it.each(["kubectl", "oc"] as const)(
     "prints only %s node and image versions from the platform window",
     (cli) => {
-      const window = PLATFORM_VERSION_WINDOWS[cli === "kubectl" ? "aks" : "aro-classic"];
+      const window = PLATFORM_VERSION_WINDOWS[cli === "kubectl" ? "aks" : "openshift"];
       const output = [
         generateMockCommandOutput(`${cli} get nodes`, cli),
         generateMockCommandOutput(`${cli} get events`, cli),
@@ -332,7 +332,7 @@ describe("generateMockCommandOutput", () => {
       const kubeletMinor =
         cli === "kubectl"
           ? window.sampleUpgrade.to
-          : kubernetesMinorOf("aro-classic", window.sampleUpgrade.to)!;
+          : kubernetesMinorOf("openshift", window.sampleUpgrade.to)!;
 
       const nodeVersions = [...output.matchAll(/\bv(\d+\.\d+)\.\d+/g)].map((m) => m[1]);
       expect(nodeVersions.length).toBeGreaterThan(0);

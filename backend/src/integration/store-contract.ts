@@ -301,7 +301,7 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
       const entry = {
         id: crypto.randomUUID(),
         nickname: trackNickname(shortId("t")),
-        platform: "aro-classic" as const,
+        platform: "openshift" as const,
         difficulty: "easy" as const,
         score: {
           efficiency: 20,
@@ -338,7 +338,7 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
       await stores.leaderboard.addEntry({
         id: crypto.randomUUID(),
         nickname: nick,
-        platform: "aro-classic",
+        platform: "openshift",
         difficulty: "hard",
         score: {
           efficiency: 10,
@@ -359,7 +359,7 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
       await stores.leaderboard.addEntry({
         id: upgradedId,
         nickname: nick,
-        platform: "aro-classic",
+        platform: "openshift",
         difficulty: "hard",
         score: {
           efficiency: 25,
@@ -437,7 +437,7 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
         await stores.leaderboard.addEntry({
           id: crypto.randomUUID(),
           nickname: nick,
-          platform: "aro-classic",
+          platform: "openshift",
           difficulty: diff,
           score: {
             efficiency: 20,
@@ -455,7 +455,7 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
         });
       }
 
-      const fame = await stores.leaderboard.getHallOfFame("aro-classic");
+      const fame = await stores.leaderboard.getHallOfFame("openshift");
       const found = fame.find((f) => f.nickname === nick);
       expect(found).toBeDefined();
       expect(found!.compositeScore).toBe(160);
@@ -471,7 +471,7 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
       await stores.leaderboard.addEntry({
         id: crypto.randomUUID(),
         nickname: nick,
-        platform: "aro-classic",
+        platform: "openshift",
         difficulty: "hard",
         score: {
           efficiency: 25,
@@ -492,7 +492,7 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
       await stores.leaderboard.addEntry({
         id: crypto.randomUUID(),
         nickname: nick,
-        platform: "aro-classic",
+        platform: "openshift",
         difficulty: "hard",
         score: {
           efficiency: 10,
@@ -706,7 +706,7 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
       expect(history).toHaveLength(1);
       expect(history[0]).toMatchObject({
         nickname: nick,
-        platform: "aro-classic",
+        platform: "openshift",
         trafficSource: "player",
         lifecycleState: "completed",
         commandCount: 0,

@@ -1,7 +1,7 @@
 import { writeFile, mkdir, rename } from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
-import type { PlatformId } from "../../../../shared/types/platform";
+import type { StoredPlatformId } from "../../../../shared/types/platform";
 import type { LeaderboardEntry, HallOfFameEntry } from "../../../../shared/types/leaderboard";
 import type { ILeaderboardStore, LeaderboardFilters } from "./types";
 import { acquireJsonProcessLock } from "./json-process-lock";
@@ -93,7 +93,7 @@ export class JsonLeaderboardStore implements ILeaderboardStore {
     return sortEntries(filtered).slice(0, MAX_ENTRIES_PER_DIFFICULTY);
   }
 
-  async getHallOfFame(platform: PlatformId): Promise<HallOfFameEntry[]> {
+  async getHallOfFame(platform: StoredPlatformId): Promise<HallOfFameEntry[]> {
     const entries = (await this.readEntries()).filter(
       (entry) => entry.platform === platform && isPublicPlayerEntry(entry),
     );

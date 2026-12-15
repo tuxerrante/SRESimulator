@@ -94,10 +94,10 @@ describe("scenario catalog", () => {
   });
 
   it("fails startup validation when any supported platform/difficulty pair has zero scenarios", async () => {
-    await mkdir(join(tmpDir, "aro-classic", "easy"), { recursive: true });
+    await mkdir(join(tmpDir, "openshift", "easy"), { recursive: true });
     await writeFile(
-      join(tmpDir, "aro-classic", "easy", "retryable.json"),
-      validScenarioJson("aro-classic"),
+      join(tmpDir, "openshift", "easy", "retryable.json"),
+      validScenarioJson("openshift"),
     );
 
     const catalogModule = await import("./scenario-catalog");

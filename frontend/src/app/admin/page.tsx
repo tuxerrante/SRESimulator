@@ -13,9 +13,9 @@ import type {
 } from "@shared/types/gameplay";
 import type { Difficulty } from "@shared/types/game";
 import {
-  PLATFORM_IDS,
-  PLATFORM_PROFILES,
-  type PlatformId,
+  STORED_PLATFORM_IDS,
+  getPlatformLabel,
+  type StoredPlatformId,
 } from "@shared/types/platform";
 
 const DIFFICULTY_COLORS: Record<Difficulty, string> = {
@@ -72,16 +72,16 @@ function DifficultyBadge({ difficulty }: { difficulty: Difficulty }) {
   );
 }
 
-function PlatformPill({ platform }: { platform: PlatformId }) {
+function PlatformPill({ platform }: { platform: StoredPlatformId }) {
   return (
     <span className="rounded-full border border-zinc-700 px-2 py-0.5 text-xs text-zinc-400">
-      {PLATFORM_PROFILES[platform].label}
+      {getPlatformLabel(platform)}
     </span>
   );
 }
 
 export default function AdminAnalyticsPage() {
-  const [activePlatform, setActivePlatform] = useState<"all" | PlatformId>("all");
+  const [activePlatform, setActivePlatform] = useState<"all" | StoredPlatformId>("all");
   const [analytics, setAnalytics] = useState<GameplayAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -200,7 +200,7 @@ export default function AdminAnalyticsPage() {
           >
             All platforms
           </button>
-          {PLATFORM_IDS.map((platform) => (
+          {STORED_PLATFORM_IDS.map((platform) => (
             <button
               key={platform}
               onClick={() => setActivePlatform(platform)}
@@ -211,7 +211,7 @@ export default function AdminAnalyticsPage() {
                   : "text-zinc-500 hover:text-zinc-300",
               )}
             >
-              {PLATFORM_PROFILES[platform].label}
+              {getPlatformLabel(platform)}
             </button>
           ))}
         </div>
@@ -262,7 +262,7 @@ export default function AdminAnalyticsPage() {
                     >
                       <div className="flex items-center justify-between">
                         <div className="text-sm font-medium text-zinc-200">
-                          {PLATFORM_PROFILES[bucket.platform].label}
+                          {getPlatformLabel(bucket.platform)}
                         </div>
                         <span className="text-sm font-mono text-zinc-400">
                           {formatRate(bucket.completionRate)}
@@ -396,7 +396,7 @@ export default function AdminAnalyticsPage() {
                           </span>
                         </td>
                         <td className="px-3 py-3 text-zinc-400">
-                          {session.platform ? PLATFORM_PROFILES[session.platform].label : "-"}
+                          {session.platform ? getPlatformLabel(session.platform) : "-"}
                         </td>
                         <td className="px-3 py-3">
                           <div className="font-medium text-zinc-200">

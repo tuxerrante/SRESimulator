@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { PgSessionStore } from "./pg-session-store";
+import { LEGACY_PLATFORM_ID } from "../../../../shared/types/platform";
 import { PgLeaderboardStore } from "./pg-leaderboard-store";
 import { PgMetricsStore } from "./pg-metrics-store";
 import { PgPlayerStore } from "./pg-player-store";
@@ -74,7 +75,7 @@ function expectEveryQueryWellFormed(queries: RecordedQuery[]): void {
 
 const SESSION_ROW = {
   token: "11111111-2222-3333-4444-555555555555",
-  platform: "aro-classic",
+  platform: "openshift",
   difficulty: "easy",
   scenario_id: "scn-1",
   scenario_title: "The Sleeping Cluster",
@@ -104,7 +105,7 @@ describe("PgSessionStore", () => {
     const insert = queries[0];
     expect(insert.text).toContain("INSERT INTO sessions");
     expect(insert.values[0]).toBe(token);
-    expect(insert.values[1]).toBe("aro-classic");
+    expect(insert.values[1]).toBe("openshift");
     expect(insert.values[2]).toBe("easy");
     expect(insert.values[4]).toBe("Test Scenario");
     expectEveryQueryWellFormed(queries);
@@ -141,6 +142,13 @@ describe("PgSessionStore", () => {
     expect(typeof session?.startTime).toBe("number");
     expect(session?.persistentScoreEligible).toBe(false);
     expectEveryQueryWellFormed(queries);
+  });
+
+  it("get() treats a session on the retired platform as absent", async () => {
+    const { pool } = createFakePool([[{ ...SESSION_ROW, platform: LEGACY_PLATFORM_ID }]]);
+    const store = new PgSessionStore(pool);
+
+    expect(await store.get(SESSION_ROW.token)).toBeNull();
   });
 
   it("get() refuses a malformed token without touching the database", async () => {

@@ -1,14 +1,17 @@
 # Community-Reported OpenShift Issues: Reproducible Scenarios
 
-> **Platform scope:** ARO Classic only. Machine API, Hive, master VM, and direct
-> etcd recovery procedures in this file must not be used for ARO HCP or AKS
-> sessions.
+> **Platform scope:** OpenShift (self-managed OpenShift Container Platform)
+> only. Machine API, master VM, direct etcd recovery, and cluster
+> control-plane procedures in this file must not be used for ARO HCP or AKS
+> sessions. Entries that name ARO service tooling (Hive, PUCM, Geneva, the ARO
+> resource provider) come from managed-service operations: on a self-managed
+> cluster the customer runs the equivalent step with `oc` and the cloud
+> provider's own tools.
 
 **References:**
 
-- [ARO Support Lifecycle & Release Calendar](https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle)
-- [ARO Support Policies](https://learn.microsoft.com/en-us/azure/openshift/support-policies-v4)
-- [OpenShift Container Platform Documentation](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/)
+- [OpenShift Container Platform Life Cycle Policy](https://access.redhat.com/support/policy/updates/openshift)
+- [OpenShift Container Platform Documentation](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/)
 - [Red Hat Knowledge Base](https://access.redhat.com/knowledgebase)
 
 Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub issues, Red Hat Knowledge Base, and community blog posts. Each entry is documented with injection methods for reproducing in a local cluster.
@@ -200,7 +203,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   2. Attempt to create a deployment as that user -- fails with "forbidden"
   3. Or remove an existing `edit` binding: `oc adm policy remove-role-from-user edit <user> -n <namespace>`
 - **References:**
-  - [OpenShift Docs: Using RBAC to define and apply permissions](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/secure-post_install_using_rbac_to_define_and_apply_permissions)
+  - [OpenShift Docs: Using RBAC to define and apply permissions](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/secure-post_install_using_rbac_to_define_and_apply_permissions)
 
 ## Resource Management
 
@@ -236,7 +239,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
 
 - **References:**
   - [Red Hat Solution 3449651: OOMKilled in OpenShift](https://access.redhat.com/solutions/3449651)
-  - [OpenShift Docs: Configure cluster-level overcommit](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/administer-nodes_cluster_resource_configure)
+  - [OpenShift Docs: Configure cluster-level overcommit](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/administer-nodes_cluster_resource_configure)
 
 ### CPU Throttling -- Application Slow Despite Low CPU Metrics
 
@@ -295,7 +298,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   1. Taint all worker nodes: `oc adm taint nodes <worker> maintenance=true:NoSchedule`
   2. Deploy a new application -- pods remain `Pending`
 - **References:**
-  - [OpenShift Docs: Understanding taints and tolerations](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/configure-nodes_scheduler_taints_tolerations_about__manage_workloads_using_taints_and_tolerations)
+  - [OpenShift Docs: Understanding taints and tolerations](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/configure-nodes_scheduler_taints_tolerations_about__manage_workloads_using_taints_and_tolerations)
 
 ## Node Health
 
@@ -316,7 +319,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   3. The node goes `NotReady` and pods are evicted
   4. For deeper simulation: corrupt files in `/var/lib/containers/storage/overlay/`
 - **References:**
-  - [OpenShift 4.21 Docs: Troubleshoot CRI-O issues](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/troubleshoot-troubleshoot_containers_troubleshoot_crio_issues_con)
+  - [OpenShift 5.0 Docs: Troubleshoot CRI-O issues](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/troubleshoot-troubleshoot_containers_troubleshoot_crio_issues_con)
   - [Red Hat Solution 6427321: CRI-O and kubelet stuck in dead status](https://access.redhat.com/solutions/6427321)
   - [Red Hat Solution 7070514: kubelet and crio do not start after reboot](https://access.redhat.com/solutions/7070514)
 
@@ -427,7 +430,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   2. The pod starts, the probe fails with 404, kubelet kills it, and it enters CrashLoopBackOff
 
 - **References:**
-  - [OpenShift 4.21 Docs: Application liveness, readiness, and startup probes](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/upgrade-update_monitoring_application_health)
+  - [OpenShift 5.0 Docs: Application liveness, readiness, and startup probes](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/upgrade-update_monitoring_application_health)
 
 ## Control Plane
 
@@ -455,7 +458,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
 
 - **References:**
   - [Red Hat Article: ETCD performance troubleshooting](https://access.redhat.com/articles/6271341)
-  - [OpenShift 4.21 Docs: Storage practices for etcd](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/optimize-recommended_etcd_practices)
+  - [OpenShift 5.0 Docs: Storage practices for etcd](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/optimize-recommended_etcd_practices)
   - [OpenShift Runbooks: etcdHighFsyncDurations](https://github.com/openshift/runbooks/blob/master/alerts/cluster-etcd-operator/etcdHighFsyncDurations.md)
 
 ### etcd Insufficient Members
@@ -473,7 +476,7 @@ Real-world OpenShift issues collected from r/openshift, Stack Overflow, GitHub i
   3. API becomes read-only
 - **References:**
   - [OpenShift Runbooks: etcdInsufficientMembers](https://github.com/openshift/runbooks/blob/master/alerts/cluster-etcd-operator/etcdInsufficientMembers.md)
-  - [OpenShift 4.21 Docs: Restoring etcd quorum for high availability clusters](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/administer-dr_restoring_etcd_quorum_ha)
+  - [OpenShift 5.0 Docs: Restoring etcd quorum for high availability clusters](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/administer-dr_restoring_etcd_quorum_ha)
 
 ### kube-apiserver Restarts Due to Webhook Misconfiguration
 

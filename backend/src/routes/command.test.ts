@@ -151,7 +151,7 @@ describe("commandRouter", () => {
   beforeEach(() => {
     const sessionScenario = {
       id: "scenario_test_easy",
-      platform: "aro-classic",
+      platform: "openshift",
       title: "Test Scenario",
       difficulty: "easy",
       description: "Test scenario description",
@@ -196,7 +196,7 @@ describe("commandRouter", () => {
     });
     mocks.sessionGet.mockResolvedValue({
       token: "session-123",
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioId: "scenario_test_easy",
       scenarioTitle: "Test Scenario",
@@ -292,7 +292,7 @@ describe("commandRouter", () => {
       expect(mocks.generateMockCommandOutput).toHaveBeenCalledWith(
         "oc get pods",
         "oc",
-        { platform: "aro-classic", clusterVersion: "4.19.0" },
+        { platform: "openshift", clusterVersion: "4.19.0" },
       );
       expect(mocks.sessionGet).toHaveBeenCalledTimes(1);
       expect(mocks.sessionGet).toHaveBeenCalledWith(sessionToken);
@@ -304,7 +304,7 @@ describe("commandRouter", () => {
   it("rejects invalid stored session scenario payloads", async () => {
     mocks.sessionGet.mockResolvedValueOnce({
       token: "session-123",
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioId: "scenario_test_easy",
       scenarioTitle: "Test Scenario",

@@ -5,6 +5,10 @@ import type {
   GameplayPlatformAnalytics,
   GameplayScenarioAnalytics,
 } from "../../../../shared/types/gameplay";
+import {
+  DEFAULT_PLATFORM_ID,
+  type StoredPlatformId,
+} from "../../../../shared/types/platform";
 import type { GameplayAnalyticsFilters, IMetricsStore, GameplayRecord } from "./types";
 
 const DUPLICATE_LIFECYCLE_INDEX = "ux_gameplay_metrics_session_lifecycle";
@@ -32,7 +36,7 @@ function toRate(part: number, total: number): number {
 interface GameplayRow {
   id: string;
   session_token: string | null;
-  platform: "aro-classic" | "aro-hcp" | "aks" | null;
+  platform: StoredPlatformId | null;
   traffic_source: "player" | "automated" | null;
   nickname: string | null;
   difficulty: string | null;
@@ -86,7 +90,7 @@ export class MssqlMetricsStore implements IMetricsStore {
     try {
       await this.pool.request()
         .input("sessionToken", data.sessionToken ?? null)
-        .input("platform", data.platform ?? "aro-classic")
+        .input("platform", data.platform ?? DEFAULT_PLATFORM_ID)
         .input("trafficSource", data.trafficSource ?? "player")
         .input("nickname", data.nickname ?? null)
         .input("difficulty", data.difficulty ?? null)

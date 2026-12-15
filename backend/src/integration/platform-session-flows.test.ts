@@ -68,7 +68,7 @@ afterAll(() => {
 
 describe("platform session flows", () => {
   it("runs one full easy session for each supported gameplay platform", async () => {
-    for (const platform of ["aro-classic", "aro-hcp", "aks"] as const) {
+    for (const platform of ["openshift", "aro-hcp", "aks"] as const) {
       const cliType = platform === "aks" ? "kubectl" : "oc";
       const cliCommand = platform === "aks" ? "kubectl get nodes" : "oc get nodes";
 
@@ -129,7 +129,7 @@ describe("platform session flows", () => {
   });
 
   it("rejects cluster CLI commands that do not match the session platform", async () => {
-    for (const platform of ["aro-classic", "aro-hcp", "aks"] as const) {
+    for (const platform of ["openshift", "aro-hcp", "aks"] as const) {
       const scenarioResponse = await createScenarioSession(baseUrl, platform, "easy");
       const invalidType = platform === "aks" ? "oc" : "kubectl";
       const invalidCommand =

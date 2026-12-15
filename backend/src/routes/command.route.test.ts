@@ -35,7 +35,7 @@ function createApp() {
 function makeScenario(): Scenario {
   return {
     id: "scenario_test",
-    platform: "aro-classic",
+    platform: "openshift",
     title: "Worker Node NotReady",
     difficulty: "easy",
     description: "A worker node has gone NotReady due to DiskPressure",
@@ -147,7 +147,7 @@ describe("POST /api/command", () => {
     const storedScenario = makeScenario();
     storageMocks.sessionGet.mockResolvedValue({
       token: "session-123",
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioId: storedScenario.id,
       scenarioTitle: "Worker Node NotReady",

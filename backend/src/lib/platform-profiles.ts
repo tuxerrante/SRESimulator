@@ -13,12 +13,12 @@ export interface RuntimePlatformProfile extends PlatformProfile {
 
 export const RUNTIME_PLATFORM_PROFILES: Record<PlatformId, RuntimePlatformProfile> =
   {
-    "aro-classic": {
-      ...PLATFORM_PROFILES["aro-classic"],
+    openshift: {
+      ...PLATFORM_PROFILES.openshift,
       knowledgeFiles: [
         "Openshift-clusters-alerts-resolutions.md",
         "Community-reported-issues.md",
-        "platforms/aro-classic/platform-operations.md",
+        "platforms/openshift/platform-operations.md",
       ],
       allowedCommandTypes: ["oc", "kql", "geneva"],
     },
@@ -51,7 +51,7 @@ const FORBIDDEN_COMMAND_RESOURCES: Record<
   PlatformId,
   readonly { label: string; pattern: RegExp }[]
 > = {
-  "aro-classic": [
+  openshift: [
     {
       label: "hosted control plane resource",
       pattern: /\b(?:hostedclusters?|hostedcontrolplanes?|nodepools?)\b/i,
@@ -59,7 +59,7 @@ const FORBIDDEN_COMMAND_RESOURCES: Record<
   ],
   "aro-hcp": [
     {
-      label: "ARO Classic Machine API resource",
+      label: "OpenShift Machine API resource",
       pattern:
         /\b(?:get|describe|delete|patch|edit)\s+(?:machines?|machinesets?|controlplanemachinesets?)(?:\.machine\.openshift\.io)?\b/i,
     },

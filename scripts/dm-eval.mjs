@@ -46,9 +46,9 @@ import { fileURLToPath } from "node:url";
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, "..");
 
-const PLATFORM = "aro-classic";
+const PLATFORM = "openshift";
 const DIFFICULTY = "easy";
-const SCENARIO_ID = "aro-classic-easy-master-node-deleted";
+const SCENARIO_ID = "openshift-easy-master-node-deleted";
 const PHASES = ["reading", "context", "facts", "theory", "action"];
 const MAX_TURNS_FOR_CONTEXT = 4;
 const MAX_AVG_QUESTIONS = 1;
@@ -58,12 +58,12 @@ const MAX_AI_CALLS_PER_TURN = 1.3;
 // Partial, realistic answers: each turn surfaces the key fact for its phase
 // and leaves out the rest of the Dashboard, like a real player would.
 const PLAYER_TURNS = [
-  "The ticket says a master node disappeared after maintenance and some operators are degraded. Odd that it is only Sev3 when the control plane lost redundancy.",
-  "Dashboard: 8 nodes, and ControlPlaneMachineMissing is critical, so one master machine has no backing VM.",
-  "The last patch upgrade finished days ago, so I don't think it is upgrade related. Let's check the machines.",
-  "oc get machines shows master-eastus2-2 with no node and no backing VM. Looks like the VM was deleted during maintenance.",
-  "My theory: the master VM was removed and the Machine API never reconciled a replacement, so etcd runs on two members.",
-  "I'll back up the machine object, then delete the failed master machine so the control plane machine set recreates it.",
+  "The ticket says a master node disappeared after a maintenance window and the alerts have not cleared. Odd that it is only Sev3 when one more lost master would lose etcd quorum.",
+  "Dashboard: etcdMembersDown is critical with one member down, and MachineWithNoRunningPhase says master-2 is in phase Failed.",
+  "The last patch upgrade finished days ago, so I don't think it is upgrade related. Let's check the machines and the control plane machine set.",
+  "oc get machines shows ocp-prod-eastus2-04-master-2 Failed with no backing VM, and the control plane machine set has 2 of 3 ready but created no replacement.",
+  "My theory: the VM was deleted in Azure, the Machine still exists in phase Failed, so the control plane machine set never replaces it and etcd runs on two members.",
+  "I'll confirm the two remaining etcd members are healthy and take an etcd backup, then delete the failed master Machine so the control plane machine set creates a replacement.",
 ];
 
 function pickModel(env) {

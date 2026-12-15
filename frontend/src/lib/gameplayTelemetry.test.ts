@@ -32,7 +32,7 @@ interface GameplayTelemetryStateFixture {
 
 const mockScenario: Scenario = {
   id: "scenario_test",
-  platform: "aro-classic",
+  platform: "openshift",
   title: "The Sleeping Cluster",
   difficulty: "easy",
   description: "A test incident",
@@ -124,7 +124,7 @@ describe("buildGameplayTelemetryPayload", () => {
 
     expect(payload).toMatchObject({
       sessionToken: "session-123",
-      platform: "aro-classic",
+      platform: "openshift",
       lifecycleState: "completed",
       nickname: "player1",
       commandCount: 1,
@@ -199,7 +199,7 @@ describe("sendGameplayTelemetryEvent", () => {
 
     sendGameplayTelemetryEvent({
       sessionToken: "session-123",
-      platform: "aro-classic",
+      platform: "openshift",
       lifecycleState: "abandoned",
     });
 
@@ -224,7 +224,7 @@ describe("sendGameplayTelemetryEvent", () => {
 
     await expect(sendGameplayTelemetryEvent({
       sessionToken: "session-123",
-      platform: "aro-classic",
+      platform: "openshift",
       lifecycleState: "completed",
     })).resolves.toBe(true);
 
@@ -249,7 +249,7 @@ describe("sendGameplayTelemetryEvent", () => {
       sendGameplayTelemetryEvent(
         {
           sessionToken: "session-123",
-          platform: "aro-classic",
+          platform: "openshift",
           lifecycleState: "completed",
         },
         { preferBeacon: false },
@@ -275,7 +275,7 @@ describe("sendGameplayTelemetryEvent", () => {
 
     await expect(sendGameplayTelemetryEvent({
       sessionToken: "session-123",
-      platform: "aro-classic",
+      platform: "openshift",
       lifecycleState: "completed",
       scoringEvents: Array.from({ length: MAX_SCORING_EVENTS + 1 }, (_, index) => ({
         type: "bonus",
@@ -309,7 +309,7 @@ describe("sendGameplayTelemetryEvent", () => {
 
     await expect(sendGameplayTelemetryEvent({
       sessionToken: "session-123",
-      platform: "aro-classic",
+      platform: "openshift",
       lifecycleState: "completed",
     })).resolves.toBe(false);
   });

@@ -28,7 +28,7 @@ Object.defineProperty(globalThis, "localStorage", { value: localStorageMock, wri
 
 const mockScenario: Scenario = {
   id: "scenario_test",
-  platform: "aro-classic",
+  platform: "openshift",
   title: "Test Scenario",
   difficulty: "easy",
   description: "A test scenario",
@@ -85,7 +85,7 @@ describe("gameStore", () => {
       const state = useGameStore.getState();
 
       expect(state.status).toBe("playing");
-      expect(state.selectedPlatform).toBe("aro-classic");
+      expect(state.selectedPlatform).toBe("openshift");
       expect(state.scenario).toEqual(mockScenario);
       expect(state.sessionToken).toBe("token-123");
       expect(state.startTime).not.toBeNull();
@@ -115,7 +115,7 @@ describe("gameStore", () => {
       const state = useGameStore.getState();
 
       expect(state.status).toBe("idle");
-      expect(state.selectedPlatform).toBe("aro-classic");
+      expect(state.selectedPlatform).toBe("openshift");
       expect(state.scenario).toBeNull();
       expect(state.messages).toEqual([]);
     });
@@ -490,7 +490,7 @@ describe("gameStore", () => {
   describe("selected platform", () => {
     beforeEach(() => {
       mockStorage.clear();
-      useGameStore.setState({ selectedPlatform: "aro-classic" });
+      useGameStore.setState({ selectedPlatform: "openshift" });
     });
 
     it("persists the selected platform in the store", () => {

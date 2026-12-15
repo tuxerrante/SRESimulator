@@ -33,9 +33,9 @@ function getPlatformContextTemplate(platform: PlatformId): string {
   }`;
   }
   return `{
-    "machineNames": ["ARO Classic machine names"],
+    "machineNames": ["OpenShift Machine API machine names"],
     "routeNames": ["optional OpenShift route names"],
-    "clusterOperatorHints": ["optional ARO Classic cluster operators"]
+    "clusterOperatorHints": ["optional OpenShift cluster operators"]
   }`;
 }
 

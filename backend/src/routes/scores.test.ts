@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { ScoringEvent } from "../../../shared/types/scoring";
+import { LEGACY_PLATFORM_ID } from "../../../shared/types/platform";
 
 async function httpRequest(
   app: express.Express,
@@ -67,6 +68,7 @@ describe("scores routes", () => {
   let scoresRouter: typeof import("./scores").scoresRouter;
   let getSessionStore: typeof import("../lib/storage").getSessionStore;
   let getMetricsStore: typeof import("../lib/storage").getMetricsStore;
+  let getLeaderboardStore: typeof import("../lib/storage").getLeaderboardStore;
 
   beforeAll(async () => {
     tmpDir = await mkdtemp(join(tmpdir(), "scores-test-"));
@@ -83,6 +85,7 @@ describe("scores routes", () => {
     await storageModule.initStorage();
     getSessionStore = storageModule.getSessionStore;
     getMetricsStore = storageModule.getMetricsStore;
+    getLeaderboardStore = storageModule.getLeaderboardStore;
 
     const scoresModule = await import("./scores");
     scoresRouter = scoresModule.scoresRouter;
@@ -117,7 +120,7 @@ describe("scores routes", () => {
   async function recordCompletedTelemetry(
     sessionToken: string,
     overrides?: {
-      platform?: "aro-classic" | "aro-hcp" | "aks";
+      platform?: "openshift" | "aro-hcp" | "aks";
       commandCount?: number;
       durationMs?: number;
       scoringEvents?: ScoringEvent[];
@@ -159,7 +162,7 @@ describe("scores routes", () => {
 
     await getMetricsStore().recordGameplay({
       sessionToken,
-      platform: overrides?.platform ?? "aro-classic",
+      platform: overrides?.platform ?? "openshift",
       lifecycleState: overrides?.lifecycleState ?? "completed",
       difficulty: overrides?.difficulty ?? "easy",
       scenarioTitle: overrides?.scenarioTitle ?? "Test Scenario",
@@ -195,7 +198,7 @@ describe("scores routes", () => {
 
   it("GET /api/scores filters to the requested gameplay platform", async () => {
     const classicToken = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Classic Score",
       identityKind: "github",
@@ -216,7 +219,7 @@ describe("scores routes", () => {
     });
 
     await recordCompletedTelemetry(classicToken, {
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Classic Score",
     });
@@ -248,6 +251,37 @@ describe("scores routes", () => {
         (entry) => entry.platform === "aks",
       ),
     ).toBe(true);
+  });
+
+  it("GET /api/scores still lists entries saved on the retired platform", async () => {
+    await getLeaderboardStore().addEntry({
+      id: "legacy-entry",
+      nickname: "legacy-user",
+      platform: LEGACY_PLATFORM_ID,
+      difficulty: "easy",
+      score: { efficiency: 10, safety: 10, documentation: 10, accuracy: 10, total: 40 },
+      grade: "C",
+      commandCount: 3,
+      durationMs: 60_000,
+      scenarioTitle: "Master Node Deleted",
+      identityKind: "github",
+      githubUserId: "legacy-gh",
+      githubLogin: "legacy-user",
+      timestamp: Date.now(),
+    });
+
+    const response = await httpRequest(
+      createApp(),
+      "GET",
+      `/api/scores?platform=${LEGACY_PLATFORM_ID}`,
+    );
+
+    expect(response.status).toBe(200);
+    expect(
+      (response.body.entries as Array<{ nickname: string; platform: string }>).map(
+        (entry) => [entry.nickname, entry.platform],
+      ),
+    ).toContainEqual(["legacy-user", LEGACY_PLATFORM_ID]);
   });
 
   it("POST /api/scores rejects missing session token", async () => {
@@ -294,7 +328,7 @@ describe("scores routes", () => {
 
   it("POST /api/scores rejects GitHub sessions without a login identity", async () => {
     const token = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Incomplete GitHub Identity",
       identityKind: "github",
@@ -313,7 +347,7 @@ describe("scores routes", () => {
 
   it("POST /api/scores preserves token when completion telemetry is missing", async () => {
     const token = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Retry Scenario",
       identityKind: "github",
@@ -344,7 +378,7 @@ describe("scores routes", () => {
 
   it("POST /api/scores accepts empty scoring events as a zero score", async () => {
     const token = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "No Scoring Scenario",
       identityKind: "github",
@@ -373,7 +407,7 @@ describe("scores routes", () => {
 
   it("POST /api/scores uses completed telemetry when abandoned telemetry arrives later", async () => {
     const token = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Lifecycle Ordering",
       identityKind: "github",
@@ -453,7 +487,7 @@ describe("scores routes", () => {
 
   it("POST /api/scores ignores scoring events with fractional points", async () => {
     const token = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Fractional Scenario",
       identityKind: "github",
@@ -485,7 +519,7 @@ describe("scores routes", () => {
 
   it("POST /api/scores saves a valid GitHub-backed entry and returns 201", async () => {
     const token = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Test Scenario",
       identityKind: "github",
@@ -527,7 +561,7 @@ describe("scores routes", () => {
   it("POST /api/scores derives a 39-character GitHub login when nickname is omitted", async () => {
     const githubLogin = "a".repeat(39);
     const token = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Long GitHub Login",
       identityKind: "github",
@@ -550,7 +584,7 @@ describe("scores routes", () => {
 
   it("POST /api/scores keeps anonymous scores ephemeral", async () => {
     const token = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Anonymous Trial",
       identityKind: "anonymous",
@@ -592,7 +626,7 @@ describe("scores routes", () => {
 
   it("GET /api/scores excludes automated GitHub-backed runs from the public leaderboard", async () => {
     const token = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Automated Regression",
       trafficSource: "automated",
@@ -627,7 +661,7 @@ describe("scores routes", () => {
 
   it("POST /api/scores rejects telemetry/session mismatch", async () => {
     const token = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Expected Scenario",
       identityKind: "github",

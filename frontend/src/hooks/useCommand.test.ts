@@ -45,7 +45,7 @@ const localStorageMock: Storage = {
 function createScenario(): Scenario {
   return {
     id: "scenario-1",
-    platform: "aro-classic",
+    platform: "openshift",
     title: "Test scenario",
     difficulty: "easy",
     description: "Test description",
@@ -106,7 +106,7 @@ describe("useCommand", () => {
       feature: "command",
       phase: "reading",
       difficulty: "easy",
-      platform: "aro-classic",
+      platform: "openshift",
       requestId: "req-123",
       actorRef: "actor-123",
       gameSessionRef: "gsr-123",
@@ -195,7 +195,7 @@ describe("useCommand", () => {
       feature: "command",
       phase: "reading",
       difficulty: "easy",
-      platform: "aro-classic",
+      platform: "openshift",
       requestId: "req-123",
       actorRef: "actor-123",
       gameSessionRef: "gsr-123",

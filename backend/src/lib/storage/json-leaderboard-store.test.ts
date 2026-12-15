@@ -56,7 +56,7 @@ describe("JsonLeaderboardStore", () => {
           {
             id: crypto.randomUUID(),
             nickname: "alice-renamed",
-            platform: "aro-classic",
+            platform: "openshift",
             difficulty: "medium",
             score: {
               efficiency: 18,
@@ -77,7 +77,7 @@ describe("JsonLeaderboardStore", () => {
           {
             id: crypto.randomUUID(),
             nickname: "alice",
-            platform: "aro-classic",
+            platform: "openshift",
             difficulty: "easy",
             score: {
               efficiency: 20,
@@ -102,9 +102,9 @@ describe("JsonLeaderboardStore", () => {
       "utf8"
     );
 
-    const hallOfFame = await store.getHallOfFame("aro-classic");
+    const hallOfFame = await store.getHallOfFame("openshift");
     expect(hallOfFame[0]?.nickname).toBe("alice-renamed");
-    expect(hallOfFame[0]?.platform).toBe("aro-classic");
+    expect(hallOfFame[0]?.platform).toBe("openshift");
   });
 
   it("keeps separate persistent leaderboard rows per platform", async () => {
@@ -132,7 +132,7 @@ describe("JsonLeaderboardStore", () => {
     await store.addEntry({
       ...baseEntry,
       id: "aro-entry",
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
     });
     await store.addEntry({
@@ -143,7 +143,7 @@ describe("JsonLeaderboardStore", () => {
     });
 
     expect(
-      await store.getLeaderboard({ platform: "aro-classic", difficulty: "easy" }),
+      await store.getLeaderboard({ platform: "openshift", difficulty: "easy" }),
     ).toHaveLength(1);
     expect(
       await store.getLeaderboard({ platform: "aks", difficulty: "easy" }),
@@ -169,7 +169,7 @@ describe("JsonLeaderboardStore", () => {
       githubLogin: "concurrent-player",
       trafficSource: "player" as const,
       timestamp: Date.now(),
-      platform: "aro-classic" as const,
+      platform: "openshift" as const,
       difficulty: "easy" as const,
     };
 
@@ -186,7 +186,7 @@ describe("JsonLeaderboardStore", () => {
     ).resolves.toHaveLength(2);
 
     await expect(
-      stores[0].getLeaderboard({ platform: "aro-classic", difficulty: "easy" }),
+      stores[0].getLeaderboard({ platform: "openshift", difficulty: "easy" }),
     ).resolves.toHaveLength(2);
   });
 
@@ -199,7 +199,7 @@ describe("JsonLeaderboardStore", () => {
       store.addEntry({
         id: "stale-lock-entry",
         nickname: "stale-lock-player",
-        platform: "aro-classic",
+        platform: "openshift",
         difficulty: "easy",
         score: {
           efficiency: 20,

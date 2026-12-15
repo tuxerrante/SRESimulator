@@ -22,12 +22,12 @@ describe("getOnboardingSteps", () => {
     expect(text).toContain("oc/KQL");
   });
 
-  it("uses ARO Classic and oc language for Classic sessions", () => {
-    const text = getOnboardingSteps("aro-classic")
+  it("uses OpenShift and oc language for OpenShift sessions", () => {
+    const text = getOnboardingSteps("openshift")
       .map((step) => step.message)
       .join(" ");
 
-    expect(text).toContain("ARO Classic");
+    expect(text).toContain("on OpenShift");
     expect(text).toContain("oc/KQL");
   });
 });

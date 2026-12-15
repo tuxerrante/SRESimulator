@@ -33,7 +33,7 @@ describe("leaderboard", () => {
     return {
       id: crypto.randomUUID(),
       nickname,
-      platform: "aro-classic" as const,
+      platform: "openshift" as const,
       difficulty,
       score: {
         efficiency: total / 4,
@@ -123,7 +123,7 @@ describe("leaderboard", () => {
     await addEntry(makeEntry("alice", "medium", 70));
     await addEntry(makeEntry("bob", "easy", 90));
 
-    const hall = await getHallOfFame("aro-classic");
+    const hall = await getHallOfFame("openshift");
     expect(hall).toHaveLength(2);
     expect(hall[0].nickname).toBe("alice");
     expect(hall[0].compositeScore).toBe(150);
@@ -137,7 +137,7 @@ describe("leaderboard", () => {
     await addEntry(makeEntry("alice", "easy", 60));
     await addEntry(makeEntry("alice", "easy", 90));
 
-    const hall = await getHallOfFame("aro-classic");
+    const hall = await getHallOfFame("openshift");
     expect(hall[0].scores.easy).toBe(90);
   });
 
@@ -154,7 +154,7 @@ describe("leaderboard", () => {
     await addEntry(first);
     await addEntry(renamed);
 
-    const hall = await getHallOfFame("aro-classic");
+    const hall = await getHallOfFame("openshift");
     expect(hall[0].nickname).toBe("alice-renamed");
   });
 });

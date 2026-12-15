@@ -79,11 +79,11 @@ describe("platform version windows", () => {
   });
 
   it("maps OpenShift minors to the Kubernetes minor they ship", () => {
-    expect(kubernetesMinorOf("aro-classic", "4.20.49")).toBe("1.33");
+    expect(kubernetesMinorOf("openshift", "4.20.49")).toBe("1.33");
     expect(kubernetesMinorOf("aro-hcp", "5.0.4")).toBe("1.36");
     expect(kubernetesMinorOf("aks", "1.37.1")).toBe("1.37");
-    expect(kubernetesMinorOf("aro-classic", "4.99.0")).toBeNull();
-    expect(kubernetesMinorOf("aro-classic", "latest")).toBeNull();
+    expect(kubernetesMinorOf("openshift", "4.99.0")).toBeNull();
+    expect(kubernetesMinorOf("openshift", "latest")).toBeNull();
   });
 
   it("schedules the next review after the verification date", () => {
@@ -140,7 +140,7 @@ describe("scenario catalog version ranges", () => {
     // structured check, so scan the whole file for the platform's versions.
     const versionPattern: Record<PlatformId, RegExp> = {
       aks: /\bv?1\.\d+(?:\.\d+)?\b/g,
-      "aro-classic": /\b[45]\.\d+\.\d+\b/g,
+      openshift: /\b[45]\.\d+\.\d+\b/g,
       "aro-hcp": /\b[45]\.\d+\.\d+\b/g,
     };
     for (const { file, platform, scenario } of await readCatalogScenarios()) {

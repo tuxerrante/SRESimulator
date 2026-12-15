@@ -181,7 +181,7 @@ export async function ensureExternalSessionTokens(
 ): Promise<string[]> {
   const sessions = await Promise.all(
     Array.from({ length: count }, () =>
-      createScenarioSession(baseUrl, "aro-classic", "easy"),
+      createScenarioSession(baseUrl, "openshift", "easy"),
     ),
   );
 

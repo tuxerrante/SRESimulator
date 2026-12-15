@@ -66,7 +66,7 @@ export function generateMockScenario(
   const clusterName =
     platform === "aks" ? `aks-${difficulty}-mock` : `${platform}-${difficulty}-mock`;
   const platformContext =
-    platform === "aro-classic"
+    platform === "openshift"
       ? {
           machineNames: [
             `${clusterName}-master-0`,
@@ -422,7 +422,7 @@ export function generateMockCommandOutput(
   session?: MockCommandSession,
 ): string {
   if (type === "oc" || type === "kubectl") {
-    // kubectl only exists on AKS; oc without a session platform is Classic.
+    // kubectl only exists on AKS; oc without a session platform is OpenShift.
     // A cluster version from another platform falls back to the sample.
     const platform = type === "kubectl" ? "aks" : (session?.platform ?? DEFAULT_PLATFORM_ID);
     const clusterVersion = session?.platform === platform ? session.clusterVersion : undefined;

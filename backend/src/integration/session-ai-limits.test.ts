@@ -64,7 +64,7 @@ async function createSession(
 ): Promise<string> {
   const { getSessionStore } = await import("../lib/storage");
   return getSessionStore().create({
-    platform: "aro-classic",
+    platform: "openshift",
     difficulty,
     scenarioTitle: "Session limits",
     trafficSource: "automated",
@@ -90,7 +90,7 @@ async function createAnonymousSession(
 ): Promise<string> {
   const { getSessionStore } = await import("../lib/storage");
   return getSessionStore().create({
-    platform: "aro-classic",
+    platform: "openshift",
     difficulty,
     scenarioTitle: "Session limits",
     trafficSource: "automated",

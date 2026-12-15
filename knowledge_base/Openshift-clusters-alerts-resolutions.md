@@ -1,14 +1,17 @@
 # Openshift Clusters: Alerts/Symptoms and Possible Root Causes or Resolutions
 
-> **Platform scope:** ARO Classic only. Machine API, Hive, PUCM, master VM,
-> direct etcd recovery, and cluster control-plane procedures in this file must
-> not be used for ARO HCP or AKS sessions.
+> **Platform scope:** OpenShift (self-managed OpenShift Container Platform)
+> only. Machine API, master VM, direct etcd recovery, and cluster
+> control-plane procedures in this file must not be used for ARO HCP or AKS
+> sessions. Entries that name ARO service tooling (Hive, PUCM, Geneva, the ARO
+> resource provider) come from managed-service operations: on a self-managed
+> cluster the customer runs the equivalent step with `oc` and the cloud
+> provider's own tools.
 
 **References:**
 
-- [ARO Support Lifecycle & Release Calendar](https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle)
-- [ARO Support Policies](https://learn.microsoft.com/en-us/azure/openshift/support-policies-v4)
-- [OpenShift Container Platform Documentation](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/)
+- [OpenShift Container Platform Life Cycle Policy](https://access.redhat.com/support/policy/updates/openshift)
+- [OpenShift Container Platform Documentation](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/)
 - [Red Hat Knowledge Base](https://access.redhat.com/knowledgebase)
 
 ## Cluster Availability & Health
@@ -24,7 +27,7 @@
   2. **Restore from etcd backup:** Use `cluster-restore.sh` to restore etcd from a prior backup. Requires at least one healthy master host.
   3. After recovery, return to a three-node configuration by deleting and re-creating any offline nodes. A new revision is forced and etcd automatically scales up.
 - **References:**
-  - [OpenShift 4.21 Docs: Restoring etcd quorum for high availability clusters](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/administer-dr_restoring_etcd_quorum_ha)
+  - [OpenShift 5.0 Docs: Restoring etcd quorum for high availability clusters](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/administer-dr_restoring_etcd_quorum_ha)
   - [OpenShift Examples: Lost Quorum](https://examples.openshift.pub/control-plane/lost-quorum/)
 
 ### Missing Master Node / Disturbed Indexing
@@ -56,7 +59,7 @@
 
 - **References:**
   - [Machine API Operator Troubleshooting](https://github.com/openshift/machine-api-operator/blob/main/docs/user/TroubleShooting.md)
-  - [OpenShift 4.21 Docs: Checking the control plane machine set custom resource state](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/troubleshoot-cpmso_checking_status_troubleshoot)
+  - [OpenShift 5.0 Docs: Checking the control plane machine set custom resource state](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/troubleshoot-cpmso_checking_status_troubleshoot)
 
 ### Kube-apiserver Hard Down
 
@@ -229,8 +232,8 @@
   3. **Verify:** `oc get openshiftapiserver -o=jsonpath='{range .items[0].status.conditions[?(@.type=="Encrypted")]}{.reason}{"\n"}{.message}{"\n"}'`
   4. **Rescan:** `oc annotate compliancescans/<scan_name> compliance.openshift.io/rescan=`
 - **References:**
-  - [Red Hat: Enable etcd encryption](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/secure-enabling_etcd_encryption)
-  - [Red Hat: Scan and remediate compliance issues with the Compliance Operator](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/secure-scan_and_remediate_compliance_issues_by_using_the_compliance_operator_con)
+  - [Red Hat: Enable etcd encryption](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/secure-enabling_etcd_encryption)
+  - [Red Hat: Scan and remediate compliance issues with the Compliance Operator](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/secure-scan_and_remediate_compliance_issues_by_using_the_compliance_operator_con)
 
 ### Image Pull Errors (arosvc unreachable)
 
@@ -294,7 +297,7 @@
   ```
 
 - **References:**
-  - [Red Hat: Egress IP address architectural design and implementation](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/networking-nw_egress_ips_about)
+  - [Red Hat: Egress IP address architectural design and implementation](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/networking-nw_egress_ips_about)
   - [Red Hat Solution 7005481: How to validate EgressIP is working](https://access.redhat.com/solutions/7005481)
 
 ### Master Node Deleted
@@ -351,7 +354,7 @@
 - **Technical Details:** The `MachineHealthCheckUnterminatedShortCircuit` alert fires when `mapi_machinehealthcheck_short_circuit == 1`. Known bugs (OCPBUGS-4725, OCPBUGS-8286) cause this alert to fire spuriously — the `mapi_machinehealthcheck_short_circuit` Prometheus metric fails to properly reconcile and remove MachineHealthChecks that have been deleted. Short-circuiting is controlled by the `maxUnhealthy` field: if not set, it defaults to 100% and machines are remediated regardless of cluster state.
 - **References:**
   - [OCPBUGS-4725](https://issues.redhat.com/browse/OCPBUGS-4725)
-  - [Red Hat: About machine health checks](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/administer-machine_health_checks_about_2)
+  - [Red Hat: About machine health checks](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/administer-machine_health_checks_about_2)
 
 ### HighOverallControlPlaneMemory (Recurring)
 
@@ -387,7 +390,7 @@
 - **References:**
   - [Red Hat Solution 3804501: Troubleshooting OCP 4 DNS](https://access.redhat.com/solutions/3804501)
   - [Red Hat Solution 7015390: CoreDNS SERVFAIL Timeouts on ARO](https://access.redhat.com/solutions/7015390)
-  - [Red Hat: DNS Operator in OpenShift](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/discover-cluster_dns_operator)
+  - [Red Hat: DNS Operator in OpenShift](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/discover-cluster_dns_operator)
 
 ### api-int Unreachable / Live Migration
 

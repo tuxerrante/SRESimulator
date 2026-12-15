@@ -1,11 +1,11 @@
 import * as Sentry from "@sentry/nextjs";
-import type { PlatformId } from "@shared/types/platform";
+import type { StoredPlatformId } from "@shared/types/platform";
 
 export interface FrontendTelemetryContext {
   feature: string;
   phase?: string;
   difficulty?: string;
-  platform?: PlatformId;
+  platform?: StoredPlatformId;
   requestId?: string;
   actorRef?: string;
   gameSessionRef?: string;

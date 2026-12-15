@@ -1,6 +1,6 @@
 import type { Difficulty } from "./game";
 import type { TrafficSource } from "./leaderboard";
-import type { PlatformId } from "./platform";
+import type { PlatformId, StoredPlatformId } from "./platform";
 import {
   encodedBytes,
   truncateToEncodedBytes,
@@ -111,7 +111,7 @@ export interface GameplayDifficultyAnalytics {
 }
 
 export interface GameplayPlatformAnalytics {
-  platform: PlatformId;
+  platform: StoredPlatformId;
   totalSessions: number;
   completedSessions: number;
   abandonedSessions: number;
@@ -121,7 +121,7 @@ export interface GameplayPlatformAnalytics {
 
 export interface GameplayScenarioAnalytics {
   scenarioTitle: string;
-  platform?: PlatformId;
+  platform?: StoredPlatformId;
   difficulty?: Difficulty;
   totalSessions: number;
   completedSessions: number;
@@ -131,7 +131,7 @@ export interface GameplayScenarioAnalytics {
 }
 
 export interface RecentGameplaySession {
-  platform?: PlatformId;
+  platform?: StoredPlatformId;
   lifecycleState: GameplayLifecycleState;
   nickname?: string;
   difficulty?: Difficulty;

@@ -11,15 +11,15 @@ export const PLATFORM_PROMPT_FRAGMENTS: Record<
   PlatformId,
   PlatformPromptFragments
 > = {
-  "aro-classic": {
+  openshift: {
     systemIdentity:
-      "You are the Dungeon Master of the SRE Simulator for classic Azure Red Hat OpenShift operations.",
+      "You are the Dungeon Master of the SRE Simulator for self-managed OpenShift Container Platform clusters on Azure.",
     docsReferences:
-      "Use ARO lifecycle, ARO policies, OpenShift docs, Red Hat KB, and runbooks.",
+      "Use the Red Hat OpenShift life cycle, OpenShift docs, Red Hat KB, and runbooks.",
     commandGuidance:
-      "Preferred cluster CLI: oc. Machine API and cluster operator language is valid. Do not use AKS, kubectl, HostedCluster, or NodePool CRD guidance.",
+      "Preferred cluster CLI: oc. The customer owns the control plane: Machine API, ControlPlaneMachineSet, MachineConfig, etcd, and cluster operator language is valid. Do not use AKS, kubectl, HostedCluster, or NodePool CRD guidance, and do not route fixes through Microsoft or Red Hat SRE: there is no managed service.",
     scenarioGenerationGuidance:
-      "Use classic ARO/OpenShift failure modes and version language. Never introduce AKS or hosted-control-plane ownership concepts.",
+      "Use self-managed OpenShift failure modes and version language. Never introduce AKS, ARO-managed service tooling, or hosted-control-plane ownership concepts.",
   },
   "aro-hcp": {
     systemIdentity:

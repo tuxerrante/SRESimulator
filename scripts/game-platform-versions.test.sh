@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shared/platform-versions.ts is the single source of the ARO Classic, ARO HCP
+# shared/platform-versions.ts is the single source of the OpenShift, ARO HCP
 # and AKS versions the game shows. This test fails if:
 #   * a platform version is hard-coded in app source (backend/src,
 #     frontend/src, shared, the node scripts or README.md) outside that file
