@@ -106,10 +106,14 @@ function buildMockCommandResponse(
     ? {
         platform: options.platform,
         clusterVersion: scenario?.clusterContext.version,
+        region: scenario?.clusterContext.region,
         machineNames,
         failedMachineNames: machineNames?.filter((name) =>
           scenario?.clusterContext.alerts.some(
-            (alert) => alert.name === "MachineWithNoRunningPhase" && alert.message.includes(name),
+            (alert) =>
+              alert.name === "MachineWithNoRunningPhase" &&
+              alert.message.includes(name) &&
+              /phase:?\s*Failed/i.test(alert.message),
           ),
         ),
       }
@@ -123,7 +127,7 @@ function buildMockCommandResponse(
   }
   return {
     output,
-    exitCode: degradedReason ? 1 : 0,
+    exitCode: degradedReason || /^Error from server \(/m.test(output) ? 1 : 0,
     mode: degradedReason ? "degraded" : "mock",
     degradedReason,
   };

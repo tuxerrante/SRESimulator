@@ -242,6 +242,48 @@ describe("generateMockCommandOutput", () => {
     expect(node).toContain("node-role.kubernetes.io/control-plane=");
   });
 
+  it("names fallback workers after the session region", () => {
+    const machines = generateMockCommandOutput("oc get machines -A", "oc", {
+      platform: "openshift",
+      region: "eastus",
+    });
+    expect(machines).toContain("ocp-mock-x7k2p-worker-eastus1-6k9vq");
+    expect(machines).not.toContain("westus3");
+  });
+
+  it("adds a second worker when the scenario already names the first filler", () => {
+    const session = {
+      platform: "openshift" as const,
+      machineNames: ["ocp-c-x7k2p-master-0", "ocp-c-x7k2p-worker-westus31-6k9vq"],
+    };
+    const nodes = generateMockCommandOutput("oc get nodes", "oc", session);
+    expect(nodes.match(/ocp-c-x7k2p-worker-westus31-6k9vq/g)).toHaveLength(1);
+    expect(nodes).toContain("ocp-c-x7k2p-worker-westus32-b2xnd");
+    const machines = generateMockCommandOutput("oc get machines -A", "oc", session);
+    expect(machines).toMatch(/ocp-c-x7k2p-worker-westus32-b2xnd\s+Running\s+\S+\s+westus3\s+2\s/);
+    const pod = generateMockCommandOutput("oc describe pod example", "oc", session);
+    expect(pod).toContain("Node:         ocp-c-x7k2p-worker-westus31-6k9vq/");
+  });
+
+  it("fills the rest of the cluster, uses the scenario region and describes failed machines", () => {
+    const session = {
+      platform: "openshift" as const,
+      region: "westeurope",
+      machineNames: ["ocp-b-x7k2p-worker-westeurope1-abcde"],
+      failedMachineNames: ["ocp-b-x7k2p-master-1"],
+    };
+    const machines = generateMockCommandOutput("oc get machines -A", "oc", session);
+    expect(machines).toContain("ocp-b-x7k2p-master-0");
+    expect(machines).toContain("ocp-b-x7k2p-master-2");
+    expect(machines).toContain("ocp-b-x7k2p-worker-westeurope1-abcde");
+    expect(machines).toContain("westeurope");
+    expect(machines).not.toContain("westus3");
+    const failed = generateMockCommandOutput("oc describe machine -n openshift-machine-api ocp-b-x7k2p-master-1", "oc", session);
+    expect(failed).toContain("Phase:        Failed");
+    const node = generateMockCommandOutput("oc describe node ocp-b-x7k2p-master-1", "oc", session);
+    expect(node).toContain("NotFound");
+  });
+
   it("keeps the mock machine list aligned with the mock scenario region", () => {
     const scenario = generateMockScenario("medium", "openshift");
     const output = generateMockCommandOutput("oc get machines -A", "oc");

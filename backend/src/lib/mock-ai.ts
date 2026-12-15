@@ -53,20 +53,49 @@ export interface MockCommandSession {
   machineNames?: readonly string[];
   /** Machines the scenario reports in phase Failed; their Nodes are gone. */
   failedMachineNames?: readonly string[];
+  /** Azure region from the scenario's clusterContext. */
+  region?: string;
 }
 
 /** OpenShift IPI on Azure names Machines `<infraID>-master-N` and `<infraID>-worker-<region><zone>-<rand>`. */
 const MOCK_OPENSHIFT_INFRA_ID = "ocp-mock-x7k2p";
-const MOCK_OPENSHIFT_MACHINES = [
-  `${MOCK_OPENSHIFT_INFRA_ID}-master-0`,
-  `${MOCK_OPENSHIFT_INFRA_ID}-master-1`,
-  `${MOCK_OPENSHIFT_INFRA_ID}-master-2`,
-  `${MOCK_OPENSHIFT_INFRA_ID}-worker-${REGION}1-6k9vq`,
-  `${MOCK_OPENSHIFT_INFRA_ID}-worker-${REGION}2-b2xnd`,
-];
 
 function isControlPlaneMachine(name: string): boolean {
   return /-master-\d+$/.test(name);
+}
+
+/** Azure IPI names workers `<infraID>-worker-<region><zone>-<rand>`; masters have no zone in the name. */
+function machineZone(name: string, region: string): number | undefined {
+  const marker = `-worker-${region}`;
+  const at = name.indexOf(marker);
+  if (at < 0) return undefined;
+  const zone = Number(name.charAt(at + marker.length));
+  return Number.isInteger(zone) && zone > 0 ? zone : undefined;
+}
+
+/**
+ * A scenario names only the machines its story needs. Fill in the rest of a
+ * three-master, two-worker cluster under the same infra ID so `oc get` shows
+ * a whole cluster.
+ */
+function completeMachineInventory(names: readonly string[], region: string): string[] {
+  const first = names[0];
+  const cut = [first.indexOf("-master-"), first.indexOf("-worker-")]
+    .filter((index) => index >= 0)
+    .reduce((min, index) => Math.min(min, index), first.length);
+  const infraId = first.slice(0, cut);
+  const masters = names.filter(isControlPlaneMachine);
+  const workers = names.filter((name) => !isControlPlaneMachine(name));
+  for (let i = 0; masters.length < 3 && i < 10; i++) {
+    const name = `${infraId}-master-${i}`;
+    if (!masters.includes(name)) masters.push(name);
+  }
+  const fillers = ["6k9vq", "b2xnd"];
+  for (let i = 0; workers.length < 2 && i < fillers.length; i++) {
+    const name = `${infraId}-worker-${region}${i + 1}-${fillers[i]}`;
+    if (!workers.includes(name)) workers.push(name);
+  }
+  return [...masters.sort(), ...workers];
 }
 
 function severityForDifficulty(difficulty: Difficulty): "Sev2" | "Sev3" | "Sev4" {
@@ -254,9 +283,10 @@ function mockClusterCliOutput(
   const trimmed = command.replace(/^(?:oc|kubectl)\s+/, "");
   const isKubectl = type === "kubectl";
   const versions = mockCliVersions(session.platform, session.clusterVersion);
+  const region = session.region ?? REGION;
   const machineNames = session.machineNames?.length
-    ? session.machineNames
-    : MOCK_OPENSHIFT_MACHINES;
+    ? completeMachineInventory(session.machineNames, region)
+    : completeMachineInventory([`${MOCK_OPENSHIFT_INFRA_ID}-master-0`], region);
   const failedMachines = new Set(session.failedMachineNames ?? []);
   const commandTokens = command
     .toLowerCase()
@@ -266,6 +296,9 @@ function mockClusterCliOutput(
   if (/^describe\s+node/i.test(trimmed)) {
     const nameMatch = trimmed.match(/^describe\s+node\s+(\S+)/i);
     const nodeName = nameMatch?.[1] ?? (isKubectl ? "aks-systempool-000001" : machineNames[0]);
+    if (!isKubectl && failedMachines.has(nodeName)) {
+      return `Error from server (NotFound): nodes "${nodeName}" not found`;
+    }
     const controlPlane = !isKubectl && !/-worker-/.test(nodeName);
     return [
       `Name:               ${nodeName}`,
@@ -323,6 +356,7 @@ function mockClusterCliOutput(
       }
     }
     name ??= "machine-mock-0";
+    const failed = failedMachines.has(name);
     return [
       `Name:         ${name}`,
       `Namespace:    openshift-machine-api`,
@@ -330,12 +364,12 @@ function mockClusterCliOutput(
       `Annotations:  <none>`,
       `API Version:  machine.openshift.io/v1beta1`,
       `Kind:         Machine`,
-      `Phase:        Running`,
+      `Phase:        ${failed ? "Failed" : "Running"}`,
       `Provider ID:  azure:///subscriptions/mock/resourceGroups/mock/providers/Microsoft.Compute/virtualMachines/${name}`,
       `Conditions:`,
       `  Type     Status  Reason`,
       `  ----     ------  ------`,
-      `  Ready    True    MachineReady`,
+      failed ? "  Ready    False   InstanceMissing" : "  Ready    True    MachineReady",
       `Events:       <none>`,
     ].join("\n");
   }
@@ -343,10 +377,13 @@ function mockClusterCliOutput(
   if (/^describe\s+pod/i.test(trimmed)) {
     const nameMatch = trimmed.match(/^describe\s+pod\s+(\S+)/i);
     const podName = nameMatch?.[1] ?? "example-pod-abc12";
+    const podHost =
+      machineNames.find((name) => !isControlPlaneMachine(name) && !failedMachines.has(name)) ??
+      machineNames[0];
     return [
       `Name:         ${podName}`,
       `Namespace:    ${isKubectl ? "kube-system" : "openshift-monitoring"}`,
-      `Node:         ${isKubectl ? "aks-systempool-000001/10.240.0.4" : "worker-0/10.0.2.4"}`,
+      `Node:         ${isKubectl ? "aks-systempool-000001/10.240.0.4" : `${podHost}/10.0.2.4`}`,
       `Status:       Running`,
       `IP:           ${isKubectl ? "10.244.0.15" : "10.128.0.15"}`,
       `Containers:`,
@@ -413,7 +450,8 @@ function mockClusterCliOutput(
       ...machineNames.map((name, index) => {
         const phase = failedMachines.has(name) ? "Failed" : "Running";
         const type = isControlPlaneMachine(name) ? "Standard_D8s_v3" : "Standard_D4s_v3";
-        return `${name.padEnd(48)} ${phase.padEnd(9)} ${type}   ${REGION}    ${(index % 3) + 1}      90d`;
+        const zone = machineZone(name, region) ?? (index % 3) + 1;
+        return `${name.padEnd(48)} ${phase.padEnd(9)} ${type}   ${region}    ${zone}      90d`;
       }),
     ].join("\n");
   }
@@ -466,6 +504,7 @@ export function generateMockCommandOutput(
       clusterVersion,
       machineNames: session?.platform === platform ? session.machineNames : undefined,
       failedMachineNames: session?.platform === platform ? session.failedMachineNames : undefined,
+      region: session?.platform === platform ? session.region : undefined,
     });
   }
 
