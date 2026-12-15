@@ -41,7 +41,7 @@ describe("MssqlSessionStore", () => {
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
     );
     expect(req.input).toHaveBeenCalledWith("token", token);
-    expect(req.input).toHaveBeenCalledWith("platform", "aro-classic");
+    expect(req.input).toHaveBeenCalledWith("platform", "openshift");
     expect(req.input).toHaveBeenCalledWith("difficulty", "easy");
     expect(req.input).toHaveBeenCalledWith("scenarioTitle", "Test Scenario");
     expect(req.input).toHaveBeenCalledWith("trafficSource", "player");
@@ -52,7 +52,7 @@ describe("MssqlSessionStore", () => {
 
   it("create() stores identity columns for GitHub-backed sessions", async () => {
     await store.create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "hard",
       scenarioTitle: "Etcd Quorum Loss",
       identityKind: "github",
@@ -132,7 +132,7 @@ describe("MssqlSessionStore", () => {
     const validUuid = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
     const row = {
       token: validUuid,
-      platform: "aro-classic" as const,
+      platform: "openshift" as const,
       difficulty: "medium" as const,
       scenario_id: "scenario_medium_001",
       scenario_title: "Bad Egress",
@@ -155,7 +155,7 @@ describe("MssqlSessionStore", () => {
 
     expect(result).toEqual({
       token: validUuid,
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "medium",
       scenarioId: "scenario_medium_001",
       scenarioTitle: "Bad Egress",
@@ -189,7 +189,7 @@ describe("MssqlLeaderboardStore", () => {
     const { pool, req } = createMockPool([]);
     const store = new MssqlLeaderboardStore(pool);
 
-    await store.getLeaderboard({ platform: "aro-classic" });
+    await store.getLeaderboard({ platform: "openshift" });
 
     const inputCalls = req.input.mock.calls.map((c: unknown[]) => c[0]);
     expect(inputCalls).toContain("limit");
@@ -216,7 +216,7 @@ describe("MssqlLeaderboardStore", () => {
     const { pool, req } = createMockPool([]);
     const store = new MssqlLeaderboardStore(pool);
 
-    await store.getLeaderboard({ platform: "aro-classic" });
+    await store.getLeaderboard({ platform: "openshift" });
 
     const sql = req.query.mock.calls[0][0] as string;
     expect(sql).toContain("platform = @platform");
@@ -229,7 +229,7 @@ describe("MssqlLeaderboardStore", () => {
     const row = {
       id: "entry-1",
       nickname: "tester",
-      platform: "aro-classic" as const,
+      platform: "openshift" as const,
       difficulty: "easy" as const,
       score_efficiency: 20,
       score_safety: 22,
@@ -248,13 +248,13 @@ describe("MssqlLeaderboardStore", () => {
     const { pool } = createMockPool([row]);
     const store = new MssqlLeaderboardStore(pool);
 
-    const entries = await store.getLeaderboard({ platform: "aro-classic" });
+    const entries = await store.getLeaderboard({ platform: "openshift" });
 
     expect(entries).toHaveLength(1);
     expect(entries[0]).toEqual({
       id: "entry-1",
       nickname: "tester",
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       score: {
         efficiency: 20,
@@ -315,7 +315,7 @@ describe("MssqlLeaderboardStore", () => {
     const entry = {
       id: "e1",
       nickname: "player",
-      platform: "aro-classic" as const,
+      platform: "openshift" as const,
       difficulty: "easy" as const,
       score: { efficiency: 20, safety: 20, documentation: 20, accuracy: 20, total: 80 },
       grade: "B",
@@ -334,7 +334,7 @@ describe("MssqlLeaderboardStore", () => {
     const result = await store.addEntry(entry);
 
     expect(result).toBe(entry);
-    expect(req.input).toHaveBeenCalledWith("platform", "aro-classic");
+    expect(req.input).toHaveBeenCalledWith("platform", "openshift");
     expect(req.input).toHaveBeenCalledWith("trafficSource", "automated");
     const queries = req.query.mock.calls.map((c: unknown[]) => c[0] as string);
     expect(queries.some((q: string) => q.includes("MERGE"))).toBe(true);
@@ -480,7 +480,7 @@ describe("MssqlMetricsStore", () => {
     await store.recordGameplay({});
 
     expect(req.input).toHaveBeenCalledWith("sessionToken", null);
-    expect(req.input).toHaveBeenCalledWith("platform", "aro-classic");
+    expect(req.input).toHaveBeenCalledWith("platform", "openshift");
     expect(req.input).toHaveBeenCalledWith("nickname", null);
     expect(req.input).toHaveBeenCalledWith("lifecycleState", "completed");
     expect(req.input).toHaveBeenCalledWith("commandCount", 0);
@@ -533,7 +533,7 @@ describe("MssqlMetricsStore", () => {
     const row = {
       id: "m1",
       session_token: "tok-1",
-      platform: "aro-classic",
+      platform: "openshift",
       nickname: "tester",
       difficulty: "easy",
       scenario_title: "Master Down",
@@ -559,7 +559,7 @@ describe("MssqlMetricsStore", () => {
 
     expect(history).toHaveLength(1);
     expect(history[0].commandsExecuted).toEqual(["oc get nodes"]);
-    expect(history[0].platform).toBe("aro-classic");
+    expect(history[0].platform).toBe("openshift");
     expect(history[0].scoringEvents).toEqual([{ type: "accuracy", points: 10 }]);
     expect(history[0].metadata).toEqual({ v: 2 });
     expect(history[0].lifecycleState).toBe("abandoned");

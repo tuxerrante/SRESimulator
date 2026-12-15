@@ -15,7 +15,7 @@ const VALID_DIFFICULTIES = new Set<Scenario["difficulty"]>([
   "hard",
 ]);
 const VALID_PLATFORMS = new Set<Scenario["platform"]>([
-  "aro-classic",
+  "openshift",
   "aro-hcp",
   "aks",
 ]);
@@ -68,7 +68,7 @@ const PLATFORM_CONTEXT_KEYS_BY_PLATFORM: Record<
   PlatformId,
   ReadonlySet<string>
 > = {
-  "aro-classic": new Set([
+  openshift: new Set([
     "machineNames",
     "routeNames",
     "clusterOperatorHints",
@@ -91,7 +91,7 @@ const PLATFORM_FORBIDDEN_CONTENT: Record<
   PlatformId,
   readonly { label: string; pattern: RegExp }[]
 > = {
-  "aro-classic": [
+  openshift: [
     { label: "AKS", pattern: /\bAKS\b/i },
     { label: "kubectl command", pattern: /\bkubectl\s+(?:get|describe|logs|apply|delete|patch|exec)\b/i },
     { label: "hosted control plane resource", pattern: /\b(?:HostedCluster|HostedControlPlane|NodePool CRD)\b/i },

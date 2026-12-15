@@ -10,7 +10,12 @@ import {
   validateTelemetryCommands,
   type GameplayLifecycleState,
 } from "../../../shared/types/gameplay";
-import { PLATFORM_IDS, type PlatformId } from "../../../shared/types/platform";
+import {
+  STORED_PLATFORM_IDS,
+  isStoredPlatformId,
+  type PlatformId,
+  type StoredPlatformId,
+} from "../../../shared/types/platform";
 import {
   computeScore,
   scoreToGrade,
@@ -47,13 +52,9 @@ interface GameplayEventBody {
   metadata?: unknown;
 }
 
-function parsePlatformQuery(value: unknown): PlatformId | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  return PLATFORM_IDS.includes(value as PlatformId)
-    ? (value as PlatformId)
-    : null;
+// Read-only views accept the retired id too, so its saved rows stay listable.
+function parsePlatformQuery(value: unknown): StoredPlatformId | null {
+  return isStoredPlatformId(value) ? value : null;
 }
 
 function sanitizeString(value: unknown, maxLength: number): string | undefined {
@@ -277,7 +278,7 @@ gameplayRouter.get(
       platformQuery === undefined ? undefined : parsePlatformQuery(platformQuery);
     if (platformQuery !== undefined && platform === null) {
       res.status(400).json({
-        error: `Invalid platform. Must be ${PLATFORM_IDS.join(", ")}.`,
+        error: `Invalid platform. Must be ${STORED_PLATFORM_IDS.join(", ")}.`,
       });
       return;
     }

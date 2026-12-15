@@ -1,6 +1,17 @@
 import { OPENSHIFT_DOCS_URL } from "../platform-versions";
 
-export type PlatformId = "aro-classic" | "aro-hcp" | "aks";
+export type PlatformId = "openshift" | "aro-hcp" | "aks";
+
+/**
+ * Retired platform id. Saved leaderboard, session and metrics rows may still
+ * carry it, so it renders read-only under LEGACY_PLATFORM_LABEL; it is never
+ * selectable, generatable or accepted for a new session.
+ */
+export const LEGACY_PLATFORM_ID = "aro-classic";
+export type LegacyPlatformId = typeof LEGACY_PLATFORM_ID;
+/** Any platform id a saved row can carry. */
+export type StoredPlatformId = PlatformId | LegacyPlatformId;
+export const LEGACY_PLATFORM_LABEL = "ARO Classic (legacy)";
 
 export type PrimaryClusterCli = "oc" | "kubectl";
 export type ExecutableCommandType = PrimaryClusterCli | "kql";
@@ -31,19 +42,20 @@ export interface PlatformDocumentationReference {
   url: string;
 }
 
-export const DEFAULT_PLATFORM_ID: PlatformId = "aro-classic";
+export const DEFAULT_PLATFORM_ID: PlatformId = "openshift";
 
 export const PLATFORM_IDS = [
-  "aro-classic",
+  "openshift",
   "aro-hcp",
   "aks",
 ] as const satisfies readonly PlatformId[];
 
 export const PLATFORM_PROFILES: Record<PlatformId, PlatformProfile> = {
-  "aro-classic": {
-    id: "aro-classic",
-    label: "ARO Classic",
-    description: "Classic Azure Red Hat OpenShift cluster operations.",
+  openshift: {
+    id: "openshift",
+    label: "OpenShift",
+    description:
+      "Self-managed OpenShift Container Platform cluster operations on Azure.",
     primaryCli: "oc",
     secondarySurfaces: ["kql", "dashboard"],
   },
@@ -69,14 +81,10 @@ export const PLATFORM_DOCUMENTATION_REFERENCES: Record<
   PlatformId,
   readonly PlatformDocumentationReference[]
 > = {
-  "aro-classic": [
+  openshift: [
     {
-      label: "ARO lifecycle",
-      url: "https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle",
-    },
-    {
-      label: "ARO support policies",
-      url: "https://learn.microsoft.com/en-us/azure/openshift/support-policies-v4",
+      label: "OpenShift life cycle",
+      url: "https://access.redhat.com/support/policy/updates/openshift",
     },
     {
       label: "OpenShift documentation",
@@ -136,6 +144,27 @@ export const PLATFORM_DOCUMENTATION_REFERENCES: Record<
     },
   ],
 };
+
+/** Stored ids, current first; the legacy id last, for read-only views. */
+export const STORED_PLATFORM_IDS = [
+  ...PLATFORM_IDS,
+  LEGACY_PLATFORM_ID,
+] as const satisfies readonly StoredPlatformId[];
+
+export function isPlatformId(value: unknown): value is PlatformId {
+  return (PLATFORM_IDS as readonly unknown[]).includes(value);
+}
+
+export function isStoredPlatformId(value: unknown): value is StoredPlatformId {
+  return (STORED_PLATFORM_IDS as readonly unknown[]).includes(value);
+}
+
+/** Display label for any stored platform id, legacy included. */
+export function getPlatformLabel(platform: StoredPlatformId): string {
+  return platform === LEGACY_PLATFORM_ID
+    ? LEGACY_PLATFORM_LABEL
+    : PLATFORM_PROFILES[platform].label;
+}
 
 export function isCommandTypeCompatibleWithPlatform(
   platform: PlatformId,

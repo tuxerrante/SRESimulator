@@ -1,7 +1,11 @@
 import { logLine, infraErrorFields } from "../log-line";
 import type sql from "mssql";
 import type { Difficulty } from "../../../../shared/types/game";
-import { DEFAULT_PLATFORM_ID } from "../../../../shared/types/platform";
+import {
+  DEFAULT_PLATFORM_ID,
+  isPlatformId,
+  type StoredPlatformId,
+} from "../../../../shared/types/platform";
 import { getSessionIdleTimeoutMs, SESSION_TTL_MS } from "../session-limits";
 import type {
   AiTurnReservation,
@@ -133,7 +137,7 @@ export class MssqlSessionStore implements ISessionStore {
     const result = await liveRequest(this.pool, token, Date.now(), options)
       .query<{
         token: string;
-        platform: "aro-classic" | "aro-hcp" | "aks";
+        platform: StoredPlatformId;
         difficulty: Difficulty;
         scenario_id: string | null;
         scenario_title: string;
@@ -175,9 +179,12 @@ export class MssqlSessionStore implements ISessionStore {
     if (result.recordset.length === 0) return null;
 
     const row = result.recordset[0];
+    // A row on a retired platform cannot be played: treat it as absent.
+    const { platform } = row;
+    if (!isPlatformId(platform)) return null;
     return {
       token: row.token,
-      platform: row.platform,
+      platform,
       difficulty: row.difficulty,
       scenarioId: row.scenario_id,
       scenarioTitle: row.scenario_title,
@@ -204,7 +211,7 @@ export class MssqlSessionStore implements ISessionStore {
     const result = await liveRequest(this.pool, token, Date.now(), options)
       .query<{
         token: string;
-        platform: "aro-classic" | "aro-hcp" | "aks";
+        platform: StoredPlatformId;
         difficulty: Difficulty;
         scenario_id: string | null;
         scenario_title: string;
@@ -245,9 +252,12 @@ export class MssqlSessionStore implements ISessionStore {
     if (result.recordset.length === 0) return null;
 
     const row = result.recordset[0];
+    // A row on a retired platform cannot be played: treat it as absent.
+    const { platform } = row;
+    if (!isPlatformId(platform)) return null;
     return {
       token: row.token,
-      platform: row.platform,
+      platform,
       difficulty: row.difficulty,
       scenarioId: row.scenario_id,
       scenarioTitle: row.scenario_title,

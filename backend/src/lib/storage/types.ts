@@ -1,7 +1,7 @@
 import type { Difficulty } from "../../../../shared/types/game";
 import type { LeaderboardEntry, HallOfFameEntry, TrafficSource } from "../../../../shared/types/leaderboard";
 import type { GameplayAnalytics, GameplayLifecycleState } from "../../../../shared/types/gameplay";
-import type { PlatformId } from "../../../../shared/types/platform";
+import type { PlatformId, StoredPlatformId } from "../../../../shared/types/platform";
 import type { GithubViewer } from "../../../../shared/auth/viewer";
 
 export type SessionIdentityKind = "github" | "anonymous";
@@ -72,7 +72,7 @@ export interface AnonymousTrialClaim {
 export interface GameplayRecord {
   id?: string;
   sessionToken?: string;
-  platform?: PlatformId;
+  platform?: StoredPlatformId;
   trafficSource?: TrafficSource;
   nickname?: string;
   difficulty?: Difficulty;
@@ -117,17 +117,17 @@ export interface ISessionStore {
 
 export interface LeaderboardFilters {
   difficulty?: Difficulty;
-  platform?: PlatformId;
+  platform?: StoredPlatformId;
 }
 
 export interface ILeaderboardStore {
   getLeaderboard(filters?: LeaderboardFilters): Promise<LeaderboardEntry[]>;
-  getHallOfFame(platform: PlatformId): Promise<HallOfFameEntry[]>;
+  getHallOfFame(platform: StoredPlatformId): Promise<HallOfFameEntry[]>;
   addEntry(entry: LeaderboardEntry): Promise<LeaderboardEntry>;
 }
 
 export interface GameplayAnalyticsFilters {
-  platform?: PlatformId;
+  platform?: StoredPlatformId;
 }
 
 export interface IMetricsStore {

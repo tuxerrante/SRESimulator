@@ -22,7 +22,7 @@ those authoring systems to be present.
 
 Only `sre-investigation-techniques.md` is shared across all platforms.
 `Openshift-clusters-alerts-resolutions.md` and
-`Community-reported-issues.md` are ARO Classic-only inputs. AKS and ARO HCP
+`Community-reported-issues.md` are OpenShift-only inputs. AKS and ARO HCP
 sessions may load only their matching `knowledge_base/platforms/<platform>/`
 bundle.
 

@@ -1,6 +1,6 @@
 import type sql from "mssql";
 import type { Difficulty } from "../../../../shared/types/game";
-import type { PlatformId } from "../../../../shared/types/platform";
+import type { StoredPlatformId } from "../../../../shared/types/platform";
 import type { LeaderboardEntry, HallOfFameEntry } from "../../../../shared/types/leaderboard";
 import type { ILeaderboardStore, LeaderboardFilters } from "./types";
 
@@ -10,7 +10,7 @@ const MAX_HALL_OF_FAME = 10;
 interface LeaderboardRow {
   id: string;
   nickname: string;
-  platform: PlatformId;
+  platform: StoredPlatformId;
   difficulty: Difficulty;
   score_efficiency: number;
   score_safety: number;
@@ -90,7 +90,7 @@ export class MssqlLeaderboardStore implements ILeaderboardStore {
     return result.recordset.map(rowToEntry);
   }
 
-  async getHallOfFame(platform: PlatformId): Promise<HallOfFameEntry[]> {
+  async getHallOfFame(platform: StoredPlatformId): Promise<HallOfFameEntry[]> {
     const result = await this.pool.request()
       .input("platform", platform)
       .input("limit", MAX_HALL_OF_FAME)
@@ -226,7 +226,7 @@ export class MssqlLeaderboardStore implements ILeaderboardStore {
   }
 
   private async trimPerDifficulty(
-    platform: PlatformId,
+    platform: StoredPlatformId,
     difficulty: Difficulty,
     trafficSource: NonNullable<LeaderboardEntry["trafficSource"]>,
   ): Promise<void> {

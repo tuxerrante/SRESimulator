@@ -1,7 +1,7 @@
 import { readFile, writeFile, mkdir, rename } from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
-import type { PlatformId } from "../../../shared/types/platform";
+import type { StoredPlatformId } from "../../../shared/types/platform";
 import type { LeaderboardEntry, HallOfFameEntry } from "../../../shared/types/leaderboard";
 import type { LeaderboardFilters } from "./storage/types";
 
@@ -65,7 +65,7 @@ export async function getLeaderboard(
   return sortEntries(filtered).slice(0, MAX_ENTRIES_PER_DIFFICULTY);
 }
 
-export async function getHallOfFame(platform: PlatformId): Promise<HallOfFameEntry[]> {
+export async function getHallOfFame(platform: StoredPlatformId): Promise<HallOfFameEntry[]> {
   const entries = (await readEntries()).filter((entry) => entry.platform === platform);
 
   const playerMap = new Map<

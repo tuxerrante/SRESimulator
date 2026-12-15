@@ -36,7 +36,7 @@ const localStorageMock: Storage = {
 function createScenario(): Scenario {
   return {
     id: "scenario-1",
-    platform: "aro-classic",
+    platform: "openshift",
     title: "Test scenario",
     difficulty: "easy",
     description: "Test description",

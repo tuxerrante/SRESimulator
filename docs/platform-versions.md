@@ -1,6 +1,7 @@
 # Platform versions
 
-The game shows ARO Classic, ARO HCP and AKS clusters. Every version it shows
+The game shows OpenShift (self-managed OpenShift Container Platform), ARO HCP
+and AKS clusters. Every version it shows
 comes from one module, [`shared/platform-versions.ts`](../shared/platform-versions.ts):
 
 - `PLATFORM_VERSION_WINDOWS` lists the supported minors per platform
@@ -55,7 +56,7 @@ platform refresh never touches the deploy.
 
 | Platform | Window | Sample upgrade | Why these bounds | Sources |
 | --- | --- | --- | --- | --- |
-| ARO Classic | 4.20 to 4.21 | 4.21.44 to 4.21.45 (Kubernetes 1.34) | 4.21 is the newest installable minor (install availability 2026-08-17, end of life 2027-08-03). 4.20 ends 2027-04-21 on stable and 2027-10-21 on EUS. 4.22 is "Coming soon" for install. 4.19 ends 2026-12-17 and 4.18 (EUS only) ends 2027-02-25, both before the next review. | [ARO support lifecycle](https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle) (updated 2026-11-17), [ARO release notes](https://learn.microsoft.com/en-us/azure/openshift/azure-redhat-openshift-release-notes) (updated 2026-12-12), [Red Hat life cycle API](https://access.redhat.com/product-life-cycles/api/v1/products?name=OpenShift%20Container%20Platform%204) |
+| OpenShift | 4.21 to 5.0 | 5.0.3 to 5.0.4 (Kubernetes 1.36) | 5.0 is the latest stable release (GA 2026-11-03, full support to 2027-11-30, maintenance to 2028-11-30). 4.21 (maintenance to 2027-08-03) and 4.22 (GA 2026-06-09, maintenance to 2027-12-31) are still supported, so they stay. 4.20 is left out: it is the oldest supported minor and no scenario needs it. 5.0.3 to 5.0.4 is a direct edge in `stable-5.0`. | [Red Hat OpenShift life cycle](https://access.redhat.com/support/policy/updates/openshift), [life cycle API, OpenShift 5](https://access.redhat.com/product-life-cycles/api/v1/products?name=OpenShift%20Container%20Platform%205) and [OpenShift 4](https://access.redhat.com/product-life-cycles/api/v1/products?name=OpenShift%20Container%20Platform%204) (read 2026-12-14), [update graph `stable-5.0`](https://api.openshift.com/api/upgrades_info/v1/graph?channel=stable-5.0) |
 | ARO HCP | 4.20 to 5.0 | 4.22.24 to 4.22.25 (Kubernetes 1.35) | The hosted calendar lists 4.20 (end of life 2027-04-21), 4.21 (2027-08-03), 4.22 (2027-12-31) and 5.0 (2028-11-30). ARO HCP went GA in November 2026 with 5.0 as an install option. | [ARO HCP support lifecycle](https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle-hosted) (updated 2026-11-17), [ARO release notes](https://learn.microsoft.com/en-us/azure/openshift/azure-redhat-openshift-release-notes) |
 | AKS | 1.35 to 1.37 | 1.36.3 to 1.36.5 | AKS supports N-2 GA minors: 1.37 (GA October 2026), 1.36, 1.35 (end of life March 2027). 1.34 reached end of life in November 2026 and is in platform support only; 1.38 GA is planned for February 2027. | [AKS supported Kubernetes versions](https://learn.microsoft.com/en-us/azure/aks/supported-kubernetes-versions) (updated 2026-10-21), [AKS release 2026-10-25](https://github.com/Azure/AKS/releases/tag/2026-10-25), [AKS release 2026-09-04](https://github.com/Azure/AKS/releases/tag/2026-09-04) |
 
@@ -74,8 +75,8 @@ uses 1.33, [4.21](https://docs.redhat.com/en/documentation/red_hat_openshift/4.2
 1.35 and [5.0](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/whats_new-rn_ocp_about_this_release)
 1.36.
 
-OpenShift docs links use version 4.21, the newest minor both ARO
-architectures support. From 4.20 Red Hat publishes the docs under
+OpenShift docs links use version 5.0, the latest stable release, which both
+the OpenShift and the ARO HCP windows include. From 4.20 Red Hat publishes the docs under
 `docs.redhat.com/en/documentation/red_hat_openshift/<version>/<topic>`;
 `docs.openshift.com` and the `openshift_container_platform/<version>/html/...`
 paths now redirect, and the old deep links no longer resolve to the same topic.
@@ -86,9 +87,9 @@ the expected page title (a made-up topic under the same prefix returns 404).
 
 | Scenario | Failure mode and what it relies on | Valid range | Evidence | Decision |
 | --- | --- | --- | --- | --- |
-| `aro-classic-easy-master-node-deleted` | A master VM is deleted; the Machine API (`openshift-machine-api`, `oc get machines`) has no healthy replacement. | 4.20 to 4.21 | On 4.21 the Machine API stays authoritative; Cluster API migration needs the `TechPreviewNoUpgrade` feature set ([Machine API to Cluster API resource migration](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/configure-mapi_to_capi_migration_overview)). Control plane machine sets manage only `openshift-machine-api` objects ([CPMS overview](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/administer-cpmso_overview)). | Keep; versions moved to 4.21.44 to 4.21.45. |
-| `aro-classic-medium-mco-permissions-drift` | A file mode change under `/etc` on a worker trips Machine Config Daemon drift detection; node and pool go Degraded. | 4.20 to 4.21 | Drift detection checks content and permissions of files a MachineConfig writes, then degrades the node and pool ([configuration drift detection](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/configure-machine_config_drift_detection)). The message is `mode mismatch for file` ([MCO release-4.21 source](https://github.com/openshift/machine-config-operator/blob/release-4.21/pkg/daemon/on_disk_validation.go)). | Adjust: the event now quotes the real MCD message for a MachineConfig-managed file (`/etc/containers/registries.conf`); versions moved to 4.20.48 to 4.20.49. |
-| `aro-classic-hard-etcd-quorum-loss` | Power event; one etcd member down and one flapping; quorum lost intermittently; recovery via quorum restore. | 4.20 to 4.21 | [Restoring etcd quorum for HA clusters](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/administer-dr_restoring_etcd_quorum_ha) (`quorum-restore.sh`, two of three members needed). Alert names from [openshift/runbooks](https://github.com/openshift/runbooks/tree/master/alerts/cluster-etcd-operator). | Adjust: two members "unhealthy" with an API that still answers was impossible on a three-member cluster, so one member is down and one flaps; alerts renamed to the real `etcdMembersDown` and `KubeAPIErrorBudgetBurn`; versions moved to 4.20.48 to 4.20.49. |
+| `openshift-easy-master-node-deleted` | A master VM is deleted in Azure outside the cluster; its Machine goes `Failed`; the `Active` control plane machine set replaces only a Machine that is deleted, so etcd runs on two members until someone deletes the failed Machine. | 4.21 to 5.0 | On 5.0 the Machine API stays authoritative (Cluster API migration is Technology Preview, AWS only: [5.0 migration overview](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/configure-mapi_to_capi_migration_overview)). "When a control plane machine is deleted, the Operator creates a replacement"; a machine health check is what deletes unhealthy ones ([5.0 recovery of failed control plane machines](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/discover-cpmso_control_plane_recovery), [replacing a control plane machine](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/configure-cpmso_feat_replace)). A `Failed` phase and a stuck `Deleting` with the etcd lifecycle hook are documented in [recovering a degraded etcd Operator](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/troubleshoot-cpmso_ts_mhc_etcd_degraded). Alerts `etcdMembersDown` and `MachineWithNoRunningPhase` are real ([openshift/runbooks](https://github.com/openshift/runbooks/tree/master/alerts/cluster-etcd-operator), [machine-api-operator alert rules](https://github.com/openshift/machine-api-operator/blob/master/install/0000_90_machine-api-operator_04_alertrules.yaml)). | Rework: the control plane machine set auto-replaces a deleted Machine, so the story is now a VM deleted outside the cluster, a Machine left `Failed`, and a fix that deletes it once two etcd members are healthy; invented `ControlPlaneMachineMissing` replaced; versions 5.0.3 to 5.0.4. |
+| `openshift-medium-mco-permissions-drift` | A file mode change under `/etc` on a worker trips Machine Config Daemon drift detection; node and pool go Degraded. | 4.21 to 5.0 | Drift detection validates file contents and permissions on 5.0 ([5.0 configuration drift detection](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/configure-machine_config_drift_detection)). The MCO ships no alert for a degraded pool ([MCO alert rules](https://github.com/openshift/machine-config-operator/blob/master/install/0000_90_machine-config_01_prometheus-rules.yaml)), so the scenario fires the cluster version operator's `ClusterOperatorDegraded` for `machine-config`. | Keep: invented `MachineConfigPoolDegraded` and `MachineConfigDaemonErrors` replaced by `ClusterOperatorDegraded`; versions 5.0.3 to 5.0.4. |
+| `openshift-hard-etcd-quorum-loss` | Power event; one etcd member down and one flapping; quorum lost intermittently; recovery via quorum restore. | 4.21 to 5.0 | [Restoring etcd quorum for HA clusters on 5.0](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/administer-dr_restoring_etcd_quorum_ha) still uses `quorum-restore.sh`. Alert names from [openshift/runbooks](https://github.com/openshift/runbooks/tree/master/alerts/cluster-etcd-operator). | Keep; versions 5.0.3 to 5.0.4. |
 | `aro-hcp-easy-guest-router-503-networkpolicy` | A deny-all NetworkPolicy in the guest cluster blocks router-to-pod traffic; Route returns 503. | 4.20 to 5.0 | The `allow-from-openshift-ingress` policy with `policy-group.network.openshift.io/ingress` is documented on [4.21](https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/networking-nw_networkpolicy_multitenant_isolation) and the same topic exists for 4.20, 4.22 and 5.0. The [5.0 removed features](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/whats_new-rn_ocp_release_notes_removed_features) touch neither NetworkPolicy nor Routes. | Keep; versions moved to 5.0.3 to 5.0.4. |
 | `aro-hcp-medium-nodepool-config-drift` | A node pool taint update reaches only nodes created afterwards; new nodes reject untolerated pods; scheduling skew and Pending pods. | 4.20 to 5.0 | "Label and taint updates apply only to newly created nodes ... doesn't trigger a rolling replacement" ([manage ARO HCP node pools](https://learn.microsoft.com/en-us/azure/openshift/howto-manage-hosted-node-pools)). | Adjust: the old story (a NodePool controller rejecting a setting and pausing a rollout) has no ARO HCP equivalent, because the ARM API validates node pool updates; versions moved to 4.22.24 to 4.22.25. |
 | `aro-hcp-hard-guest-cluster-upgrade-boundary-stall` | A customer-started control plane y-stream upgrade stalls because no guest worker is Ready and schedulable; `activeVersions` shows both versions. | 4.20 to 4.22 | Z-stream control plane patches are applied by the service; y-stream upgrades are customer-initiated, one minor at a time, and need at least one healthy, schedulable worker ([upgrade an ARO HCP cluster](https://learn.microsoft.com/en-us/azure/openshift/howto-upgrade-cluster)). | Adjust: the old z-stream stall waiting on the guest contradicts automatic control plane patching; versions now 4.21.45 to 4.22.25 in progress. Capped at 4.22 because a 4.22 to 5.0 control plane path is not documented. |
@@ -98,6 +99,11 @@ the expected page title (a made-up topic under the same prefix returns 404).
 
 ## Knowledge base changes
 
+- OpenShift (self-managed) replaced ARO Classic: the platform notes moved to
+  `knowledge_base/platforms/openshift/`, the shared OpenShift files point at
+  the Red Hat life cycle page instead of the ARO one, and every OpenShift docs
+  link moved from 4.21 to the same topic on 5.0. Each 5.0 link was fetched on
+  2026-12-14 and returned HTTP 200 with the expected title.
 - Every OpenShift docs link moved from `docs.openshift.com/container-platform/4.18`
   and `openshift_container_platform/4.18/html/...` to the matching 4.21 topic.
 - The SDN to OVN-Kubernetes migration reference points at the
@@ -121,15 +127,15 @@ the expected page title (a made-up topic under the same prefix returns 404).
 
 ## Not verified
 
-- Whether ARO Classic clusters run the control plane machine set `Active`.
-  With it active, a deleted master Machine gets a replacement automatically,
-  which would weaken the `master-node-deleted` story. No public ARO page states
-  the default.
+- That an installer-provisioned Azure cluster on 5.0 generates the control
+  plane machine set `Active`. The `master-node-deleted` story holds either
+  way: a `Failed` Machine is replaced only after it is deleted.
+- That no stock machine health check covers control plane machines on a new
+  5.0 cluster; the scenario assumes none does.
 - The ARO HCP control plane upgrade path from 4.22 to 5.0; the hard HCP
   scenario stays on 4.x until it is documented.
 - Alert names that are not in [openshift/runbooks](https://github.com/openshift/runbooks/tree/master/alerts)
-  (`ControlPlaneMachineMissing`, `MachineConfigPoolDegraded`,
-  `MachineConfigDaemonErrors`, `HostedClusterUpgradeStalled`,
+  (`HostedClusterUpgradeStalled`,
   `VersionSkewRisk`, the AKS alert names) are game-invented labels, not real
   Prometheus alerts.
 

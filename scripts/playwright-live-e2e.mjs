@@ -71,11 +71,11 @@ const platforms = [
     forbiddenText: [/\bAKS\b/i, /\bkubectl\b/i],
   },
   {
-    id: "aro-classic",
-    label: "ARO Classic",
+    id: "openshift",
+    label: "OpenShift",
     cli: "oc",
     difficulty: /The Junior SRE/,
-    expectedContext: ["Platformaro-classic", "Machines:"],
+    expectedContext: ["Platformopenshift", "Machines:"],
     forbiddenText: [/\bAKS\b/i, /\bkubectl\b/i, /\bHostedCluster\b/i],
   },
 ];
@@ -101,9 +101,8 @@ const allowedReferences = {
     "https://access.redhat.com/knowledgebase",
     "https://github.com/openshift/runbooks/tree/master/alerts",
   ],
-  "aro-classic": [
-    "https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle",
-    "https://learn.microsoft.com/en-us/azure/openshift/support-policies-v4",
+  openshift: [
+    "https://access.redhat.com/support/policy/updates/openshift",
     OPENSHIFT_DOCS_PREFIX,
     "https://access.redhat.com/knowledgebase",
     "https://github.com/openshift/runbooks/tree/master/alerts",

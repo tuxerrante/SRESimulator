@@ -80,6 +80,7 @@ describe.skipIf(SKIP)("Postgres migration 002_session_ai_turns_and_activity (rea
       "001_init.sql",
       "002_session_ai_turns_and_activity.sql",
       "003_maintenance_window.sql",
+      "004_openshift_platform.sql",
     ]);
     const cols = await columns(pool);
     expect(cols.get("ai_turns")).toEqual({ type: "integer", nullable: "NO" });
@@ -108,8 +109,8 @@ describe.skipIf(SKIP)("Postgres migration 002_session_ai_turns_and_activity (rea
     const token = crypto.randomUUID();
     const startedAt = Date.now() - 3 * HOUR_MS;
     await pool.query(
-      `INSERT INTO sessions (token, difficulty, scenario_title, start_time)
-       VALUES ($1, 'medium', 'Bad Egress', $2)`,
+      `INSERT INTO sessions (token, platform, difficulty, scenario_title, start_time)
+       VALUES ($1, 'aks', 'medium', 'Bad Egress', $2)`,
       [token, startedAt],
     );
 

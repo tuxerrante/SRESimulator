@@ -63,7 +63,7 @@ beforeAll(async () => {
   chatSessionTokens = await Promise.all(
     Array.from({ length: 24 }, (_, index) =>
       sessionStore.create({
-        platform: "aro-classic",
+        platform: "openshift",
         difficulty: "easy",
         scenarioTitle: `Concurrent Chat ${index + 1}`,
         identityKind: "github",

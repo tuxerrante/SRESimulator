@@ -8,7 +8,7 @@ const FIXED_NOW = new Date("2026-03-27T14:00:00.000Z");
 function makeScenario(overrides?: Partial<Scenario>): Scenario {
   return {
     id: "scenario_test",
-    platform: "aro-classic",
+    platform: "openshift",
     title: "Worker Node NotReady",
     difficulty: "easy",
     description: "A worker node has gone NotReady due to DiskPressure",
@@ -48,7 +48,7 @@ function makeScenario(overrides?: Partial<Scenario>): Scenario {
 }
 
 describe("buildSystemPrompt", () => {
-  const classicProfile = getRuntimePlatformProfile("aro-classic");
+  const openshiftProfile = getRuntimePlatformProfile("openshift");
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -61,44 +61,44 @@ describe("buildSystemPrompt", () => {
 
   describe("simulation clock", () => {
     it("includes a Simulation Clock section with the current UTC time", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("## Simulation Clock");
       expect(prompt).toContain("Current UTC time: 2026-03-27T14:00:00.000Z");
     });
 
     it("omits Simulation Clock when no scenario is loaded", () => {
-      const prompt = buildSystemPrompt("kb", null, "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", null, "reading", openshiftProfile);
       expect(prompt).not.toContain("## Simulation Clock");
     });
   });
 
   describe("simulator UI awareness", () => {
     it("describes the Dashboard tab", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("## Simulator UI");
       expect(prompt).toContain("**Dashboard**");
       expect(prompt).toContain("cluster name, version, region, node count, status");
     });
 
     it("tells the AI to never question dashboard access", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("Never ask whether the user has dashboard access");
     });
 
     it("describes the Terminal tab", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("**Terminal**");
     });
 
     it("describes the Guide tab", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("**Guide**");
     });
   });
 
   describe("phase transition style", () => {
     it("instructs natural conversational transitions", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("## Phase Transition Style");
       expect(prompt).toContain("do NOT announce it as a blunt label");
     });
@@ -106,7 +106,7 @@ describe("buildSystemPrompt", () => {
     it.each(["tool", "markers"] as const)(
       "tells the AI that the reported phase handles UI state (%s)",
       (mode) => {
-        const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile, mode);
+        const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile, mode);
         expect(prompt).toContain("The phase you report handles the UI.");
       },
     );
@@ -114,23 +114,23 @@ describe("buildSystemPrompt", () => {
 
   describe("scenario context", () => {
     it("includes ticket reportedTime", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("**Reported:** 2026-03-23T10:52:18Z");
     });
 
     it("includes alert firing times", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("(firing since 2026-03-27T12:44:30Z)");
     });
 
     it("includes alert severity, name, and message", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("critical: KubeNodeNotReady");
       expect(prompt).toContain("Node worker-eastus2-2 is not ready");
     });
 
     it("includes all incident ticket fields", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "context", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "context", openshiftProfile);
       expect(prompt).toContain("**ID:** IcM-900327");
       expect(prompt).toContain("**Severity:** Sev3");
       expect(prompt).toContain("**Title:** Pods stuck Pending");
@@ -140,7 +140,7 @@ describe("buildSystemPrompt", () => {
     });
 
     it("includes cluster context fields", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("**Version:** 4.18.6");
       expect(prompt).toContain("**Nodes:** 6");
       expect(prompt).toContain("**Status:** Degraded");
@@ -148,13 +148,13 @@ describe("buildSystemPrompt", () => {
     });
 
     it("includes named resources when identifiers are derived from the scenario", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("**Named resources:**");
       expect(prompt).toContain("worker-eastus2-2");
     });
 
     it("omits scenario context when scenario is null", () => {
-      const prompt = buildSystemPrompt("kb", null, "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", null, "reading", openshiftProfile);
       expect(prompt).not.toContain("## Active Scenario");
       expect(prompt).not.toContain("### Incident Ticket");
     });
@@ -162,17 +162,17 @@ describe("buildSystemPrompt", () => {
 
   describe("investigation methodology", () => {
     it("reflects the current phase", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "facts", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "facts", openshiftProfile);
       expect(prompt).toContain("**Current Phase: facts**");
     });
 
     it("references the Dashboard tab in Context Gathering phase description", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("Review the Dashboard tab");
     });
 
     it("includes all five phases", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("**Reading**");
       expect(prompt).toContain("**Context Gathering**");
       expect(prompt).toContain("**Facts Gathering**");
@@ -182,7 +182,7 @@ describe("buildSystemPrompt", () => {
   });
 
   describe("DM pacing", () => {
-    const platforms = ["aro-classic", "aro-hcp", "aks"] as const;
+    const platforms = ["openshift", "aro-hcp", "aks"] as const;
     function promptFor(platform: (typeof platforms)[number]): string {
       return buildSystemPrompt(
         "kb",
@@ -256,9 +256,9 @@ describe("buildSystemPrompt", () => {
     const modes = ["tool", "markers", "hybrid"] as const;
 
     it("defaults to the inline-marker prompt, and hybrid sends exactly that prompt", () => {
-      const markers = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile, "markers");
-      expect(buildSystemPrompt("kb", makeScenario(), "reading", classicProfile)).toBe(markers);
-      expect(buildSystemPrompt("kb", makeScenario(), "reading", classicProfile, "hybrid")).toBe(markers);
+      const markers = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile, "markers");
+      expect(buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile)).toBe(markers);
+      expect(buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile, "hybrid")).toBe(markers);
     });
 
     it("keeps the score repair prompt small and on the same scale", () => {
@@ -271,7 +271,7 @@ describe("buildSystemPrompt", () => {
     });
 
     it("asks for the turn_feedback call in tool mode, without inline markers", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile, "tool");
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile, "tool");
       expect(prompt).toContain(TOOL_HEADING);
       expect(prompt).not.toContain(MARKER_HEADING);
       expect(prompt).toContain(
@@ -283,7 +283,7 @@ describe("buildSystemPrompt", () => {
     });
 
     it("keeps the phase, score and resolution marker formats in markers mode", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile, "markers");
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile, "markers");
       expect(prompt).toContain(MARKER_HEADING);
       expect(prompt).not.toContain(TOOL_HEADING);
       expect(prompt).not.toContain("turn_feedback");
@@ -300,13 +300,13 @@ describe("buildSystemPrompt", () => {
     });
 
     it.each(modes)("asks for a score on every reply, not only when something stands out (%s)", (mode) => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "facts", classicProfile, mode);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "facts", openshiftProfile, mode);
       expect(prompt).toMatch(/(1-2 scores|At least one, at most 2,).*for what the player just did/);
       expect(prompt).not.toContain("when something scorable happened");
     });
 
     it.each(
-      (["aro-classic", "aro-hcp", "aks"] as const).flatMap((platform) =>
+      (["openshift", "aro-hcp", "aks"] as const).flatMap((platform) =>
         modes.map((mode) => [platform, mode] as const)),
     )("never allows a bare code block, in the last section (%s, %s)", (platform, mode) => {
       const prompt = buildSystemPrompt(
@@ -325,19 +325,19 @@ describe("buildSystemPrompt", () => {
     it.each(["reading", "context", "facts", "theory", "action"] as const)(
       "names the current phase as the default (%s)",
       (phase) => {
-        const markersPrompt = buildSystemPrompt("kb", makeScenario(), phase, classicProfile, "markers");
+        const markersPrompt = buildSystemPrompt("kb", makeScenario(), phase, openshiftProfile, "markers");
         const markers = [...markersPrompt.matchAll(PHASE_RE)].map((m) => m[1]);
         // The only concrete phase in the closing rule is the current one, so
         // the model is never shown a different phase to copy.
         expect(markers).toEqual([phase]);
-        const toolPrompt = buildSystemPrompt("kb", makeScenario(), phase, classicProfile, "tool");
+        const toolPrompt = buildSystemPrompt("kb", makeScenario(), phase, openshiftProfile, "tool");
         const named = [...toolPrompt.matchAll(/phase `(\w+)`/g)].map((m) => m[1]);
         expect(named).toEqual([phase]);
       },
     );
 
     it.each(
-      (["aro-classic", "aro-hcp", "aks"] as const).flatMap((platform) =>
+      (["openshift", "aro-hcp", "aks"] as const).flatMap((platform) =>
         modes.map((mode) => [platform, mode] as const)),
     )("puts the closing rule last, after the KB and any CLI reminder (%s, %s)", (platform, mode) => {
       const prompt = buildSystemPrompt(
@@ -356,7 +356,7 @@ describe("buildSystemPrompt", () => {
     });
 
     it.each(modes)("only shows example scores the validator accepts (%s)", (mode) => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", classicProfile, mode);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile, mode);
       const scoring = prompt.slice(prompt.indexOf("## Scoring"), prompt.indexOf("## Active Scenario"));
       const examples = [...scoring.matchAll(/^- [^:]+: (\w+) ([+-]\d+)$/gm)];
       expect(examples).toHaveLength(6);
@@ -381,7 +381,7 @@ describe("buildSystemPrompt", () => {
         "some KB content here",
         makeScenario(),
         "reading",
-        classicProfile,
+        openshiftProfile,
       );
       expect(prompt).toContain("## Knowledge Base Reference");
       expect(prompt).toContain("some KB content here");
@@ -410,7 +410,7 @@ describe("buildSystemPrompt", () => {
     expect(aksPrompt).not.toContain("Collect evidence with `oc` commands");
     expect(aksPrompt).toContain("AKS support policies");
     expect(aksPrompt).not.toContain("openshift/runbooks");
-    expect(aksPrompt).not.toContain("azure/openshift/support-policies-v4");
+    expect(aksPrompt).not.toContain("access.redhat.com/support/policy/updates/openshift");
   });
 
   describe("AKS kubectl-only hardening", () => {
@@ -450,11 +450,11 @@ describe("buildSystemPrompt", () => {
     });
 
     it("does not emit the AKS CLI reminder for ARO platforms", () => {
-      const classicPrompt = buildSystemPrompt(
+      const openshiftPrompt = buildSystemPrompt(
         "kb",
         makeScenario(),
         "reading",
-        classicProfile,
+        openshiftProfile,
       );
       const hcpPrompt = buildSystemPrompt(
         "kb",
@@ -462,7 +462,7 @@ describe("buildSystemPrompt", () => {
         "reading",
         getRuntimePlatformProfile("aro-hcp"),
       );
-      expect(classicPrompt).not.toContain("AKS CLI reminder");
+      expect(openshiftPrompt).not.toContain("AKS CLI reminder");
       expect(hcpPrompt).not.toContain("AKS CLI reminder");
     });
   });
@@ -482,20 +482,20 @@ describe("buildSystemPrompt", () => {
     expect(hcpPrompt).toContain("[ARO HCP architecture](https://github.com/Azure/ARO-HCP)");
     expect(hcpPrompt).toContain("`oc describe node <node-name>`");
     expect(hcpPrompt).not.toContain("`oc describe machine <machine-name>`");
-    expect(hcpPrompt).not.toContain("azure/openshift/support-policies-v4");
+    expect(hcpPrompt).not.toContain("access.redhat.com/support/policy/updates/openshift");
   });
 
-  it("keeps ARO Classic references and placeholders classic scoped", () => {
-    const classicPrompt = buildSystemPrompt(
-      "classic kb",
+  it("keeps OpenShift references and placeholders OpenShift scoped", () => {
+    const openshiftPrompt = buildSystemPrompt(
+      "openshift kb",
       makeScenario(),
       "reading",
-      classicProfile,
+      openshiftProfile,
     );
 
-    expect(classicPrompt).toContain("ARO Classic Support Guidance");
-    expect(classicPrompt).toContain("azure/openshift/support-policies-v4");
-    expect(classicPrompt).toContain("`oc describe machine <machine-name>`");
-    expect(classicPrompt).not.toContain("github.com/Azure/ARO-HCP");
+    expect(openshiftPrompt).toContain("OpenShift Support Guidance");
+    expect(openshiftPrompt).toContain("access.redhat.com/support/policy/updates/openshift");
+    expect(openshiftPrompt).toContain("`oc describe machine <machine-name>`");
+    expect(openshiftPrompt).not.toContain("github.com/Azure/ARO-HCP");
   });
 });

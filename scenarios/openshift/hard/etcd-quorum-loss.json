@@ -1,26 +1,26 @@
 {
-  "id": "aro-classic-hard-etcd-quorum-loss",
-  "platform": "aro-classic",
+  "id": "openshift-hard-etcd-quorum-loss",
+  "platform": "openshift",
   "title": "Etcd Quorum Loss",
   "difficulty": "hard",
   "validVersions": {
-    "min": "4.20",
-    "max": "4.21"
+    "min": "4.21",
+    "max": "5.0"
   },
   "description": "A disruptive power event has left the control plane in a split state. One etcd member never rejoined and a second keeps dropping out, so quorum is lost whenever both are away, leader elections are thrashing, and API availability is collapsing under repeated retries.",
   "incidentTicket": {
-    "id": "IcM-241305",
+    "id": "INC-241305",
     "severity": "Sev2",
     "title": "Control plane unstable after regional power event",
     "description": "The cluster never recovered cleanly after a brief power interruption. Engineers report intermittent API failures and repeated control plane restarts.",
     "customerImpact": "Administrative actions are unreliable, operators cannot reconcile consistently, and customer workloads are at risk if recovery steps are not sequenced carefully.",
     "reportedTime": "{{daysAgo:3}}",
-    "clusterName": "aro-prod-centralus-03",
+    "clusterName": "ocp-prod-centralus-03",
     "region": "centralus"
   },
   "clusterContext": {
-    "name": "aro-prod-centralus-03",
-    "version": "4.20.49",
+    "name": "ocp-prod-centralus-03",
+    "version": "5.0.4",
     "region": "centralus",
     "nodeCount": 12,
     "status": "Critical",
@@ -45,8 +45,8 @@
     ],
     "upgradeHistory": [
       {
-        "from": "4.20.48",
-        "to": "4.20.49",
+        "from": "5.0.3",
+        "to": "5.0.4",
         "status": "completed",
         "timestamp": "{{daysAgo:7}}"
       }

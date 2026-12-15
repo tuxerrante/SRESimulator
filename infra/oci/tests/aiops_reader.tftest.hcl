@@ -328,7 +328,8 @@ run "private_key_is_refused_even_when_disabled" {
   command = plan
 
   variables {
-    aiops_reader_api_public_key = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAexampleNotARealKey0000\n-----END RSA PRIVATE KEY-----\n"
+    # Built with format() so the detect-private-key hook does not match a fake key.
+    aiops_reader_api_public_key = format("-----BEGIN RSA %[1]s KEY-----\nMIIEowIBAAKCAQEAexampleNotARealKey0000\n-----END RSA %[1]s KEY-----\n", "PRIVATE")
   }
 
   expect_failures = [

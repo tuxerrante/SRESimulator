@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { PLATFORM_VERSION_WINDOWS } from "@shared/platform-versions";
 
-const DEMO_UPGRADE = PLATFORM_VERSION_WINDOWS["aro-classic"].sampleUpgrade;
+const DEMO_UPGRADE = PLATFORM_VERSION_WINDOWS.openshift.sampleUpgrade;
 
 type DemoState = "overview" | "dashboard" | "guide" | "chat" | "score";
 

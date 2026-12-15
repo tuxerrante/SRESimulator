@@ -90,7 +90,7 @@ describe("platform scenario validation", () => {
   });
 
   it("accepts platform-appropriate scenarios", () => {
-    expect(isScenario(makeScenario("aro-classic"))).toBe(true);
+    expect(isScenario(makeScenario("openshift"))).toBe(true);
     expect(isScenario(makeScenario("aro-hcp"))).toBe(true);
     expect(isScenario(makeScenario("aks"))).toBe(true);
   });

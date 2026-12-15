@@ -249,7 +249,7 @@ describe("gameplay routes", () => {
 
   it("POST /api/gameplay rejects GitHub sessions without a login identity", async () => {
     const token = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Incomplete GitHub Identity",
       identityKind: "github",
@@ -271,7 +271,7 @@ describe("gameplay routes", () => {
 
   it("POST /api/gameplay records the session traffic source", async () => {
     const token = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "The Sleeping Cluster",
       trafficSource: "automated",
@@ -359,7 +359,7 @@ describe("gameplay routes", () => {
   it("GET /api/gameplay/admin filters analytics by platform when requested", async () => {
     process.env.GAMEPLAY_ADMIN_TOKEN = "gameplay-admin-secret";
     const classicToken = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Classic Session",
       identityKind: "github",
@@ -394,7 +394,7 @@ describe("gameplay routes", () => {
     const response = await httpRequest(
       app,
       "GET",
-      "/api/gameplay/admin?platform=aro-classic",
+      "/api/gameplay/admin?platform=openshift",
       undefined,
       {
         authorization: "Bearer gameplay-admin-secret",
@@ -404,7 +404,7 @@ describe("gameplay routes", () => {
     expect(response.status).toBe(200);
     expect(response.body.recentSessions).toEqual([
       expect.objectContaining({
-        platform: "aro-classic",
+        platform: "openshift",
         nickname: "classic-gh",
       }),
     ]);
@@ -413,7 +413,7 @@ describe("gameplay routes", () => {
   it("GET /api/gameplay/admin summarizes the latest player-only session state without exposing session tokens", async () => {
     process.env.GAMEPLAY_ADMIN_TOKEN = "gameplay-admin-secret";
     const playerToken = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "hard",
       scenarioTitle: "Etcd Quorum Loss",
       trafficSource: "player",
@@ -424,7 +424,7 @@ describe("gameplay routes", () => {
       persistentScoreEligible: true,
     });
     const automatedToken = await getSessionStore().create({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "easy",
       scenarioTitle: "Synthetic Smoke",
       trafficSource: "automated",

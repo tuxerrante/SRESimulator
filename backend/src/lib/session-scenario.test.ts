@@ -34,7 +34,7 @@ describe("validateSessionScenario", () => {
   it("rejects a scenario from another platform", () => {
     const result = validateSessionScenario(
       {
-        platform: "aro-classic",
+        platform: "openshift",
         scenarioPayload: null,
         scenarioTitle: scenario.title,
         difficulty: scenario.difficulty,

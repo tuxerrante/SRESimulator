@@ -42,7 +42,7 @@ describe("buildScenarioGenerationPrompt", () => {
 
   it("renders only Classic platform context fields for Classic scenarios", () => {
     const prompt = buildScenarioGenerationPrompt({
-      platform: "aro-classic",
+      platform: "openshift",
       difficulty: "hard",
       currentDate: "2026-08-03T10:00:00.000Z",
       scenarioContext: "Classic incident references",

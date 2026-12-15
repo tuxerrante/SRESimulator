@@ -1,6 +1,6 @@
 import type { PlatformId } from "./types/platform";
 
-// Versions of the simulated platforms (ARO Classic, ARO HCP, AKS) that the
+// Versions of the simulated platforms (OpenShift, ARO HCP, AKS) that the
 // game may show: scenario catalog ranges, the generator prompt, the mock AI,
 // the README demo and the OpenShift docs links all read them from here.
 // This is game content, not an infrastructure pin: the k3s and Traefik pins
@@ -53,14 +53,14 @@ function defineWindow(definition: WindowDefinition): PlatformVersionWindow {
 }
 
 export const PLATFORM_VERSION_WINDOWS: Record<PlatformId, PlatformVersionWindow> = {
-  "aro-classic": defineWindow({
+  openshift: defineWindow({
     product: "OpenShift",
-    minors: ["4.20", "4.21"],
-    sampleUpgrade: { from: "4.21.44", to: "4.21.45" },
+    minors: ["4.21", "4.22", "5.0"],
+    sampleUpgrade: { from: "5.0.3", to: "5.0.4" },
     sources: [
-      "https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle",
       "https://access.redhat.com/support/policy/updates/openshift",
-      "https://docs.redhat.com/en/documentation/red_hat_openshift/4.21/whats_new-rn_ocp_about_this_release",
+      "https://access.redhat.com/product-life-cycles/api/v1/products?name=OpenShift%20Container%20Platform%205",
+      "https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/whats_new-rn_ocp_about_this_release",
     ],
   }),
   "aro-hcp": defineWindow({
@@ -96,7 +96,7 @@ const OPENSHIFT_KUBERNETES_MINORS: Readonly<Record<string, string>> = {
 };
 
 /** OpenShift docs version the knowledge base and the in-game links point at. */
-const OPENSHIFT_DOCS_VERSION = "4.21";
+const OPENSHIFT_DOCS_VERSION = "5.0";
 export const OPENSHIFT_DOCS_URL = `https://docs.redhat.com/en/documentation/red_hat_openshift/${OPENSHIFT_DOCS_VERSION}/`;
 
 interface ParsedVersion {

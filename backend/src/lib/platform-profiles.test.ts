@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_PLATFORM_ID,
+  LEGACY_PLATFORM_ID,
+  PLATFORM_IDS,
   PLATFORM_PROFILES,
+  getPlatformLabel,
+  isPlatformId,
+  isStoredPlatformId,
 } from "../../../shared/types/platform";
 import {
   getCommandScopeViolation,
@@ -10,15 +15,23 @@ import {
 
 describe("platform profiles", () => {
   it("maps each gameplay platform to the expected primary CLI", () => {
-    expect(DEFAULT_PLATFORM_ID).toBe("aro-classic");
-    expect(PLATFORM_PROFILES["aro-classic"].primaryCli).toBe("oc");
+    expect(DEFAULT_PLATFORM_ID).toBe("openshift");
+    expect(PLATFORM_PROFILES.openshift.primaryCli).toBe("oc");
     expect(PLATFORM_PROFILES["aro-hcp"].primaryCli).toBe("oc");
     expect(PLATFORM_PROFILES["aks"].primaryCli).toBe("kubectl");
   });
 
+  it("keeps the retired platform readable but never selectable", () => {
+    expect(PLATFORM_IDS).not.toContain(LEGACY_PLATFORM_ID);
+    expect(isPlatformId(LEGACY_PLATFORM_ID)).toBe(false);
+    expect(isStoredPlatformId(LEGACY_PLATFORM_ID)).toBe(true);
+    expect(getPlatformLabel(LEGACY_PLATFORM_ID)).toBe("ARO Classic (legacy)");
+    expect(getPlatformLabel("openshift")).toBe("OpenShift");
+  });
+
   it("rejects mismatched cluster CLIs while allowing kql everywhere", () => {
-    expect(isCommandTypeAllowedForPlatform("aro-classic", "oc")).toBe(true);
-    expect(isCommandTypeAllowedForPlatform("aro-classic", "kubectl")).toBe(
+    expect(isCommandTypeAllowedForPlatform("openshift", "oc")).toBe(true);
+    expect(isCommandTypeAllowedForPlatform("openshift", "kubectl")).toBe(
       false,
     );
     expect(isCommandTypeAllowedForPlatform("aro-hcp", "oc")).toBe(true);
@@ -30,7 +43,7 @@ describe("platform profiles", () => {
   it("rejects platform-exclusive resources on the wrong OpenShift path", () => {
     expect(
       getCommandScopeViolation("aro-hcp", "oc", "oc get machines -A"),
-    ).toBe("ARO Classic Machine API resource");
+    ).toBe("OpenShift Machine API resource");
     expect(
       getCommandScopeViolation(
         "aro-hcp",
@@ -50,7 +63,7 @@ describe("platform profiles", () => {
     ).toBeNull();
     expect(
       getCommandScopeViolation(
-        "aro-classic",
+        "openshift",
         "oc",
         "oc get hostedclusters -A",
       ),

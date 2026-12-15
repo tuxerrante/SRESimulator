@@ -1,6 +1,10 @@
 import { logLine, infraErrorFields } from "../log-line";
 import type { Difficulty } from "../../../../shared/types/game";
-import { DEFAULT_PLATFORM_ID } from "../../../../shared/types/platform";
+import {
+  DEFAULT_PLATFORM_ID,
+  isPlatformId,
+  type StoredPlatformId,
+} from "../../../../shared/types/platform";
 import { getSessionIdleTimeoutMs, SESSION_TTL_MS } from "../session-limits";
 import { pgQuery, pgReadQuery, type PgQueryable } from "./pg-pool";
 import type {
@@ -16,7 +20,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 interface SessionRow {
   token: string;
-  platform: "aro-classic" | "aro-hcp" | "aks";
+  platform: StoredPlatformId;
   difficulty: Difficulty;
   scenario_id: string | null;
   scenario_title: string;
@@ -75,10 +79,13 @@ function liveCutoffs(now: number, options: SessionReadOptions = {}): [number, nu
   ];
 }
 
-function mapSessionRow(row: SessionRow): GameSession {
+/** Null for a row on a retired platform: such a session cannot be played. */
+function mapSessionRow(row: SessionRow): GameSession | null {
+  const { platform } = row;
+  if (!isPlatformId(platform)) return null;
   return {
     token: row.token,
-    platform: row.platform,
+    platform,
     difficulty: row.difficulty,
     scenarioId: row.scenario_id,
     scenarioTitle: row.scenario_title,
@@ -205,9 +212,8 @@ export class PgSessionStore implements ISessionStore {
     `, [token, ...liveCutoffs(Date.now(), options)]);
 
     const row = result.rows[0];
-    if (!row) return null;
-
-    return { ...mapSessionRow(row), used: true };
+    const session = row ? mapSessionRow(row) : null;
+    return session && { ...session, used: true };
   }
 
   async reserveAiTurn(token: string, cap: number): Promise<AiTurnReservation> {

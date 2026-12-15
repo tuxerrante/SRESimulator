@@ -23,7 +23,8 @@ structured SRE method.
 
 ## Main product features
 
-- Platform-aware session paths for `aro-classic`, `aro-hcp`, and `aks`.
+- Platform-aware session paths for `openshift` (self-managed OpenShift
+  Container Platform), `aro-hcp`, and `aks`.
 - AI-generated break-fix scenarios at three difficulty levels.
 - Guided investigation workflow:
   Reading -> Context -> Facts -> Theory -> Action.

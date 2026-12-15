@@ -6,6 +6,10 @@ import type {
   GameplayScenarioAnalytics,
   RecentGameplaySession,
 } from "../../../../shared/types/gameplay";
+import {
+  DEFAULT_PLATFORM_ID,
+  type StoredPlatformId,
+} from "../../../../shared/types/platform";
 import { pgQuery, pgReadQuery, toPgJson, type PgQueryable } from "./pg-pool";
 import type { GameplayAnalyticsFilters, IMetricsStore, GameplayRecord } from "./types";
 
@@ -54,7 +58,7 @@ function asJsonValue<T>(value: unknown, fallback: T): T {
 interface GameplayRow {
   id: string;
   session_token: string | null;
-  platform: "aro-classic" | "aro-hcp" | "aks" | null;
+  platform: StoredPlatformId | null;
   traffic_source: "player" | "automated" | null;
   nickname: string | null;
   difficulty: string | null;
@@ -196,7 +200,7 @@ export class PgMetricsStore implements IMetricsStore {
                 $17, $18)
       `, [
         data.sessionToken ?? null,
-        data.platform ?? "aro-classic",
+        data.platform ?? DEFAULT_PLATFORM_ID,
         data.trafficSource ?? "player",
         data.nickname ?? null,
         data.difficulty ?? null,

@@ -7,6 +7,21 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed (Unreleased)
+
+- **Breaking:** the `openshift` platform (self-managed OpenShift Container
+  Platform on Azure, versions 4.21 to 5.0) replaces ARO Classic in the
+  platform picker, the
+  scenario catalog, the prompts, the knowledge base and the mock AI. OpenShift
+  docs links move to 5.0. The three catalog scenarios moved to
+  `scenarios/openshift/` with real alert names; "Master Node Deleted" now
+  follows the control plane machine set: a `Failed` Machine is replaced only
+  after it is deleted. Saved `aro-classic` leaderboard, metrics and session
+  rows are kept and shown read-only as "ARO Classic (legacy)"; the retired id
+  can no longer be selected or generated. Postgres migration
+  `004_openshift_platform.sql` and MSSQL `010_openshift_platform.sql` widen
+  the platform CHECK constraints and move the column default to `openshift`.
+
 ## [0.8.0] - 2026-12-14
 
 ### Added (0.8.0)

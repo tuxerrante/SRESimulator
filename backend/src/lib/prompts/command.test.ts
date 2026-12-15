@@ -8,7 +8,7 @@ const FIXED_NOW = new Date("2026-03-27T14:00:00.000Z");
 function makeScenario(overrides?: Partial<Scenario>): Scenario {
   return {
     id: "scenario_test",
-    platform: "aro-classic",
+    platform: "openshift",
     title: "Worker Node NotReady",
     difficulty: "easy",
     description: "A worker node has gone NotReady due to DiskPressure",
@@ -168,7 +168,7 @@ describe("buildCommandSystemPrompt", () => {
       "ctx",
       simNow,
       undefined,
-      getRuntimePlatformProfile("aro-classic"),
+      getRuntimePlatformProfile("openshift"),
     );
     expect(prompt).toContain("TEMPORAL CONSISTENCY: The current UTC time is 2026-03-27T14:00:00.000Z.");
   });
@@ -179,7 +179,7 @@ describe("buildCommandSystemPrompt", () => {
       "Title: Test (easy)",
       "simNow",
       undefined,
-      getRuntimePlatformProfile("aro-classic"),
+      getRuntimePlatformProfile("openshift"),
     );
     expect(prompt).toContain("Scenario Context:\nTitle: Test (easy)");
   });
@@ -190,7 +190,7 @@ describe("buildCommandSystemPrompt", () => {
       "ctx",
       "now",
       undefined,
-      getRuntimePlatformProfile("aro-classic"),
+      getRuntimePlatformProfile("openshift"),
     );
     expect(prompt).toContain("PLACEHOLDER RESOLUTION");
   });
@@ -201,7 +201,7 @@ describe("buildCommandSystemPrompt", () => {
       "ctx",
       "now",
       undefined,
-      getRuntimePlatformProfile("aro-classic"),
+      getRuntimePlatformProfile("openshift"),
     );
     expect(prompt).toContain("OpenShift CLI (oc)");
     expect(prompt).not.toContain("Kusto Query Language");
@@ -213,7 +213,7 @@ describe("buildCommandSystemPrompt", () => {
       "ctx",
       "now",
       undefined,
-      getRuntimePlatformProfile("aro-classic"),
+      getRuntimePlatformProfile("openshift"),
     );
     expect(prompt).toContain("Kusto Query Language (KQL)");
   });
@@ -224,7 +224,7 @@ describe("buildCommandSystemPrompt", () => {
       "ctx",
       "now",
       undefined,
-      getRuntimePlatformProfile("aro-classic"),
+      getRuntimePlatformProfile("openshift"),
     );
     expect(prompt).toContain("Dashboard (legacy Geneva alias)");
   });
@@ -249,7 +249,7 @@ describe("buildCommandSystemPrompt", () => {
       "ctx",
       "now",
       history,
-      getRuntimePlatformProfile("aro-classic"),
+      getRuntimePlatformProfile("openshift"),
     );
     expect(prompt).toContain("Previously Executed Commands");
     expect(prompt).toContain("$ oc get nodes");
@@ -268,7 +268,7 @@ describe("buildCommandSystemPrompt", () => {
       "ctx",
       "now",
       history,
-      getRuntimePlatformProfile("aro-classic"),
+      getRuntimePlatformProfile("openshift"),
     );
 
     expect(prompt).toContain("$ oc get pods -n ns-0");
@@ -287,7 +287,7 @@ describe("buildCommandSystemPrompt", () => {
       "ctx",
       "now",
       history,
-      getRuntimePlatformProfile("aro-classic"),
+      getRuntimePlatformProfile("openshift"),
     );
 
     expect(prompt).toContain("$ oc get machines -n openshift-machine-api batch-23");
@@ -300,7 +300,7 @@ describe("buildCommandSystemPrompt", () => {
       "ctx",
       "now",
       undefined,
-      getRuntimePlatformProfile("aro-classic"),
+      getRuntimePlatformProfile("openshift"),
     );
     expect(prompt).not.toContain("Previously Executed Commands");
   });
@@ -311,7 +311,7 @@ describe("buildCommandSystemPrompt", () => {
       "ctx",
       "now",
       undefined,
-      getRuntimePlatformProfile("aro-classic"),
+      getRuntimePlatformProfile("openshift"),
     );
     expect(prompt).toContain("Do not echo the command line");
     expect(prompt).toContain('"[oc]"');

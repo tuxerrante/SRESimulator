@@ -1,26 +1,26 @@
 {
-  "id": "aro-classic-medium-mco-permissions-drift",
-  "platform": "aro-classic",
+  "id": "openshift-medium-mco-permissions-drift",
+  "platform": "openshift",
   "title": "MCO Permissions Drift",
   "difficulty": "medium",
   "validVersions": {
-    "min": "4.20",
-    "max": "4.21"
+    "min": "4.21",
+    "max": "5.0"
   },
   "description": "A manual chmod 755 on a MachineConfig-managed file under /etc tripped the Machine Config Daemon drift check, so the node and the worker pool report Degraded and new configuration cannot roll out.",
   "incidentTicket": {
-    "id": "IcM-260102",
+    "id": "INC-260102",
     "severity": "Sev3",
     "title": "Machine config rollout stuck after node-level permissions drift",
     "description": "Cluster operators report machine config degradation after a manual hardening attempt on one worker node.",
     "customerImpact": "New configuration cannot converge and some workloads are landing on nodes with inconsistent host state.",
     "reportedTime": "{{daysAgo:1}}",
-    "clusterName": "aro-stage-westeurope-02",
+    "clusterName": "ocp-stage-westeurope-02",
     "region": "westeurope"
   },
   "clusterContext": {
-    "name": "aro-stage-westeurope-02",
-    "version": "4.20.49",
+    "name": "ocp-stage-westeurope-02",
+    "version": "5.0.4",
     "region": "westeurope",
     "nodeCount": 9,
     "status": "Degraded",
@@ -31,22 +31,16 @@
     ],
     "alerts": [
       {
-        "name": "MachineConfigPoolDegraded",
-        "severity": "critical",
-        "message": "Worker machine config pool reports degraded because a node's on-disk file mode no longer matches the rendered machine config.",
-        "firingTime": "{{minutesAgo:20}}"
-      },
-      {
-        "name": "MachineConfigDaemonErrors",
+        "name": "ClusterOperatorDegraded",
         "severity": "warning",
-        "message": "Machine Config Daemon reconciliation is failing on at least one worker.",
-        "firingTime": "{{minutesAgo:16}}"
+        "message": "Cluster operator machine-config has been degraded: the worker pool reports a node whose on-disk file mode no longer matches the rendered machine config.",
+        "firingTime": "{{minutesAgo:20}}"
       }
     ],
     "upgradeHistory": [
       {
-        "from": "4.20.48",
-        "to": "4.20.49",
+        "from": "5.0.3",
+        "to": "5.0.4",
         "status": "completed",
         "timestamp": "{{daysAgo:4}}"
       }

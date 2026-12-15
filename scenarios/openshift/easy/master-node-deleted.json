@@ -1,0 +1,73 @@
+{
+  "id": "openshift-easy-master-node-deleted",
+  "platform": "openshift",
+  "title": "Master Node Deleted",
+  "difficulty": "easy",
+  "validVersions": {
+    "min": "4.21",
+    "max": "5.0"
+  },
+  "description": "A master VM was deleted in Azure outside the cluster. Its Machine sits in phase Failed, and the Active control plane machine set does not replace a Machine that still exists, so etcd runs on two members until someone deletes the failed Machine.",
+  "incidentTicket": {
+    "id": "INC-260101",
+    "severity": "Sev3",
+    "title": "Control plane degraded after a master VM disappeared",
+    "description": "Monitoring reports that one master node disappeared after a maintenance window in the Azure subscription, and the etcd and machine alerts have not cleared on their own.",
+    "customerImpact": "The control plane still answers but runs without its normal redundancy: losing one more master would lose etcd quorum.",
+    "reportedTime": "{{daysAgo:2}}",
+    "clusterName": "ocp-prod-eastus2-04",
+    "region": "eastus2"
+  },
+  "clusterContext": {
+    "name": "ocp-prod-eastus2-04",
+    "version": "5.0.4",
+    "region": "eastus2",
+    "nodeCount": 8,
+    "status": "Degraded",
+    "recentEvents": [
+      "{{minutesAgo:180}} - machine-api: machine ocp-prod-eastus2-04-master-2 phase Failed: instance not found in Azure",
+      "{{minutesAgo:120}} - control-plane-machine-set: 3 replicas, 2 ready; no replacement created because no control plane Machine was deleted",
+      "{{minutesAgo:75}} - cluster-etcd-operator: member ocp-prod-eastus2-04-master-2 unreachable; quorum held by 2 of 3 members",
+      "{{minutesAgo:18}} - kube-apiserver: requests succeeding on two control plane nodes"
+    ],
+    "alerts": [
+      {
+        "name": "etcdMembersDown",
+        "severity": "critical",
+        "message": "etcd cluster \"etcd\": members are down (1).",
+        "firingTime": "{{minutesAgo:70}}"
+      },
+      {
+        "name": "MachineWithNoRunningPhase",
+        "severity": "warning",
+        "message": "machine ocp-prod-eastus2-04-master-2 is in phase: Failed",
+        "firingTime": "{{minutesAgo:15}}"
+      }
+    ],
+    "upgradeHistory": [
+      {
+        "from": "5.0.3",
+        "to": "5.0.4",
+        "status": "completed",
+        "timestamp": "{{daysAgo:6}}"
+      }
+    ]
+  },
+  "platformContext": {
+    "machineNames": [
+      "ocp-prod-eastus2-04-master-0",
+      "ocp-prod-eastus2-04-master-1",
+      "ocp-prod-eastus2-04-master-2"
+    ],
+    "routeNames": [
+      "console",
+      "oauth-openshift"
+    ],
+    "clusterOperatorHints": [
+      "etcd",
+      "control-plane-machine-set",
+      "machine-api",
+      "kube-apiserver"
+    ]
+  }
+}

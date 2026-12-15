@@ -67,7 +67,7 @@ function setupMocks() {
     if (p.includes("Openshift-clusters-alerts-resolutions")) return MOCK_ALERTS;
     if (p.includes("Community-reported-issues")) return MOCK_COMMUNITY;
     if (p.includes("platforms/aks/platform-operations.md")) return MOCK_AKS_PLATFORM;
-    if (p.includes("platforms/aro-classic/platform-operations.md")) {
+    if (p.includes("platforms/openshift/platform-operations.md")) {
       return MOCK_CLASSIC_PLATFORM;
     }
     if (p.includes("platforms/aro-hcp/platform-operations.md")) {
@@ -101,7 +101,7 @@ describe("loadKnowledgeBase", () => {
     setupMocks();
 
     const { loadKnowledgeBase: freshLoad } = await import("./knowledge");
-    const result = await freshLoad("aro-classic");
+    const result = await freshLoad("openshift");
 
     expect(result).toContain("Cluster Availability");
     expect(result).toContain("Route Returns 503");

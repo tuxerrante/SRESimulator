@@ -32,8 +32,8 @@ Apply the ARO lifecycle only to the guest OpenShift version. Keep guest-cluster 
 ## Documentation References
 Cite 1-2 links per response only from: ${references}.`;
   }
-  return `## ARO Classic Support Guidance
-Use classic ARO VM, Machine API, cluster operator, and OpenShift lifecycle language. Verify current support status from the lifecycle reference rather than relying on a static version table.
+  return `## OpenShift Support Guidance
+Use self-managed OpenShift language: Azure VMs installed by the installer, the Machine API and ControlPlaneMachineSet, cluster operators, and the Red Hat OpenShift life cycle. Verify current support status from the lifecycle reference rather than relying on a static version table.
 
 ## Documentation References
 Cite 1-2 links per response only from: ${references}.`;
@@ -90,7 +90,7 @@ export function buildSystemPrompt(
   const factsGatheringGuidance = `Collect evidence with \`${profile.primaryCli}\` commands or KQL queries.`;
   const responseFormatCodeBlocks = `\`\`\`${profile.primaryCli}\`\`\`, \`\`\`kql\`\`\`, \`\`\`geneva\`\`\``;
   const placeholderExampleCommand =
-    profile.id === "aro-classic"
+    profile.id === "openshift"
       ? "`oc describe machine <machine-name>`"
       : profile.id === "aro-hcp"
         ? "`oc describe node <node-name>`"
@@ -101,7 +101,7 @@ export function buildSystemPrompt(
   // kubectl-only constraint AFTER the knowledge base: a late, high-recency
   // reminder is the cheapest way to keep AKS answers on `kubectl`. The KB the
   // AKS session receives is already platform-scoped and CLI-neutral (the
-  // OpenShift-heavy files load only for ARO Classic), so this reminder counters
+  // OpenShift-heavy files load only for OpenShift), so this reminder counters
   // the model, not the KB. Emitted only for AKS so ARO prompts stay unchanged.
   const finalCliDirective =
     profile.id === "aks"

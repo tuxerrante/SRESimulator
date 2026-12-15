@@ -406,7 +406,7 @@ For impactful gameplay changes, run the full deployed platform-session probe:
    route metadata from `data/e2e-azure-route.env`.
 5. Run deployed integration coverage with:
    `E2E_BACKEND_URL="$URL" E2E_AUTH_SESSION_SECRET="$AUTH_SESSION_SECRET" E2E_GAMEPLAY_ADMIN_TOKEN="$GAMEPLAY_ADMIN_TOKEN" make test-integration`
-6. Confirm the platform-session suite covers `aro-classic`, `aro-hcp`, and
+6. Confirm the platform-session suite covers `openshift`, `aro-hcp`, and
    `aks`, including score submission and platform-filtered analytics.
 7. Keep the temporary namespace until reviewer signoff, then tear it down with
    `NS="$NS" make azure-e2e-down`.

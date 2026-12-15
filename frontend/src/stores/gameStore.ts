@@ -3,6 +3,7 @@ import type { ChatMessage, InvestigationPhase } from "@shared/types/chat";
 import type { Scenario, GameStatus } from "@shared/types/game";
 import {
   DEFAULT_PLATFORM_ID,
+  isPlatformId,
   type PlatformId,
 } from "@shared/types/platform";
 import type { TerminalEntry } from "@shared/types/terminal";
@@ -157,7 +158,7 @@ export const useGameStore = create<GameState>((set) => ({
   hydrateSelectedPlatform: () => {
     try {
       const raw = globalThis.localStorage?.getItem(PLATFORM_KEY);
-      if (raw === "aro-classic" || raw === "aro-hcp" || raw === "aks") {
+      if (isPlatformId(raw)) {
         set({ selectedPlatform: raw });
       }
     } catch {
