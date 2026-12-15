@@ -22,6 +22,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   `004_openshift_platform.sql` and MSSQL `010_openshift_platform.sql` widen
   the platform CHECK constraints and move the column default to `openshift`.
 
+### Fixed (Unreleased)
+
+- OpenShift scenarios follow the real recovery paths and alerts. "Etcd Quorum
+  Loss" teaches replacing the failed member while quorum is up, with
+  `quorum-restore.sh` as the last resort, and adds the leader-change, no-leader
+  and fsync alerts. "Master Node Deleted" adds the lifecycle-hook step, the
+  `MachineWithoutValidNode` alert and alert times that match their `for`
+  windows. "MCO Permissions Drift" drops the invented kubelet event. Machines
+  use `<infraID>-master-N` and `<infraID>-worker-<region><zone>-<rand>` names,
+  also in the mock AI, which now lists the scenario's machines, shows the
+  failed one as `Failed` and prints the `control-plane,master` node role.
+
 ## [0.8.0] - 2026-12-14
 
 ### Added (0.8.0)

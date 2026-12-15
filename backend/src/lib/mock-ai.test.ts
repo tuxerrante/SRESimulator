@@ -157,11 +157,11 @@ describe("generateMockCommandOutput", () => {
 
   it("returns machine describe for oc describe machine -n openshift-machine-api NAME", () => {
     const output = generateMockCommandOutput(
-      "oc describe machine -n openshift-machine-api aro-mock-worker-1",
+      "oc describe machine -n openshift-machine-api ocp-mock-x7k2p-worker-westus3-6k9vq",
       "oc"
     );
     expect(output).toContain("Name:");
-    expect(output).toContain("aro-mock-worker-1");
+    expect(output).toContain("ocp-mock-x7k2p-worker-westus3-6k9vq");
     expect(output).toContain("openshift-machine-api");
   });
 
@@ -222,7 +222,24 @@ describe("generateMockCommandOutput", () => {
     const output = generateMockCommandOutput("oc get machines -A", "oc");
     expect(output).toContain("PHASE");
     expect(output).toContain("Running");
-    expect(output).toContain("aro-mock-master-0");
+    expect(output).toContain("ocp-mock-x7k2p-master-0");
+    expect(output).not.toContain("aro-mock");
+  });
+
+  it("lists session machines, marks failed ones and drops their nodes", () => {
+    const session = {
+      platform: "openshift" as const,
+      machineNames: ["ocp-a-x7k2p-master-0", "ocp-a-x7k2p-master-2"],
+      failedMachineNames: ["ocp-a-x7k2p-master-2"],
+    };
+    const machines = generateMockCommandOutput("oc get machines -A", "oc", session);
+    expect(machines).toMatch(/ocp-a-x7k2p-master-2\s+Failed/);
+    expect(machines).toMatch(/ocp-a-x7k2p-master-0\s+Running/);
+    const nodes = generateMockCommandOutput("oc get nodes", "oc", session);
+    expect(nodes).toContain("control-plane,master");
+    expect(nodes).not.toContain("ocp-a-x7k2p-master-2");
+    const node = generateMockCommandOutput("oc describe node ocp-a-x7k2p-master-0", "oc", session);
+    expect(node).toContain("node-role.kubernetes.io/control-plane=");
   });
 
   it("keeps the mock machine list aligned with the mock scenario region", () => {
