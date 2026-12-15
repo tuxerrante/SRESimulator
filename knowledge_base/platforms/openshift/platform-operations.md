@@ -32,6 +32,11 @@ operational clues.
   change by hand.
 - Route and ingress symptoms that begin after NetworkPolicy or egress changes.
 - Etcd quorum or kube-apiserver latency spikes after host outages.
+- One etcd member down and another flapping (`etcdHighNumberOfLeaderChanges`,
+  `etcdNoLeader`): replace the failed member while quorum is up, then look at
+  the flapping member's fsync latency; `quorum-restore.sh` is the last resort.
+- The ClusterOperator is `etcd`; `cluster-etcd-operator` is its deployment in
+  `openshift-etcd-operator`.
 
 ## Command vocabulary
 

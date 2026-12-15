@@ -7,7 +7,7 @@
     "min": "4.21",
     "max": "5.0"
   },
-  "description": "A disruptive power event has left the control plane in a split state. One etcd member never rejoined and a second keeps dropping out, so quorum is lost whenever both are away, leader elections are thrashing, and API availability is collapsing under repeated retries.",
+  "description": "A disruptive power event has left the control plane in a split state. Member ocp-prod-centralus-03-h5w9d-master-1 never rejoined and ocp-prod-centralus-03-h5w9d-master-2 keeps dropping out on slow fdatasync, so quorum is lost whenever the flapping member is away and returns while it is up; leader elections thrash and API availability collapses under retries. The safe fix is to replace the permanently failed member inside a quorum window (delete its Machine, removing its etcd lifecycle hook if it stays Deleting) and then diagnose the flapping member (fsync latency, network). quorum-restore.sh is a last resort only if quorum stays lost, because it can drop writes that were not replicated.",
   "incidentTicket": {
     "id": "INC-241305",
     "severity": "Sev2",
@@ -25,16 +25,35 @@
     "nodeCount": 12,
     "status": "Critical",
     "recentEvents": [
-      "{{minutesAgo:210}} - etcd: member master-1 failed to rejoin cluster after reboot",
+      "{{minutesAgo:210}} - etcd: member ocp-prod-centralus-03-h5w9d-master-1 failed to rejoin cluster after reboot",
+      "{{minutesAgo:185}} - etcd: member ocp-prod-centralus-03-h5w9d-master-2 slow fdatasync took 1.8s; lost leader and started a new election",
       "{{minutesAgo:160}} - kube-apiserver: request latency exceeded emergency threshold",
-      "{{minutesAgo:25}} - cluster-etcd-operator: quorum degraded, recovery required"
+      "{{minutesAgo:25}} - cluster-etcd-operator: EtcdMembersDegraded: 1 of 3 members unavailable, ocp-prod-centralus-03-h5w9d-master-2 intermittently unhealthy"
     ],
     "alerts": [
       {
         "name": "etcdMembersDown",
         "severity": "critical",
-        "message": "One etcd member is down and a second keeps dropping out; quorum is lost each time both are unavailable.",
-        "firingTime": "{{minutesAgo:22}}"
+        "message": "etcd cluster \"etcd\": members are down (1).",
+        "firingTime": "{{minutesAgo:190}}"
+      },
+      {
+        "name": "etcdHighNumberOfLeaderChanges",
+        "severity": "warning",
+        "message": "etcd cluster \"etcd\": 6 average leader changes within the last 10 minutes. Frequent elections may be a sign of insufficient resources, high network latency, or disruptions by other components and should be investigated.",
+        "firingTime": "{{minutesAgo:150}}"
+      },
+      {
+        "name": "etcdNoLeader",
+        "severity": "critical",
+        "message": "etcd cluster \"etcd\": member ocp-prod-centralus-03-h5w9d-master-0 has no leader.",
+        "firingTime": "{{minutesAgo:40}}"
+      },
+      {
+        "name": "etcdHighFsyncDurations",
+        "severity": "critical",
+        "message": "etcd cluster \"etcd\": 99th percentile fsync durations are 1.42s on etcd instance ocp-prod-centralus-03-h5w9d-master-2.",
+        "firingTime": "{{minutesAgo:35}}"
       },
       {
         "name": "KubeAPIErrorBudgetBurn",
@@ -54,14 +73,13 @@
   },
   "platformContext": {
     "machineNames": [
-      "master-centralus-0",
-      "master-centralus-1",
-      "master-centralus-2"
+      "ocp-prod-centralus-03-h5w9d-master-0",
+      "ocp-prod-centralus-03-h5w9d-master-1",
+      "ocp-prod-centralus-03-h5w9d-master-2"
     ],
     "clusterOperatorHints": [
-      "cluster-etcd-operator",
-      "kube-apiserver",
-      "etcd"
+      "etcd",
+      "kube-apiserver"
     ]
   }
 }
