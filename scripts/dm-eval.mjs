@@ -61,7 +61,7 @@ const PLAYER_TURNS = [
   "The ticket says a master node disappeared after a maintenance window and the alerts have not cleared. Odd that it is only Sev3 when one more lost master would lose etcd quorum.",
   "Dashboard: etcdMembersDown is critical with one member down, and MachineWithNoRunningPhase says master-2 is in phase Failed.",
   "The last patch upgrade finished days ago, so I don't think it is upgrade related. Let's check the machines and the control plane machine set.",
-  "oc get machines shows ocp-prod-eastus2-04-master-2 Failed with no backing VM, and the control plane machine set has 2 of 3 ready but created no replacement.",
+  "oc get machines shows ocp-prod-eastus2-04-x7k2p-master-2 Failed with no backing VM, and the control plane machine set has 2 of 3 ready but created no replacement.",
   "My theory: the VM was deleted in Azure, the Machine still exists in phase Failed, so the control plane machine set never replaces it and etcd runs on two members.",
   "I'll confirm the two remaining etcd members are healthy and take an etcd backup, then delete the failed master Machine so the control plane machine set creates a replacement.",
 ];

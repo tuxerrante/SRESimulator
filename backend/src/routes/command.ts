@@ -100,8 +100,23 @@ function buildMockCommandResponse(
   options?: { degradedReason?: string; platform?: PlatformId; scenario?: Scenario | null },
 ) {
   const degradedReason = options?.degradedReason;
+  const scenario = options?.scenario;
+  const machineNames = scenario?.platformContext?.machineNames;
   const session = options?.platform
-    ? { platform: options.platform, clusterVersion: options.scenario?.clusterContext.version }
+    ? {
+        platform: options.platform,
+        clusterVersion: scenario?.clusterContext.version,
+        region: scenario?.clusterContext.region,
+        machineNames,
+        failedMachineNames: machineNames?.filter((name) =>
+          scenario?.clusterContext.alerts.some(
+            (alert) =>
+              alert.name === "MachineWithNoRunningPhase" &&
+              alert.message.includes(name) &&
+              /phase:?\s*Failed/i.test(alert.message),
+          ),
+        ),
+      }
     : undefined;
   let output = stripTerminalCommandEcho(
     generateMockCommandOutput(command, type, session),
@@ -112,7 +127,7 @@ function buildMockCommandResponse(
   }
   return {
     output,
-    exitCode: degradedReason ? 1 : 0,
+    exitCode: degradedReason || /^Error from server \(/m.test(output) ? 1 : 0,
     mode: degradedReason ? "degraded" : "mock",
     degradedReason,
   };

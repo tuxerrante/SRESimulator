@@ -292,7 +292,7 @@ describe("commandRouter", () => {
       expect(mocks.generateMockCommandOutput).toHaveBeenCalledWith(
         "oc get pods",
         "oc",
-        { platform: "openshift", clusterVersion: "4.19.0" },
+        { platform: "openshift", clusterVersion: "4.19.0", region: "eastus" },
       );
       expect(mocks.sessionGet).toHaveBeenCalledTimes(1);
       expect(mocks.sessionGet).toHaveBeenCalledWith(sessionToken);

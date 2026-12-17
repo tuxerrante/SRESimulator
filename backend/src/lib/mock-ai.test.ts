@@ -157,11 +157,11 @@ describe("generateMockCommandOutput", () => {
 
   it("returns machine describe for oc describe machine -n openshift-machine-api NAME", () => {
     const output = generateMockCommandOutput(
-      "oc describe machine -n openshift-machine-api aro-mock-worker-1",
+      "oc describe machine -n openshift-machine-api ocp-mock-x7k2p-worker-westus3-6k9vq",
       "oc"
     );
     expect(output).toContain("Name:");
-    expect(output).toContain("aro-mock-worker-1");
+    expect(output).toContain("ocp-mock-x7k2p-worker-westus3-6k9vq");
     expect(output).toContain("openshift-machine-api");
   });
 
@@ -222,7 +222,66 @@ describe("generateMockCommandOutput", () => {
     const output = generateMockCommandOutput("oc get machines -A", "oc");
     expect(output).toContain("PHASE");
     expect(output).toContain("Running");
-    expect(output).toContain("aro-mock-master-0");
+    expect(output).toContain("ocp-mock-x7k2p-master-0");
+    expect(output).not.toContain("aro-mock");
+  });
+
+  it("lists session machines, marks failed ones and drops their nodes", () => {
+    const session = {
+      platform: "openshift" as const,
+      machineNames: ["ocp-a-x7k2p-master-0", "ocp-a-x7k2p-master-2"],
+      failedMachineNames: ["ocp-a-x7k2p-master-2"],
+    };
+    const machines = generateMockCommandOutput("oc get machines -A", "oc", session);
+    expect(machines).toMatch(/ocp-a-x7k2p-master-2\s+Failed/);
+    expect(machines).toMatch(/ocp-a-x7k2p-master-0\s+Running/);
+    const nodes = generateMockCommandOutput("oc get nodes", "oc", session);
+    expect(nodes).toContain("control-plane,master");
+    expect(nodes).not.toContain("ocp-a-x7k2p-master-2");
+    const node = generateMockCommandOutput("oc describe node ocp-a-x7k2p-master-0", "oc", session);
+    expect(node).toContain("node-role.kubernetes.io/control-plane=");
+  });
+
+  it("names fallback workers after the session region", () => {
+    const machines = generateMockCommandOutput("oc get machines -A", "oc", {
+      platform: "openshift",
+      region: "eastus",
+    });
+    expect(machines).toContain("ocp-mock-x7k2p-worker-eastus1-6k9vq");
+    expect(machines).not.toContain("westus3");
+  });
+
+  it("adds a second worker when the scenario already names the first filler", () => {
+    const session = {
+      platform: "openshift" as const,
+      machineNames: ["ocp-c-x7k2p-master-0", "ocp-c-x7k2p-worker-westus31-6k9vq"],
+    };
+    const nodes = generateMockCommandOutput("oc get nodes", "oc", session);
+    expect(nodes.match(/ocp-c-x7k2p-worker-westus31-6k9vq/g)).toHaveLength(1);
+    expect(nodes).toContain("ocp-c-x7k2p-worker-westus32-b2xnd");
+    const machines = generateMockCommandOutput("oc get machines -A", "oc", session);
+    expect(machines).toMatch(/ocp-c-x7k2p-worker-westus32-b2xnd\s+Running\s+\S+\s+westus3\s+2\s/);
+    const pod = generateMockCommandOutput("oc describe pod example", "oc", session);
+    expect(pod).toContain("Node:         ocp-c-x7k2p-worker-westus31-6k9vq/");
+  });
+
+  it("fills the rest of the cluster, uses the scenario region and describes failed machines", () => {
+    const session = {
+      platform: "openshift" as const,
+      region: "westeurope",
+      machineNames: ["ocp-b-x7k2p-worker-westeurope1-abcde"],
+      failedMachineNames: ["ocp-b-x7k2p-master-1"],
+    };
+    const machines = generateMockCommandOutput("oc get machines -A", "oc", session);
+    expect(machines).toContain("ocp-b-x7k2p-master-0");
+    expect(machines).toContain("ocp-b-x7k2p-master-2");
+    expect(machines).toContain("ocp-b-x7k2p-worker-westeurope1-abcde");
+    expect(machines).toContain("westeurope");
+    expect(machines).not.toContain("westus3");
+    const failed = generateMockCommandOutput("oc describe machine -n openshift-machine-api ocp-b-x7k2p-master-1", "oc", session);
+    expect(failed).toContain("Phase:        Failed");
+    const node = generateMockCommandOutput("oc describe node ocp-b-x7k2p-master-1", "oc", session);
+    expect(node).toContain("NotFound");
   });
 
   it("keeps the mock machine list aligned with the mock scenario region", () => {

@@ -7,7 +7,7 @@
     "min": "4.21",
     "max": "5.0"
   },
-  "description": "A manual chmod 755 on a MachineConfig-managed file under /etc tripped the Machine Config Daemon drift check, so the node and the worker pool report Degraded and new configuration cannot roll out.",
+  "description": "A manual chmod 755 on a MachineConfig-managed file under /etc tripped the Machine Config Daemon drift check, so the node and the worker pool report Degraded and new configuration cannot roll out (oc get mcp, oc describe mcp worker). The ticket calls the change hardening, but 755 widens the mode: that mismatch is the deliberate Reading-phase inconsistency.",
   "incidentTicket": {
     "id": "INC-260102",
     "severity": "Sev3",
@@ -26,8 +26,8 @@
     "status": "Degraded",
     "recentEvents": [
       "{{minutesAgo:155}} - machine-config-daemon: unexpected on-disk state validating against rendered-worker-5d2c9e7a41b8f03c6e19d4a7b2f8c615: mode mismatch for file: \"/etc/containers/registries.conf\"; expected: -rw-r--r--/420/0644; received: -rwxr-xr-x/493/0755",
-      "{{minutesAgo:92}} - machine-config-operator: pool worker NodeDegraded: 1 nodes are reporting degraded status on sync",
-      "{{minutesAgo:24}} - kubelet: node worker-weu-1 remains Ready but config drift persists"
+      "{{minutesAgo:155}} - machine-config-operator: pool worker NodeDegraded: 1 nodes are reporting degraded status on sync",
+      "{{minutesAgo:24}} - machine-config-daemon: node ocp-stage-westeurope-02-r8m4t-worker-westeurope1-b2xnd still Degraded; oc get mcp worker shows DEGRADEDMACHINECOUNT 1"
     ],
     "alerts": [
       {
@@ -48,14 +48,12 @@
   },
   "platformContext": {
     "machineNames": [
-      "worker-weu-0",
-      "worker-weu-1",
-      "worker-weu-2"
+      "ocp-stage-westeurope-02-r8m4t-worker-westeurope1-6k9vq",
+      "ocp-stage-westeurope-02-r8m4t-worker-westeurope1-b2xnd",
+      "ocp-stage-westeurope-02-r8m4t-worker-westeurope1-p7hzc"
     ],
     "clusterOperatorHints": [
-      "machine-config",
-      "node-tuning",
-      "kubelet"
+      "machine-config"
     ]
   }
 }

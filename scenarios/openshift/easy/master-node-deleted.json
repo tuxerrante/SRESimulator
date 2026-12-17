@@ -7,7 +7,7 @@
     "min": "4.21",
     "max": "5.0"
   },
-  "description": "A master VM was deleted in Azure outside the cluster. Its Machine sits in phase Failed, and the Active control plane machine set does not replace a Machine that still exists, so etcd runs on two members until someone deletes the failed Machine.",
+  "description": "A master VM was deleted in Azure outside the cluster. The Azure cloud controller manager removed its Node, its Machine sits in phase Failed, and the Active control plane machine set does not replace a Machine that still exists, so etcd runs on two members. The fix is to confirm the two remaining etcd members are healthy and delete the Failed Machine; if it stays Deleting for more than ten minutes, remove its spec.lifecycleHooks so the etcd operator drops the member and the control plane machine set creates the replacement.",
   "incidentTicket": {
     "id": "INC-260101",
     "severity": "Sev3",
@@ -25,9 +25,10 @@
     "nodeCount": 8,
     "status": "Degraded",
     "recentEvents": [
-      "{{minutesAgo:180}} - machine-api: machine ocp-prod-eastus2-04-master-2 phase Failed: instance not found in Azure",
+      "{{minutesAgo:180}} - machine-api: machine ocp-prod-eastus2-04-x7k2p-master-2 phase Failed: instance not found in Azure",
+      "{{minutesAgo:179}} - cloud-node-lifecycle-controller: Deleting node ocp-prod-eastus2-04-x7k2p-master-2 because it does not exist in the cloud provider",
+      "{{minutesAgo:178}} - cluster-etcd-operator: member ocp-prod-eastus2-04-x7k2p-master-2 unreachable; quorum held by 2 of 3 members",
       "{{minutesAgo:120}} - control-plane-machine-set: 3 replicas, 2 ready; no replacement created because no control plane Machine was deleted",
-      "{{minutesAgo:75}} - cluster-etcd-operator: member ocp-prod-eastus2-04-master-2 unreachable; quorum held by 2 of 3 members",
       "{{minutesAgo:18}} - kube-apiserver: requests succeeding on two control plane nodes"
     ],
     "alerts": [
@@ -35,13 +36,19 @@
         "name": "etcdMembersDown",
         "severity": "critical",
         "message": "etcd cluster \"etcd\": members are down (1).",
-        "firingTime": "{{minutesAgo:70}}"
+        "firingTime": "{{minutesAgo:158}}"
       },
       {
         "name": "MachineWithNoRunningPhase",
         "severity": "warning",
-        "message": "machine ocp-prod-eastus2-04-master-2 is in phase: Failed",
-        "firingTime": "{{minutesAgo:15}}"
+        "message": "machine ocp-prod-eastus2-04-x7k2p-master-2 is in phase: Failed",
+        "firingTime": "{{minutesAgo:120}}"
+      },
+      {
+        "name": "MachineWithoutValidNode",
+        "severity": "warning",
+        "message": "machine ocp-prod-eastus2-04-x7k2p-master-2 does not have valid node reference",
+        "firingTime": "{{minutesAgo:119}}"
       }
     ],
     "upgradeHistory": [
@@ -55,9 +62,9 @@
   },
   "platformContext": {
     "machineNames": [
-      "ocp-prod-eastus2-04-master-0",
-      "ocp-prod-eastus2-04-master-1",
-      "ocp-prod-eastus2-04-master-2"
+      "ocp-prod-eastus2-04-x7k2p-master-0",
+      "ocp-prod-eastus2-04-x7k2p-master-1",
+      "ocp-prod-eastus2-04-x7k2p-master-2"
     ],
     "routeNames": [
       "console",
