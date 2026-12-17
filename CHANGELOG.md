@@ -7,7 +7,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Fixed
+## [0.9.1] - 2026-12-17
+
+### Fixed (0.9.1)
 
 - OpenShift commands timed out and generated scenarios fell back to the
   catalog on OpenRouter: the backend sent `reasoning.effort: low` or
