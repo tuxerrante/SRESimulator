@@ -42,8 +42,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   `<node-name>`) resolve to the machine with the strongest failure evidence
   among the scenario's declared machines. An explicit name or a
   `<healthy-…>` qualifier is resolved as written, and scenario hints keep
-  full Azure IPI machine names, so a recovery command no longer targets a
-  healthy quorum member. ([#459](https://github.com/tuxerrante/SRESimulator/pull/459))
+  full Azure IPI machine names. The selection is best effort: without
+  failure evidence it falls back to the first extracted machine or the
+  cluster name. ([#459](https://github.com/tuxerrante/SRESimulator/pull/459))
 
 ## [0.8.0] - 2026-12-14
 
