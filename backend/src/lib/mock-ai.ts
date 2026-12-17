@@ -60,12 +60,12 @@ export interface MockCommandSession {
 /** OpenShift IPI on Azure names Machines `<infraID>-master-N` and `<infraID>-worker-<region><zone>-<rand>`. */
 const MOCK_OPENSHIFT_INFRA_ID = "ocp-mock-x7k2p";
 
-function isControlPlaneMachine(name: string): boolean {
+export function isControlPlaneMachine(name: string): boolean {
   return /-master-\d+$/.test(name);
 }
 
 /** Azure IPI names workers `<infraID>-worker-<region><zone>-<rand>`; masters have no zone in the name. */
-function machineZone(name: string, region: string): number | undefined {
+export function machineZone(name: string, region: string): number | undefined {
   const marker = `-worker-${region}`;
   const at = name.indexOf(marker);
   if (at < 0) return undefined;
@@ -78,7 +78,7 @@ function machineZone(name: string, region: string): number | undefined {
  * three-master, two-worker cluster under the same infra ID so `oc get` shows
  * a whole cluster.
  */
-function completeMachineInventory(names: readonly string[], region: string): string[] {
+export function completeMachineInventory(names: readonly string[], region: string): string[] {
   const first = names[0];
   const cut = [first.indexOf("-master-"), first.indexOf("-worker-")]
     .filter((index) => index >= 0)
