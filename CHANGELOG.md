@@ -7,12 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Changed (Unreleased)
+## [0.9.0] - 2026-12-17
+
+### Changed (0.9.0)
 
 - **Breaking:** the `openshift` platform (self-managed OpenShift Container
   Platform on Azure, versions 4.21 to 5.0) replaces ARO Classic in the
-  platform picker, the
-  scenario catalog, the prompts, the knowledge base and the mock AI. OpenShift
+  platform picker, the scenario catalog, the prompts, the knowledge base and
+  the mock AI. ARO managed-service entries move to
+  `knowledge_base/legacy/`, which no platform loads. OpenShift
   docs links move to 5.0. The three catalog scenarios moved to
   `scenarios/openshift/` with real alert names; "Master Node Deleted" now
   follows the control plane machine set: a `Failed` Machine is replaced only
@@ -20,9 +23,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   rows are kept and shown read-only as "ARO Classic (legacy)"; the retired id
   can no longer be selected or generated. Postgres migration
   `004_openshift_platform.sql` and MSSQL `010_openshift_platform.sql` widen
-  the platform CHECK constraints and move the column default to `openshift`.
+  the platform CHECK constraints and move the column default to `openshift`;
+  they apply on backend start and rewrite no rows. ([#458](https://github.com/tuxerrante/SRESimulator/pull/458))
 
-### Fixed (Unreleased)
+### Fixed (0.9.0)
 
 - OpenShift scenarios follow the real recovery paths and alerts. "Etcd Quorum
   Loss" teaches replacing the failed member while quorum is up, with
@@ -33,6 +37,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   use `<infraID>-master-N` and `<infraID>-worker-<region><zone>-<rand>` names,
   also in the mock AI, which now lists the scenario's machines, shows the
   failed one as `Failed` and prints the `control-plane,master` node role.
+  ([#459](https://github.com/tuxerrante/SRESimulator/pull/459))
+- Generic command placeholders (`<machine-name>`, `<master>`,
+  `<node-name>`) resolve to the machine with the strongest failure evidence
+  among the scenario's declared machines. An explicit name or a
+  `<healthy-…>` qualifier is resolved as written, and scenario hints keep
+  full Azure IPI machine names, so a recovery command no longer targets a
+  healthy quorum member. ([#459](https://github.com/tuxerrante/SRESimulator/pull/459))
 
 ## [0.8.0] - 2026-12-14
 
