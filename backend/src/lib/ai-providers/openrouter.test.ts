@@ -11,6 +11,7 @@ const TEST_ENV_KEYS = [
   "AI_REASONING_EFFORT",
   "AI_REASONING_EFFORT_CHAT",
   "AI_REASONING_EFFORT_COMMAND",
+  "AI_REASONING_EFFORT_SCENARIO",
   "AI_OPENROUTER_API_KEY",
   "AI_OPENROUTER_BASE_URL",
   "AI_OPENROUTER_MODEL",
@@ -393,6 +394,19 @@ describe("openrouter provider", () => {
 
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(body.reasoning).toEqual({ effort: "none" });
+  });
+
+  it("defaults the scenario route to low and lets AI_REASONING_EFFORT_SCENARIO override it", async () => {
+    process.env.AI_REASONING_EFFORT = "high";
+    const fetchMock = vi.fn().mockImplementation(() => okResponse("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await generateAiText({ ...BASIC_REQUEST, route: "scenario" });
+    process.env.AI_REASONING_EFFORT_SCENARIO = "none";
+    await generateAiText({ ...BASIC_REQUEST, route: "scenario" });
+
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "low" }, { effort: "none" }]);
   });
 
   it("lowers the effort on the reasoning-exhausted retry", async () => {

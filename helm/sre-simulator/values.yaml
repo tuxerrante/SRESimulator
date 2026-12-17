@@ -210,8 +210,8 @@ ai:
   model: claude-sonnet-4@20250514
   liveProbeToken: ""
   # Reasoning effort per route, as AI_REASONING_EFFORT_<ROUTE>: none, low,
-  # medium or high. Empty keeps the backend default: low for command, the
-  # global AI_REASONING_EFFORT (medium) for the others.
+  # medium or high. Empty keeps the backend default: low for command and
+  # scenario, the global AI_REASONING_EFFORT (medium) for chat.
   reasoningEffort:
     chat: ""
     command: ""

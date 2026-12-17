@@ -337,7 +337,9 @@ describe("scenario reservation before AI generation", () => {
     expect(generateAiTextMock).toHaveBeenCalledTimes(1);
   }, 60000);
 
-  it("requests low reasoning effort for AI-generated scenarios", async () => {
+  // The effort itself (low by default, AI_REASONING_EFFORT_SCENARIO to
+  // override) is resolved by the provider; see openrouter.test.ts.
+  it("leaves the scenario reasoning effort to the per-route setting", async () => {
     const storageModule = await import("../lib/storage");
     await storageModule.initStorage();
     const scenarioModule = await import("./scenario");
@@ -359,9 +361,9 @@ describe("scenario reservation before AI generation", () => {
     expect(generateAiTextMock).toHaveBeenCalledWith(
       expect.objectContaining({
         route: "scenario",
-        _reasoningEffortOverride: "low",
       }),
     );
+    expect(generateAiTextMock.mock.calls[0][0]).not.toHaveProperty("_reasoningEffortOverride");
   });
 
   it("falls back to the platform catalog when live generation times out", async () => {

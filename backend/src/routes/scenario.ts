@@ -857,7 +857,6 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
             maxTokens: 1024,
             route: "scenario",
             budgetViewerKey: viewerKey,
-            _reasoningEffortOverride: "low",
             signal,
             system: buildScenarioGenerationPrompt({
               platform,

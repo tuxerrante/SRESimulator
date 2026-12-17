@@ -171,10 +171,10 @@ function validReasoningEffort(raw: string | undefined): ReasoningEffort {
  * Resolve the reasoning effort for a request, most specific first:
  * 1. internal retry override (e.g. reasoning-exhausted fallback, warmup)
  * 2. route-specific env `AI_REASONING_EFFORT_<ROUTE>`
- * 3. code default of "low" for the command route — command simulation is a
- *    deterministic output-formatting task, not a reasoning task, so reasoning
- *    models (gpt-5.x/o-series) should return within the command timeout instead
- *    of burning the budget on reasoning and falling back to the degraded mock.
+ * 3. code default of "low" for the command and scenario routes — both format a
+ *    fixed output shape rather than reason, so reasoning models (gpt-5.x/
+ *    o-series) should return within the route timeout instead of burning the
+ *    budget on reasoning and falling back to the mock or the catalog.
  * 4. global env `AI_REASONING_EFFORT` (defaults to "medium" via validReasoningEffort)
  */
 function resolveReasoningEffortSetting(request: AiTextRequest): string | undefined {
@@ -183,7 +183,7 @@ function resolveReasoningEffortSetting(request: AiTextRequest): string | undefin
   if (route) {
     const routeEnv = process.env[`AI_REASONING_EFFORT_${route.toUpperCase()}`]?.trim();
     if (routeEnv) return routeEnv;
-    if (route === "command") return "low";
+    if (route === "command" || route === "scenario") return "low";
   }
   return process.env.AI_REASONING_EFFORT;
 }
