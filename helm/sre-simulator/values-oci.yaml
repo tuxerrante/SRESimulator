@@ -129,6 +129,12 @@ database:
 ai:
   provider: openrouter
   mockMode: false
+  # Command and scenario output fits a short, fixed shape: reasoning only
+  # spends the token budget and the 12 s deadline (Mistral Small 4 on "low"
+  # used all 1024 tokens on reasoning and returned no text).
+  reasoningEffort:
+    command: none
+    scenario: none
   openrouter:
     # Required at deploy time; see the header.
     model: ""

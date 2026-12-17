@@ -151,12 +151,18 @@ interface ChatStreamChunk {
   error?: { message?: string; code?: number | string };
 }
 
-const VALID_REASONING_EFFORTS = new Set(["low", "medium", "high"]);
+type ReasoningEffort = "none" | "low" | "medium" | "high";
 
-function validReasoningEffort(raw: string | undefined): "low" | "medium" | "high" {
+// "none" is sent as is, not dropped: hybrid models such as Mistral Small 4
+// reason on any effort above it, and an explicit "none" also turns reasoning
+// off where it is on by default. A model that cannot turn it off rejects the
+// value, and the rejection path below retries without the field.
+const VALID_REASONING_EFFORTS = new Set<string>(["none", "low", "medium", "high"]);
+
+function validReasoningEffort(raw: string | undefined): ReasoningEffort {
   const normalized = raw?.trim().toLowerCase();
   if (normalized && VALID_REASONING_EFFORTS.has(normalized)) {
-    return normalized as "low" | "medium" | "high";
+    return normalized as ReasoningEffort;
   }
   return "medium";
 }

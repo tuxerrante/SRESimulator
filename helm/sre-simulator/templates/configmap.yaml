@@ -34,6 +34,11 @@ data:
   {{- end }}
   {{- end }}
   AI_AZURE_OPENAI_API_VERSION: "{{ .Values.ai.azureOpenai.apiVersion }}"
+  {{- range $route, $effort := .Values.ai.reasoningEffort }}
+  {{- if $effort }}
+  AI_REASONING_EFFORT_{{ upper $route }}: {{ $effort | quote }}
+  {{- end }}
+  {{- end }}
   {{- with .Values.ai.openrouter }}
   {{- if .baseUrl }}
   AI_OPENROUTER_BASE_URL: {{ .baseUrl | quote }}
