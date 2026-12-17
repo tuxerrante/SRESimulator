@@ -10,6 +10,7 @@ const TEST_ENV_KEYS = [
   "AI_MODEL",
   "AI_REASONING_EFFORT",
   "AI_REASONING_EFFORT_CHAT",
+  "AI_REASONING_EFFORT_COMMAND",
   "AI_OPENROUTER_API_KEY",
   "AI_OPENROUTER_BASE_URL",
   "AI_OPENROUTER_MODEL",
@@ -381,6 +382,17 @@ describe("openrouter provider", () => {
 
     const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
     expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "high" }, { effort: "low" }]);
+  });
+
+  it("sends an explicit none so a hybrid model does not reason", async () => {
+    process.env.AI_REASONING_EFFORT_COMMAND = "none";
+    const fetchMock = vi.fn().mockImplementation(() => okResponse("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await generateAiText({ ...BASIC_REQUEST, route: "command" });
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body.reasoning).toEqual({ effort: "none" });
   });
 
   it("lowers the effort on the reasoning-exhausted retry", async () => {

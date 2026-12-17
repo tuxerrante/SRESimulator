@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- OpenShift commands timed out and generated scenarios fell back to the
+  catalog on OpenRouter: the backend sent `reasoning.effort: low` or
+  `medium`, which turns reasoning on for hybrid models such as
+  `mistralai/mistral-small-2603`, and the reasoning used the whole token
+  budget. `AI_REASONING_EFFORT_<ROUTE>` now accepts `none`, the chart sets it
+  from `ai.reasoningEffort.<route>`, and the OCI profile uses `none` for the
+  command and scenario routes.
+
 ## [0.9.0] - 2026-12-17
 
 ### Changed (0.9.0)
