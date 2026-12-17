@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- Generated scenarios still fell back to the catalog on OpenRouter: the
+  scenario route forced reasoning effort `low` in code, so the chart's
+  `AI_REASONING_EFFORT_SCENARIO=none` never applied. The route now defaults to
+  `low` like the command route and honours the per-route setting.
+
 ## [0.9.1] - 2026-12-17
 
 ### Fixed (0.9.1)

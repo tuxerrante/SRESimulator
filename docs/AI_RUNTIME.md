@@ -96,10 +96,10 @@ Azure OpenAI o-series models (o1, o3, o4-mini, etc.) differ from GPT-series
 in two ways the runtime handles automatically:
 
 - **temperature** is omitted (these models only support the default value of 1).
-- **reasoning_effort** is sent (`low` / `medium` / `high`). The value is
+- **reasoning_effort** is sent (`none` / `low` / `medium` / `high`). The value is
   resolved per route (see [Reasoning effort control](#reasoning-effort-control));
   the global default is `medium` via `AI_REASONING_EFFORT`, but the `command`
-  route defaults to `low`. This parameter is also sent to non-reasoning models
+  and `scenario` routes default to `low`. This parameter is also sent to non-reasoning models
   when configured, as a forward-compatible hint that the API silently ignores
   if unsupported.
 
@@ -121,10 +121,10 @@ in `resolveReasoningEffortSetting`:
 2. the route-specific env var `AI_REASONING_EFFORT_<ROUTE>` (e.g.
    `AI_REASONING_EFFORT_CHAT`, `AI_REASONING_EFFORT_COMMAND`,
    `AI_REASONING_EFFORT_SCENARIO`);
-3. a code default of `low` for the **`command`** route — command simulation is
-   deterministic output formatting, not a reasoning task, so keeping it low
-   makes reasoning models return within `AI_COMMAND_TIMEOUT_MS` instead of
-   falling back to the degraded mock;
+3. a code default of `low` for the **`command`** and **`scenario`** routes —
+   both are fixed-shape output formatting, not reasoning tasks, so keeping it
+   low makes reasoning models return within the route timeout instead of
+   falling back to the degraded mock or the catalog scenario;
 4. the global `AI_REASONING_EFFORT` (default `medium`) for every other route.
 
 If the model exhausts its completion budget on reasoning
@@ -1075,7 +1075,7 @@ budget, and the target is not part of CI or `make check`.
 | Global AI budget | `AI_GLOBAL_BUDGET_ENABLED` (default on for OpenRouter), `AI_GLOBAL_DAILY_MAX` (default `1000`; `50` on OpenRouter until observed), `AI_GLOBAL_MINUTE_MAX` (default `20`), `AI_GLOBAL_DAILY_EXHAUSTED_MODE` (default `degrade`), `AI_GLOBAL_BUDGET_FAIL_MODE` (default `closed`), `AI_OPENROUTER_QUOTA_TTL_MS` (default `60000`) |
 | Per-viewer share | `AI_VIEWER_DAILY_SHARE_PERCENT` (default `10`), `AI_VIEWER_DAILY_MIN` (default `10`) |
 | Session limits | `SESSION_IDLE_TIMEOUT_MS` (default `7200000`), `SESSION_AI_TURN_CAP_EASY` / `_MEDIUM` / `_HARD` (defaults `40` / `60` / `80`) |
-| Reasoning | `AI_REASONING_EFFORT` (`none` / `low` / `medium` / `high`) global default; per-route `AI_REASONING_EFFORT_<ROUTE>` (e.g. `_CHAT`, `_COMMAND`, `_SCENARIO`) overrides it, set from the chart's `ai.reasoningEffort.<route>`. The `command` route defaults to `low`; `values-oci.yaml` sets `none` for `command` and `scenario`, because a hybrid model such as Mistral Small 4 reasons on any other value. Applies to Azure (`reasoning_effort`) and OpenRouter (`reasoning.effort`). |
+| Reasoning | `AI_REASONING_EFFORT` (`none` / `low` / `medium` / `high`) global default; per-route `AI_REASONING_EFFORT_<ROUTE>` (e.g. `_CHAT`, `_COMMAND`, `_SCENARIO`) overrides it, set from the chart's `ai.reasoningEffort.<route>`. The `command` and `scenario` routes default to `low`; `values-oci.yaml` sets `none` for `command` and `scenario`, because a hybrid model such as Mistral Small 4 reasons on any other value. Applies to Azure (`reasoning_effort`) and OpenRouter (`reasoning.effort`). |
 | Turn feedback | `AI_TURN_FEEDBACK`: `hybrid` (default where the provider has tools: inline markers plus a score repair call), `tool` or `markers`. A provider without tools always uses `markers`. See Turn feedback above. |
 | Token budgets | `AI_MAX_CHAT_TOKENS` (default `16384`), `AI_MAX_COMMAND_TOKENS` (default `8192`) |
 | Compaction tuning | `COMPACTION_TOKEN_BUDGET`, `COMPACTION_TAIL_MESSAGES` |
