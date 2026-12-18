@@ -431,6 +431,46 @@ instruction layer is shared across calls. The command prompt now resolves
 the active gameplay platform before simulation, which is what allows AKS
 sessions to emit `kubectl` output while ARO sessions continue to emit `oc`.
 
+### Deterministic OpenShift diagnostics
+
+For an OpenShift session the command route answers `oc get machines|nodes|co`,
+`oc get pods -n openshift-etcd` and `etcdctl member list|endpoint status|endpoint health`
+(through `oc rsh|exec`) from the scenario instead of the model
+(`backend/src/lib/openshift-state-render.ts`), so the Machines, Nodes, etcd pods
+and members agree with each other and with the alerts. The response carries
+`mode: "scenario-state"` and spends no AI turn.
+
+This applies to a scenario that is a Machine API machine loss: it names its
+machines in `platformContext.machineNames`, has a Machine in phase Failed
+(`MachineWithNoRunningPhase`), and raises only `etcdMembersDown`,
+`MachineWithNoRunningPhase` and `MachineWithoutValidNode`. The curated
+`master-node-deleted` scenario has that shape, and the scenario generator
+asks for it on easy OpenShift scenarios. Anything else goes to the model.
+
+`oc delete machine NAME -n openshift-machine-api` is modelled too
+(`openshift-machine-lifecycle.ts`): the Machine shows `Deleting` for 30
+seconds (its Node cordoned, its etcd member kept), then disappears, and a
+replacement Machine named by Machine API (`<infraID>-<rand>-<index>` for a
+master, the worker name with a new suffix for a worker) is `Provisioning` for a
+minute, `Provisioned` for another minute, and then `Running` with a Node and, for
+a master, an etcd member.
+
+Deleting a healthy master while etcd has fewer than three reachable members
+is not modelled (the replacement would need quorum recovery), and when the
+model answers a command the renderer does not, its prompt carries the
+Machines and Nodes after the player's deletions.
+
+The backend keeps no session state, because it runs several replicas and the
+client sends only the last 24 history entries. The client reports every
+state-changing command of the session as `mutations`
+(`{ command, at, rendered }`) with its own `clientTime`, and the backend replays
+them on the server clock. A rendered command that failed (NotFound) changed
+nothing and is left out; a command the model answered stays listed whatever its
+exit code. Any state change that is not a rendered `oc delete machine` (or a
+list the client could not send, more than 50 commands) hands the rest of the
+session to the model, which keeps its own state-continuity rule and receives the
+state after the deletions that came before it.
+
 ### Fallback behavior
 
 If Azure OpenAI returns empty text (e.g. reasoning tokens consumed the
