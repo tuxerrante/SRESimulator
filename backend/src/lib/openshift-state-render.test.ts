@@ -238,6 +238,8 @@ describe("renderOpenShiftDiagnostic on the master-node-deleted scenario", () => 
     `oc -n openshift-machine-api delete machine ${M2}`,
     `oc --namespace=openshift-machine-api delete machine ${M2}`,
     `oc get nodes; oc delete machine ${M2} -n openshift-machine-api`,
+    `oc --context prod delete machine ${M2} -n openshift-machine-api`,
+    `oc --kubeconfig /tmp/config delete machine ${M2} -n openshift-machine-api`,
     "oc rollout restart deployment/x -n y",
     "oc adm drain node-1",
   ])("treats %s as a state change", (command) => {

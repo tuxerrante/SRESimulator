@@ -12,7 +12,7 @@
  */
 import type { Scenario } from "../../../shared/types/game";
 import { kubernetesMinorOf } from "../../../shared/platform-versions";
-import { commandMutatesState } from "../../../shared/clusterStateMutation";
+import { commandMutatesState, verbIndex } from "../../../shared/clusterStateMutation";
 import { completeMachineInventory, isControlPlaneMachine, machineZone } from "./mock-ai";
 
 /** Machines the scenario reports in phase Failed (alert `MachineWithNoRunningPhase`). */
@@ -273,13 +273,6 @@ function hasShellOperators(command: string): boolean {
     }
   }
   return false;
-}
-
-/** Index of the verb in `oc [global flags] <verb>`. */
-function verbIndex(tokens: string[]): number {
-  let at = 1;
-  while (tokens[at]?.startsWith("-")) at += VALUE_FLAGS[tokens[at]] ? 2 : 1;
-  return at;
 }
 
 interface ParsedArgs {
