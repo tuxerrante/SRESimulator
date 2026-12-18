@@ -39,6 +39,24 @@ function getPlatformContextTemplate(platform: PlatformId): string {
   }`;
 }
 
+/**
+ * Easy OpenShift incidents are Machine API machine losses: the command
+ * renderer (openshift-state-render.ts) models exactly this shape, so
+ * `oc get machines|nodes|co`, the etcd pods and etcdctl agree with each other
+ * and with the alerts instead of being improvised per command.
+ */
+function getMachineLossGuidance(platform: PlatformId, difficulty: string): string {
+  if (platform !== "openshift" || difficulty !== "easy") return "";
+  return `
+Easy OpenShift scenarios MUST be a Machine API machine loss so that command output stays consistent:
+- Pick one infra ID (the cluster name plus "-" and five random lowercase alphanumerics) and use it for every machine name.
+- platformContext.machineNames lists the three control plane machines (<infraID>-master-0, -master-1, -master-2) and the failed machine if it is a worker (<infraID>-worker-<region><zone>-<five random chars>).
+- Exactly one machine is in phase Failed, and its Azure VM no longer exists. Vary which one (a master or a worker). The cause must be one that replacing the Machine fixes, such as the VM deleted or lost in Azure; not an invalid VM size, a quota limit or a misconfigured MachineSet, which would recreate the same failure.
+- clusterContext.alerts contains ONLY these alerts, naming the failed machine exactly as in machineNames: MachineWithNoRunningPhase with message "machine <name> is in phase: Failed"; MachineWithoutValidNode with message "machine <name> does not have valid node reference"; and, only when the failed machine is a master, etcdMembersDown with message 'etcd cluster "etcd": members are down (1).'.
+- clusterContext.nodeCount is the total number of machines, between 5 and 10.
+`;
+}
+
 export function buildScenarioGenerationPrompt(input: {
   platform: PlatformId;
   difficulty: "easy" | "medium" | "hard";
@@ -70,7 +88,7 @@ Platform guidance:
 - ${fragments.commandGuidance}
 - ${versionGuidance}
 - Keep the scenario self-contained and repo-owned. Do not reference external authoring systems or internal-only tooling.
-- The scenario MUST declare platform="${platform}" and difficulty="${difficulty}".
+- The scenario MUST declare platform="${platform}" and difficulty="${difficulty}".${getMachineLossGuidance(platform, difficulty)}
 
 IMPORTANT — timestamps: The current date/time is ${currentDate}. Generate realistic ISO 8601 timestamps — incident reportedTime should be within the past 1-7 days, while recentEvents and alert firingTimes should be more recent (minutes to hours ago) to feel like a live incident. Upgrade history timestamps can be older. Do NOT use placeholders or obviously fake dates.
 

@@ -54,6 +54,24 @@ describe("buildScenarioGenerationPrompt", () => {
     expect(prompt).not.toContain('"nodePoolNames"');
   });
 
+  it("asks easy OpenShift scenarios for the machine loss shape the command renderer models", () => {
+    const build = (platform: "openshift" | "aks", difficulty: "easy" | "medium") =>
+      buildScenarioGenerationPrompt({
+        platform,
+        difficulty,
+        currentDate: "2026-08-03T10:00:00.000Z",
+        scenarioContext: "references",
+      });
+
+    const easy = build("openshift", "easy");
+    expect(easy).toContain("MUST be a Machine API machine loss");
+    expect(easy).toContain("MachineWithNoRunningPhase");
+    expect(easy).toContain("is in phase: Failed");
+    expect(easy).toContain("etcdMembersDown");
+    expect(build("openshift", "medium")).not.toContain("Machine API machine loss");
+    expect(build("aks", "easy")).not.toContain("Machine API machine loss");
+  });
+
   it.each(PLATFORM_IDS)("asks for %s versions inside the platform window only", (platform) => {
     const window = PLATFORM_VERSION_WINDOWS[platform];
     const prompt = buildScenarioGenerationPrompt({
