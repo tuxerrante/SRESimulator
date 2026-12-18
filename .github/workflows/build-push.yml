@@ -61,7 +61,14 @@ jobs:
             exit 0
           fi
 
-          release_tag="${semver_tags[${#semver_tags[@]}-1]}"
+          # A final tag on the same commit wins over its candidates.
+          release_tag="$(
+            printf '%s\n' "${semver_tags[@]}" | grep -v -- '-rc\.' | tail -n 1 \
+              || true
+          )"
+          if [[ -z "$release_tag" ]]; then
+            release_tag="${semver_tags[${#semver_tags[@]}-1]}"
+          fi
 
           mapfile -t all_semver_tags < <(
             git tag | \
