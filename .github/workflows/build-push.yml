@@ -46,7 +46,7 @@ jobs:
 
           mapfile -t semver_tags < <(
             git tag --points-at "$HEAD_SHA" | \
-              awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ {print}' | \
+              awk '/^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$/ {print}' | \
               sort -V
           )
 
@@ -61,7 +61,14 @@ jobs:
             exit 0
           fi
 
-          release_tag="${semver_tags[${#semver_tags[@]}-1]}"
+          # A final tag on the same commit wins over its candidates.
+          release_tag="$(
+            printf '%s\n' "${semver_tags[@]}" | grep -v -- '-rc\.' | tail -n 1 \
+              || true
+          )"
+          if [[ -z "$release_tag" ]]; then
+            release_tag="${semver_tags[${#semver_tags[@]}-1]}"
+          fi
 
           mapfile -t all_semver_tags < <(
             git tag | \
@@ -70,6 +77,7 @@ jobs:
           )
           latest_semver_tag="${all_semver_tags[${#all_semver_tags[@]}-1]}"
           is_latest=false
+          # The list above is final tags only: a candidate is never latest.
           if [[ "$release_tag" == "$latest_semver_tag" ]]; then
             is_latest=true
           fi
