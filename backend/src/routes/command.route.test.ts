@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Scenario } from "../../../shared/types/game";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetStateMutationTracking } from "../lib/openshift-state-render";
 
 const { generateAiTextMock } = vi.hoisted(() => ({
   generateAiTextMock: vi.fn(),
@@ -131,7 +130,6 @@ describe("POST /api/command", () => {
   const originalEnv: Record<string, string | undefined> = {};
 
   beforeEach(() => {
-    resetStateMutationTracking();
     originalEnv.AI_MOCK_MODE = process.env.AI_MOCK_MODE;
     originalEnv.AI_PROVIDER = process.env.AI_PROVIDER;
     originalEnv.AI_MODEL = process.env.AI_MODEL;
@@ -506,5 +504,35 @@ describe("POST /api/command", () => {
     expect(String(members.body.output)).toContain("Error: unhealthy cluster");
     expect(generateAiTextMock).not.toHaveBeenCalled();
     expect(storageMocks.releaseAiTurn).not.toHaveBeenCalled();
+  });
+
+  it("hands diagnostics to the model once the client reports a state change", async () => {
+    enableLiveAiRuntime();
+    generateAiTextMock.mockResolvedValue("NAME   PHASE\nmaster-2   Deleting");
+    const scenario = JSON.parse(
+      readFileSync(
+        join(__dirname, "../../../scenarios/openshift/easy/master-node-deleted.json"),
+        "utf8",
+      ).replace(/\{\{(?:minutesAgo|daysAgo):\d+\}\}/g, "2026-12-12T12:00:00.000Z"),
+    ) as Scenario;
+    storageMocks.sessionGet.mockResolvedValue({
+      ...(await storageMocks.sessionGet()),
+      scenarioId: scenario.id,
+      scenarioTitle: scenario.title,
+      scenarioPayload: JSON.stringify(scenario),
+    });
+
+    const res = await postJson(createApp(), "/api/command", {
+      sessionToken: "session-123",
+      command: "oc get machines -n openshift-machine-api",
+      type: "oc",
+      scenario,
+      commandHistory: [],
+      stateMutated: true,
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.mode).not.toBe("scenario-state");
+    expect(generateAiTextMock).toHaveBeenCalledTimes(1);
   });
 });

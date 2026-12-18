@@ -22,7 +22,6 @@ import { resolveAngleBracketPlaceholders } from "../lib/prompts/scenario-resourc
 import {
   failedMachineNamesOf,
   renderOpenShiftDiagnostic,
-  trackStateMutation,
 } from "../lib/openshift-state-render";
 import { isScenario } from "../lib/scenario-validation";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
@@ -42,6 +41,7 @@ import type {
   CompatibleCommandType,
   PlatformId,
 } from "../../../shared/types/platform";
+import { commandMutatesState } from "../../../shared/clusterStateMutation";
 import { stripTerminalCommandEcho } from "../../../shared/stripTerminalCommandEcho";
 
 export const commandRouter = Router();
@@ -53,6 +53,8 @@ interface CommandRequestBody {
   type: CompatibleCommandType;
   scenario: Scenario | null;
   commandHistory?: unknown;
+  /** The client saw this session run a state-changing command. */
+  stateMutated?: unknown;
 }
 
 type LooseHistoryEntry = {
@@ -167,7 +169,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     }
 
     const body = req.body as unknown as CommandRequestBody;
-    const { command, type, commandHistory } = body;
+    const { command, type, commandHistory, stateMutated } = body;
     const rawScenario = body.scenario;
     if (rawScenario != null && !isScenario(rawScenario)) {
       res.status(400).json({ error: "Invalid scenario payload" });
@@ -231,7 +233,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       session.platform === "openshift" && type === "oc"
         ? renderOpenShiftDiagnostic(commandResolved, scenario, {
             history: commandHistoryResolved,
-            stateMutated: trackStateMutation(session.token, commandResolved, commandHistoryResolved),
+            stateMutated: stateMutated === true || commandMutatesState(commandResolved),
           })
         : null;
     if (rendered) {

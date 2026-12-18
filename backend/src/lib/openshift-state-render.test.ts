@@ -7,7 +7,6 @@ import {
   kubeAge,
   matchDiagnosticCommand,
   renderOpenShiftDiagnostic,
-  trackStateMutation,
 } from "./openshift-state-render";
 
 const NOW = Date.parse("2026-12-18T12:00:00Z");
@@ -252,12 +251,10 @@ describe("renderOpenShiftDiagnostic on the master-node-deleted scenario", () => 
     },
   );
 
-  it("remembers a mutation after it leaves the client's history window", () => {
-    const key = "session-a";
-    expect(trackStateMutation(key, "oc get nodes", [])).toBe(false);
-    expect(trackStateMutation(key, `oc delete machine ${M2} -n openshift-machine-api`, [])).toBe(true);
-    expect(trackStateMutation(key, "oc get nodes", [])).toBe(true);
-    expect(trackStateMutation("session-b", "oc get nodes", [])).toBe(false);
+  it("honours the client's session-wide mutation flag beyond the history window", () => {
+    const cmd = "oc get machines -n openshift-machine-api";
+    expect(renderOpenShiftDiagnostic(cmd, easy, { nowMs: NOW, history: [], stateMutated: true })).toBeNull();
+    expect(renderOpenShiftDiagnostic(cmd, easy, { nowMs: NOW, history: [], stateMutated: false })).not.toBeNull();
   });
 });
 

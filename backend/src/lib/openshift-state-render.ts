@@ -12,6 +12,7 @@
  */
 import type { Scenario } from "../../../shared/types/game";
 import { kubernetesMinorOf } from "../../../shared/platform-versions";
+import { commandMutatesState } from "../../../shared/clusterStateMutation";
 import { completeMachineInventory, isControlPlaneMachine, machineZone } from "./mock-ai";
 
 /** Machines the scenario reports in phase Failed (alert `MachineWithNoRunningPhase`). */
@@ -82,9 +83,9 @@ const MAX_HASH_INPUT = 256;
 /** 32-bit FNV-1a, finalised: stable per name, so IDs and pod IPs never change between calls. */
 function fnv1a(text: string, seed = 0x811c9dc5): number {
   let hash = seed;
-  const bounded = text.slice(0, MAX_HASH_INPUT);
-  for (let i = 0; i < bounded.length; i++) {
-    hash ^= bounded.charCodeAt(i);
+  for (let i = 0; i < MAX_HASH_INPUT; i++) {
+    if (i >= text.length) break;
+    hash ^= text.charCodeAt(i);
     hash = Math.imul(hash, 0x01000193) >>> 0;
   }
   // murmur3 finaliser: similar names (master-0, master-1) get unrelated values.
@@ -257,33 +258,6 @@ function tokenize(command: string): string[] {
   return (command.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((token) =>
     token.replace(/^(["'])(.*)\1$/, "$2"),
   );
-}
-
-/**
- * Splits a command line on unquoted shell operators (`|`, `;`, `&`, newline).
- * Redirections and substitutions are not split but are reported by
- * `hasShellOperators`, so callers can refuse what they cannot reproduce.
- */
-function shellSegments(command: string): string[] {
-  const segments: string[] = [];
-  let current = "";
-  let quote = "";
-  for (const char of command) {
-    if (quote) {
-      if (char === quote) quote = "";
-      current += char;
-    } else if (char === '"' || char === "'") {
-      quote = char;
-      current += char;
-    } else if (char === "|" || char === ";" || char === "&" || char === "\n") {
-      segments.push(current);
-      current = "";
-    } else {
-      current += char;
-    }
-  }
-  segments.push(current);
-  return segments.map((segment) => segment.trim()).filter(Boolean);
 }
 
 /** True when the line has an unquoted pipe, list, redirection or substitution. */
@@ -733,61 +707,12 @@ function renderEtcdctl(state: ClusterState, cmd: DiagnosticCommand): RenderedCom
   };
 }
 
-const MUTATING_VERBS = new Set([
-  "delete", "patch", "edit", "apply", "replace", "scale", "create", "annotate",
-  "label", "set", "cordon", "uncordon", "drain", "taint",
-]);
-const MUTATING_ROLLOUT = new Set(["restart", "undo", "pause", "resume"]);
-
-/** True when one command line may change cluster state. */
-function commandMutatesState(command: string): boolean {
-  return shellSegments(command).some((segment) => {
-    const tokens = tokenize(segment);
-    if (tokens[0] !== "oc" && tokens[0] !== "kubectl") return false;
-    const at = verbIndex(tokens);
-    const verb = tokens[at];
-    if (verb === "adm") return MUTATING_VERBS.has(tokens[at + 1] ?? "");
-    if (verb === "rollout") return MUTATING_ROLLOUT.has(tokens[at + 1] ?? "");
-    return verb !== undefined && MUTATING_VERBS.has(verb);
-  });
-}
-
 /** True once the history holds a command that may have changed cluster state. */
 function historyMutatesState(history: readonly unknown[] | undefined): boolean {
   return (history ?? []).some((entry) => {
     const command = (entry as HistoryLike | null)?.command;
     return typeof command === "string" && commandMutatesState(command);
   });
-}
-
-// The client sends only its last 24 entries, so a mutation that scrolls out of
-// that window must be remembered here. Process-local: a restart forgets it and
-// the renderer then falls back to the history it is given.
-const MUTATED_SESSIONS_CAP = 5000;
-const mutatedSessions = new Set<string>();
-
-/**
- * Records, per session, that a command may have changed cluster state, and
- * reports whether the session has done so at any point.
- */
-export function trackStateMutation(
-  sessionKey: string,
-  command: string,
-  history: readonly unknown[] | undefined,
-): boolean {
-  if (mutatedSessions.has(sessionKey)) return true;
-  if (!commandMutatesState(command) && !historyMutatesState(history)) return false;
-  if (mutatedSessions.size >= MUTATED_SESSIONS_CAP) {
-    const oldest = mutatedSessions.values().next().value;
-    if (oldest !== undefined) mutatedSessions.delete(oldest);
-  }
-  mutatedSessions.add(sessionKey);
-  return true;
-}
-
-/** Forgets every session's mutation flag; tests reuse session tokens. */
-export function resetStateMutationTracking(): void {
-  mutatedSessions.clear();
 }
 
 /**
