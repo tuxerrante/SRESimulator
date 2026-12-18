@@ -21,7 +21,10 @@ import {
 import { resolveAngleBracketPlaceholders } from "../lib/prompts/scenario-resources";
 import {
   failedMachineNamesOf,
+  describeOpenShiftState,
   renderOpenShiftDiagnostic,
+  renderOpenShiftMutation,
+  type StateMutation,
 } from "../lib/openshift-state-render";
 import { isScenario } from "../lib/scenario-validation";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
@@ -41,7 +44,6 @@ import type {
   CompatibleCommandType,
   PlatformId,
 } from "../../../shared/types/platform";
-import { commandMutatesState } from "../../../shared/clusterStateMutation";
 import { stripTerminalCommandEcho } from "../../../shared/stripTerminalCommandEcho";
 
 export const commandRouter = Router();
@@ -55,6 +57,40 @@ interface CommandRequestBody {
   commandHistory?: unknown;
   /** The client saw this session run a state-changing command. */
   stateMutated?: unknown;
+  /** Every state-changing command of the session, with its client timestamp and whether the renderer answered it. */
+  mutations?: unknown;
+  /** The client clock when it sent this request, to align `mutations` timestamps. */
+  clientTime?: unknown;
+}
+
+const MAX_REPORTED_MUTATIONS = 50;
+const MAX_MUTATION_COMMAND_CHARS = 500;
+
+/** The reported mutations on the server clock, or undefined when the client sent none or a bad list. */
+function parseReportedMutations(
+  mutations: unknown,
+  clientTime: unknown,
+  nowMs: number,
+  resolve: (command: string) => string,
+): StateMutation[] | undefined {
+  if (!Array.isArray(mutations) || mutations.length > MAX_REPORTED_MUTATIONS) return undefined;
+  const skew = typeof clientTime === "number" && Number.isFinite(clientTime) ? nowMs - clientTime : 0;
+  const parsed: StateMutation[] = [];
+  for (const entry of mutations) {
+    if (!isRecord(entry)) return undefined;
+    const { command, at, rendered } = entry;
+    if (
+      typeof rendered !== "boolean" ||
+      typeof command !== "string" ||
+      command.length > MAX_MUTATION_COMMAND_CHARS ||
+      typeof at !== "number" ||
+      !Number.isFinite(at)
+    ) {
+      return undefined;
+    }
+    parsed.push({ command: resolve(command), at: Math.min(nowMs, at + skew), rendered });
+  }
+  return parsed;
 }
 
 type LooseHistoryEntry = {
@@ -229,12 +265,20 @@ commandRouter.post("/", async (req: Request, res: Response) => {
 
     // Key OpenShift diagnostics come from scenario state, not the model, so
     // etcd pods, members and nodes agree across commands. No AI turn is spent.
+    const nowMs = Date.now();
+    const renderOptions = {
+      history: commandHistoryResolved,
+      stateMutated: stateMutated === true,
+      // The client keeps the command as typed, with any <placeholder>.
+      mutations: parseReportedMutations(body.mutations, body.clientTime, nowMs, (reported) =>
+        resolveAngleBracketPlaceholders(reported, scenario),
+      ),
+      nowMs,
+    };
     const rendered =
       session.platform === "openshift" && type === "oc"
-        ? renderOpenShiftDiagnostic(commandResolved, scenario, {
-            history: commandHistoryResolved,
-            stateMutated: stateMutated === true || commandMutatesState(commandResolved),
-          })
+        ? (renderOpenShiftMutation(commandResolved, scenario, renderOptions) ??
+          renderOpenShiftDiagnostic(commandResolved, scenario, renderOptions))
         : null;
     if (rendered) {
       await touchSession(session);
@@ -314,7 +358,13 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       );
     }
 
-    const scenarioContext = buildScenarioContext(scenario);
+    const replayedState =
+      session.platform === "openshift" ? describeOpenShiftState(scenario, renderOptions) : null;
+    const scenarioContext =
+      buildScenarioContext(scenario) +
+      (replayedState
+        ? `\n\nCluster state as the deterministic tables show it, with the player's machine deletions applied. Keep names, phases and counts consistent with it. A change the player made through another command, listed in the command history, overrides it:\n${replayedState}`
+        : "");
     const simNow = buildSimNow(scenario?.incidentTicket?.reportedTime);
     const systemPrompt = buildCommandSystemPrompt(
       type,
