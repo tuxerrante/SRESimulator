@@ -22,6 +22,7 @@ import { resolveAngleBracketPlaceholders } from "../lib/prompts/scenario-resourc
 import {
   failedMachineNamesOf,
   renderOpenShiftDiagnostic,
+  trackStateMutation,
 } from "../lib/openshift-state-render";
 import { isScenario } from "../lib/scenario-validation";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
@@ -230,6 +231,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       session.platform === "openshift" && type === "oc"
         ? renderOpenShiftDiagnostic(commandResolved, scenario, {
             history: commandHistoryResolved,
+            stateMutated: trackStateMutation(session.token, commandResolved, commandHistoryResolved),
           })
         : null;
     if (rendered) {

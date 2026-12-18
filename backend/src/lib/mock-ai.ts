@@ -73,12 +73,18 @@ export function machineZone(name: string, region: string): number | undefined {
   return Number.isInteger(zone) && zone > 0 ? zone : undefined;
 }
 
+const MAX_INVENTORY = 24;
+
 /**
  * A scenario names only the machines its story needs. Fill in the rest of a
  * three-master, two-worker cluster under the same infra ID so `oc get` shows
  * a whole cluster.
  */
-export function completeMachineInventory(names: readonly string[], region: string): string[] {
+export function completeMachineInventory(
+  names: readonly string[],
+  region: string,
+  total?: number,
+): string[] {
   const first = names[0];
   const cut = [first.indexOf("-master-"), first.indexOf("-worker-")]
     .filter((index) => index >= 0)
@@ -93,6 +99,14 @@ export function completeMachineInventory(names: readonly string[], region: strin
   const fillers = ["6k9vq", "b2xnd"];
   for (let i = 0; workers.length < 2 && i < fillers.length; i++) {
     const name = `${infraId}-worker-${region}${i + 1}-${fillers[i]}`;
+    if (!workers.includes(name)) workers.push(name);
+  }
+  // A scenario that declares a larger cluster gets that many machines, spread
+  // over the zones, with stable suffixes.
+  const target = Math.min(total ?? 0, MAX_INVENTORY);
+  for (let i = 0; masters.length + workers.length < target; i++) {
+    const zone = (workers.length % 3) + 1;
+    const name = `${infraId}-worker-${region}${zone}-${i.toString(36).padStart(5, "w")}`;
     if (!workers.includes(name)) workers.push(name);
   }
   return [...masters.sort(), ...workers];

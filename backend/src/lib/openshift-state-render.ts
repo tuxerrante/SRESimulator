@@ -123,7 +123,7 @@ function modeledClusterState(scenario: Scenario | null, nowMs: number): ClusterS
   if (!scenario || scenario.platform !== "openshift") return null;
   const names = scenario.platformContext?.machineNames;
   if (!names?.length) return null;
-  const { alerts, region, version, upgradeHistory } = scenario.clusterContext;
+  const { alerts, region, version, upgradeHistory, nodeCount } = scenario.clusterContext;
   if (!alerts.every((alert) => MODELED_ALERTS.has(alert.name))) return null;
   const failed = new Set(failedMachineNamesOf(scenario));
   if (failed.size === 0) return null;
@@ -134,7 +134,7 @@ function modeledClusterState(scenario: Scenario | null, nowMs: number): ClusterS
   if (!kubeMinor) return null;
   const ocpPatch = Number(version.split(".")[2]) || 0;
 
-  const inventory = completeMachineInventory(names, region);
+  const inventory = completeMachineInventory(names, region, nodeCount);
   const first = inventory[0];
   const infraId = first.slice(0, first.search(/-(?:master|worker)-/));
   let masterIndex = 0;
@@ -259,6 +259,55 @@ function tokenize(command: string): string[] {
   );
 }
 
+/**
+ * Splits a command line on unquoted shell operators (`|`, `;`, `&`, newline).
+ * Redirections and substitutions are not split but are reported by
+ * `hasShellOperators`, so callers can refuse what they cannot reproduce.
+ */
+function shellSegments(command: string): string[] {
+  const segments: string[] = [];
+  let current = "";
+  let quote = "";
+  for (const char of command) {
+    if (quote) {
+      if (char === quote) quote = "";
+      current += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+    } else if (char === "|" || char === ";" || char === "&" || char === "\n") {
+      segments.push(current);
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  segments.push(current);
+  return segments.map((segment) => segment.trim()).filter(Boolean);
+}
+
+/** True when the line has an unquoted pipe, list, redirection or substitution. */
+function hasShellOperators(command: string): boolean {
+  let quote = "";
+  for (const char of command) {
+    if (quote) {
+      if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if ("|;&<>`$()\n".includes(char)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Index of the verb in `oc [global flags] <verb>`. */
+function verbIndex(tokens: string[]): number {
+  let at = 1;
+  while (tokens[at]?.startsWith("-")) at += VALUE_FLAGS[tokens[at]] ? 2 : 1;
+  return at;
+}
+
 interface ParsedArgs {
   positional: string[];
   values: Partial<Record<"namespace" | "output" | "selector" | "container", string>>;
@@ -339,11 +388,12 @@ function matchEtcdctl(remote: string[]): Pick<DiagnosticCommand, "kind" | "outpu
 
 /** Recognises the diagnostics rendered here; null for everything else. */
 export function matchDiagnosticCommand(command: string): DiagnosticCommand | null {
+  // A pipeline or compound line (`... | grep etcd`) needs a shell; only the model can answer it.
+  if (hasShellOperators(command)) return null;
   const tokens = tokenize(command.trim());
   if (tokens[0] !== "oc") return null;
   // Global flags may precede the verb: `oc -n openshift-etcd get pods`.
-  let at = 1;
-  while (tokens[at]?.startsWith("-")) at += VALUE_FLAGS[tokens[at]] ? 2 : 1;
+  const at = verbIndex(tokens);
   const verb = tokens[at];
   if (!verb) return null;
   const args = [...tokens.slice(1, at), ...tokens.slice(at + 1)];
@@ -685,19 +735,59 @@ function renderEtcdctl(state: ClusterState, cmd: DiagnosticCommand): RenderedCom
 
 const MUTATING_VERBS = new Set([
   "delete", "patch", "edit", "apply", "replace", "scale", "create", "annotate",
-  "label", "set", "rollout", "cordon", "uncordon", "drain", "taint",
+  "label", "set", "cordon", "uncordon", "drain", "taint",
 ]);
+const MUTATING_ROLLOUT = new Set(["restart", "undo", "pause", "resume"]);
 
-/** True once the player ran something that may have changed cluster state. */
+/** True when one command line may change cluster state. */
+function commandMutatesState(command: string): boolean {
+  return shellSegments(command).some((segment) => {
+    const tokens = tokenize(segment);
+    if (tokens[0] !== "oc" && tokens[0] !== "kubectl") return false;
+    const at = verbIndex(tokens);
+    const verb = tokens[at];
+    if (verb === "adm") return MUTATING_VERBS.has(tokens[at + 1] ?? "");
+    if (verb === "rollout") return MUTATING_ROLLOUT.has(tokens[at + 1] ?? "");
+    return verb !== undefined && MUTATING_VERBS.has(verb);
+  });
+}
+
+/** True once the history holds a command that may have changed cluster state. */
 function historyMutatesState(history: readonly unknown[] | undefined): boolean {
   return (history ?? []).some((entry) => {
     const command = (entry as HistoryLike | null)?.command;
-    if (typeof command !== "string") return false;
-    const tokens = tokenize(command);
-    if (tokens[0] !== "oc" && tokens[0] !== "kubectl") return false;
-    const verb = tokens[1] === "adm" ? tokens[2] : tokens[1];
-    return verb !== undefined && MUTATING_VERBS.has(verb);
+    return typeof command === "string" && commandMutatesState(command);
   });
+}
+
+// The client sends only its last 24 entries, so a mutation that scrolls out of
+// that window must be remembered here. Process-local: a restart forgets it and
+// the renderer then falls back to the history it is given.
+const MUTATED_SESSIONS_CAP = 5000;
+const mutatedSessions = new Set<string>();
+
+/**
+ * Records, per session, that a command may have changed cluster state, and
+ * reports whether the session has done so at any point.
+ */
+export function trackStateMutation(
+  sessionKey: string,
+  command: string,
+  history: readonly unknown[] | undefined,
+): boolean {
+  if (mutatedSessions.has(sessionKey)) return true;
+  if (!commandMutatesState(command) && !historyMutatesState(history)) return false;
+  if (mutatedSessions.size >= MUTATED_SESSIONS_CAP) {
+    const oldest = mutatedSessions.values().next().value;
+    if (oldest !== undefined) mutatedSessions.delete(oldest);
+  }
+  mutatedSessions.add(sessionKey);
+  return true;
+}
+
+/** Forgets every session's mutation flag; tests reuse session tokens. */
+export function resetStateMutationTracking(): void {
+  mutatedSessions.clear();
 }
 
 /**
@@ -707,13 +797,13 @@ function historyMutatesState(history: readonly unknown[] | undefined): boolean {
 export function renderOpenShiftDiagnostic(
   command: string,
   scenario: Scenario | null,
-  options: { history?: readonly unknown[]; nowMs?: number } = {},
+  options: { history?: readonly unknown[]; stateMutated?: boolean; nowMs?: number } = {},
 ): RenderedCommand | null {
   const cmd = matchDiagnosticCommand(command);
   if (!cmd) return null;
   // After a delete or patch the model's STATE CONTINUITY rule takes over;
   // these tables only know the incident's starting state.
-  if (historyMutatesState(options.history)) return null;
+  if (options.stateMutated || historyMutatesState(options.history)) return null;
   const state = modeledClusterState(scenario, options.nowMs ?? Date.now());
   if (!state) return null;
   switch (cmd.kind) {

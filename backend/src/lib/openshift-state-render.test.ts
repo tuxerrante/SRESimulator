@@ -7,6 +7,7 @@ import {
   kubeAge,
   matchDiagnosticCommand,
   renderOpenShiftDiagnostic,
+  trackStateMutation,
 } from "./openshift-state-render";
 
 const NOW = Date.parse("2026-12-18T12:00:00Z");
@@ -36,6 +37,17 @@ function out(command: string): string {
   expect(rendered, command).not.toBeNull();
   return rendered!.output;
 }
+
+describe("matchDiagnosticCommand shell lines", () => {
+  it.each([
+    "oc get pods -n openshift-etcd | grep etcd",
+    "oc get nodes; oc get machines -A",
+    "oc get nodes && oc get co",
+    "oc get nodes > nodes.txt",
+  ])("leaves %s to the model", (command) => {
+    expect(matchDiagnosticCommand(command)).toBeNull();
+  });
+});
 
 describe("matchDiagnosticCommand", () => {
   it.each([
@@ -79,6 +91,13 @@ describe("matchDiagnosticCommand", () => {
 });
 
 describe("renderOpenShiftDiagnostic on the master-node-deleted scenario", () => {
+  it("builds as many machines as the scenario declares nodes", () => {
+    const machines = out("oc get machines -n openshift-machine-api").split("\n").slice(1);
+    expect(machines).toHaveLength(easy.clusterContext.nodeCount);
+    const nodes = out("oc get nodes").split("\n").slice(1);
+    expect(nodes).toHaveLength(easy.clusterContext.nodeCount - 1);
+  });
+
   it("derives the failed machine from the alert", () => {
     expect(failedMachineNamesOf(easy)).toEqual([M2]);
   });
@@ -88,7 +107,7 @@ describe("renderOpenShiftDiagnostic on the master-node-deleted scenario", () => 
     expect(output.split("\n")[0]).toMatch(/^NAME\s+PHASE\s+TYPE\s+REGION\s+ZONE\s+AGE$/);
     expect(output).toMatch(new RegExp(`^${M2}\\s+Failed\\s+Standard_D8s_v3\\s+eastus2\\s+3\\s+90d$`, "m"));
     expect(output).toMatch(new RegExp(`^${M0}\\s+Running`, "m"));
-    expect(output.split("\n")).toHaveLength(6);
+    expect(output.split("\n")).toHaveLength(9);
   });
 
   it("shows no node for the Failed machine in -o wide", () => {
@@ -112,7 +131,7 @@ describe("renderOpenShiftDiagnostic on the master-node-deleted scenario", () => 
   it("filters nodes by role selector", () => {
     const output = out("oc get nodes -l node-role.kubernetes.io/worker");
     expect(output).not.toContain("master");
-    expect(output.split("\n")).toHaveLength(3);
+    expect(output.split("\n")).toHaveLength(6);
   });
 
   it("renders etcd static pods Running 5/5 on surviving masters only", () => {
@@ -211,6 +230,31 @@ describe("renderOpenShiftDiagnostic on the master-node-deleted scenario", () => 
     expect(render("oc get machines -n openshift-machine-api", easy, [
       { command: "oc get nodes", output: "" },
     ])).not.toBeNull();
+  });
+
+  it.each([
+    `oc -n openshift-machine-api delete machine ${M2}`,
+    `oc --namespace=openshift-machine-api delete machine ${M2}`,
+    `oc get nodes; oc delete machine ${M2} -n openshift-machine-api`,
+    "oc rollout restart deployment/x -n y",
+    "oc adm drain node-1",
+  ])("treats %s as a state change", (command) => {
+    expect(render("oc get machines -n openshift-machine-api", easy, [{ command }])).toBeNull();
+  });
+
+  it.each(["oc rollout status deployment/x", "oc rollout history deployment/x", "oc adm top nodes"])(
+    "keeps rendering after read-only %s",
+    (command) => {
+      expect(render("oc get nodes", easy, [{ command }])).not.toBeNull();
+    },
+  );
+
+  it("remembers a mutation after it leaves the client's history window", () => {
+    const key = "session-a";
+    expect(trackStateMutation(key, "oc get nodes", [])).toBe(false);
+    expect(trackStateMutation(key, `oc delete machine ${M2} -n openshift-machine-api`, [])).toBe(true);
+    expect(trackStateMutation(key, "oc get nodes", [])).toBe(true);
+    expect(trackStateMutation("session-b", "oc get nodes", [])).toBe(false);
   });
 });
 

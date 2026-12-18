@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Scenario } from "../../../shared/types/game";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetStateMutationTracking } from "../lib/openshift-state-render";
 
 const { generateAiTextMock } = vi.hoisted(() => ({
   generateAiTextMock: vi.fn(),
@@ -130,6 +131,7 @@ describe("POST /api/command", () => {
   const originalEnv: Record<string, string | undefined> = {};
 
   beforeEach(() => {
+    resetStateMutationTracking();
     originalEnv.AI_MOCK_MODE = process.env.AI_MOCK_MODE;
     originalEnv.AI_PROVIDER = process.env.AI_PROVIDER;
     originalEnv.AI_MODEL = process.env.AI_MODEL;
