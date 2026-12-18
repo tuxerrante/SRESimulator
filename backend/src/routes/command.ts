@@ -19,6 +19,10 @@ import {
   type CommandHistoryEntry,
 } from "../lib/prompts/command";
 import { resolveAngleBracketPlaceholders } from "../lib/prompts/scenario-resources";
+import {
+  failedMachineNamesOf,
+  renderOpenShiftDiagnostic,
+} from "../lib/openshift-state-render";
 import { isScenario } from "../lib/scenario-validation";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
@@ -37,6 +41,7 @@ import type {
   CompatibleCommandType,
   PlatformId,
 } from "../../../shared/types/platform";
+import { commandMutatesState } from "../../../shared/clusterStateMutation";
 import { stripTerminalCommandEcho } from "../../../shared/stripTerminalCommandEcho";
 
 export const commandRouter = Router();
@@ -48,6 +53,8 @@ interface CommandRequestBody {
   type: CompatibleCommandType;
   scenario: Scenario | null;
   commandHistory?: unknown;
+  /** The client saw this session run a state-changing command. */
+  stateMutated?: unknown;
 }
 
 type LooseHistoryEntry = {
@@ -108,14 +115,7 @@ function buildMockCommandResponse(
         clusterVersion: scenario?.clusterContext.version,
         region: scenario?.clusterContext.region,
         machineNames,
-        failedMachineNames: machineNames?.filter((name) =>
-          scenario?.clusterContext.alerts.some(
-            (alert) =>
-              alert.name === "MachineWithNoRunningPhase" &&
-              alert.message.includes(name) &&
-              /phase:?\s*Failed/i.test(alert.message),
-          ),
-        ),
+        failedMachineNames: machineNames && failedMachineNamesOf(scenario),
       }
     : undefined;
   let output = stripTerminalCommandEcho(
@@ -169,7 +169,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     }
 
     const body = req.body as unknown as CommandRequestBody;
-    const { command, type, commandHistory } = body;
+    const { command, type, commandHistory, stateMutated } = body;
     const rawScenario = body.scenario;
     if (rawScenario != null && !isScenario(rawScenario)) {
       res.status(400).json({ error: "Invalid scenario payload" });
@@ -226,6 +226,21 @@ commandRouter.post("/", async (req: Request, res: Response) => {
 
     const commandResolved = resolveAngleBracketPlaceholders(command, scenario);
     const commandHistoryResolved = resolveCommandHistoryPlaceholders(commandHistory, scenario);
+
+    // Key OpenShift diagnostics come from scenario state, not the model, so
+    // etcd pods, members and nodes agree across commands. No AI turn is spent.
+    const rendered =
+      session.platform === "openshift" && type === "oc"
+        ? renderOpenShiftDiagnostic(commandResolved, scenario, {
+            history: commandHistoryResolved,
+            stateMutated: stateMutated === true || commandMutatesState(commandResolved),
+          })
+        : null;
+    if (rendered) {
+      await touchSession(session);
+      res.json({ ...rendered, mode: "scenario-state" });
+      return;
+    }
 
     const readiness = getAiReadiness();
     if (readiness.mockMode) {

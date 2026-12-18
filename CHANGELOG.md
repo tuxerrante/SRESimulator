@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- OpenShift machine-loss scenarios no longer contradict themselves across
+  commands: `oc get machines`, `oc get nodes`, `oc get pods -n openshift-etcd`,
+  `oc get co` and `etcdctl member list` / `endpoint status` / `endpoint health`
+  through `oc rsh` or `oc exec` are now rendered from scenario state, without a
+  model call, until the player runs a state-changing command.
+
 ## [0.9.2] - 2026-12-18
 
 ### Fixed (0.9.2)

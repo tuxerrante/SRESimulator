@@ -12,6 +12,7 @@ import {
 } from "@shared/telemetry/constants";
 import type { CompatibleCommandType } from "@shared/types/platform";
 import type { TerminalEntry } from "@shared/types/terminal";
+import { commandMutatesState } from "@shared/clusterStateMutation";
 
 const MAX_COMMAND_HISTORY = 24;
 const MAX_ENTRY_OUTPUT_CHARS = 800;
@@ -103,6 +104,8 @@ export function useCommand() {
             type,
             scenario,
             commandHistory,
+            // The history above is a window; this covers the whole session.
+            stateMutated: entries.some((e) => commandMutatesState(e.command)),
           }),
         });
 

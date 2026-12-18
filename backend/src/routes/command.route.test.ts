@@ -1,4 +1,6 @@
 import express from "express";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Scenario } from "../../../shared/types/game";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -464,5 +466,73 @@ describe("POST /api/command", () => {
 
     expect(res.status).toBe(500);
     expect(res.body.error).toBe("Command simulation failed");
+  });
+  it("renders key OpenShift diagnostics from scenario state without the model", async () => {
+    enableLiveAiRuntime();
+    const scenario = JSON.parse(
+      readFileSync(
+        join(__dirname, "../../../scenarios/openshift/easy/master-node-deleted.json"),
+        "utf8",
+      ).replace(/\{\{(?:minutesAgo|daysAgo):\d+\}\}/g, "2026-12-12T12:00:00.000Z"),
+    ) as Scenario;
+    storageMocks.sessionGet.mockResolvedValue({
+      ...(await storageMocks.sessionGet()),
+      scenarioId: scenario.id,
+      scenarioTitle: scenario.title,
+      scenarioPayload: JSON.stringify(scenario),
+    });
+
+    const app = createApp();
+    const pods = await postJson(app, "/api/command", {
+      sessionToken: "session-123",
+      command: "oc get pods -n openshift-etcd -l app=etcd",
+      type: "oc",
+      scenario,
+    });
+    const members = await postJson(app, "/api/command", {
+      sessionToken: "session-123",
+      command: "oc rsh -n openshift-etcd etcd-ocp-prod-eastus2-04-x7k2p-master-0 etcdctl endpoint health --cluster",
+      type: "oc",
+      scenario,
+    });
+
+    expect(pods.status).toBe(200);
+    expect(pods.body).toMatchObject({ exitCode: 0, mode: "scenario-state" });
+    expect(String(pods.body.output)).toMatch(/^etcd-ocp-prod-eastus2-04-x7k2p-master-1\s+5\/5\s+Running/m);
+    expect(String(pods.body.output)).not.toContain("master-2");
+    expect(members.body).toMatchObject({ exitCode: 1, mode: "scenario-state" });
+    expect(String(members.body.output)).toContain("Error: unhealthy cluster");
+    expect(generateAiTextMock).not.toHaveBeenCalled();
+    expect(storageMocks.releaseAiTurn).not.toHaveBeenCalled();
+  });
+
+  it("hands diagnostics to the model once the client reports a state change", async () => {
+    enableLiveAiRuntime();
+    generateAiTextMock.mockResolvedValue("NAME   PHASE\nmaster-2   Deleting");
+    const scenario = JSON.parse(
+      readFileSync(
+        join(__dirname, "../../../scenarios/openshift/easy/master-node-deleted.json"),
+        "utf8",
+      ).replace(/\{\{(?:minutesAgo|daysAgo):\d+\}\}/g, "2026-12-12T12:00:00.000Z"),
+    ) as Scenario;
+    storageMocks.sessionGet.mockResolvedValue({
+      ...(await storageMocks.sessionGet()),
+      scenarioId: scenario.id,
+      scenarioTitle: scenario.title,
+      scenarioPayload: JSON.stringify(scenario),
+    });
+
+    const res = await postJson(createApp(), "/api/command", {
+      sessionToken: "session-123",
+      command: "oc get machines -n openshift-machine-api",
+      type: "oc",
+      scenario,
+      commandHistory: [],
+      stateMutated: true,
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.mode).not.toBe("scenario-state");
+    expect(generateAiTextMock).toHaveBeenCalledTimes(1);
   });
 });
