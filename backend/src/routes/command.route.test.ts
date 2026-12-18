@@ -535,4 +535,120 @@ describe("POST /api/command", () => {
     expect(res.body.mode).not.toBe("scenario-state");
     expect(generateAiTextMock).toHaveBeenCalledTimes(1);
   });
+
+  describe("deterministic machine deletion", () => {
+    async function openshiftEasy() {
+      enableLiveAiRuntime();
+      generateAiTextMock.mockResolvedValue("model answer");
+      const scenario = JSON.parse(
+        readFileSync(
+          join(__dirname, "../../../scenarios/openshift/easy/master-node-deleted.json"),
+          "utf8",
+        ).replace(/\{\{(?:minutesAgo|daysAgo):\d+\}\}/g, "2026-12-12T12:00:00.000Z"),
+      ) as Scenario;
+      storageMocks.sessionGet.mockResolvedValue({
+        ...(await storageMocks.sessionGet()),
+        scenarioId: scenario.id,
+        scenarioTitle: scenario.title,
+        scenarioPayload: JSON.stringify(scenario),
+      });
+      return scenario;
+    }
+    const failed = "ocp-prod-eastus2-04-x7k2p-master-2";
+    const deleteCommand = `oc delete machine ${failed} -n openshift-machine-api`;
+
+    it("answers the delete and the next read from scenario state without the model", async () => {
+      const scenario = await openshiftEasy();
+      const deleted = await postJson(createApp(), "/api/command", {
+        sessionToken: "session-123",
+        command: deleteCommand,
+        type: "oc",
+        scenario,
+        commandHistory: [],
+      });
+      expect(deleted.body.mode).toBe("scenario-state");
+      expect(deleted.body.output).toBe(`machine.machine.openshift.io "${failed}" deleted`);
+
+      const clientNow = Date.now() + 3_600_000; // a client clock an hour ahead
+      const read = await postJson(createApp(), "/api/command", {
+        sessionToken: "session-123",
+        command: "oc get machines -n openshift-machine-api",
+        type: "oc",
+        scenario,
+        commandHistory: [],
+        stateMutated: true,
+        mutations: [{ command: deleteCommand, at: clientNow - 5_000, rendered: true }],
+        clientTime: clientNow,
+      });
+      expect(read.body.mode).toBe("scenario-state");
+      expect(read.body.output).toMatch(new RegExp(`${failed}\\s+Deleting`));
+      expect(generateAiTextMock).not.toHaveBeenCalled();
+    });
+
+    it("hands the session to the model once a mutation is not modelled", async () => {
+      const scenario = await openshiftEasy();
+      const res = await postJson(createApp(), "/api/command", {
+        sessionToken: "session-123",
+        command: "oc get machines -n openshift-machine-api",
+        type: "oc",
+        scenario,
+        commandHistory: [],
+        stateMutated: true,
+        mutations: [{ command: "oc adm cordon worker-1", at: Date.now() - 1000, rendered: true }],
+        clientTime: Date.now(),
+      });
+      expect(res.body.mode).not.toBe("scenario-state");
+      expect(generateAiTextMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("replays a reported delete typed with a placeholder", async () => {
+      const scenario = await openshiftEasy();
+      const res = await postJson(createApp(), "/api/command", {
+        sessionToken: "session-123",
+        command: "oc get machines -n openshift-machine-api",
+        type: "oc",
+        scenario,
+        commandHistory: [],
+        stateMutated: true,
+        mutations: [
+          { command: "oc delete machine <machine-name> -n openshift-machine-api", at: Date.now() - 5_000, rendered: true },
+        ],
+        clientTime: Date.now(),
+      });
+      expect(res.body.mode).toBe("scenario-state");
+      expect(res.body.output).toMatch(new RegExp(`${failed}\\s+Deleting`));
+    });
+
+    it("gives the model the replayed state when it answers a command the renderer does not", async () => {
+      const scenario = await openshiftEasy();
+      await postJson(createApp(), "/api/command", {
+        sessionToken: "session-123",
+        command: "oc get machines -n openshift-machine-api -o yaml",
+        type: "oc",
+        scenario,
+        commandHistory: [],
+        stateMutated: true,
+        mutations: [{ command: deleteCommand, at: Date.now() - 100_000, rendered: true }],
+        clientTime: Date.now(),
+      });
+      expect(generateAiTextMock).toHaveBeenCalledTimes(1);
+      const system = generateAiTextMock.mock.calls[0]?.[0]?.system as string;
+      expect(system).toContain("Cluster state as the deterministic tables show it");
+      expect(system).toMatch(/Provisioned/);
+    });
+
+    it("ignores a malformed mutation list and trusts the flag", async () => {
+      const scenario = await openshiftEasy();
+      const res = await postJson(createApp(), "/api/command", {
+        sessionToken: "session-123",
+        command: "oc get machines -n openshift-machine-api",
+        type: "oc",
+        scenario,
+        commandHistory: [],
+        stateMutated: true,
+        mutations: [{ command: 42, at: "now", rendered: true }],
+      });
+      expect(res.body.mode).not.toBe("scenario-state");
+    });
+  });
 });

@@ -16,6 +16,7 @@ import { commandMutatesState } from "@shared/clusterStateMutation";
 
 const MAX_COMMAND_HISTORY = 24;
 const MAX_ENTRY_OUTPUT_CHARS = 800;
+const MAX_REPORTED_MUTATIONS = 50;
 const COMMAND_TIMEOUT_ERROR_MESSAGE =
   "Error: Command request timed out (504). Please try running the command again.";
 
@@ -90,6 +91,15 @@ export function useCommand() {
             : e.output,
           type: e.type,
         }));
+        // A rendered answer that failed (NotFound) changed nothing; for a model
+        // answer, or none, an error does not prove that, so the command stays
+        // listed and the backend hands the session to the model.
+        const mutations = entries
+          .filter(
+            (e) =>
+              commandMutatesState(e.command) && (e.exitCode === 0 || e.mode !== "scenario-state"),
+          )
+          .map((e) => ({ command: e.command, at: e.timestamp, rendered: e.mode === "scenario-state" }));
         telemetryHeaders = await buildTelemetryHeaders(activeSessionToken);
 
         const response = await fetch("/api/command", {
@@ -104,8 +114,10 @@ export function useCommand() {
             type,
             scenario,
             commandHistory,
-            // The history above is a window; this covers the whole session.
-            stateMutated: entries.some((e) => commandMutatesState(e.command)),
+            // The history above is a window; these cover the whole session.
+            stateMutated: mutations.length > 0,
+            mutations: mutations.length <= MAX_REPORTED_MUTATIONS ? mutations : undefined,
+            clientTime: Date.now(),
           }),
         });
 
@@ -150,6 +162,7 @@ export function useCommand() {
           timestamp: Date.now(),
           exitCode: typeof data.exitCode === "number" ? data.exitCode : (data.error ? 1 : 0),
           type,
+          mode: typeof data.mode === "string" ? data.mode : undefined,
         };
 
         addTerminalEntry(entry);

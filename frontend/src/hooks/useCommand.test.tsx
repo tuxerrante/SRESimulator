@@ -121,3 +121,71 @@ describe("useCommand 504 handling", () => {
     );
   });
 });
+
+describe("useCommand state-change reporting", () => {
+  beforeEach(() => {
+    useGameStore.getState().resetGame();
+    useGameStore.getState().startGame(createScenario(), "session-token");
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    useGameStore.getState().resetGame();
+  });
+
+  it("lists state-changing commands with their times and whether the backend rendered them", async () => {
+    const entry = (command: string, exitCode: number, timestamp: number, mode?: string) => ({
+      id: command + timestamp,
+      command,
+      output: "",
+      timestamp,
+      exitCode,
+      type: "oc" as const,
+      mode,
+    });
+    const add = useGameStore.getState().addTerminalEntry;
+    add(entry("oc get nodes", 0, 1000));
+    add(entry("oc delete machine a -n openshift-machine-api", 0, 2000, "scenario-state"));
+    // A rendered NotFound changed nothing.
+    add(entry("oc delete machine nope -n openshift-machine-api", 1, 2500, "scenario-state"));
+    // An error on a model answer proves nothing, so it stays listed.
+    add(entry("oc delete machine b -n openshift-machine-api", 1, 3000, "live"));
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => '{"output":"ok","exitCode":0}',
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.stateMutated).toBe(true);
+    expect(body.mutations).toEqual([
+      { command: "oc delete machine a -n openshift-machine-api", at: 2000, rendered: true },
+      { command: "oc delete machine b -n openshift-machine-api", at: 3000, rendered: false },
+    ]);
+    expect(typeof body.clientTime).toBe("number");
+  });
+
+  it("reports no mutation for a read-only session", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => '{"output":"ok","exitCode":0}',
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.stateMutated).toBe(false);
+    expect(body.mutations).toEqual([]);
+  });
+});
