@@ -19,20 +19,38 @@ const MUTATING_VERBS = new Set([
 const MUTATING_ROLLOUT = new Set(["restart", "undo", "pause", "resume"]);
 // etcdctl subcommands that write, alone or with the action that follows them.
 const ETCDCTL_WRITES = new Set(["put", "del", "defrag", "compaction", "move-leader"]);
-const ETCDCTL_WRITE_ACTIONS: Record<string, Set<string>> = {
-  member: new Set(["add", "remove", "update", "promote"]),
-  alarm: new Set(["disarm"]),
-  snapshot: new Set(["restore"]),
-  lease: new Set(["grant", "revoke"]),
-};
+const ETCDCTL_WRITE_ACTIONS = new Map([
+  ["member", new Set(["add", "remove", "update", "promote"])],
+  ["alarm", new Set(["disarm"])],
+  ["snapshot", new Set(["restore"])],
+  ["lease", new Set(["grant", "revoke"])],
+]);
+// etcdctl global flags that take a separate value.
+const ETCDCTL_VALUE_FLAGS = new Set([
+  "--endpoints", "-w", "--write-out", "--cacert", "--cert", "--key", "--user",
+  "--password", "--dial-timeout", "--command-timeout", "--keepalive-time",
+  "--keepalive-timeout", "--discovery-srv",
+]);
+
+/** The words after `etcdctl` that are not options or option values. */
+function etcdctlOperands(words: string[]): string[] {
+  const operands: string[] = [];
+  for (let at = 0; at < words.length; at++) {
+    const word = words[at];
+    if (word === "etcdctl") break;
+    if (!word.startsWith("-")) operands.push(word);
+    else if (ETCDCTL_VALUE_FLAGS.has(word)) at++;
+  }
+  return operands;
+}
 
 /** Whether a command run in a pod (`oc exec|rsh`) calls an etcdctl write, also inside `sh -c "..."`. */
 function remoteEtcdWrite(remote: string): boolean {
   const words = remote.split(/[\s"';&|]+/).filter(Boolean);
   return words.some((word, index) => {
     if (word !== "etcdctl") return false;
-    const [sub, action] = words.slice(index + 1).filter((next) => !next.startsWith("-"));
-    return ETCDCTL_WRITES.has(sub ?? "") || (ETCDCTL_WRITE_ACTIONS[sub ?? ""]?.has(action ?? "") ?? false);
+    const [sub = "", action = ""] = etcdctlOperands(words.slice(index + 1));
+    return ETCDCTL_WRITES.has(sub) || (ETCDCTL_WRITE_ACTIONS.get(sub)?.has(action) ?? false);
   });
 }
 
@@ -73,11 +91,16 @@ export function verbIndex(tokens: string[]): number {
 }
 
 export function commandMutatesState(command: string): boolean {
-  const tokens = tokenize(command.trim());
-  const verb = tokens[0] === "oc" || tokens[0] === "kubectl" ? tokens[verbIndex(tokens)] : undefined;
-  // The remote command may hold its own separators, so it is read whole.
-  if ((verb === "exec" || verb === "rsh") && remoteEtcdWrite(command)) return true;
-  return shellSegments(command).some((segment) => {
+  const segments = shellSegments(command);
+  // A remote command may hold its own separators, so it is read to the end of the line.
+  const remoteWrite = segments.some((segment) => {
+    const tokens = tokenize(segment);
+    if (tokens[0] !== "oc" && tokens[0] !== "kubectl") return false;
+    const verb = tokens[verbIndex(tokens)];
+    return (verb === "exec" || verb === "rsh") && remoteEtcdWrite(command.slice(command.indexOf(segment)));
+  });
+  if (remoteWrite) return true;
+  return segments.some((segment) => {
     const tokens = tokenize(segment);
     if (tokens[0] !== "oc" && tokens[0] !== "kubectl") return false;
     const at = verbIndex(tokens);

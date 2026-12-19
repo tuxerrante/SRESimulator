@@ -628,6 +628,16 @@ describe("commandMutatesState", () => {
     expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl --endpoints=https://10.0.0.6:2379 member remove abc`)).toBe(true);
     expect(commandMutatesState(`oc exec etcd-${M0} -n openshift-etcd -- sh -c "etcdctl member list; etcdctl defrag"`)).toBe(true);
     expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl alarm disarm`)).toBe(true);
+    expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl --endpoints https://10.0.0.6:2379 member remove abc`)).toBe(true);
+    expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl -w table member remove abc`)).toBe(true);
+    expect(commandMutatesState(`oc get nodes; oc exec -n openshift-etcd etcd-${M0} -- etcdctl member remove abc`)).toBe(true);
+  });
+
+  it("classifies odd etcdctl words without throwing", () => {
+    for (const word of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+      expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl ${word}`)).toBe(false);
+      expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl ${word} remove`)).toBe(false);
+    }
   });
 
   it("keeps etcdctl reads through oc exec or rsh read-only", () => {
