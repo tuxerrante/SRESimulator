@@ -172,6 +172,35 @@ describe("useCommand state-change reporting", () => {
     expect(typeof body.clientTime).toBe("number");
   });
 
+  it("leaves out a delete the backend refused before running it", async () => {
+    const response = (status: number, body: string) =>
+      ({ ok: status < 400, status, text: async () => body }) as Response;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response(429, '{"error":"Too many requests"}'))
+      .mockResolvedValueOnce(response(200, '{"output":"ok","exitCode":0}'));
+    vi.stubGlobal("fetch", fetchMock);
+    const DeleteHarness = () => {
+      const { executeCommand } = useCommand();
+      return (
+        <button type="button" onClick={() => void executeCommand("oc delete machine a -n openshift-machine-api", "oc")}>
+          Delete
+        </button>
+      );
+    };
+
+    render(<DeleteHarness />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(useGameStore.getState().terminalEntries.at(-1)?.mode).toBe("refused"));
+    await waitFor(() => expect(useGameStore.getState().isExecuting).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    const body = JSON.parse(fetchMock.mock.calls[1][1].body as string);
+    expect(body.mutations).toEqual([]);
+    expect(body.stateMutated).toBe(false);
+  });
+
   it("reports no mutation for a read-only session", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,

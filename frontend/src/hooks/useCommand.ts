@@ -20,6 +20,9 @@ const MAX_REPORTED_MUTATIONS = 50;
 const COMMAND_TIMEOUT_ERROR_MESSAGE =
   "Error: Command request timed out (504). Please try running the command again.";
 
+/** Statuses the command route answers before running the command, so nothing changed. */
+const REFUSED_STATUSES = new Set([400, 403, 409, 429]);
+
 function isGatewayTimeout(status: number | null, message: string): boolean {
   return status === 504 || /\b504\b|gateway timeout/i.test(message);
 }
@@ -91,13 +94,15 @@ export function useCommand() {
             : e.output,
           type: e.type,
         }));
-        // A rendered answer that failed (NotFound) changed nothing; for a model
-        // answer, or none, an error does not prove that, so the command stays
-        // listed and the backend hands the session to the model.
+        // A rendered answer that failed (NotFound) and a refused request changed
+        // nothing; for a model answer, or none, an error does not prove that, so
+        // the command stays listed and the backend hands the session to the model.
         const mutations = entries
           .filter(
             (e) =>
-              commandMutatesState(e.command) && (e.exitCode === 0 || e.mode !== "scenario-state"),
+              commandMutatesState(e.command) &&
+              e.mode !== "refused" &&
+              (e.exitCode === 0 || e.mode !== "scenario-state"),
           )
           .map((e) => ({ command: e.command, at: e.timestamp, rendered: e.mode === "scenario-state" }));
         telemetryHeaders = await buildTelemetryHeaders(activeSessionToken);
@@ -162,7 +167,11 @@ export function useCommand() {
           timestamp: Date.now(),
           exitCode: typeof data.exitCode === "number" ? data.exitCode : (data.error ? 1 : 0),
           type,
-          mode: typeof data.mode === "string" ? data.mode : undefined,
+          mode: REFUSED_STATUSES.has(response.status)
+            ? "refused"
+            : typeof data.mode === "string"
+              ? data.mode
+              : undefined,
         };
 
         addTerminalEntry(entry);

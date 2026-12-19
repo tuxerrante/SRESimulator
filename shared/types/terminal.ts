@@ -7,6 +7,9 @@ export interface TerminalEntry {
   timestamp: number;
   exitCode: number;
   type: CompatibleCommandType;
-  /** How the backend answered: `scenario-state` when it rendered the output itself. */
+  /**
+   * How the backend answered: `scenario-state` when it rendered the output
+   * itself, `refused` when it rejected the request before running the command.
+   */
   mode?: string;
 }
