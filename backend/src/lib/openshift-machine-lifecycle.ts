@@ -8,6 +8,10 @@
  * gone, and its MachineSet (workers) or the ControlPlaneMachineSet (masters)
  * creates a replacement that moves through Provisioning and Provisioned before
  * the Node joins and the Machine is Running.
+ *
+ * A healthy master is replaced first: the ControlPlaneMachineSet creates its
+ * replacement at deletion time, and the etcd operator's deletion hook keeps the
+ * old Machine and its etcd member until the replacement's member has joined.
  */
 
 export type MachinePhase = "Running" | "Failed" | "Deleting" | "Provisioning" | "Provisioned";
@@ -45,6 +49,10 @@ interface Tracked {
   /** Null for the original fleet. */
   createdAt: number | null;
   deletedAt: number | null;
+  /** When a deleted Machine is gone. */
+  goneAt: number | null;
+  /** Until when a deleted Machine keeps its etcd member: the handover for a healthy master. */
+  memberUntil: number | null;
 }
 
 /** The Machine as it looks at `at`, ignoring deletion; null before it exists. */
@@ -74,13 +82,14 @@ function materialise(tracked: Tracked, nowMs: number): MachineState[] {
     const state = lifeStateAt(tracked, nowMs);
     return state ? [state] : [];
   }
-  if (nowMs - tracked.deletedAt >= DELETING_MS) return [];
+  if (tracked.goneAt !== null && nowMs >= tracked.goneAt) return [];
   const before = lifeStateAt(tracked, tracked.deletedAt);
   if (!before) return [];
   return [
     {
       ...before,
       phase: "Deleting",
+      member: before.member && tracked.memberUntil !== null && nowMs < tracked.memberUntil,
       node: before.node ? "Ready,SchedulingDisabled" : null,
       ageMs: tracked.createdAt === null ? undefined : nowMs - tracked.createdAt,
       nodeAgeMs:
@@ -111,6 +120,24 @@ export interface MachineFleet {
    * session over instead of showing a replacement that could not happen.
    */
   unmodelled: boolean;
+  /** The etcd leader at the time asked for, replayed through every membership change. */
+  etcdLeader: string | null;
+  /** Its raft term: one more for each change of leader. */
+  raftTerm: number;
+}
+
+/** A reachable etcd voter. */
+function isVoter(machine: MachineState): boolean {
+  return machine.controlPlane && machine.member && machine.node !== null;
+}
+
+/** The member that wins an election: an original by slot, else the longest joined. */
+function electLeader(machines: readonly MachineState[]): MachineState | null {
+  return (
+    machines
+      .filter(isVoter)
+      .sort((a, b) => (b.ageMs ?? Infinity) - (a.ageMs ?? Infinity) || a.slot - b.slot)[0] ?? null
+  );
 }
 
 /**
@@ -126,7 +153,13 @@ export function applyMachineDeletions(
   naming: { infraId: string; suffix: (seed: string) => string },
 ): MachineFleet {
   let unmodelled = false;
-  const tracked: Tracked[] = fleet.map((machine) => ({ machine, createdAt: null, deletedAt: null }));
+  const tracked: Tracked[] = fleet.map((machine) => ({
+    machine,
+    createdAt: null,
+    deletedAt: null,
+    goneAt: null,
+    memberUntil: null,
+  }));
   for (const deletion of [...deletions].sort((a, b) => a.at - b.at)) {
     for (const name of deletion.names) {
       const index = tracked.findIndex(
@@ -150,17 +183,55 @@ export function applyMachineDeletions(
           );
         if (others.length < MIN_REACHABLE_VOTERS) unmodelled = true;
       }
-      tracked[index].deletedAt = deletion.at;
+      // A healthy master hands over: its replacement starts now, and it keeps
+      // its member until the replacement's has joined.
+      const handover = target !== undefined && isVoter(target);
+      const createdAt = handover ? deletion.at : deletion.at + DELETING_MS;
+      const goneAt = (handover ? createdAt + PROVISIONED_MS : deletion.at) + DELETING_MS;
+      Object.assign(tracked[index], {
+        deletedAt: deletion.at,
+        memberUntil: handover ? createdAt + PROVISIONED_MS : goneAt,
+        goneAt,
+      });
       tracked.splice(index + 1, 0, {
         machine: replacementFor(
           tracked[index].machine,
           naming.suffix(name),
           naming.infraId,
         ),
-        createdAt: deletion.at + DELETING_MS,
+        createdAt,
         deletedAt: null,
+        goneAt: null,
+        memberUntil: null,
       });
     }
   }
-  return { machines: tracked.flatMap((entry) => materialise(entry, nowMs)), unmodelled };
+
+  // Replay elections at every moment a member can join, leave or go dark, so
+  // the term only grows and a leader keeps its seat while it stays reachable.
+  const changes = tracked
+    .flatMap((entry) => [
+      entry.deletedAt,
+      entry.memberUntil,
+      entry.goneAt,
+      entry.createdAt === null ? null : entry.createdAt + PROVISIONED_MS,
+    ])
+    .filter((at): at is number => at !== null && at <= nowMs)
+    .sort((a, b) => a - b);
+  const initial = electLeader(fleet);
+  let leader = initial?.name ?? null;
+  let elections = 0;
+  for (const at of changes) {
+    const machines = tracked.flatMap((entry) => materialise(entry, at));
+    if (machines.some((machine) => machine.name === leader && isVoter(machine))) continue;
+    leader = electLeader(machines)?.name ?? null;
+    elections++;
+  }
+  const controlPlane = fleet.filter((machine) => machine.controlPlane).length;
+  return {
+    machines: tracked.flatMap((entry) => materialise(entry, nowMs)),
+    unmodelled,
+    etcdLeader: leader,
+    raftTerm: 4 + controlPlane + (initial?.slot ?? 0) + elections,
+  };
 }

@@ -55,6 +55,8 @@ interface ClusterState {
   region: string;
   infraId: string;
   machines: MachineState[];
+  etcdLeader: string | null;
+  raftTerm: number;
   /** Age of pods restarted by the last completed upgrade. */
   podAge: string;
 }
@@ -158,7 +160,7 @@ function modeledClusterState(
       slot: controlPlane ? masterSlot++ : workerSlot++,
     };
   });
-  const { machines, unmodelled } = applyMachineDeletions(fleet, deletions, nowMs, {
+  const { machines, unmodelled, etcdLeader, raftTerm } = applyMachineDeletions(fleet, deletions, nowMs, {
     infraId,
     suffix: (seed) => fnv1a(seed).toString(36).padStart(5, "0").slice(-5),
   });
@@ -173,6 +175,8 @@ function modeledClusterState(
     region,
     infraId,
     machines,
+    etcdLeader,
+    raftTerm,
     podAge: upgradedAt ? kubeAge(Date.parse(upgradedAt.timestamp), nowMs) : DEFAULT_AGE,
   };
 }
@@ -609,9 +613,12 @@ const CLUSTER_OPERATORS = [
  */
 function renderClusterOperators(state: ClusterState, cmd: DiagnosticCommand): RenderedCommand {
   const masters = state.machines.filter((machine) => machine.controlPlane);
-  // A cordoned master being deleted still has its Node and its etcd member.
+  // Counted by slot: a master handing over keeps its Node and its etcd member
+  // while its replacement provisions in the same slot.
+  const memberSlots = new Set(masters.filter((machine) => machine.member).map((machine) => machine.slot));
+  const slots = new Set(masters.map((machine) => machine.slot)).size;
   const lost = masters.filter((machine) => machine.member && machine.node === null);
-  const waiting = masters.filter((machine) => !machine.member);
+  const waiting = masters.filter((machine) => !machine.member && !memberSlots.has(machine.slot));
   const available = masters.filter((machine) => machine.member && machine.node !== null).length;
   const degradedMessage = [
     ...(lost.length ? [`${lost.map((m) => m.name).join(", ")} ${lost.length === 1 ? "is" : "are"} unhealthy`] : []),
@@ -620,7 +627,7 @@ function renderClusterOperators(state: ClusterState, cmd: DiagnosticCommand): Re
   const operators = pickByName(CLUSTER_OPERATORS.map((name) => ({ name })), cmd.names, "clusteroperators.config.openshift.io");
   if (!Array.isArray(operators)) return operators;
   const rows = operators.map(({ name }) => {
-    const degraded = name === "etcd" && available < masters.length;
+    const degraded = name === "etcd" && available < slots;
     return {
       name,
       cells: [
@@ -631,7 +638,7 @@ function renderClusterOperators(state: ClusterState, cmd: DiagnosticCommand): Re
         degraded ? "True" : "False",
         state.podAge,
         degraded
-          ? `EtcdMembersDegraded: ${available} of ${masters.length} members are available, ${degradedMessage}`
+          ? `EtcdMembersDegraded: ${available} of ${slots} members are available, ${degradedMessage}`
           : "",
       ],
       wide: [],
@@ -658,10 +665,7 @@ function renderEtcdctl(state: ClusterState, cmd: DiagnosticCommand): RenderedCom
   if (!masters.some((m) => !unreachable(m) && cmd.pod === `etcd-${m.name}`)) {
     return notFound("pods", cmd.pod ?? "");
   }
-  // A joining member never takes leadership from a reachable original one, so
-  // the leader (and the term, below) only changes when its Machine is lost.
-  const reachable = masters.filter((machine) => !unreachable(machine));
-  const leader = reachable.find((machine) => machine.ageMs === undefined) ?? reachable[0];
+  const leader = masters.find((machine) => machine.name === state.etcdLeader);
   const id = (machine: MachineState) => hex16(`etcd-member-${machine.name}`);
   const endpoint = (machine: MachineState) => `https://${machine.ip}:2379`;
   const asTable = cmd.output === "table";
@@ -687,12 +691,7 @@ function renderEtcdctl(state: ClusterState, cmd: DiagnosticCommand): RenderedCom
 
   if (cmd.kind === "etcd-endpoint-status") {
     const live = masters.filter((machine) => !unreachable(machine));
-    // Raft terms only grow: each leader change (the leader's slot moving on, or a
-    // replacement taking over once no original remains) adds one.
-    const controlPlane = state.machines.filter((machine) => machine.controlPlane).length;
-    const term = String(
-      4 + controlPlane + (leader ? leader.slot + (leader.ageMs === undefined ? 0 : controlPlane) : 0),
-    );
+    const term = String(state.raftTerm);
     const index = String(380_000_000 + (fnv1a(state.infraId) % 1_000_000));
     const rows = live.map((machine) => [
       endpoint(machine),

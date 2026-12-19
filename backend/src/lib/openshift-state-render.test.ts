@@ -542,6 +542,53 @@ describe("state after oc delete machine", () => {
     expect(leaderRow(100)).toBe(leaderRow(200));
   });
 
+  it("provisions a healthy master's replacement first and keeps its member until it joins", () => {
+    const deleteHealthy = `oc delete machine ${M0} -n openshift-machine-api`;
+    // The lost master was replaced long ago; M0 was deleted `seconds` ago.
+    const after = (command: string, seconds: number) =>
+      renderAfter(command, [mutation(DELETE_FAILED, seconds + 400), mutation(deleteHealthy, seconds)])!;
+    const machines = (seconds: number) => after("oc get machines -n openshift-machine-api", seconds);
+    const members = (seconds: number) =>
+      after(`oc rsh -n openshift-etcd etcd-${M1} etcdctl member list -w table`, seconds);
+
+    expect(machines(5)).toMatch(new RegExp(`${M0}\\s+Deleting`));
+    expect(machines(5)).toMatch(/-0\s+Provisioning/);
+    expect(members(100)).toContain(M0);
+    expect(members(100).match(/started/g)).toHaveLength(3);
+    expect(after("oc get co etcd", 100)).not.toContain("EtcdMembersDegraded");
+    // Once the replacement's member joins, M0 leaves etcd and then the fleet.
+    expect(members(125)).not.toContain(M0);
+    expect(members(125).match(/started/g)).toHaveLength(3);
+    expect(machines(125)).toMatch(new RegExp(`${M0}\\s+Deleting`));
+    expect(machines(160)).not.toContain(M0);
+  });
+
+  it("only raises the raft term through rolling replacements of every master", () => {
+    // Lost M2 deleted at t=0, then M1 at 200s and M0 at 400s.
+    const mutationsAt = (t: number) => [
+      mutation(DELETE_FAILED, t),
+      ...(t >= 200 ? [mutation(`oc delete machine ${M1} -n openshift-machine-api`, t - 200)] : []),
+      ...(t >= 400 ? [mutation(`oc delete machine ${M0} -n openshift-machine-api`, t - 400)] : []),
+    ];
+    const terms: number[] = [];
+    for (let t = 0; t <= 900; t += 25) {
+      // Ask through any machine whose etcd pod answers at that moment.
+      const names = rows(renderAfter("oc get machines -n openshift-machine-api", mutationsAt(t))).map(
+        (row) => row.split(/\s+/)[0],
+      );
+      const status = names
+        .map((name) =>
+          renderAfter(`oc rsh -n openshift-etcd etcd-${name} etcdctl endpoint status --cluster -w table`, mutationsAt(t)),
+        )
+        .find((output) => output?.includes("https://"));
+      const row = status?.split("\n").find((line) => line.startsWith("|") && line.includes("https://"));
+      if (row) terms.push(Number(row.split("|")[7]));
+    }
+    expect(terms).toHaveLength(37);
+    for (let i = 1; i < terms.length; i++) expect(terms[i]).toBeGreaterThanOrEqual(terms[i - 1]);
+    expect(terms[terms.length - 1]).toBeGreaterThan(terms[0]);
+  });
+
   it("falls back to the legacy flag when the client sends no mutation list", () => {
     expect(
       renderOpenShiftDiagnostic("oc get nodes", easy, { nowMs: NOW, stateMutated: true }),
