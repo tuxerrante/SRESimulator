@@ -18,7 +18,7 @@ const MUTATING_VERBS = new Set([
 ]);
 const MUTATING_ROLLOUT = new Set(["restart", "undo", "pause", "resume"]);
 // etcdctl subcommands that write, alone or with the action that follows them.
-const ETCDCTL_WRITES = new Set(["put", "del", "defrag", "compaction", "move-leader"]);
+const ETCDCTL_WRITES = new Set(["put", "del", "txn", "defrag", "compaction", "move-leader"]);
 const ETCDCTL_WRITE_ACTIONS = new Map([
   ["member", new Set(["add", "remove", "update", "promote"])],
   ["alarm", new Set(["disarm"])],
