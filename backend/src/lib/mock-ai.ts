@@ -386,10 +386,10 @@ function mockClusterCliOutput(
         name = token;
       }
     }
-    name ??= "machine-mock-0";
-    if (inventory && !inventory.some((machine) => machine.name === name)) {
+    if (name && inventory && !inventory.some((machine) => machine.name === name)) {
       return `Error from server (NotFound): machines.machine.openshift.io "${name}" not found`;
     }
+    name ??= "machine-mock-0";
     const phase = phaseOf(name);
     const failed = phase === "Failed";
     return [

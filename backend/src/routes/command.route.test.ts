@@ -678,6 +678,12 @@ describe("POST /api/command", () => {
       const mock = await postJson(createApp(), "/api/command", request);
       expect(mock.body.mode).toBe("mock");
       expect(mock.body.output).toBe(notFound);
+      // Without a name, describe is not a lookup of a missing Machine.
+      const unnamed = await postJson(createApp(), "/api/command", {
+        ...request,
+        command: "oc describe machine -n openshift-machine-api",
+      });
+      expect(unnamed.body.output).not.toContain("NotFound");
 
       enableLiveAiRuntime();
       process.env.AI_COMMAND_TIMEOUT_MS = "50";
