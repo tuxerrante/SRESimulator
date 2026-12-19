@@ -201,6 +201,33 @@ describe("useCommand state-change reporting", () => {
     expect(body.stateMutated).toBe(false);
   });
 
+  it("cuts a long reported command just past the backend's limit", async () => {
+    const patch = `oc patch machine a -n openshift-machine-api --type merge -p '${"x".repeat(5000)}'`;
+    useGameStore.getState().addTerminalEntry({
+      id: "long",
+      command: patch,
+      output: "",
+      timestamp: 1000,
+      exitCode: 0,
+      type: "oc",
+      mode: "live",
+    });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => '{"output":"ok","exitCode":0}',
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.mutations[0].command).toBe(patch.slice(0, 501));
+    expect(body.mutations[0].rendered).toBe(false);
+  });
+
   it("reports no mutation for a read-only session", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,

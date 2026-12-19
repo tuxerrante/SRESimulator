@@ -17,6 +17,9 @@ import { commandMutatesState } from "@shared/clusterStateMutation";
 const MAX_COMMAND_HISTORY = 24;
 const MAX_ENTRY_OUTPUT_CHARS = 800;
 const MAX_REPORTED_MUTATIONS = 50;
+// The backend treats a reported command longer than this as one it does not
+// model, so a longer one is cut to one character past it to bound the request.
+const MAX_MUTATION_COMMAND_CHARS = 500;
 const COMMAND_TIMEOUT_ERROR_MESSAGE =
   "Error: Command request timed out (504). Please try running the command again.";
 
@@ -104,7 +107,11 @@ export function useCommand() {
               e.mode !== "refused" &&
               (e.exitCode === 0 || e.mode !== "scenario-state"),
           )
-          .map((e) => ({ command: e.command, at: e.timestamp, rendered: e.mode === "scenario-state" }));
+          .map((e) => ({
+            command: e.command.slice(0, MAX_MUTATION_COMMAND_CHARS + 1),
+            at: e.timestamp,
+            rendered: e.mode === "scenario-state",
+          }));
         telemetryHeaders = await buildTelemetryHeaders(activeSessionToken);
 
         const response = await fetch("/api/command", {
