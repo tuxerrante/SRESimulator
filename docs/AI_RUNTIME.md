@@ -455,10 +455,20 @@ master, the worker name with a new suffix for a worker) is `Provisioning` for a
 minute, `Provisioned` for another minute, and then `Running` with a Node and, for
 a master, an etcd member.
 
+A healthy master is replaced first, as the ControlPlaneMachineSet does: its
+replacement starts provisioning at deletion time, and the old Machine stays
+`Deleting` with its Node cordoned and its etcd member kept until the
+replacement's member joins two minutes later; it is gone 30 seconds after that.
+`oc get co etcd` counts members per control plane slot, so the handover does
+not report etcd degraded. The etcd leader and its raft term are replayed through
+every membership change: a leader keeps its seat while it stays reachable, and
+each change of leader adds one to the term.
+
 Deleting a healthy master while etcd has fewer than three reachable members
 is not modelled (the replacement would need quorum recovery), and when the
 model answers a command the renderer does not, its prompt carries the
-Machines and Nodes after the player's deletions.
+Machines and Nodes after the player's deletions. Mock and degraded answers use
+the same replayed Machines, so they never show a deleted one.
 
 The backend keeps no session state, because it runs several replicas and the
 client sends only the last 24 history entries. The client reports every
@@ -466,7 +476,8 @@ state-changing command of the session as `mutations`
 (`{ command, at, rendered }`) with its own `clientTime`, and the backend replays
 them on the server clock. A rendered command that failed (NotFound) changed
 nothing and is left out; a command the model answered stays listed whatever its
-exit code. Any state change that is not a rendered `oc delete machine` (or a
+exit code. A reported command longer than 500 characters counts as a change the
+renderer does not model. Any state change that is not a rendered `oc delete machine` (or a
 list the client could not send, more than 50 commands) hands the rest of the
 session to the model, which keeps its own state-continuity rule and receives the
 state after the deletions that came before it.
