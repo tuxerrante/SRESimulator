@@ -51,8 +51,10 @@ interface Tracked {
   deletedAt: number | null;
   /** When a deleted Machine is gone. */
   goneAt: number | null;
-  /** Until when a deleted Machine keeps its etcd member: the handover for a healthy master. */
+  /** Until when a deleted Machine keeps its etcd member (and, for a healthy master, its Node): the handover. */
   memberUntil: number | null;
+  /** The healthy master this replacement takes over from, while that handover is pending. */
+  replaces: Tracked | null;
 }
 
 /** The Machine as it looks at `at`, ignoring deletion; null before it exists. */
@@ -90,7 +92,11 @@ function materialise(tracked: Tracked, nowMs: number): MachineState[] {
       ...before,
       phase: "Deleting",
       member: before.member && tracked.memberUntil !== null && nowMs < tracked.memberUntil,
-      node: before.node ? "Ready,SchedulingDisabled" : null,
+      // A master that handed over has left etcd and drained: its Node is gone.
+      node:
+        before.node && tracked.memberUntil !== null && nowMs < tracked.memberUntil
+          ? "Ready,SchedulingDisabled"
+          : null,
       ageMs: tracked.createdAt === null ? undefined : nowMs - tracked.createdAt,
       nodeAgeMs:
         tracked.createdAt === null || before.nodeAgeMs === undefined
@@ -159,6 +165,7 @@ export function applyMachineDeletions(
     deletedAt: null,
     goneAt: null,
     memberUntil: null,
+    replaces: null,
   }));
   for (const deletion of [...deletions].sort((a, b) => a.at - b.at)) {
     for (const name of deletion.names) {
@@ -188,21 +195,28 @@ export function applyMachineDeletions(
       const handover = target !== undefined && isVoter(target);
       const createdAt = handover ? deletion.at : deletion.at + DELETING_MS;
       const goneAt = (handover ? createdAt + PROVISIONED_MS : deletion.at) + DELETING_MS;
-      Object.assign(tracked[index], {
+      const deleted = tracked[index];
+      Object.assign(deleted, {
         deletedAt: deletion.at,
         memberUntil: handover ? createdAt + PROVISIONED_MS : goneAt,
         goneAt,
       });
+      // A replacement deleted before it joined leaves its predecessor's
+      // handover to the next replacement.
+      const pending = deleted.replaces;
+      const replaces = handover ? deleted : pending;
+      if (pending && !handover) {
+        pending.memberUntil = createdAt + PROVISIONED_MS;
+        pending.goneAt = pending.memberUntil + DELETING_MS;
+      }
+      deleted.replaces = null;
       tracked.splice(index + 1, 0, {
-        machine: replacementFor(
-          tracked[index].machine,
-          naming.suffix(name),
-          naming.infraId,
-        ),
+        machine: replacementFor(deleted.machine, naming.suffix(name), naming.infraId),
         createdAt,
         deletedAt: null,
         goneAt: null,
         memberUntil: null,
+        replaces,
       });
     }
   }

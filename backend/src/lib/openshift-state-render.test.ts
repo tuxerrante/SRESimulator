@@ -585,7 +585,31 @@ describe("state after oc delete machine", () => {
     expect(members(125)).not.toContain(M0);
     expect(members(125).match(/started/g)).toHaveLength(3);
     expect(machines(125)).toMatch(new RegExp(`${M0}\\s+Deleting`));
+    // Having left etcd it has drained: no Node, no etcd pod, no duplicate IP.
+    expect(after("oc get nodes", 125)).not.toContain(M0);
+    expect(after("oc get pods -n openshift-etcd", 125)).not.toContain(`etcd-${M0}`);
     expect(machines(160)).not.toContain(M0);
+  });
+
+  it("keeps a healthy master's member until a replacement actually joins", () => {
+    const deleteHealthy = `oc delete machine ${M0} -n openshift-machine-api`;
+    const firstReplacement = rows(
+      renderAfter("oc get machines -n openshift-machine-api", [mutation(DELETE_FAILED, 410), mutation(deleteHealthy, 10)]),
+    )
+      .map((row) => row.split(/\s+/)[0])
+      .find((name) => name.endsWith("-0") && name !== M0)!;
+    // The first replacement is deleted 10s in, before it joins.
+    const members = (seconds: number) =>
+      renderAfter(`oc rsh -n openshift-etcd etcd-${M1} etcdctl member list -w table`, [
+        mutation(DELETE_FAILED, seconds + 400),
+        mutation(deleteHealthy, seconds),
+        mutation(`oc delete machine ${firstReplacement} -n openshift-machine-api`, seconds - 10),
+      ])!;
+    // The second replacement starts at 40s and joins at 160s.
+    expect(members(125)).toContain(M0);
+    expect(members(155)).toContain(M0);
+    expect(members(165)).not.toContain(M0);
+    expect(members(165).match(/started/g)).toHaveLength(3);
   });
 
   it("only raises the raft term through rolling replacements of every master", () => {
