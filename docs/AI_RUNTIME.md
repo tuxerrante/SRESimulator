@@ -477,7 +477,9 @@ state-changing command of the session as `mutations`
 them on the server clock. A rendered command that failed (NotFound) changed
 nothing and is left out; a command the model answered stays listed whatever its
 exit code. A reported command longer than 500 characters counts as a change the
-renderer does not model. Any state change that is not a rendered `oc delete machine` (or a
+renderer does not model, an etcdctl write run through `oc exec` or `oc rsh` is a
+state change, and a request the backend refused before running it (400, 403, 409
+or 429) is not. Any state change that is not a rendered `oc delete machine` (or a
 list the client could not send, more than 50 commands) hands the rest of the
 session to the model, which keeps its own state-continuity rule and receives the
 state after the deletions that came before it.
