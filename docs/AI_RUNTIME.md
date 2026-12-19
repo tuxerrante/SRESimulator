@@ -458,7 +458,9 @@ a master, an etcd member.
 A healthy master is replaced first, as the ControlPlaneMachineSet does: its
 replacement starts provisioning at deletion time, and the old Machine stays
 `Deleting` with its Node cordoned and its etcd member kept until the
-replacement's member joins two minutes later; it is gone 30 seconds after that.
+replacement's member joins two minutes later. Then its member, Node and etcd
+pod go, and the Machine is gone 30 seconds after that. If the replacement is
+deleted before it joins, the handover waits for the next one.
 `oc get co etcd` counts members per control plane slot, so the handover does
 not report etcd degraded. The etcd leader and its raft term are replayed through
 every membership change: a leader keeps its seat while it stays reachable, and
@@ -476,7 +478,8 @@ state-changing command of the session as `mutations`
 (`{ command, at, rendered }`) with its own `clientTime`, and the backend replays
 them on the server clock. A rendered command that failed (NotFound) changed
 nothing and is left out; a command the model answered stays listed whatever its
-exit code. A reported command longer than 500 characters counts as a change the
+exit code. A reported command longer than 500 characters (the client sends at
+most 501 of them) counts as a change the
 renderer does not model, an etcdctl write run through `oc exec` or `oc rsh` is a
 state change, and a request the backend refused before running it (400, 403, 409
 or 429) is not. Any state change that is not a rendered `oc delete machine` (or a
