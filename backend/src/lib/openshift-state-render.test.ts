@@ -455,6 +455,30 @@ describe("state after oc delete machine", () => {
     ).toBeNull();
   });
 
+  it("does not model replacing a lost master when another master is lost too", () => {
+    const twoLost: Scenario = {
+      ...easy,
+      platformContext: {
+        ...easy.platformContext!,
+        machineNames: [...new Set([...(easy.platformContext?.machineNames ?? []), M1])],
+      },
+      clusterContext: {
+        ...easy.clusterContext,
+        alerts: [
+          ...easy.clusterContext.alerts,
+          {
+            ...easy.clusterContext.alerts.find((alert) => alert.name === "MachineWithNoRunningPhase")!,
+            message: `Machine ${M1} is in phase: Failed`,
+          },
+        ],
+      },
+    };
+    // The renderer models the loss itself, but a replacement could not join
+    // with one reachable voter.
+    expect(renderOpenShiftDiagnostic("oc get machines -n openshift-machine-api", twoLost, { nowMs: NOW })).not.toBeNull();
+    expect(renderOpenShiftMutation(DELETE_FAILED, twoLost, { nowMs: NOW })).toBeNull();
+  });
+
   it("keeps etcd available while a healthy master is replaced after the lost one rejoined", () => {
     const deleteHealthy = `oc delete machine ${M0} -n openshift-machine-api`;
     const mutations = [mutation(DELETE_FAILED, 400), mutation(deleteHealthy, 5)];

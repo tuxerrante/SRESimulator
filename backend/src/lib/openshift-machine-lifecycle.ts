@@ -170,7 +170,7 @@ export function applyMachineDeletions(
       );
       if (index < 0) continue;
       const [target] = materialise(tracked[index], deletion.at);
-      if (target?.controlPlane && target.node !== null) {
+      if (target?.controlPlane) {
         const others = tracked
           .flatMap((entry) => materialise(entry, deletion.at))
           .filter(
