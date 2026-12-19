@@ -883,6 +883,22 @@ export function renderOpenShiftMutation(
 }
 
 /**
+ * The modelled Machines after the session's deletions, for the mock and
+ * degraded answers, or null when the state is not modelled. Like
+ * `describeOpenShiftState`, it covers the deletions before the first change
+ * the renderer does not model.
+ */
+export function modeledMachineInventory(
+  scenario: Scenario | null,
+  options: RenderOptions = {},
+): { name: string; phase: string; node: string | null }[] | null {
+  const deletions = priorDeletions(options, true);
+  if (!deletions) return null;
+  const state = modeledClusterState(scenario, options.nowMs ?? Date.now(), deletions);
+  return state?.machines.map(({ name, phase, node }) => ({ name, phase, node })) ?? null;
+}
+
+/**
  * The Machines and Nodes the renderer models, with the session's deletions
  * applied, for the model's prompt when it answers a command the renderer does
  * not (`-o yaml`, `describe`, a pipeline): its tables and the model's agree,

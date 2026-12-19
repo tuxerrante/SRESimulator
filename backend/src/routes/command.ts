@@ -22,8 +22,10 @@ import { resolveAngleBracketPlaceholders } from "../lib/prompts/scenario-resourc
 import {
   failedMachineNamesOf,
   describeOpenShiftState,
+  modeledMachineInventory,
   renderOpenShiftDiagnostic,
   renderOpenShiftMutation,
+  type RenderOptions,
   type StateMutation,
 } from "../lib/openshift-state-render";
 import { isScenario } from "../lib/scenario-validation";
@@ -146,7 +148,13 @@ class CommandMissingOutputError extends Error {
 function buildMockCommandResponse(
   command: string,
   type: CompatibleCommandType,
-  options?: { degradedReason?: string; platform?: PlatformId; scenario?: Scenario | null },
+  options?: {
+    degradedReason?: string;
+    platform?: PlatformId;
+    scenario?: Scenario | null;
+    /** The session's replayed state, so the answer cannot show a deleted Machine. */
+    renderOptions?: RenderOptions;
+  },
 ) {
   const degradedReason = options?.degradedReason;
   const scenario = options?.scenario;
@@ -158,6 +166,10 @@ function buildMockCommandResponse(
         region: scenario?.clusterContext.region,
         machineNames,
         failedMachineNames: machineNames && failedMachineNamesOf(scenario),
+        machines:
+          options?.platform === "openshift" && options.renderOptions
+            ? (modeledMachineInventory(scenario ?? null, options.renderOptions) ?? undefined)
+            : undefined,
       }
     : undefined;
   let output = stripTerminalCommandEcho(
@@ -202,6 +214,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
   let requestScenario: Scenario | null = null;
   let requestPlatform: PlatformId | null = null;
   let requestType: CompatibleCommandType | null = null;
+  let requestRenderOptions: RenderOptions | undefined;
   // Settled in the outer `finally`: kept only once the model returned text.
   let aiTurn: ReservedAiTurn | null = null;
   try {
@@ -281,6 +294,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       ),
       nowMs,
     };
+    requestRenderOptions = renderOptions;
     const rendered =
       session.platform === "openshift" && type === "oc"
         ? (renderOpenShiftMutation(commandResolved, scenario, renderOptions) ??
@@ -296,7 +310,11 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     if (readiness.mockMode) {
       await touchSession(session);
       res.json(
-        buildMockCommandResponse(commandResolved, type, { platform: session.platform, scenario }),
+        buildMockCommandResponse(commandResolved, type, {
+          platform: session.platform,
+          scenario,
+          renderOptions,
+        }),
       );
       return;
     }
@@ -442,6 +460,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
         degradedReason,
         platform: requestPlatform ?? undefined,
         scenario: requestScenario,
+        renderOptions: requestRenderOptions,
       });
     };
 

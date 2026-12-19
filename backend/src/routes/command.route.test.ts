@@ -660,6 +660,34 @@ describe("POST /api/command", () => {
       expect(system).toMatch(/Provisioned/);
     });
 
+    it("does not resurrect a deleted Machine in mock or degraded answers", async () => {
+      const scenario = await openshiftEasy();
+      const request = {
+        sessionToken: "session-123",
+        command: `oc describe machine ${failed} -n openshift-machine-api`,
+        type: "oc",
+        scenario,
+        commandHistory: [],
+        stateMutated: true,
+        mutations: [{ command: deleteCommand, at: Date.now() - 200_000, rendered: true }],
+        clientTime: Date.now(),
+      };
+      const notFound = `Error from server (NotFound): machines.machine.openshift.io "${failed}" not found`;
+
+      process.env.AI_MOCK_MODE = "true";
+      const mock = await postJson(createApp(), "/api/command", request);
+      expect(mock.body.mode).toBe("mock");
+      expect(mock.body.output).toBe(notFound);
+
+      enableLiveAiRuntime();
+      process.env.AI_COMMAND_TIMEOUT_MS = "50";
+      generateAiTextMock.mockImplementation(() => new Promise(() => {}));
+      const degraded = await postJson(createApp(), "/api/command", request);
+      expect(degraded.body.mode).toBe("degraded");
+      expect(degraded.body.output).toContain(notFound);
+      expect(degraded.body.output).not.toContain("Phase:        Failed");
+    });
+
     it("ignores a malformed mutation list and trusts the flag", async () => {
       const scenario = await openshiftEasy();
       const res = await postJson(createApp(), "/api/command", {
