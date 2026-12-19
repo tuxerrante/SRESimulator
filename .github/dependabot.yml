@@ -5,16 +5,20 @@ version: 2
 # bun.lock. This repository keeps frontend/bun.lock and backend/bun.lock as the
 # only dependency lockfiles.
 updates:
-  # The Dependabot E2E gate claims a namespace from a fixed-size pool, so PRs
-  # beyond the pool size queue for a free slot (~20 minutes per run). Keep the
-  # number of simultaneous PRs close to the pool size by batching non-major
-  # updates, otherwise the ci-gate wait starves.
+  # Batch non-major updates to keep the number of open PRs low. vitest and its
+  # @vitest/* plugins pin each other's exact version as a peer, so they move
+  # together in one group across majors. TypeScript majors are a compiler
+  # migration and are done by hand.
   - package-ecosystem: bun
     directory: /frontend
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
     groups:
+      vitest:
+        patterns:
+          - vitest
+          - "@vitest/*"
       react-runtime:
         patterns:
           - react
@@ -30,6 +34,9 @@ updates:
       - dependency-name: eslint
         update-types:
           - version-update:semver-major
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
 
   - package-ecosystem: bun
     directory: /backend
@@ -37,6 +44,10 @@ updates:
       interval: weekly
     open-pull-requests-limit: 3
     groups:
+      vitest:
+        patterns:
+          - vitest
+          - "@vitest/*"
       backend-minor-patch:
         applies-to: version-updates
         patterns:
@@ -45,6 +56,9 @@ updates:
           - minor
           - patch
     ignore:
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
       - dependency-name: vitest
         versions:
           - 4.1.4
