@@ -2121,13 +2121,14 @@ run_e2e_image_cache_check() {
 }
 
 run_workflow_buildx_cache_order_check() {
-  local buildx_action
-
-  buildx_action="docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e"
-
-  assert_contains "$buildx_action" "$ROOT_DIR/.github/workflows/helm-integration.yml"
-  assert_contains "# v4.3.0" "$ROOT_DIR/.github/workflows/helm-integration.yml"
-  assert_contains "# v7.3.0" "$ROOT_DIR/.github/workflows/build-push.yml"
+  # The gha cache needs a buildx builder. Match any SHA pin so Dependabot
+  # bumps do not break this check; ensure-sha-pinned-actions enforces pinning.
+  # Join a folded `uses: >-` value onto its key line so only a real `uses:`
+  # entry matches, not text inside a run block.
+  awk '/^[[:space:]]+(- )?uses:[[:space:]]+>-[[:space:]]*$/ { getline v; sub(/^[[:space:]]+/, "", v); sub(/>-[[:space:]]*$/, v) } { print }' \
+    "$ROOT_DIR/.github/workflows/helm-integration.yml" |
+    grep -Eq '^[[:space:]]+(- )?uses:[[:space:]]+docker/setup-buildx-action@[0-9a-f]{40}([[:space:]]+#.*)?$' ||
+    fail "helm-integration.yml must set up buildx with a SHA-pinned action"
 
   # The trusted release publish must not consume any mutable cache that a
   # pull-request run can write. GHCR permissions are not scoped per tag, so
