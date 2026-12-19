@@ -82,13 +82,19 @@ function parseReportedMutations(
     if (
       typeof rendered !== "boolean" ||
       typeof command !== "string" ||
-      command.length > MAX_MUTATION_COMMAND_CHARS ||
       typeof at !== "number" ||
       !Number.isFinite(at)
     ) {
       return undefined;
     }
-    parsed.push({ command: resolve(command), at: Math.min(nowMs, at + skew), rendered });
+    // An oversized command is not parsed: it stands as a change the renderer
+    // does not model, so the deletions before it still replay.
+    const oversized = command.length > MAX_MUTATION_COMMAND_CHARS;
+    parsed.push({
+      command: oversized ? "" : resolve(command),
+      at: Math.min(nowMs, at + skew),
+      rendered: rendered && !oversized,
+    });
   }
   return parsed;
 }

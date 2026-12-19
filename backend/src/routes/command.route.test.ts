@@ -637,6 +637,29 @@ describe("POST /api/command", () => {
       expect(system).toMatch(/Provisioned/);
     });
 
+    it("keeps the deletions before an oversized mutation and hands the rest to the model", async () => {
+      const scenario = await openshiftEasy();
+      const patch = `oc patch machine x -n openshift-machine-api --type merge -p '${"x".repeat(600)}'`;
+      const mutations = [
+        { command: deleteCommand, at: Date.now() - 100_000, rendered: true },
+        { command: patch, at: Date.now() - 50_000, rendered: true },
+      ];
+      const read = await postJson(createApp(), "/api/command", {
+        sessionToken: "session-123",
+        command: "oc get machines -n openshift-machine-api",
+        type: "oc",
+        scenario,
+        commandHistory: [],
+        stateMutated: true,
+        mutations,
+        clientTime: Date.now(),
+      });
+      expect(read.body.mode).not.toBe("scenario-state");
+      const system = generateAiTextMock.mock.calls[0]?.[0]?.system as string;
+      expect(system).toContain("Cluster state as the deterministic tables show it");
+      expect(system).toMatch(/Provisioned/);
+    });
+
     it("ignores a malformed mutation list and trusts the flag", async () => {
       const scenario = await openshiftEasy();
       const res = await postJson(createApp(), "/api/command", {
