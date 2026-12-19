@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Scenario } from "../../../shared/types/game";
+import { commandMutatesState } from "../../../shared/clusterStateMutation";
 import {
   describeOpenShiftState,
   failedMachineNamesOf,
@@ -618,5 +619,21 @@ describe("state after oc delete machine", () => {
       renderOpenShiftDiagnostic("oc get nodes", easy, { nowMs: NOW, stateMutated: true }),
     ).toBeNull();
     expect(renderOpenShiftDiagnostic("oc get nodes", easy, { nowMs: NOW, stateMutated: false })).not.toBeNull();
+  });
+});
+
+describe("commandMutatesState", () => {
+  it("treats etcdctl writes run through oc exec or rsh as state changes", () => {
+    expect(commandMutatesState(`oc exec -n openshift-etcd etcd-${M0} -- etcdctl member remove 8e9e05c52164694d`)).toBe(true);
+    expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl --endpoints=https://10.0.0.6:2379 member remove abc`)).toBe(true);
+    expect(commandMutatesState(`oc exec etcd-${M0} -n openshift-etcd -- sh -c "etcdctl member list; etcdctl defrag"`)).toBe(true);
+    expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl alarm disarm`)).toBe(true);
+  });
+
+  it("keeps etcdctl reads through oc exec or rsh read-only", () => {
+    expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl member list -w table`)).toBe(false);
+    expect(commandMutatesState(`oc exec -n openshift-etcd etcd-${M0} -- etcdctl endpoint status --cluster -w table`)).toBe(false);
+    expect(commandMutatesState(`oc exec -n openshift-etcd etcd-${M0} -- etcdctl alarm list`)).toBe(false);
+    expect(commandMutatesState("oc get pods -n openshift-etcd")).toBe(false);
   });
 });
