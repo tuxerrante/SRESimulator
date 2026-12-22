@@ -45,4 +45,21 @@ describe("CommandBlock", () => {
 
     expect(screen.getByText("exit code: 1")).toBeDefined();
   });
+
+  it("marks a replayed answer, and only a replayed one", () => {
+    const entry: TerminalEntry = {
+      id: "3",
+      command: "oc get nodes",
+      output: "master-0   Ready",
+      timestamp: Date.now(),
+      exitCode: 0,
+      type: "oc",
+      mode: "replay",
+    };
+    const { rerender } = render(<CommandBlock entry={entry} />);
+    expect(screen.getByText("(repeated; nothing changed since)")).toBeDefined();
+
+    rerender(<CommandBlock entry={{ ...entry, mode: undefined }} />);
+    expect(screen.queryByText("(repeated; nothing changed since)")).toBeNull();
+  });
 });
