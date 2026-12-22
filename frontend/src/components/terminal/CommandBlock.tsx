@@ -26,6 +26,7 @@ export function CommandBlock({ entry }: CommandBlockProps) {
         <span className={cn("uppercase font-bold text-[10px]", TYPE_COLORS[entry.type])}>
           [{entry.type}]
         </span>
+        {entry.mode === "replay" && <span>(repeated; nothing changed since)</span>}
       </div>
       <div className="flex items-start">
         <span className="text-emerald-500 mr-2 select-none">$</span>
