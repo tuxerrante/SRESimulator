@@ -356,6 +356,41 @@ describe("useCommand repeated reads", () => {
     expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 
+  it("asks again while a recent state change can still move the cluster on its own", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(answer({ output: "Phase: Provisioning", exitCode: 0 }))
+      .mockResolvedValue(answer({ output: "Phase: Running", exitCode: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const read = "oc describe machine aro-worker-new -n openshift-machine-api";
+    const deletedAt = Date.now() - 60_000;
+    useGameStore.getState().addTerminalEntry({
+      id: "delete",
+      command: "oc delete machine aro-worker-1 -n openshift-machine-api",
+      output: "deleted",
+      timestamp: deletedAt,
+      exitCode: 0,
+      type: "oc",
+      mode: "scenario-state",
+    });
+
+    render(<CommandHarness commands={[read]} />);
+    await run(read, 2);
+    await run(read, 3);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(useGameStore.getState().terminalEntries.at(-1)?.output).toBe("Phase: Running");
+
+    // Once the deletion is older than the settle window, the read replays.
+    const later = vi.spyOn(Date, "now").mockReturnValue(deletedAt + 5 * 60_000);
+    try {
+      await run(read, 4);
+    } finally {
+      later.mockRestore();
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(useGameStore.getState().terminalEntries.at(-1)?.mode).toBe("replay");
+  });
+
   it("charges the efficiency penalty for distinct commands only, once per count", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer({ output: "ok", exitCode: 0, mode: "scenario-state" })));
     const reads = ["oc get machines -A", "oc get nodes", "oc get co", "oc get pods -A", "oc get events -A", "oc get mcp"];

@@ -41,6 +41,14 @@ function changedState(entry: TerminalEntry): boolean {
   );
 }
 
+/**
+ * How long after a state change a read may still see the cluster move on its
+ * own. Covers the machine lifecycle in backend/src/lib/openshift-machine-lifecycle.ts,
+ * whose last phase change lands at most 180 s after the latest deletion (a
+ * replacement deleted before it joined hands its predecessor's handover on).
+ */
+const STATE_SETTLE_MS = 5 * 60_000;
+
 /** `oc`/`kubectl` verbs that only read. */
 const READ_VERBS = new Set([
   "get",
@@ -92,15 +100,20 @@ function isKnownRead(command: string, type: CompatibleCommandType): boolean {
 
 /**
  * The model's earlier answer to the same read, when only known reads (or
- * refused requests) ran since: the model writes new text on every call, so a
+ * refused requests) ran since and no state change is recent enough for the
+ * cluster to still be moving: the model writes new text on every call, so a
  * repeated read would otherwise contradict the first one.
  */
 function previousModelAnswer(
   entries: readonly TerminalEntry[],
   command: string,
   type: CompatibleCommandType,
+  now: number,
 ): TerminalEntry | null {
   if (!isKnownRead(command, type)) return null;
+  if (entries.some((entry) => changedState(entry) && now - entry.timestamp < STATE_SETTLE_MS)) {
+    return null;
+  }
   for (let at = entries.length - 1; at >= 0; at--) {
     const entry = entries[at];
     if (entry.command.trim() === command && entry.type === type) {
@@ -217,7 +230,7 @@ export function useCommand() {
 
       try {
         const entries = useGameStore.getState().terminalEntries;
-        const previous = previousModelAnswer(entries, command.trim(), type);
+        const previous = previousModelAnswer(entries, command.trim(), type, Date.now());
         if (previous) {
           recordEntry({
             id: crypto.randomUUID(),
