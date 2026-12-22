@@ -23,6 +23,7 @@ export function RightPanel({ activeTab, onTabChange }: RightPanelProps) {
       <div className="flex border-b border-zinc-700 bg-zinc-900">
         <button
           onClick={() => setActiveTab("terminal")}
+          aria-pressed={activeTab === "terminal"}
           className={cn(
             "flex items-center gap-1.5 px-4 py-2 text-xs font-medium transition-colors border-b-2",
             activeTab === "terminal"
@@ -40,6 +41,7 @@ export function RightPanel({ activeTab, onTabChange }: RightPanelProps) {
         <button
           data-tour="dashboard-tab"
           onClick={() => setActiveTab("dashboard")}
+          aria-pressed={activeTab === "dashboard"}
           className={cn(
             "flex items-center gap-1.5 px-4 py-2 text-xs font-medium transition-colors border-b-2",
             activeTab === "dashboard"
@@ -53,6 +55,7 @@ export function RightPanel({ activeTab, onTabChange }: RightPanelProps) {
         <button
           data-tour="guide-tab"
           onClick={() => setActiveTab("guide")}
+          aria-pressed={activeTab === "guide"}
           className={cn(
             "flex items-center gap-1.5 px-4 py-2 text-xs font-medium transition-colors border-b-2",
             activeTab === "guide"

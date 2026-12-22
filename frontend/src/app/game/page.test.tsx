@@ -1,12 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import GamePage from "./page";
 import { useGameStore } from "@/stores/gameStore";
 import type { Scenario } from "@shared/types/game";
 
+const { executeCommand } = vi.hoisted(() => ({ executeCommand: vi.fn() }));
+
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/components/layout/GameLayout", () => ({
-  GameLayout: ({ rightPanel }: { rightPanel: React.ReactNode }) => <div>{rightPanel}</div>,
+  GameLayout: ({ chatPanel, rightPanel }: { chatPanel: React.ReactNode; rightPanel: React.ReactNode }) => (
+    <div>
+      {chatPanel}
+      {rightPanel}
+    </div>
+  ),
+}));
+vi.mock("@/components/chat/ChatPanel", () => ({
+  ChatPanel: ({ onRunCommand }: { onRunCommand: (command: string, type: "oc") => void }) => (
+    <button onClick={() => onRunCommand("oc get nodes", "oc")}>run</button>
+  ),
 }));
 vi.mock("@/components/onboarding/OnboardingTour", () => ({
   OnboardingTour: () => null,
@@ -14,7 +26,7 @@ vi.mock("@/components/onboarding/OnboardingTour", () => ({
   hasSeenOnboardingTour: () => true,
 }));
 vi.mock("@/components/guide/GuidePanel", () => ({ GuidePanel: () => null }));
-vi.mock("@/hooks/useCommand", () => ({ useCommand: () => ({ executeCommand: vi.fn() }) }));
+vi.mock("@/hooks/useCommand", () => ({ useCommand: () => ({ executeCommand }) }));
 
 const scenario = {
   id: "s",
@@ -35,13 +47,23 @@ const scenario = {
 describe("GamePage", () => {
   afterEach(() => {
     cleanup();
+    executeCommand.mockClear();
     useGameStore.getState().resetGame();
   });
 
   it("opens a new game on the Guide", () => {
     useGameStore.getState().startGame(scenario, "session-token");
     render(<GamePage />);
-    expect(screen.getByRole("button", { name: "Guide" }).className).toContain("border-purple-500");
-    expect(screen.getByRole("button", { name: "Terminal" }).className).toContain("border-transparent");
+    expect(screen.getByRole("button", { name: "Guide" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("switches to the Terminal when a command is run", () => {
+    useGameStore.getState().startGame(scenario, "session-token");
+    render(<GamePage />);
+    fireEvent.click(screen.getByRole("button", { name: "run" }));
+    expect(screen.getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Guide" }).getAttribute("aria-pressed")).toBe("false");
+    expect(executeCommand).toHaveBeenCalledWith("oc get nodes", "oc");
   });
 });
