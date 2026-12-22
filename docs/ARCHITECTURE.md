@@ -316,12 +316,33 @@ You start at **0/100** and earn points through good investigation practices.
 
 **Automatic scoring:** The system also tracks behavior directly:
 
-- Opening the Dashboard tab before running commands → safety bonus
-- Running commands without checking the dashboard → safety penalty
-- Running commands during the Reading phase → documentation penalty
-- Exceeding 5 commands → progressive efficiency penalties
-- Resolving the incident after a successful command that acts on the cluster (a state change, `oc debug`, `exec`, `rsh` or `adm`, except `adm top`) → efficiency bonus: +10 for 1-5 commands, +5 for 6-10, counted like the command-count penalty (a refused command and a repeated read cost nothing, a repeated state-changing command counts again)
-- Command rate limit: each suggested command can only be run once (button shows "Ran" after execution)
+- Opening the Dashboard tab → +5 safety, once.
+- Running the first command before opening the Dashboard → −5 safety.
+- Running commands during the Reading phase → −3 documentation, once per game.
+- Skipping more than one phase ahead → −5 documentation.
+- Command count → −2 efficiency at every third charged command past 5 (the
+  6th, 9th, 12th, …). A refused command and a repeated read are not charged;
+  a repeated state-changing command is.
+- Resolving the incident after a successful command that acts on the cluster
+  (a state change, or `oc debug`, `exec`, `rsh` or `adm` except `adm top`) →
+  +10 efficiency for 1-5 charged commands, +5 for 6-10. The count is the one
+  behind the command-count penalty (`frontend/src/lib/commandCount.ts`).
+
+### Running commands
+
+- A new game opens on the Guide tab; running a command switches to the
+  Terminal so its output shows.
+- A command block in the chat runs once: its button reads "Ran" afterwards.
+- The **Suggested commands** strip pinned under the chat header lists every
+  runnable command the Dungeon Master suggested, once each: reads first, then
+  the commands that act on the cluster, each group in the order first
+  suggested. A row shows how often the command ran and runs it again, to poll
+  a state that is still changing.
+- Repeating a read the model answered shows the same answer, marked
+  "(repeated; nothing changed since)", without a model call, as long as only
+  reads ran since and no state change happened in the last five minutes. See
+  [Deterministic OpenShift diagnostics](AI_RUNTIME.md#deterministic-openshift-diagnostics)
+  for the full rule.
 
 ### Grades
 
