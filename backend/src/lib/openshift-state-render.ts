@@ -917,10 +917,19 @@ export function describeOpenShiftState(
   options: RenderOptions = {},
 ): string | null {
   // The deletions before any the model answered: it knows the rest from the history.
-  const state = replayedState(scenario, options, true);
+  const deletions = priorDeletions(options, true);
+  const state = deletions && modeledClusterState(scenario, options.nowMs ?? Date.now(), deletions);
   if (!state) return null;
   const cmd = { names: [], noHeaders: false, allNamespaces: false };
   const machines = renderMachines(state, { kind: "machines", ...cmd }).output;
   const nodes = renderNodes(state, { kind: "nodes", ...cmd }).output;
-  return `oc get machines -n openshift-machine-api\n${machines}\n\noc get nodes\n${nodes}`;
+  // The model would otherwise invent the deletion timestamp `describe` shows.
+  const deleted = deletions.flatMap(({ names, at }) =>
+    names.map((name) => `machine ${name} deleted at ${new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z")}`),
+  );
+  return [
+    `oc get machines -n openshift-machine-api\n${machines}`,
+    `oc get nodes\n${nodes}`,
+    ...(deleted.length ? [`Deletions (deletionTimestamp):\n${deleted.join("\n")}`] : []),
+  ].join("\n\n");
 }

@@ -514,6 +514,9 @@ describe("state after oc delete machine", () => {
     expect(described).toContain("oc get machines");
     expect(described).toContain("oc get nodes");
     expect(described).toContain("Provisioning");
+    // NOW is 12:00:00Z and the delete ran 40s before it.
+    expect(described).toContain(`machine ${M2} deleted at 2026-12-18T11:59:20Z`);
+    expect(describeOpenShiftState(easy, { nowMs: NOW, mutations: [] })).not.toContain("deleted at");
   });
 
   it("leaves a delete the model answered to the model", () => {
