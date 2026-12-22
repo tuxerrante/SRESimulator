@@ -62,6 +62,22 @@ function previousModelAnswer(
   return null;
 }
 
+/**
+ * Commands that count toward the efficiency penalty. Repeating a read the
+ * player already ran is free: without `--watch`, polling Machines and Nodes
+ * until a replacement is Running means running the same read again.
+ */
+function chargedCommands(entries: readonly TerminalEntry[]): number {
+  const reads = new Set<string>();
+  let charged = 0;
+  for (const entry of entries) {
+    const key = `${entry.type} ${entry.command.trim()}`;
+    if (commandMutatesState(entry.command) || !reads.has(key)) charged++;
+    reads.add(key);
+  }
+  return charged;
+}
+
 function isGatewayTimeout(status: number | null, message: string): boolean {
   return status === 504 || /\b504\b|gateway timeout/i.test(message);
 }
@@ -125,16 +141,18 @@ export function useCommand() {
       });
 
       const recordEntry = (entry: TerminalEntry) => {
+        const before = chargedCommands(useGameStore.getState().terminalEntries);
         addTerminalEntry(entry);
 
-        // Progressive efficiency penalty for excessive commands
-        const commandCount = useGameStore.getState().commandCount;
-        if (commandCount > 5 && commandCount % 3 === 0) {
+        // Progressive efficiency penalty for excessive commands, once per
+        // charged command, so the same count is never penalized twice.
+        const charged = chargedCommands(useGameStore.getState().terminalEntries);
+        if (charged > before && charged > 5 && charged % 3 === 0) {
           addScoringEvent({
             type: "penalty",
             dimension: "efficiency",
             points: 2,
-            reason: `High command count (${commandCount} total)`,
+            reason: `High command count (${charged} distinct commands)`,
             timestamp: Date.now(),
           });
         }

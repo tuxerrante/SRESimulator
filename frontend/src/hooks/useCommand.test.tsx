@@ -316,6 +316,24 @@ describe("useCommand repeated reads", () => {
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
+  it("charges the efficiency penalty for distinct commands only, once per count", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer({ output: "ok", exitCode: 0, mode: "scenario-state" })));
+    const reads = ["oc get machines -A", "oc get nodes", "oc get co", "oc get pods -A", "oc get events -A", "oc get mcp"];
+
+    render(<CommandHarness commands={reads} />);
+    let entries = 0;
+    for (const read of reads.slice(0, 5)) await run(read, ++entries);
+    // Polling the same read is free.
+    for (let poll = 0; poll < 4; poll++) await run(reads[0], ++entries);
+    await run(reads[5], ++entries);
+
+    const penalties = useGameStore
+      .getState()
+      .scoringEvents.filter((event) => event.reason.startsWith("High command count"));
+    expect(penalties.map((event) => event.reason)).toEqual(["High command count (6 distinct commands)"]);
+    expect(useGameStore.getState().commandCount).toBe(10);
+  });
+
   it("asks again when the earlier answer was rendered, degraded or failed", async () => {
     const read = "oc get nodes";
     const fetchMock = vi

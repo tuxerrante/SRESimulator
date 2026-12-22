@@ -491,7 +491,9 @@ A read the model answered is not sent again: when the player repeats the same
 command and nothing has changed state since, the client shows the model's
 earlier answer (`mode: "replay"`) without a request, so a repeated read cannot
 contradict the first one and spends no AI turn. Rendered, mock, degraded and
-failed answers are always requested again.
+failed answers are always requested again. Repeating a read is also free for scoring:
+the efficiency penalty counts distinct commands, so polling Machines and Nodes
+until a replacement is Running costs nothing.
 
 ### Fallback behavior
 
