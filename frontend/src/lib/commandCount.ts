@@ -69,3 +69,17 @@ export function chargedCommands(entries: readonly TerminalEntry[]): number {
   }
   return charged;
 }
+
+// Fixes often run through a node shell or an admin verb, which the mutation
+// report does not track; `oc adm top` only reads.
+const ACTION_VERB = /^\s*(?:oc|kubectl)\s(?:.*\s)?(?:debug|exec|rsh|adm)\s/;
+const ADM_TOP = /^\s*(?:oc|kubectl)\s(?:.*\s)?adm\s+top\b/;
+
+/**
+ * Whether a command acts on the cluster: one that changes state, or one run
+ * through a node shell or an admin verb. Narrower than "not a known read",
+ * which also takes in watches, redirects and unknown verbs.
+ */
+export function actsOnCluster(command: string): boolean {
+  return commandMutatesState(command) || (ACTION_VERB.test(command) && !ADM_TOP.test(command));
+}

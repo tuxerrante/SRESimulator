@@ -30,6 +30,9 @@ describe("resolutionEfficiencyBonus", () => {
 
   it("gives nothing without a successful state-changing command", () => {
     expect(resolutionEfficiencyBonus(entries("oc get machines -A", "oc whoami"))).toBeNull();
+    for (const notAFix of ["oc get machines -w", "oc adm top nodes", "oc status", "oc gte pods"]) {
+      expect(resolutionEfficiencyBonus(entries(notAFix))).toBeNull();
+    }
     const [failed] = entries(FIX);
     expect(resolutionEfficiencyBonus([{ ...failed, exitCode: 1 }])).toBeNull();
     expect(resolutionEfficiencyBonus([{ ...failed, mode: "refused" }])).toBeNull();

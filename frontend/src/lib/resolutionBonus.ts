@@ -1,16 +1,16 @@
 import type { ScoringEvent } from "@shared/types/scoring";
 import type { TerminalEntry } from "@shared/types/terminal";
-import { chargedCommands, isKnownRead } from "@/lib/commandCount";
+import { actsOnCluster, chargedCommands } from "@/lib/commandCount";
 
 /**
  * The efficiency bonus for resolving the incident with few commands: the
  * mentor scores single turns, so nothing else rewards a short path. The
- * terminal must back the resolution with a command that ran, succeeded and is
- * not a known read. It counts commands the way the efficiency penalty does.
+ * terminal must back the resolution with a command that ran, succeeded and
+ * acts on the cluster. It counts commands the way the efficiency penalty does.
  */
 export function resolutionEfficiencyBonus(entries: readonly TerminalEntry[]): ScoringEvent | null {
   const fixed = entries.some(
-    (entry) => entry.mode !== "refused" && entry.exitCode === 0 && !isKnownRead(entry.command, entry.type),
+    (entry) => entry.mode !== "refused" && entry.exitCode === 0 && actsOnCluster(entry.command),
   );
   if (!fixed) return null;
   const count = chargedCommands(entries);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chargedCommands, isKnownRead } from "./commandCount";
+import { actsOnCluster, chargedCommands, isKnownRead } from "./commandCount";
 import type { TerminalEntry } from "@shared/types/terminal";
 
 const entry = (command: string, mode?: TerminalEntry["mode"]): TerminalEntry => ({
@@ -27,5 +27,15 @@ describe("isKnownRead", () => {
     expect(isKnownRead("oc get machines -w", "oc")).toBe(false);
     expect(isKnownRead("oc debug node/m-0 -- chroot /host etcdctl endpoint health", "oc")).toBe(false);
     expect(isKnownRead("ClusterAuditLogs | take 10", "kql")).toBe(true);
+  });
+});
+
+describe("actsOnCluster", () => {
+  it("takes state changes, node shells and admin verbs, not watches or adm top", () => {
+    expect(actsOnCluster("oc delete machine m-2 -n openshift-machine-api")).toBe(true);
+    expect(actsOnCluster("oc debug node/m-0 -- chroot /host chmod 644 /etc/kubernetes/kubelet.conf")).toBe(true);
+    expect(actsOnCluster("oc adm certificate approve csr-abc")).toBe(true);
+    expect(actsOnCluster("oc adm top nodes")).toBe(false);
+    expect(actsOnCluster("oc get machines -w")).toBe(false);
   });
 });
