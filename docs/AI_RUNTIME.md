@@ -477,6 +477,10 @@ later rendered deletion reaches the model through the command history alone,
 without its time. Mock and degraded answers use the same replayed Machines,
 so they never show a deleted one.
 
+A model answer never shows a time after the server clock: the prompt asks for
+the present to the second, and the route moves any ISO 8601 UTC timestamp
+later than now back to now before returning the answer.
+
 The backend keeps no session state, because it runs several replicas and the
 client sends only the last 24 history entries. The client reports every
 state-changing command of the session as `mutations`

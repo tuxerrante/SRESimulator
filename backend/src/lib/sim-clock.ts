@@ -21,3 +21,19 @@ export function utcDaysAgo(minDays = 1, maxDays = 7): string {
   const days = lo + Math.floor(Math.random() * (hi - lo + 1));
   return new Date(Date.now() - days * 86_400_000).toISOString();
 }
+
+const ISO_TIMESTAMP = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g;
+
+/**
+ * Model-written output with every ISO 8601 UTC timestamp later than `nowMs`
+ * moved back to `nowMs`, written at the precision the model used: the model is
+ * asked for past timestamps only, and a time after the terminal's own clock
+ * would contradict it.
+ */
+export function clampFutureTimestamps(output: string, nowMs: number): string {
+  return output.replace(ISO_TIMESTAMP, (stamp) => {
+    if (Date.parse(stamp) <= nowMs) return stamp;
+    const iso = new Date(nowMs).toISOString();
+    return stamp.includes(".") ? iso : `${iso.slice(0, 19)}Z`;
+  });
+}
