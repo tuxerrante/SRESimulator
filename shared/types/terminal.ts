@@ -9,7 +9,8 @@ export interface TerminalEntry {
   type: CompatibleCommandType;
   /**
    * How the backend answered: `scenario-state` when it rendered the output
-   * itself, `refused` when it rejected the request before running the command.
+   * itself, `refused` when it rejected the request before running the command,
+   * `replay` when the client repeated the model's earlier answer to the same read.
    */
   mode?: string;
 }

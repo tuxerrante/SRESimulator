@@ -26,6 +26,42 @@ const COMMAND_TIMEOUT_ERROR_MESSAGE =
 /** Statuses the command route answers before running the command, so nothing changed. */
 const REFUSED_STATUSES = new Set([400, 403, 409, 429]);
 
+/**
+ * Whether an entry may have changed cluster state. A rendered answer that failed
+ * (NotFound) and a refused request changed nothing; for a model answer, or none,
+ * an error does not prove that, so the command counts and the backend hands the
+ * session to the model.
+ */
+function changedState(entry: TerminalEntry): boolean {
+  return (
+    commandMutatesState(entry.command) &&
+    entry.mode !== "refused" &&
+    (entry.exitCode === 0 || entry.mode !== "scenario-state")
+  );
+}
+
+/**
+ * The model's earlier answer to the same read, when nothing has changed state
+ * since: the model writes new text on every call, so a repeated read would
+ * otherwise contradict the first one.
+ */
+function previousModelAnswer(
+  entries: readonly TerminalEntry[],
+  command: string,
+  type: CompatibleCommandType,
+): TerminalEntry | null {
+  if (commandMutatesState(command)) return null;
+  for (let at = entries.length - 1; at >= 0; at--) {
+    const entry = entries[at];
+    if (entry.command.trim() === command && entry.type === type) {
+      const modelAnswer = entry.mode === undefined || entry.mode === "replay";
+      return modelAnswer && entry.exitCode === 0 ? entry : null;
+    }
+    if (changedState(entry)) return null;
+  }
+  return null;
+}
+
 function isGatewayTimeout(status: number | null, message: string): boolean {
   return status === 504 || /\b504\b|gateway timeout/i.test(message);
 }
@@ -88,8 +124,39 @@ export function useCommand() {
         gameSessionRef: telemetryHeaders[GAME_SESSION_REF_HEADER],
       });
 
+      const recordEntry = (entry: TerminalEntry) => {
+        addTerminalEntry(entry);
+
+        // Progressive efficiency penalty for excessive commands
+        const commandCount = useGameStore.getState().commandCount;
+        if (commandCount > 5 && commandCount % 3 === 0) {
+          addScoringEvent({
+            type: "penalty",
+            dimension: "efficiency",
+            points: 2,
+            reason: `High command count (${commandCount} total)`,
+            timestamp: Date.now(),
+          });
+        }
+
+        recalculateScore();
+      };
+
       try {
         const entries = useGameStore.getState().terminalEntries;
+        const previous = previousModelAnswer(entries, command.trim(), type);
+        if (previous) {
+          recordEntry({
+            id: crypto.randomUUID(),
+            command,
+            output: previous.output,
+            timestamp: Date.now(),
+            exitCode: 0,
+            type,
+            mode: "replay",
+          });
+          return;
+        }
         const commandHistory = entries.slice(-MAX_COMMAND_HISTORY).map((e) => ({
           command: e.command,
           output: e.output.length > MAX_ENTRY_OUTPUT_CHARS
@@ -97,16 +164,8 @@ export function useCommand() {
             : e.output,
           type: e.type,
         }));
-        // A rendered answer that failed (NotFound) and a refused request changed
-        // nothing; for a model answer, or none, an error does not prove that, so
-        // the command stays listed and the backend hands the session to the model.
         const mutations = entries
-          .filter(
-            (e) =>
-              commandMutatesState(e.command) &&
-              e.mode !== "refused" &&
-              (e.exitCode === 0 || e.mode !== "scenario-state"),
-          )
+          .filter(changedState)
           .map((e) => ({
             command: e.command.slice(0, MAX_MUTATION_COMMAND_CHARS + 1),
             at: e.timestamp,
@@ -181,21 +240,7 @@ export function useCommand() {
               : undefined,
         };
 
-        addTerminalEntry(entry);
-
-        // Progressive efficiency penalty for excessive commands
-        const commandCount = useGameStore.getState().commandCount;
-        if (commandCount > 5 && commandCount % 3 === 0) {
-          addScoringEvent({
-            type: "penalty",
-            dimension: "efficiency",
-            points: 2,
-            reason: `High command count (${commandCount} total)`,
-            timestamp: Date.now(),
-          });
-        }
-
-        recalculateScore();
+        recordEntry(entry);
 
         // The session has spent its AI turns: the output above is the
         // backend's closing message, and the game ends as on [RESOLVED].

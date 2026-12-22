@@ -245,3 +245,90 @@ describe("useCommand state-change reporting", () => {
     expect(body.mutations).toEqual([]);
   });
 });
+
+describe("useCommand repeated reads", () => {
+  beforeEach(() => {
+    useGameStore.getState().resetGame();
+    useGameStore.getState().startGame(createScenario(), "session-token");
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    useGameStore.getState().resetGame();
+  });
+
+  const answer = (body: Record<string, unknown>) =>
+    ({ ok: true, status: 200, text: async () => JSON.stringify(body) }) as Response;
+
+  function CommandHarness({ commands }: { commands: string[] }) {
+    const { executeCommand } = useCommand();
+    return (
+      <>
+        {commands.map((command) => (
+          <button key={command} type="button" onClick={() => void executeCommand(command, "oc")}>
+            {command}
+          </button>
+        ))}
+      </>
+    );
+  }
+
+  async function run(command: string, entries: number) {
+    fireEvent.click(screen.getByRole("button", { name: command }));
+    await waitFor(() => expect(useGameStore.getState().terminalEntries.length).toBe(entries));
+    await waitFor(() => expect(useGameStore.getState().isExecuting).toBe(false));
+  }
+
+  it("repeats the model's answer to the same read without asking again", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(answer({ output: "first answer", exitCode: 0 }))
+      .mockResolvedValue(answer({ output: "different answer", exitCode: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const read = "oc get events -n openshift-machine-api";
+
+    render(<CommandHarness commands={[read]} />);
+    await run(read, 1);
+    await run(read, 2);
+    await run(read, 3);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const entries = useGameStore.getState().terminalEntries;
+    expect(entries.map((entry) => entry.output)).toEqual(["first answer", "first answer", "first answer"]);
+    expect(entries.map((entry) => entry.mode)).toEqual([undefined, "replay", "replay"]);
+    expect(useGameStore.getState().commandCount).toBe(3);
+  });
+
+  it("asks again after a state change and never repeats a state-changing command", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(answer({ output: "ok", exitCode: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const read = "oc get machines -A";
+    const change = "oc delete pod web-1 -n app";
+
+    render(<CommandHarness commands={[read, change]} />);
+    await run(read, 1);
+    await run(change, 2);
+    await run(read, 3);
+    await run(change, 4);
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("asks again when the earlier answer was rendered, degraded or failed", async () => {
+    const read = "oc get nodes";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(answer({ output: "rendered", exitCode: 0, mode: "scenario-state" }))
+      .mockResolvedValueOnce(answer({ output: "fallback", exitCode: 0, mode: "degraded" }))
+      .mockResolvedValueOnce({ ok: false, status: 502, text: async () => "bad gateway" } as Response)
+      .mockResolvedValue(answer({ output: "model", exitCode: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CommandHarness commands={[read]} />);
+    for (let entries = 1; entries <= 4; entries++) await run(read, entries);
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+});

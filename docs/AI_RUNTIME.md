@@ -487,6 +487,12 @@ list the client could not send, more than 50 commands) hands the rest of the
 session to the model, which keeps its own state-continuity rule and receives the
 state after the deletions that came before it.
 
+A read the model answered is not sent again: when the player repeats the same
+command and nothing has changed state since, the client shows the model's
+earlier answer (`mode: "replay"`) without a request, so a repeated read cannot
+contradict the first one and spends no AI turn. Rendered, mock, degraded and
+failed answers are always requested again.
+
 ### Fallback behavior
 
 If Azure OpenAI returns empty text (e.g. reasoning tokens consumed the
