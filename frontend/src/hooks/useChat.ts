@@ -253,18 +253,15 @@ export function useChat() {
         if (toolFeedback) setLastAssistantFeedback(toolFeedback);
         if (turn.phase) setPhase(turn.phase);
 
-        for (const event of turn.events) {
+        const bonus = turn.resolved
+          ? resolutionEfficiencyBonus(useGameStore.getState().terminalEntries)
+          : null;
+        const events = bonus ? [...turn.events, bonus] : turn.events;
+        for (const event of events) {
           addScoringEvent(event);
         }
-        if (turn.events.length > 0) recalculateScore();
+        if (events.length > 0) recalculateScore();
 
-        if (turn.resolved) {
-          const bonus = resolutionEfficiencyBonus(useGameStore.getState().terminalEntries);
-          if (bonus) {
-            addScoringEvent(bonus);
-            recalculateScore();
-          }
-        }
         if (sessionLimitReached || turn.resolved) endGame();
         setRetryMessage(null);
       } catch (error) {
