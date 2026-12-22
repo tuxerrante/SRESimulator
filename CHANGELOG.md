@@ -23,11 +23,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Generated easy OpenShift scenarios are machine-loss incidents with the
   shape the renderer models, so generated games reach it.
 - A collapsible "Suggested commands" list under the chat header gathers every
-  runnable command the Dungeon Master suggested, newest first and once each,
+  runnable command the Dungeon Master suggested, once each: reads first, then
+  the commands that act on the cluster, each in the order first suggested,
   with Copy, Run and how often it ran; a command can be run again.
 - Efficiency can be earned: the mentor's score examples include an efficiency
-  bonus, and resolving the incident after a fix that ran in the terminal earns
-  +10 efficiency for 1-5 distinct commands, +5 for 6-10.
+  bonus, and resolving the incident after a command that acted on the cluster
+  earns +10 efficiency for 1-5 charged commands, +5 for 6-10, counted the same
+  way as the command-count penalty.
 
 ### Changed (0.10.0)
 
@@ -51,6 +53,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   delete: the model's prompt carries each deletion's time.
 - A new game opens on the Guide, and running a command from the chat switches
   to the Terminal.
+- A model-answered command no longer shows a time after the terminal's clock:
+  the prompt asks for the present to the second, and a timestamp up to an hour
+  ahead is moved back to now (a certificate's notAfter stays).
 
 ## [0.9.2] - 2026-12-18
 
