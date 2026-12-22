@@ -10,6 +10,7 @@ import {
   type CompatibleCommandType,
   type PlatformId,
 } from "@shared/types/platform";
+import { isCommandType } from "@shared/commandBlocks";
 
 interface CodeBlockProps {
   code: string;
@@ -26,13 +27,6 @@ const LANGUAGE_LABELS: Record<string, string> = {
   bash: "Bash",
 };
 
-const COMMAND_TYPES: readonly CompatibleCommandType[] = [
-  "oc",
-  "kubectl",
-  "kql",
-  "geneva",
-];
-
 export function CodeBlock({
   code,
   language,
@@ -42,9 +36,7 @@ export function CodeBlock({
   const [copied, setCopied] = useState(false);
   const [hasRun, setHasRun] = useState(false);
   const isExecuting = useGameStore((s) => s.isExecuting);
-  const commandType = COMMAND_TYPES.includes(language as CompatibleCommandType)
-    ? (language as CompatibleCommandType)
-    : null;
+  const commandType = isCommandType(language) ? language : null;
   const isPlatformCompatible =
     commandType !== null &&
     platform !== undefined &&

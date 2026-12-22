@@ -1,0 +1,70 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { SuggestedCommands } from "./SuggestedCommands";
+import { useGameStore } from "@/stores/gameStore";
+import type { Scenario } from "@shared/types/game";
+
+const scenario = {
+  id: "s",
+  platform: "openshift",
+  title: "Machine loss",
+  difficulty: "easy",
+  description: "",
+  incidentTicket: {
+    id: "i", severity: "Sev2", title: "t", description: "", customerImpact: "",
+    reportedTime: "2026-12-22T10:00:00Z", clusterName: "c", region: "eastus",
+  },
+  clusterContext: {
+    name: "c", version: "4.21.0", region: "eastus", nodeCount: 6, status: "degraded",
+    recentEvents: [], alerts: [], upgradeHistory: [],
+  },
+} as Scenario;
+
+const reply = (id: string, content: string) =>
+  useGameStore.getState().addMessage({ id, role: "assistant", content, timestamp: 0 });
+
+describe("SuggestedCommands", () => {
+  beforeEach(() => {
+    useGameStore.getState().startGame(scenario, "session-token");
+  });
+
+  afterEach(() => {
+    cleanup();
+    useGameStore.getState().resetGame();
+  });
+
+  it("renders nothing before the Dungeon Master suggests a command", () => {
+    const { container } = render(<SuggestedCommands onRunCommand={vi.fn()} />);
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("lists each runnable suggestion once, newest first, and runs it again", () => {
+    reply("1", "Check:\n```oc\noc get machines -n openshift-machine-api\n```");
+    reply("2", "Then:\n```oc\noc get nodes\n```\nNot here:\n```kubectl\nkubectl get nodes\n```");
+    reply("3", "Again:\n```oc\noc get machines -n openshift-machine-api\n```");
+    useGameStore.getState().addTerminalEntry({
+      id: "e", command: "oc get nodes", output: "", timestamp: 0, exitCode: 0, type: "oc",
+    });
+    const onRun = vi.fn();
+
+    render(<SuggestedCommands onRunCommand={onRun} />);
+
+    expect(screen.getByRole("button", { name: "Suggested commands (2)" })).toBeTruthy();
+    const rows = screen.getAllByRole("listitem");
+    expect(rows.map((row) => within(row).getByTitle(/^oc get/).textContent)).toEqual([
+      "oc get machines -n openshift-machine-api",
+      "oc get nodes",
+    ]);
+    expect(within(rows[1]).getByText("ran ×1")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Run oc get nodes" }));
+    expect(onRun).toHaveBeenCalledWith("oc get nodes", "oc");
+  });
+
+  it("collapses", () => {
+    reply("1", "```oc\noc get co\n```");
+    render(<SuggestedCommands onRunCommand={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Suggested commands (1)" }));
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  });
+});

@@ -6,6 +6,7 @@ import {
   parseTurnFeedbackArguments,
   resolveTurnFeedback,
 } from "../../../shared/types/turn-feedback";
+import { extractCommandBlocks } from "../../../shared/commandBlocks";
 
 /**
  * Best-effort retained state extracted during history compaction.
@@ -54,18 +55,11 @@ export function estimateMessagesTokens(messages: AiTextMessage[]): number {
   return total;
 }
 
-const CMD_PATTERN = /```(?:oc|kubectl|kql|geneva)\n([\s\S]*?)```/g;
-
 function extractCommandsFromContent(content: string, cmdSet: Set<string>): void {
-  let cmdMatch;
-  while ((cmdMatch = CMD_PATTERN.exec(content)) !== null) {
-    const cmd = cmdMatch[1].trim();
-    if (cmd) {
-      cmdSet.delete(cmd);
-      cmdSet.add(cmd);
-    }
+  for (const { command } of extractCommandBlocks(content)) {
+    cmdSet.delete(command);
+    cmdSet.add(command);
   }
-  CMD_PATTERN.lastIndex = 0;
 }
 
 /**

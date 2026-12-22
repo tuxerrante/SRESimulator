@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { ChatMessage } from "./ChatMessage";
 import { ChatInput } from "./ChatInput";
+import { SuggestedCommands } from "./SuggestedCommands";
 import { useChat } from "@/hooks/useChat";
 import { useGameStore } from "@/stores/gameStore";
 import { Loader2 } from "lucide-react";
@@ -40,6 +41,7 @@ export function ChatPanel({ onRunCommand }: ChatPanelProps) {
           Investigation Chat
         </h2>
       </div>
+      <SuggestedCommands onRunCommand={onRunCommand} />
 
       <div
         ref={scrollRef}
