@@ -334,6 +334,20 @@ describe("useCommand repeated reads", () => {
     expect(useGameStore.getState().commandCount).toBe(10);
   });
 
+  it("penalizes commands run during the Reading phase once", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer({ output: "ok", exitCode: 0, mode: "scenario-state" })));
+    const reads = ["oc get machines -A", "oc get nodes", "oc get co"];
+
+    render(<CommandHarness commands={reads} />);
+    let entries = 0;
+    for (const read of reads) await run(read, ++entries);
+
+    const reading = useGameStore
+      .getState()
+      .scoringEvents.filter((event) => event.reason === "Ran commands during Reading phase");
+    expect(reading).toHaveLength(1);
+  });
+
   it("asks again when the earlier answer was rendered, degraded or failed", async () => {
     const read = "oc get nodes";
     const fetchMock = vi

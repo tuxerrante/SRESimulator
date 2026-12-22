@@ -20,6 +20,7 @@ import {
 
 const MAX_COMMAND_HISTORY = 24;
 const MAX_ENTRY_OUTPUT_CHARS = 800;
+const READING_PHASE_PENALTY = "Ran commands during Reading phase";
 const COMMAND_TIMEOUT_ERROR_MESSAGE =
   "Error: Command request timed out (504). Please try running the command again.";
 
@@ -118,13 +119,18 @@ export function useCommand() {
         });
       }
 
-      // Penalize running commands during reading phase
-      if (state.currentPhase === "reading") {
+      // Penalize running commands during reading phase, once per game: the
+      // player is not told to change phase, so each further command is the
+      // same mistake.
+      if (
+        state.currentPhase === "reading" &&
+        !state.scoringEvents.some((event) => event.reason === READING_PHASE_PENALTY)
+      ) {
         addScoringEvent({
           type: "penalty",
           dimension: "documentation",
           points: 3,
-          reason: "Ran commands during Reading phase",
+          reason: READING_PHASE_PENALTY,
           timestamp: Date.now(),
         });
       }
