@@ -316,6 +316,46 @@ describe("useCommand repeated reads", () => {
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
+  it("asks again to verify a fix the mutation report does not classify", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(answer({ output: "worker-1 NotReady", exitCode: 0 }))
+      .mockResolvedValueOnce(answer({ output: "fixed", exitCode: 0 }))
+      .mockResolvedValue(answer({ output: "worker-1 Ready", exitCode: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const read = "oc describe node worker-1";
+    const fix = "oc debug node/worker-1 -- chroot /host chmod 644 /etc/kubernetes/kubelet.conf";
+
+    render(<CommandHarness commands={[read, fix]} />);
+    await run(read, 1);
+    await run(fix, 2);
+    await run(read, 3);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(useGameStore.getState().terminalEntries.at(-1)?.output).toBe("worker-1 Ready");
+  });
+
+  it("replays across other known reads but never a streaming or chained read", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(answer({ output: "ok", exitCode: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const read = "oc get nodes | grep worker";
+    const other = "oc -n openshift-machine-api get machines";
+    const watch = "oc get machines -w";
+    const chained = "oc get csr -o name | xargs oc adm certificate approve";
+
+    render(<CommandHarness commands={[read, other, watch, chained]} />);
+    await run(read, 1);
+    await run(other, 2);
+    await run(read, 3);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await run(watch, 4);
+    await run(watch, 5);
+    await run(chained, 6);
+    await run(chained, 7);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
   it("charges the efficiency penalty for distinct commands only, once per count", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer({ output: "ok", exitCode: 0, mode: "scenario-state" })));
     const reads = ["oc get machines -A", "oc get nodes", "oc get co", "oc get pods -A", "oc get events -A", "oc get mcp"];
