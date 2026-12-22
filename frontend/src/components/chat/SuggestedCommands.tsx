@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Copy, Play } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, Play } from "lucide-react";
 import { useGameStore } from "@/stores/gameStore";
 import { cn } from "@/lib/utils";
 import { extractCommandBlocks } from "@shared/commandBlocks";
@@ -21,6 +21,7 @@ interface SuggestedCommandsProps {
  */
 export function SuggestedCommands({ onRunCommand }: SuggestedCommandsProps) {
   const [open, setOpen] = useState(true);
+  const [copied, setCopied] = useState<string | null>(null);
   const messages = useGameStore((s) => s.messages);
   const terminalEntries = useGameStore((s) => s.terminalEntries);
   const isExecuting = useGameStore((s) => s.isExecuting);
@@ -31,7 +32,7 @@ export function SuggestedCommands({ onRunCommand }: SuggestedCommandsProps) {
     for (const message of messages) {
       if (message.role !== "assistant") continue;
       for (const block of extractCommandBlocks(message.content)) {
-        if (platform && !isCommandTypeCompatibleWithPlatform(platform, block.type)) continue;
+        if (!platform || !isCommandTypeCompatibleWithPlatform(platform, block.type)) continue;
         const key = `${block.type} ${block.command}`;
         latest.delete(key);
         latest.set(key, block);
@@ -41,6 +42,16 @@ export function SuggestedCommands({ onRunCommand }: SuggestedCommandsProps) {
   }, [messages, platform]);
 
   if (commands.length === 0) return null;
+
+  const copy = async (key: string, command: string) => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopied(key);
+      setTimeout(() => setCopied((current) => (current === key ? null : current)), 2000);
+    } catch {
+      // No clipboard (insecure context) or permission denied: nothing to confirm.
+    }
+  };
 
   const runs = (type: CompatibleCommandType, command: string) =>
     terminalEntries.filter((entry) => entry.type === type && entry.command.trim() === command).length;
@@ -57,12 +68,13 @@ export function SuggestedCommands({ onRunCommand }: SuggestedCommandsProps) {
         Suggested commands ({commands.length})
       </button>
       {open && (
-        <ul className="max-h-40 overflow-y-auto px-2 pb-2">
+        <ul className="max-h-28 overflow-y-auto px-2 pb-2">
           {commands.map(({ type, command }) => {
             const count = runs(type, command);
+            const key = `${type} ${command}`;
             return (
               <li
-                key={`${type} ${command}`}
+                key={key}
                 className="flex items-center gap-2 rounded px-2 py-1 hover:bg-zinc-800"
               >
                 <span className="text-[10px] font-bold uppercase text-zinc-500">{type}</span>
@@ -77,12 +89,12 @@ export function SuggestedCommands({ onRunCommand }: SuggestedCommandsProps) {
                 )}
                 <button
                   type="button"
-                  onClick={() => void navigator.clipboard.writeText(command)}
+                  onClick={() => void copy(key, command)}
                   className="rounded p-1 text-zinc-500 hover:bg-zinc-700 hover:text-zinc-200"
-                  title="Copy"
+                  title={copied === key ? "Copied" : "Copy"}
                   aria-label={`Copy ${command}`}
                 >
-                  <Copy size={12} />
+                  {copied === key ? <Check size={12} /> : <Copy size={12} />}
                 </button>
                 {onRunCommand && (
                   <button
