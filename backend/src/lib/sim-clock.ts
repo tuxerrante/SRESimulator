@@ -24,15 +24,20 @@ export function utcDaysAgo(minDays = 1, maxDays = 7): string {
 
 const ISO_TIMESTAMP = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g;
 
+/** How far past now a timestamp may be and still count as the model's rounding. */
+const MAX_OVERSHOOT_MS = 60 * 60_000;
+
 /**
- * Model-written output with every ISO 8601 UTC timestamp later than `nowMs`
- * moved back to `nowMs`, written at the precision the model used: the model is
- * asked for past timestamps only, and a time after the terminal's own clock
- * would contradict it.
+ * Model-written output with every ISO 8601 UTC timestamp up to an hour later
+ * than `nowMs` moved back to `nowMs`, written at the precision the model used:
+ * a time just after the terminal's own clock is the model rounding "now" up.
+ * A date further ahead (a certificate's notAfter, a token's expiry) is meant to
+ * be in the future and stays, as does a string that is not a valid date.
  */
 export function clampFutureTimestamps(output: string, nowMs: number): string {
   return output.replace(ISO_TIMESTAMP, (stamp) => {
-    if (Date.parse(stamp) <= nowMs) return stamp;
+    const at = Date.parse(stamp);
+    if (!(at > nowMs) || at - nowMs > MAX_OVERSHOOT_MS) return stamp;
     const iso = new Date(nowMs).toISOString();
     return stamp.includes(".") ? iso : `${iso.slice(0, 19)}Z`;
   });

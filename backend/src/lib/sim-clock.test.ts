@@ -19,6 +19,15 @@ describe("clampFutureTimestamps", () => {
     );
   });
 
+  it("leaves a date meant to be in the future, and an invalid one, unchanged", () => {
+    const output = [
+      "certificate-not-after: 2027-11-22T14:00:00Z",
+      "expirationTimestamp: 2026-12-22T16:30:00Z",
+      "bogus: 2026-13-45T25:61:00Z",
+    ].join("\n");
+    expect(clampFutureTimestamps(output, NOW)).toBe(output);
+  });
+
   it("leaves output without a future timestamp unchanged", () => {
     const output = "NAME  PHASE\nm-0   Running   12m";
     expect(clampFutureTimestamps(output, NOW)).toBe(output);

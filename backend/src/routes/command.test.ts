@@ -561,7 +561,8 @@ describe("commandRouter", () => {
   });
 
   it("moves a timestamp the model put after now back to now", async () => {
-    mocks.generateAiText.mockResolvedValue("Last Updated: 2999-01-01T00:00:00Z");
+    const minutesAhead = new Date(Date.now() + 5 * 60_000).toISOString();
+    mocks.generateAiText.mockResolvedValue(`Last Updated: ${minutesAhead}`);
     const before = Date.now();
 
     const response = await postCommand();
