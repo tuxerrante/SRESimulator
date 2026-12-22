@@ -146,6 +146,13 @@ describe("buildSimNow", () => {
     expect(result).toContain("must be in the past relative to 2026-03-27T14:00:00.000Z");
   });
 
+  it("asks for the present to the second", () => {
+    expect(buildSimNow("2026-03-23T10:52:18Z")).toContain(
+      "is 2026-03-27T14:00:00.000Z to the second: never round it",
+    );
+    expect(buildSimNow(undefined)).toContain("to the second: never round it");
+  });
+
   it("does NOT anchor to reportedTime + 1-2 hours", () => {
     const result = buildSimNow("2026-03-23T10:52:18Z");
     expect(result).not.toContain("approximately 1-2 hours after");

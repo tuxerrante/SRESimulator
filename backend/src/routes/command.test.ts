@@ -560,6 +560,19 @@ describe("commandRouter", () => {
     expect(mocks.releaseAiTurn).not.toHaveBeenCalled();
   });
 
+  it("moves a timestamp the model put after now back to now", async () => {
+    const minutesAhead = new Date(Date.now() + 5 * 60_000).toISOString();
+    mocks.generateAiText.mockResolvedValue(`Last Updated: ${minutesAhead}`);
+    const before = Date.now();
+
+    const response = await postCommand();
+
+    const { output } = (await response.json()) as { output: string };
+    const stamp = Date.parse(output.replace("Last Updated: ", ""));
+    expect(stamp).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000);
+    expect(stamp).toBeLessThanOrEqual(Date.now());
+  });
+
   it("answers a spent shared budget without asking the provider first", async () => {
     const response = await postCommand({ budgetExhausted: true });
 

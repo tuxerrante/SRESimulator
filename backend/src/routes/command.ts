@@ -47,6 +47,7 @@ import type {
   PlatformId,
 } from "../../../shared/types/platform";
 import { stripTerminalCommandEcho } from "../../../shared/stripTerminalCommandEcho";
+import { clampFutureTimestamps } from "../lib/sim-clock";
 import { MAX_MUTATION_COMMAND_CHARS, MAX_REPORTED_MUTATIONS } from "../../../shared/clusterStateMutation";
 
 export const commandRouter = Router();
@@ -419,6 +420,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     let output = responseText;
     output = output.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
     output = stripTerminalCommandEcho(output, commandResolved);
+    output = clampFutureTimestamps(output, Date.now());
 
     // Checked here rather than per provider: some adapters (Vertex) return an
     // empty string after trimming instead of throwing, and an empty fence or
