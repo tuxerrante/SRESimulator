@@ -12,6 +12,7 @@ import {
 } from "@shared/telemetry/constants";
 import type { CompatibleCommandType } from "@shared/types/platform";
 import type { TerminalEntry } from "@shared/types/terminal";
+import { chargedCommands, isKnownRead } from "@/lib/commandCount";
 import {
   commandMutatesState,
   MAX_MUTATION_COMMAND_CHARS,
@@ -49,55 +50,6 @@ function changedState(entry: TerminalEntry): boolean {
  */
 const STATE_SETTLE_MS = 5 * 60_000;
 
-/** `oc`/`kubectl` verbs that only read. */
-const READ_VERBS = new Set([
-  "get",
-  "describe",
-  "logs",
-  "top",
-  "explain",
-  "api-resources",
-  "whoami",
-  "version",
-]);
-
-/** Text filters a read may be piped into. */
-const READ_FILTERS = new Set(["grep", "egrep", "head", "tail", "wc", "sort", "uniq", "jq", "cut", "column"]);
-
-/** Global flags that take their value as the next word. */
-const VALUE_FLAGS = new Set(["-n", "--namespace", "--context", "--cluster", "--kubeconfig", "--user", "--as"]);
-
-/** Flags that keep a read running, so its answer changes as it streams. */
-const STREAMING_FLAG = /^(-w|-f|--watch(-only)?(=.*)?|--follow(=.*)?)$/;
-
-function isReadSegment(segment: string, piped: boolean): boolean {
-  const words = segment.trim().split(/\s+/);
-  const [binary] = words;
-  if (piped && READ_FILTERS.has(binary)) return true;
-  if (binary !== "oc" && binary !== "kubectl") return false;
-  let at = 1;
-  while (at < words.length && words[at].startsWith("-")) {
-    at += VALUE_FLAGS.has(words[at]) ? 2 : 1;
-  }
-  return READ_VERBS.has(words[at]) && !words.some((word) => STREAMING_FLAG.test(word));
-}
-
-/**
- * Whether a command is known to only read, so repeating its earlier answer is
- * safe. Anything not on the allowlist (`debug`, `exec`, `rsh`, `adm`, an
- * unknown verb, a redirect, a substitution, a chain into a non-read) may have
- * changed something. Deliberately separate from `commandMutatesState`, which
- * reports changes to the backend and can afford to miss some.
- */
-function isKnownRead(command: string, type: CompatibleCommandType): boolean {
-  if (type === "kql" || type === "geneva") return true;
-  if (/[<>`]|\$\(/.test(command)) return false;
-  const chained = command.split(/&&|\|\||;/);
-  return chained.every((part) =>
-    part.split("|").every((segment, index) => isReadSegment(segment, index > 0)),
-  );
-}
-
 /**
  * The model's earlier answer to the same read, when only known reads (or
  * refused requests) ran since and no state change is recent enough for the
@@ -123,22 +75,6 @@ function previousModelAnswer(
     if (entry.mode !== "refused" && !isKnownRead(entry.command, entry.type)) return null;
   }
   return null;
-}
-
-/**
- * Commands that count toward the efficiency penalty. Repeating a read the
- * player already ran is free: without `--watch`, polling Machines and Nodes
- * until a replacement is Running means running the same read again.
- */
-function chargedCommands(entries: readonly TerminalEntry[]): number {
-  const reads = new Set<string>();
-  let charged = 0;
-  for (const entry of entries) {
-    const key = `${entry.type} ${entry.command.trim()}`;
-    if (commandMutatesState(entry.command) || !reads.has(key)) charged++;
-    reads.add(key);
-  }
-  return charged;
 }
 
 function isGatewayTimeout(status: number | null, message: string): boolean {
@@ -220,7 +156,7 @@ export function useCommand() {
             type: "penalty",
             dimension: "efficiency",
             points: 2,
-            reason: `High command count (${charged} distinct commands)`,
+            reason: `High command count (${charged} commands)`,
             timestamp: Date.now(),
           });
         }
