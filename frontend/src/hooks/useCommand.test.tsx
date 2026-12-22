@@ -409,6 +409,32 @@ describe("useCommand repeated reads", () => {
     expect(useGameStore.getState().commandCount).toBe(10);
   });
 
+  it("charges the penalty when the command that reaches the count fails to send", async () => {
+    const ok = answer({ output: "ok", exitCode: 0, mode: "scenario-state" });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(ok)
+        .mockResolvedValueOnce(ok)
+        .mockResolvedValueOnce(ok)
+        .mockResolvedValueOnce(ok)
+        .mockResolvedValueOnce(ok)
+        .mockRejectedValueOnce(new Error("network down")),
+    );
+    const reads = ["oc get machines -A", "oc get nodes", "oc get co", "oc get pods -A", "oc get events -A", "oc get mcp"];
+
+    render(<CommandHarness commands={reads} />);
+    let entries = 0;
+    for (const read of reads) await run(read, ++entries);
+
+    expect(useGameStore.getState().terminalEntries.at(-1)?.exitCode).toBe(1);
+    const penalties = useGameStore
+      .getState()
+      .scoringEvents.filter((event) => event.reason.startsWith("High command count"));
+    expect(penalties.map((event) => event.reason)).toEqual(["High command count (6 distinct commands)"]);
+  });
+
   it("penalizes commands run during the Reading phase once", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer({ output: "ok", exitCode: 0, mode: "scenario-state" })));
     const reads = ["oc get machines -A", "oc get nodes", "oc get co"];

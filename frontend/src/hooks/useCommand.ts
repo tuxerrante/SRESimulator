@@ -340,15 +340,14 @@ export function useCommand() {
           isGatewayTimeout(null, errorMessage)
             ? COMMAND_TIMEOUT_ERROR_MESSAGE
             : "Error: Failed to simulate command execution";
-        const entry: TerminalEntry = {
+        recordEntry({
           id: crypto.randomUUID(),
           command,
           output,
           timestamp: Date.now(),
           exitCode: 1,
           type,
-        };
-        addTerminalEntry(entry);
+        });
       } finally {
         setExecuting(false);
       }
