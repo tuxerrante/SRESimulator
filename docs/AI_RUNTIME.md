@@ -488,12 +488,27 @@ session to the model, which keeps its own state-continuity rule and receives the
 state after the deletions that came before it.
 
 A read the model answered is not sent again: when the player repeats the same
-command and nothing has changed state since, the client shows the model's
-earlier answer (`mode: "replay"`) without a request, so a repeated read cannot
-contradict the first one and spends no AI turn. Rendered, mock, degraded and
-failed answers are always requested again. Repeating a read is also free for scoring:
-the efficiency penalty counts distinct commands, so polling Machines and Nodes
-until a replacement is Running costs nothing.
+command, the client shows the model's earlier answer (`mode: "replay"`, marked
+"repeated; nothing changed since" in the terminal) without a request, so a
+repeated read cannot contradict the first one and spends no AI turn. It replays
+only when all of these hold:
+
+- The command is a known read: `oc` or `kubectl` with the verb `get`,
+  `describe`, `logs`, `top`, `explain`, `api-resources`, `whoami` or `version`,
+  without `--watch`, `-w`, `--follow` or `-f`, without a redirect or command
+  substitution, and chained or piped only into other known reads or text filters
+  such as `grep` and `jq`; or any KQL or Geneva query.
+- Every entry since the earlier answer is a known read or a request the backend
+  refused. Anything else, including `oc debug`, `oc exec`, `oc rsh`, `oc adm`
+  and unknown verbs, may have changed state.
+- No state-changing entry (the ones reported as `mutations` above) is less than
+  five minutes old, because the renderer's Machine lifecycle keeps changing
+  phases for up to three minutes after a deletion.
+
+Rendered, mock, degraded and failed answers are always requested again.
+Repeating a read is also free for scoring: the efficiency penalty counts
+distinct commands, so polling Machines and Nodes until a replacement is Running
+costs nothing.
 
 ### Fallback behavior
 
