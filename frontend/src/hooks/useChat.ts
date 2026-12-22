@@ -12,6 +12,7 @@ import {
 } from "@shared/telemetry/constants";
 import type { ChatMessage } from "@shared/types/chat";
 import { sanitizeTurnFeedback, type TurnFeedback } from "@shared/types/turn-feedback";
+import { resolutionEfficiencyBonus } from "@/lib/resolutionBonus";
 
 const TIMEOUT_ERROR_MESSAGE =
   "The request timed out before the Dungeon Master could reply. Please try again.";
@@ -257,6 +258,13 @@ export function useChat() {
         }
         if (turn.events.length > 0) recalculateScore();
 
+        if (turn.resolved) {
+          const bonus = resolutionEfficiencyBonus(useGameStore.getState().terminalEntries);
+          if (bonus) {
+            addScoringEvent(bonus);
+            recalculateScore();
+          }
+        }
         if (sessionLimitReached || turn.resolved) endGame();
         setRetryMessage(null);
       } catch (error) {

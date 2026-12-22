@@ -245,6 +245,26 @@ describe("useChat streaming", () => {
       expect(useGameStore.getState().status).toBe("completed");
     });
 
+    it("rewards resolving with few distinct commands", async () => {
+      useGameStore.getState().addTerminalEntry({
+        id: "e", command: "oc get machines -A", output: "", timestamp: 0, exitCode: 0, type: "oc",
+      });
+      stubFetch([
+        'data: {"text":"Well done."}\n\n',
+        `data: ${JSON.stringify({ feedback: { ...feedback, resolved: true } })}\n\n`,
+        "data: [DONE]\n\n",
+      ]);
+
+      const { result } = renderHook(() => useChat());
+      await act(async () => {
+        await result.current.sendMessage("Recreated the machine");
+      });
+
+      expect(useGameStore.getState().scoringEvents).toContainEqual(
+        expect.objectContaining({ dimension: "efficiency", points: 10, reason: "Resolved with 1 distinct command" }),
+      );
+    });
+
     it("commits nothing, and offers a retry, when the stream closes before [DONE]", async () => {
       stubFetch([
         'data: {"text":"Well done."}\n\n',

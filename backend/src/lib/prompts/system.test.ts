@@ -359,7 +359,7 @@ describe("buildSystemPrompt", () => {
       const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile, mode);
       const scoring = prompt.slice(prompt.indexOf("## Scoring"), prompt.indexOf("## Active Scenario"));
       const examples = [...scoring.matchAll(/^- [^:]+: (\w+) ([+-]\d+)$/gm)];
-      expect(examples).toHaveLength(6);
+      expect(examples).toHaveLength(7);
       for (const [, dimension, points] of examples) {
         expect(DIMENSIONS).toContain(dimension);
         const value = Number.parseInt(points, 10);
@@ -369,6 +369,8 @@ describe("buildSystemPrompt", () => {
       // A missed key fact and a chosen skip are scored like any other turn.
       expect(prompt).toContain("Key fact still missed: documentation -1");
       expect(prompt).toContain("Chose to skip ahead: efficiency -1");
+      // Efficiency can be earned, not only lost: the client only ever takes it away.
+      expect(prompt).toContain("Went straight to the command that settles the question: efficiency +3");
       // No concrete score marker anywhere: the markers rule shows the syntax,
       // never a parseable score the model could copy.
       expect([...prompt.matchAll(SCORE_RE)]).toHaveLength(0);
