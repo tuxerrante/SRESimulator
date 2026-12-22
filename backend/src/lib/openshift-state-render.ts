@@ -62,6 +62,8 @@ interface ClusterState {
   machines: MachineState[];
   etcdLeader: string | null;
   raftTerm: number;
+  /** The Machine deletions that took effect, oldest first. */
+  deletions: { name: string; at: number }[];
   /** Age of pods restarted by the last completed upgrade. */
   podAge: string;
 }
@@ -165,7 +167,7 @@ function modeledClusterState(
       slot: controlPlane ? masterSlot++ : workerSlot++,
     };
   });
-  const { machines, unmodelled, etcdLeader, raftTerm } = applyMachineDeletions(fleet, deletions, nowMs, {
+  const { machines, unmodelled, etcdLeader, raftTerm, applied } = applyMachineDeletions(fleet, deletions, nowMs, {
     infraId,
     suffix: (seed) => fnv1a(seed).toString(36).padStart(5, "0").slice(-5),
   });
@@ -182,6 +184,7 @@ function modeledClusterState(
     machines,
     etcdLeader,
     raftTerm,
+    deletions: applied,
     podAge: upgradedAt ? kubeAge(Date.parse(upgradedAt.timestamp), nowMs) : DEFAULT_AGE,
   };
 }
@@ -907,10 +910,12 @@ export function modeledMachineInventory(
 
 /**
  * The Machines and Nodes the renderer models, with the session's deletions
- * applied, for the model's prompt when it answers a command the renderer does
- * not (`-o yaml`, `describe`, a pipeline): its tables and the model's agree,
- * including the machines the scenario never names. Null when the state is not modelled. After a state change the renderer does not model, it covers the deletions
- * before it.
+ * applied, and the server-clock time of each deletion that took effect, for
+ * the model's prompt when it answers a command the renderer does not
+ * (`-o yaml`, `describe`, a pipeline): its tables and the model's agree,
+ * including the machines the scenario never names. Null when the state is not
+ * modelled. After a state change the renderer does not model, it covers the
+ * deletions before it.
  */
 export function describeOpenShiftState(
   scenario: Scenario | null,
@@ -922,5 +927,18 @@ export function describeOpenShiftState(
   const cmd = { names: [], noHeaders: false, allNamespaces: false };
   const machines = renderMachines(state, { kind: "machines", ...cmd }).output;
   const nodes = renderNodes(state, { kind: "nodes", ...cmd }).output;
-  return `oc get machines -n openshift-machine-api\n${machines}\n\noc get nodes\n${nodes}`;
+  // The model would otherwise invent the deletion timestamp `describe` shows.
+  const deleted = state.deletions.map(
+    ({ name, at }) => `machine ${name} deleted at ${new Date(at).toISOString().slice(0, 19)}Z`,
+  );
+  return [
+    `oc get machines -n openshift-machine-api\n${machines}`,
+    `oc get nodes\n${nodes}`,
+    ...(deleted.length
+      ? [
+          "Machine deletions the player ran (a machine missing from the tables above is gone; describe returns NotFound):\n" +
+            deleted.join("\n"),
+        ]
+      : []),
+  ].join("\n\n");
 }

@@ -469,8 +469,13 @@ each change of leader adds one to the term.
 Deleting a healthy master while etcd has fewer than three reachable members
 is not modelled (the replacement would need quorum recovery), and when the
 model answers a command the renderer does not, its prompt carries the
-Machines and Nodes after the player's deletions. Mock and degraded answers use
-the same replayed Machines, so they never show a deleted one.
+Machines and Nodes after the player's deletions and the server-clock time of
+each deletion that took effect (the first one for a machine deleted twice), so
+a `describe` shows the deletion timestamp the player caused. Only the
+deletions before the first state change the model answered are listed; a
+later rendered deletion reaches the model through the command history alone,
+without its time. Mock and degraded answers use the same replayed Machines,
+so they never show a deleted one.
 
 The backend keeps no session state, because it runs several replicas and the
 client sends only the last 24 history entries. The client reports every
