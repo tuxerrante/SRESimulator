@@ -40,4 +40,13 @@ describe("resolutionEfficiencyBonus", () => {
     const bonus = resolutionEfficiencyBonus([fix, read, { ...refused, mode: "refused" }]);
     expect(bonus?.reason).toBe("Resolved with 2 distinct commands");
   });
+
+  it("counts a fix run through a node shell or an admin verb", () => {
+    for (const fix of [
+      "oc debug node/worker-1 -- chroot /host chmod 644 /etc/kubernetes/kubelet.conf",
+      "oc adm certificate approve csr-abc",
+    ]) {
+      expect(resolutionEfficiencyBonus(entries("oc get nodes", fix))?.points).toBe(10);
+    }
+  });
 });
