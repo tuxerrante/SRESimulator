@@ -22,6 +22,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   session to the model.
 - Generated easy OpenShift scenarios are machine-loss incidents with the
   shape the renderer models, so generated games reach it.
+- A collapsible "Suggested commands" list under the chat header gathers every
+  runnable command the Dungeon Master suggested, newest first and once each,
+  with Copy, Run and how often it ran; a command can be run again.
+- Efficiency can be earned: the mentor's score examples include an efficiency
+  bonus, and resolving the incident after a fix that ran in the terminal earns
+  +10 efficiency for 1-5 distinct commands, +5 for 6-10.
 
 ### Changed (0.10.0)
 
@@ -35,6 +41,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   `oc get co` and `etcdctl member list` / `endpoint status` / `endpoint health`
   through `oc rsh` or `oc exec` are now rendered from scenario state, without a
   model call, until the player runs a state-changing command.
+- Repeating a read the model answered shows the same answer, marked as
+  repeated, without a model call, as long as only reads ran since and no state
+  change happened in the last 5 minutes.
+- The command-count penalty counts distinct commands, so polling is free and
+  the penalty never fires twice for one count; running commands during the
+  Reading phase costs documentation once per game.
+- `oc describe machine` after a deletion shows the time the player ran the
+  delete: the model's prompt carries each deletion's time.
+- A new game opens on the Guide, and running a command from the chat switches
+  to the Terminal.
 
 ## [0.9.2] - 2026-12-18
 
