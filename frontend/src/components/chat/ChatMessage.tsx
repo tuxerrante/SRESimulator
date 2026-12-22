@@ -9,6 +9,7 @@ import {
   type PlatformId,
 } from "@shared/types/platform";
 import { CodeBlock } from "@/components/shared/CodeBlock";
+import { isCommandType } from "@shared/commandBlocks";
 import { cn } from "@/lib/utils";
 import { User, Bot, ExternalLink } from "lucide-react";
 
@@ -101,7 +102,7 @@ export function ChatMessage({
                 const lang = match ? match[1] : "";
                 const codeStr = String(children).replace(/\n$/, "");
 
-                if (lang && ["oc", "kubectl", "kql", "geneva", "bash"].includes(lang)) {
+                if (lang === "bash" || isCommandType(lang)) {
                   return (
                     <CodeBlock
                       code={codeStr}
