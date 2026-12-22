@@ -320,6 +320,7 @@ You start at **0/100** and earn points through good investigation practices.
 - Running commands without checking the dashboard → safety penalty
 - Running commands during the Reading phase → documentation penalty
 - Exceeding 5 commands → progressive efficiency penalties
+- Resolving the incident after a successful state-changing command → efficiency bonus: +10 for 1-5 distinct commands, +5 for 6-10 (refused commands do not count)
 - Command rate limit: each suggested command can only be run once (button shows "Ran" after execution)
 
 ### Grades

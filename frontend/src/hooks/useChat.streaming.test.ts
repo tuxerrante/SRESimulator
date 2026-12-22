@@ -245,6 +245,50 @@ describe("useChat streaming", () => {
       expect(useGameStore.getState().status).toBe("completed");
     });
 
+    it("rewards resolving with few distinct commands", async () => {
+      useGameStore.getState().addTerminalEntry({
+        id: "e", command: "oc get machines -A", output: "", timestamp: 0, exitCode: 0, type: "oc",
+      });
+      useGameStore.getState().addTerminalEntry({
+        id: "f", command: "oc delete machine m-2 -n openshift-machine-api", output: "", timestamp: 1, exitCode: 0, type: "oc",
+      });
+      stubFetch([
+        'data: {"text":"Well done."}\n\n',
+        `data: ${JSON.stringify({ feedback: { ...feedback, resolved: true } })}\n\n`,
+        "data: [DONE]\n\n",
+      ]);
+
+      const { result } = renderHook(() => useChat());
+      await act(async () => {
+        await result.current.sendMessage("Recreated the machine");
+      });
+
+      expect(useGameStore.getState().scoringEvents).toContainEqual(
+        expect.objectContaining({ dimension: "efficiency", points: 10, reason: "Resolved with 2 distinct commands" }),
+      );
+    });
+
+    it("gives no efficiency bonus when the terminal only read state", async () => {
+      useGameStore.getState().addTerminalEntry({
+        id: "e", command: "oc get machines -A", output: "", timestamp: 0, exitCode: 0, type: "oc",
+      });
+      stubFetch([
+        'data: {"text":"Well done."}\n\n',
+        `data: ${JSON.stringify({ feedback: { ...feedback, resolved: true } })}\n\n`,
+        "data: [DONE]\n\n",
+      ]);
+
+      const { result } = renderHook(() => useChat());
+      await act(async () => {
+        await result.current.sendMessage("Recreated the machine");
+      });
+
+      expect(useGameStore.getState().scoringEvents).not.toContainEqual(
+        expect.objectContaining({ dimension: "efficiency", type: "bonus" }),
+      );
+      expect(useGameStore.getState().status).toBe("completed");
+    });
+
     it("commits nothing, and offers a retry, when the stream closes before [DONE]", async () => {
       stubFetch([
         'data: {"text":"Well done."}\n\n',
