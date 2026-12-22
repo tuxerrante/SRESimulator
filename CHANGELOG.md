@@ -7,7 +7,28 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Fixed
+## [0.10.0] - 2026-12-22
+
+### Added (0.10.0)
+
+- `oc delete machine` on an OpenShift machine-loss scenario is answered from
+  scenario state, without a model call. The Machine is Deleting, then gone,
+  and its replacement moves through Provisioning and Provisioned to Running
+  with a Node. A healthy master hands over: its etcd member stays until the
+  replacement's has joined. Machines, nodes, cluster operators, etcd pods and
+  `etcdctl` (leader and raft term included) follow the same state, and the
+  mock and degraded answers no longer show a deleted Machine again. A delete
+  that would cost etcd its quorum, or any other state change, still hands the
+  session to the model.
+- Generated easy OpenShift scenarios are machine-loss incidents with the
+  shape the renderer models, so generated games reach it.
+
+### Changed (0.10.0)
+
+- Next.js 16.5.2 and Sentry SDK 11.27 for the frontend and the backend;
+  vitest 5 for the test suites.
+
+### Fixed (0.10.0)
 
 - OpenShift machine-loss scenarios no longer contradict themselves across
   commands: `oc get machines`, `oc get nodes`, `oc get pods -n openshift-etcd`,
