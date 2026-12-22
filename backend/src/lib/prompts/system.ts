@@ -42,7 +42,7 @@ Cite 1-2 links per response only from: ${references}.`;
 const SCORE_EXAMPLES = `- Spotted the key facts: documentation +3
 - Checked dashboards first: safety +3
 - Key fact still missed: documentation -1
-- Went straight to the command that settles the question: efficiency +3
+- Asked for the one check that settles the question: efficiency +2
 - Chose to skip ahead: efficiency -1
 - Skipped to fix without investigation: safety -5
 - Correct hypothesis or resolution: accuracy +5`;

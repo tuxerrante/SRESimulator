@@ -370,7 +370,7 @@ describe("buildSystemPrompt", () => {
       expect(prompt).toContain("Key fact still missed: documentation -1");
       expect(prompt).toContain("Chose to skip ahead: efficiency -1");
       // Efficiency can be earned, not only lost: the client only ever takes it away.
-      expect(prompt).toContain("Went straight to the command that settles the question: efficiency +3");
+      expect(prompt).toContain("Asked for the one check that settles the question: efficiency +2");
       // No concrete score marker anywhere: the markers rule shows the syntax,
       // never a parseable score the model could copy.
       expect([...prompt.matchAll(SCORE_RE)]).toHaveLength(0);
