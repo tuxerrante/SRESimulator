@@ -13,7 +13,12 @@
 import type { Scenario } from "../../../shared/types/game";
 import { kubernetesMinorOf } from "../../../shared/platform-versions";
 import { commandMutatesState, verbIndex } from "../../../shared/clusterStateMutation";
-import { completeMachineInventory, isControlPlaneMachine, machineZone } from "./mock-ai";
+import {
+  completeMachineInventory,
+  isControlPlaneMachine,
+  machineZone,
+  type ModeledMachine,
+} from "./mock-ai";
 import {
   applyMachineDeletions,
   type MachineDeletion,
@@ -796,7 +801,7 @@ export function parseMachineDeletion(command: string): string[] | null {
   if (!MACHINE_RESOURCES.has(resource) || names.length === 0 || names.some((name) => !name || name.includes("/"))) {
     return null;
   }
-  return names as string[];
+  return names;
 }
 
 /** NAME of `resource/NAME`, or "" when the operand names another resource. */
@@ -822,6 +827,12 @@ function priorDeletions(options: RenderOptions, leading = false): MachineDeletio
   return deletions;
 }
 
+/** The cluster after the session's deletions (see `priorDeletions`), or null when it is not modelled. */
+function replayedState(scenario: Scenario | null, options: RenderOptions, leading = false): ClusterState | null {
+  const deletions = priorDeletions(options, leading);
+  return deletions && modeledClusterState(scenario, options.nowMs ?? Date.now(), deletions);
+}
+
 /**
  * Output for a key OpenShift diagnostic rendered from scenario state, or null
  * when the command, the scenario or an unmodelled state change needs the model.
@@ -833,9 +844,7 @@ export function renderOpenShiftDiagnostic(
 ): RenderedCommand | null {
   const cmd = matchDiagnosticCommand(command);
   if (!cmd) return null;
-  const deletions = priorDeletions(options);
-  if (!deletions) return null;
-  const state = modeledClusterState(scenario, options.nowMs ?? Date.now(), deletions);
+  const state = replayedState(scenario, options);
   if (!state) return null;
   switch (cmd.kind) {
     case "machines":
@@ -891,10 +900,8 @@ export function renderOpenShiftMutation(
 export function modeledMachineInventory(
   scenario: Scenario | null,
   options: RenderOptions = {},
-): { name: string; phase: string; node: string | null }[] | null {
-  const deletions = priorDeletions(options, true);
-  if (!deletions) return null;
-  const state = modeledClusterState(scenario, options.nowMs ?? Date.now(), deletions);
+): ModeledMachine[] | null {
+  const state = replayedState(scenario, options, true);
   return state?.machines.map(({ name, phase, node }) => ({ name, phase, node })) ?? null;
 }
 
@@ -910,9 +917,7 @@ export function describeOpenShiftState(
   options: RenderOptions = {},
 ): string | null {
   // The deletions before any the model answered: it knows the rest from the history.
-  const deletions = priorDeletions(options, true);
-  if (!deletions) return null;
-  const state = modeledClusterState(scenario, options.nowMs ?? Date.now(), deletions);
+  const state = replayedState(scenario, options, true);
   if (!state) return null;
   const cmd = { names: [], noHeaders: false, allNamespaces: false };
   const machines = renderMachines(state, { kind: "machines", ...cmd }).output;

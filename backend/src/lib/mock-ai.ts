@@ -13,6 +13,7 @@ import {
 } from "../../../shared/types/platform";
 import type { TurnFeedback } from "../../../shared/types/turn-feedback";
 import { utcOffsetMinutes, utcDaysAgo } from "./sim-clock";
+import type { MachineState } from "./openshift-machine-lifecycle";
 
 const REGION = "westus3";
 
@@ -60,8 +61,11 @@ export interface MockCommandSession {
    * order. When set it replaces the two name lists, so a deleted Machine is
    * not shown again.
    */
-  machines?: readonly { name: string; phase: string; node: string | null }[];
+  machines?: readonly ModeledMachine[];
 }
+
+/** A Machine as the deterministic renderer models it. */
+export type ModeledMachine = Pick<MachineState, "name" | "phase" | "node">;
 
 /** OpenShift IPI on Azure names Machines `<infraID>-master-N` and `<infraID>-worker-<region><zone>-<rand>`. */
 const MOCK_OPENSHIFT_INFRA_ID = "ocp-mock-x7k2p";

@@ -47,6 +47,7 @@ import type {
   PlatformId,
 } from "../../../shared/types/platform";
 import { stripTerminalCommandEcho } from "../../../shared/stripTerminalCommandEcho";
+import { MAX_MUTATION_COMMAND_CHARS, MAX_REPORTED_MUTATIONS } from "../../../shared/clusterStateMutation";
 
 export const commandRouter = Router();
 const VALID_COMMAND_TYPES = ["oc", "kubectl", "kql", "geneva"] as const;
@@ -64,9 +65,6 @@ interface CommandRequestBody {
   /** The client clock when it sent this request, to align `mutations` timestamps. */
   clientTime?: unknown;
 }
-
-const MAX_REPORTED_MUTATIONS = 50;
-const MAX_MUTATION_COMMAND_CHARS = 500;
 
 /** The reported mutations on the server clock, or undefined when the client sent none or a bad list. */
 function parseReportedMutations(

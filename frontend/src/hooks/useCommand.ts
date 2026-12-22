@@ -12,14 +12,14 @@ import {
 } from "@shared/telemetry/constants";
 import type { CompatibleCommandType } from "@shared/types/platform";
 import type { TerminalEntry } from "@shared/types/terminal";
-import { commandMutatesState } from "@shared/clusterStateMutation";
+import {
+  commandMutatesState,
+  MAX_MUTATION_COMMAND_CHARS,
+  MAX_REPORTED_MUTATIONS,
+} from "@shared/clusterStateMutation";
 
 const MAX_COMMAND_HISTORY = 24;
 const MAX_ENTRY_OUTPUT_CHARS = 800;
-const MAX_REPORTED_MUTATIONS = 50;
-// The backend treats a reported command longer than this as one it does not
-// model, so a longer one is cut to one character past it to bound the request.
-const MAX_MUTATION_COMMAND_CHARS = 500;
 const COMMAND_TIMEOUT_ERROR_MESSAGE =
   "Error: Command request timed out (504). Please try running the command again.";
 

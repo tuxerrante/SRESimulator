@@ -54,6 +54,14 @@ function remoteEtcdWrite(remote: string): boolean {
   });
 }
 
+/**
+ * Bounds on the mutations the client reports with each command: at most this
+ * many, each at most this many characters. The client cuts a longer command to
+ * one character past the limit, so the backend records it as unmodelled.
+ */
+export const MAX_REPORTED_MUTATIONS = 50;
+export const MAX_MUTATION_COMMAND_CHARS = 500;
+
 function tokenize(command: string): string[] {
   return (command.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((token) =>
     token.replace(/^(["'])(.*)\1$/, "$2"),
@@ -91,20 +99,15 @@ export function verbIndex(tokens: string[]): number {
 }
 
 export function commandMutatesState(command: string): boolean {
-  const segments = shellSegments(command);
-  // A remote command may hold its own separators, so it is read to the end of the line.
-  const remoteWrite = segments.some((segment) => {
-    const tokens = tokenize(segment);
-    if (tokens[0] !== "oc" && tokens[0] !== "kubectl") return false;
-    const verb = tokens[verbIndex(tokens)];
-    return (verb === "exec" || verb === "rsh") && remoteEtcdWrite(command.slice(command.indexOf(segment)));
-  });
-  if (remoteWrite) return true;
-  return segments.some((segment) => {
+  return shellSegments(command).some((segment) => {
     const tokens = tokenize(segment);
     if (tokens[0] !== "oc" && tokens[0] !== "kubectl") return false;
     const at = verbIndex(tokens);
     const verb = tokens[at];
+    // A remote command may hold its own separators, so it is read to the end of the line.
+    if ((verb === "exec" || verb === "rsh") && remoteEtcdWrite(command.slice(command.indexOf(segment)))) {
+      return true;
+    }
     if (verb === "adm") return MUTATING_VERBS.has(tokens[at + 1] ?? "");
     if (verb === "rollout") return MUTATING_ROLLOUT.has(tokens[at + 1] ?? "");
     return verb !== undefined && MUTATING_VERBS.has(verb);
