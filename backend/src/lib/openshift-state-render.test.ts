@@ -515,8 +515,25 @@ describe("state after oc delete machine", () => {
     expect(described).toContain("oc get nodes");
     expect(described).toContain("Provisioning");
     // NOW is 12:00:00Z and the delete ran 40s before it.
-    expect(described).toContain(`machine ${M2} deleted at 2026-12-18T11:59:20Z`);
+    expect(described).toContain(
+      `Machine deletions the player ran (a machine missing from the tables above is gone; describe returns NotFound):\nmachine ${M2} deleted at 2026-12-18T11:59:20Z`,
+    );
     expect(describeOpenShiftState(easy, { nowMs: NOW, mutations: [] })).not.toContain("deleted at");
+  });
+
+  it("lists each deletion that took effect once, at its first time", () => {
+    const repeated = describeOpenShiftState(easy, {
+      nowMs: NOW,
+      mutations: [mutation(DELETE_FAILED, 40), mutation(DELETE_FAILED, 30)],
+    })!;
+    expect(repeated.match(/deleted at/g)).toHaveLength(1);
+    expect(repeated).toContain(`machine ${M2} deleted at 2026-12-18T11:59:20Z`);
+    const unknown = describeOpenShiftState(easy, {
+      nowMs: NOW,
+      mutations: [mutation("oc delete machine no-such-machine -n openshift-machine-api", 40)],
+    })!;
+    expect(unknown).not.toContain("no-such-machine");
+    expect(unknown).not.toContain("Machine deletions");
   });
 
   it("leaves a delete the model answered to the model", () => {

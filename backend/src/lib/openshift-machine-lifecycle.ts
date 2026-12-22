@@ -131,6 +131,8 @@ interface MachineFleet {
   etcdLeader: string | null;
   /** Its raft term: one more for each change of leader. */
   raftTerm: number;
+  /** The deletions that took effect, oldest first: a repeat or an unknown name is not one. */
+  applied: { name: string; at: number }[];
 }
 
 /** A reachable etcd voter. */
@@ -160,6 +162,7 @@ export function applyMachineDeletions(
   naming: { infraId: string; suffix: (seed: string) => string },
 ): MachineFleet {
   let unmodelled = false;
+  const applied: { name: string; at: number }[] = [];
   const tracked: Tracked[] = fleet.map((machine) => ({
     machine,
     createdAt: null,
@@ -175,6 +178,7 @@ export function applyMachineDeletions(
           (candidate.createdAt === null || candidate.createdAt <= deletion.at),
       );
       if (index < 0) continue;
+      applied.push({ name, at: deletion.at });
       const deleted = tracked[index];
       const [target] = materialise(deleted, deletion.at);
       if (target?.controlPlane) {
@@ -236,5 +240,6 @@ export function applyMachineDeletions(
     unmodelled,
     etcdLeader: leader,
     raftTerm: 4 + controlPlane + (initial?.slot ?? 0) + elections,
+    applied,
   };
 }
