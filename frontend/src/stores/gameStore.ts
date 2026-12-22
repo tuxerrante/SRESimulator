@@ -46,6 +46,9 @@ interface GameState {
   accessPolicy: ViewerAccessPolicy;
   setViewer: (viewer: GithubViewer) => void;
   clearViewer: () => void;
+  /** Whether GitHub sign-in is available on this origin, from GET /api/auth/session. */
+  authConfigured: boolean;
+  setAuthConfigured: (configured: boolean) => void;
 
   // Session
   status: GameStatus;
@@ -154,6 +157,8 @@ export const useGameStore = create<GameState>((set) => ({
       accessPolicy: getViewerAccessPolicy(null),
     });
   },
+  authConfigured: false,
+  setAuthConfigured: (authConfigured) => set({ authConfigured }),
 
   status: "idle",
   selectedPlatform: DEFAULT_PLATFORM_ID,

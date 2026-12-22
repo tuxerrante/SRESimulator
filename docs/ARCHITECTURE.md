@@ -343,6 +343,11 @@ You start at **0/100** and earn points through good investigation practices.
   reads ran since and no state change happened in the last five minutes. See
   [Deterministic OpenShift diagnostics](AI_RUNTIME.md#deterministic-openshift-diagnostics)
   for the full rule.
+- When a game ends, the **Investigation Complete** modal offers a GitHub
+  player **Next scenario**, which starts a new game on the same platform and
+  difficulty through the home page's `POST /api/scenario` path
+  (`frontend/src/lib/scenario-start.ts`) without saving the score; an
+  anonymous player gets **Sign in with GitHub to keep playing** instead.
 
 ### Grades
 

@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useGameStore } from "@/stores/gameStore";
-import type { Difficulty, Scenario } from "@shared/types/game";
+import type { Difficulty } from "@shared/types/game";
 import { PLATFORM_PROFILES } from "@shared/types/platform";
 import { Shield, Loader2, Trophy, Heart, User, LogOut } from "lucide-react";
 import { Github } from "@/components/icons/Github";
@@ -19,18 +19,12 @@ import { cn } from "@/lib/utils";
 import { APP_RELEASE_URL, APP_VERSION } from "@/lib/release";
 import { getAnonymousVerificationMessage } from "@/lib/auth/anonymous-verification";
 import { collectBrowserFingerprintHash } from "@/lib/auth/fingerprint";
-import { buildScenarioRequestBody } from "@/lib/auth/scenario-request";
-import { loadRecentScenarioTitles } from "@/lib/recent-scenarios";
+import { requestScenario } from "@/lib/scenario-start";
 import { fetchJsonObject } from "@/lib/api-client";
 import { usePolledJson } from "@/hooks/usePolledJson";
-import { buildSafeRequestId, buildTelemetryHeaders } from "@/lib/telemetry/request-context";
+import { buildSafeRequestId } from "@/lib/telemetry/request-context";
 import { captureFrontendError } from "@/lib/telemetry/capture";
 import type { GithubAuthUnavailableReason } from "@/lib/auth/github";
-import {
-  ACTOR_REF_HEADER,
-  GAME_SESSION_REF_HEADER,
-  REQUEST_ID_HEADER,
-} from "@shared/telemetry/constants";
 
 const LOCAL_TURNSTILE_TEST_TOKEN = "local-turnstile-test-token";
 /** Matches the backend's default upstream-quota cache TTL; polling faster only
@@ -54,7 +48,8 @@ export default function HomePage() {
   const [loading, setLoading] = useState<Difficulty | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adminAnalyticsEnabled, setAdminAnalyticsEnabled] = useState(false);
-  const [authConfigured, setAuthConfigured] = useState(false);
+  const authConfigured = useGameStore((s) => s.authConfigured);
+  const setAuthConfigured = useGameStore((s) => s.setAuthConfigured);
   const [authUnavailableReason, setAuthUnavailableReason] =
     useState<GithubAuthUnavailableReason | null>(null);
   const [sessionReady, setSessionReady] = useState(false);
@@ -133,7 +128,7 @@ export default function HomePage() {
       window.history.replaceState({}, "", "/");
       return () => window.clearTimeout(timeoutId);
     }
-  }, [clearViewer, hydrateNickname, hydrateSelectedPlatform, setViewer]);
+  }, [clearViewer, hydrateNickname, hydrateSelectedPlatform, setAuthConfigured, setViewer]);
 
   // The shared budget is spent by everyone, not by this tab, so a value read
   // once at mount goes stale without anything on this page happening. The two
@@ -194,43 +189,20 @@ export default function HomePage() {
     setLoading(difficulty);
     setError(null);
 
-    let telemetryHeaders: Record<string, string> = {};
-
     try {
-      telemetryHeaders = await buildTelemetryHeaders(useGameStore.getState().sessionToken);
-      const parsed = await fetchJsonObject(
-        "/api/scenario",
+      const { scenario, sessionToken } = await requestScenario(
         {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...telemetryHeaders,
-          },
-          body: JSON.stringify(
-            buildScenarioRequestBody({
-              platform: selectedPlatform,
-              difficulty,
-              viewer,
-              fingerprintHash,
-              turnstileToken,
-              recentTitles: loadRecentScenarioTitles(),
-            })
-          ),
+          platform: selectedPlatform,
+          difficulty,
+          viewer,
+          fingerprintHash,
+          turnstileToken,
         },
-        "Failed to generate scenario",
+        useGameStore.getState().sessionToken,
       );
-
-      const { scenario, sessionToken } = parsed as unknown as { scenario: Scenario; sessionToken: string };
       startGame(scenario, sessionToken);
       router.push("/game");
     } catch (err) {
-      captureFrontendError(err, {
-        feature: "scenario",
-        difficulty,
-        requestId: telemetryHeaders[REQUEST_ID_HEADER],
-        actorRef: telemetryHeaders[ACTOR_REF_HEADER],
-        gameSessionRef: telemetryHeaders[GAME_SESSION_REF_HEADER],
-      });
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
       setLoading(null);
