@@ -2,11 +2,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Scenario } from "../../../shared/types/game";
+import { commandMutatesState } from "../../../shared/clusterStateMutation";
 import {
+  describeOpenShiftState,
   failedMachineNamesOf,
   kubeAge,
   matchDiagnosticCommand,
+  parseMachineDeletion,
   renderOpenShiftDiagnostic,
+  renderOpenShiftMutation,
+  type StateMutation,
 } from "./openshift-state-render";
 
 const NOW = Date.parse("2026-12-18T12:00:00Z");
@@ -285,5 +290,385 @@ describe("kubeAge", () => {
     [90 * 86_400_000, "90d"],
   ])("%d ms -> %s", (elapsed, age) => {
     expect(kubeAge(NOW - elapsed, NOW)).toBe(age);
+  });
+});
+
+describe("parseMachineDeletion", () => {
+  it.each([
+    ["oc delete machine X -n openshift-machine-api", ["X"]],
+    ["oc delete machines.machine.openshift.io X Y --namespace=openshift-machine-api", ["X", "Y"]],
+    ["oc -n openshift-machine-api delete machine/X", ["X"]],
+    ["oc delete machine/X machine/Y -n openshift-machine-api", ["X", "Y"]],
+  ])("%s", (command, names) => {
+    expect(parseMachineDeletion(command)).toEqual(names);
+  });
+
+  it.each([
+    "oc delete machine X",
+    "oc delete machine X -n default",
+    "oc delete machine -l a=b -n openshift-machine-api",
+    "oc delete machine --all -n openshift-machine-api",
+    "oc delete node X",
+    "oc delete machine X -n openshift-machine-api --wait=false",
+    "oc delete machine X -n openshift-machine-api -c etcd",
+    "oc delete machine X -n openshift-machine-api -o name",
+    "oc delete machine/X machine/Y",
+    "oc delete machine X machine/Y -n openshift-machine-api",
+    "oc delete machine/X Y -n openshift-machine-api",
+    "oc delete machine/X node/Y -n openshift-machine-api",
+    "oc delete machine X -n openshift-machine-api && oc get nodes",
+    "oc get machine X -n openshift-machine-api",
+  ])("leaves %s to the model", (command) => {
+    expect(parseMachineDeletion(command)).toBeNull();
+  });
+});
+
+describe("state after oc delete machine", () => {
+  const DELETE_FAILED = `oc delete machine ${M2} -n openshift-machine-api`;
+  const at = (seconds: number) => NOW - seconds * 1000;
+  const mutation = (command: string, seconds: number, rendered = true): StateMutation => ({
+    command,
+    at: at(seconds),
+    rendered,
+  });
+  const renderAfter = (command: string, mutations: StateMutation[]) =>
+    renderOpenShiftDiagnostic(command, easy, { nowMs: NOW, mutations })?.output ?? null;
+  const rows = (output: string | null) => (output ?? "").split("\n").slice(1);
+
+  it("acknowledges the delete the way oc does", () => {
+    expect(renderOpenShiftMutation(DELETE_FAILED, easy, { nowMs: NOW })).toEqual({
+      output: `machine.machine.openshift.io "${M2}" deleted`,
+      exitCode: 0,
+    });
+  });
+
+  it("reports NotFound for an unknown machine and leaves several names to the model", () => {
+    const missing = renderOpenShiftMutation(
+      "oc delete machine nope -n openshift-machine-api",
+      easy,
+      { nowMs: NOW },
+    );
+    expect(missing).toEqual({
+      output: 'Error from server (NotFound): machines.machine.openshift.io "nope" not found',
+      exitCode: 1,
+    });
+    expect(
+      renderOpenShiftMutation(`oc delete machine ${M2} nope -n openshift-machine-api`, easy, { nowMs: NOW }),
+    ).toBeNull();
+  });
+
+  it("leaves other state changes and unmodelled history to the model", () => {
+    expect(renderOpenShiftMutation("oc delete node x", easy, { nowMs: NOW })).toBeNull();
+    expect(
+      renderOpenShiftMutation(DELETE_FAILED, easy, {
+        nowMs: NOW,
+        mutations: [mutation("oc adm cordon worker-1", 60)],
+      }),
+    ).toBeNull();
+    expect(renderAfter("oc get machines -n openshift-machine-api", [mutation("oc scale machineset a --replicas=3", 60)])).toBeNull();
+  });
+
+  it("shows Deleting right after the delete, with etcd still listing the member", () => {
+    const mutations = [mutation(DELETE_FAILED, 5)];
+    expect(renderAfter("oc get machines -n openshift-machine-api", mutations)).toMatch(
+      new RegExp(`${M2}\\s+Deleting`),
+    );
+    expect(renderAfter(`oc rsh -n openshift-etcd etcd-${M0} etcdctl member list -w table`, mutations)).toContain(M2);
+  });
+
+  it("removes the Machine, then provisions a replacement that joins as a master", () => {
+    const names = (output: string | null) => rows(output).map((row) => row.split(/\s+/)[0]);
+    const machines = (seconds: number) =>
+      renderAfter("oc get machines -n openshift-machine-api", [mutation(DELETE_FAILED, seconds)]);
+
+    expect(machines(31)).not.toContain(M2);
+    expect(rows(machines(31))).toHaveLength(8);
+    // A replacement's name depends only on the Machine it replaces.
+    const replacementIn = (output: string | null) =>
+      names(output).find((name) => name.startsWith(`${INFRA}-`) && name.endsWith("-2") && name !== M2)!;
+    const replacement = replacementIn(machines(31));
+    expect(replacement).toBeDefined();
+    expect(machines(31)).toMatch(new RegExp(`${replacement}\\s+Provisioning`));
+    expect(machines(100)).toMatch(new RegExp(`${replacementIn(machines(100))}\\s+Provisioned`));
+    expect(machines(200)).toMatch(new RegExp(`${replacementIn(machines(200))}\\s+Running`));
+    expect(replacementIn(machines(31))).toBe(replacementIn(machines(200)));
+    // A different delete time shifts the ages, not the names.
+    expect(replacementIn(machines(31))).toBe(replacementIn(renderAfter("oc get machines -n openshift-machine-api", [mutation(DELETE_FAILED, 45)])));
+
+    const nodes = (seconds: number) =>
+      renderAfter("oc get nodes", [mutation(DELETE_FAILED, seconds)]);
+    expect(nodes(100)).not.toContain(replacementIn(machines(100)));
+    expect(nodes(200)).toMatch(new RegExp(`${replacementIn(machines(200))}\\s+Ready\\s+control-plane,master\\s+50s`));
+    expect(rows(nodes(200))).toHaveLength(8);
+    expect(rows(nodes(100))).toHaveLength(7);
+  });
+
+  it("follows the etcd member and the etcd operator through the replacement", () => {
+    const mutations = (seconds: number) => [mutation(DELETE_FAILED, seconds)];
+    const memberList = (seconds: number) =>
+      renderAfter(`oc rsh -n openshift-etcd etcd-${M0} etcdctl member list -w table`, mutations(seconds))!;
+    const etcdRow = (seconds: number) =>
+      renderAfter("oc get co etcd", mutations(seconds))!.split("\n")[1];
+
+    expect(memberList(31)).not.toContain(M2);
+    expect(memberList(31).match(/started/g)).toHaveLength(2);
+    expect(etcdRow(31)).toContain("True        ");
+    expect(etcdRow(31)).toContain("2 of 3 members are available");
+    expect(memberList(200).match(/started/g)).toHaveLength(3);
+    expect(etcdRow(200)).not.toContain("EtcdMembersDegraded");
+    const pods = renderAfter("oc get pods -n openshift-etcd", mutations(200))!;
+    expect(pods.match(/^etcd-guard-/gm)).toHaveLength(3);
+  });
+
+  it("replaces a deleted healthy worker and cordons it while it drains", () => {
+    const worker = `${INFRA}-worker-eastus21-6k9vq`;
+    const command = `oc delete machine ${worker} -n openshift-machine-api`;
+    const during = renderAfter("oc get nodes", [mutation(command, 10)])!;
+    expect(during).toMatch(new RegExp(`${worker}\\s+Ready,SchedulingDisabled\\s+worker`));
+    const after = renderAfter("oc get nodes", [mutation(command, 200)])!;
+    expect(after).not.toContain(worker);
+    expect(after).toMatch(new RegExp(`${INFRA}-worker-eastus21-\\w{5}\\s+Ready\\s+worker\\s+50s`));
+    expect(rows(after)).toHaveLength(7);
+  });
+
+  it("can delete the replacement while it provisions", () => {
+    const first = renderAfter("oc get machines -n openshift-machine-api", [mutation(DELETE_FAILED, 50)])!;
+    const replacement = first.split("\n").map((row) => row.split(/\s+/)[0]).find((n) => n.endsWith("-2") && n !== M2)!;
+    const second = `oc delete machine ${replacement} -n openshift-machine-api`;
+    const out = renderAfter("oc get machines -n openshift-machine-api", [
+      mutation(DELETE_FAILED, 50),
+      mutation(second, 10),
+    ])!;
+    expect(out).toMatch(new RegExp(`${replacement}\\s+Deleting`));
+  });
+
+  it("does not model deleting a healthy master while another is lost", () => {
+    const command = `oc delete machine ${M0} -n openshift-machine-api`;
+    expect(renderOpenShiftMutation(command, easy, { nowMs: NOW })).toBeNull();
+    // A replayed list that holds one is not rendered either.
+    expect(renderAfter("oc get machines -n openshift-machine-api", [mutation(command, 5)])).toBeNull();
+    // Nor while the replacement for the lost master is still joining.
+    expect(
+      renderOpenShiftMutation(command, easy, {
+        nowMs: NOW,
+        mutations: [mutation(DELETE_FAILED, 100)],
+      }),
+    ).toBeNull();
+  });
+
+  it("does not model replacing a lost master when another master is lost too", () => {
+    const twoLost: Scenario = {
+      ...easy,
+      platformContext: {
+        ...easy.platformContext!,
+        machineNames: [...new Set([...(easy.platformContext?.machineNames ?? []), M1])],
+      },
+      clusterContext: {
+        ...easy.clusterContext,
+        alerts: [
+          ...easy.clusterContext.alerts,
+          {
+            ...easy.clusterContext.alerts.find((alert) => alert.name === "MachineWithNoRunningPhase")!,
+            message: `Machine ${M1} is in phase: Failed`,
+          },
+        ],
+      },
+    };
+    // The renderer models the loss itself, but a replacement could not join
+    // with one reachable voter.
+    expect(renderOpenShiftDiagnostic("oc get machines -n openshift-machine-api", twoLost, { nowMs: NOW })).not.toBeNull();
+    expect(renderOpenShiftMutation(DELETE_FAILED, twoLost, { nowMs: NOW })).toBeNull();
+  });
+
+  it("keeps etcd available while a healthy master is replaced after the lost one rejoined", () => {
+    const deleteHealthy = `oc delete machine ${M0} -n openshift-machine-api`;
+    const mutations = [mutation(DELETE_FAILED, 400), mutation(deleteHealthy, 5)];
+    expect(renderOpenShiftMutation(deleteHealthy, easy, { nowMs: NOW, mutations: [mutation(DELETE_FAILED, 400)] })).not.toBeNull();
+    // The cordoned master still has its Node and its member.
+    expect(renderAfter("oc get co etcd", mutations)).not.toContain("EtcdMembersDegraded");
+    expect(
+      renderAfter(`oc rsh -n openshift-etcd etcd-${M1} etcdctl member list -w table`, mutations)!.match(/started/g),
+    ).toHaveLength(3);
+    expect(renderAfter("oc get nodes", mutations)).toMatch(new RegExp(`${M0}\\s+Ready,SchedulingDisabled`));
+  });
+
+  it("keeps the IPs of existing etcd pods while another master joins", () => {
+    const ips = (seconds: number) =>
+      Object.fromEntries(
+        renderAfter("oc get pods -n openshift-etcd -o wide", [mutation(DELETE_FAILED, seconds)])!
+          .split("\n")
+          .slice(1)
+          .map((row) => row.split(/\s+/))
+          .filter(([name]) => name.includes(M0) || name.includes(M1))
+          .map(([name, , , , , ip]) => [name, ip]),
+      );
+    expect(Object.keys(ips(40))).not.toHaveLength(0);
+    expect(ips(200)).toMatchObject(ips(40));
+  });
+
+  it("describes the modelled state for the model", () => {
+    expect(describeOpenShiftState(easy, { nowMs: NOW, mutations: [] })).toContain(M1);
+    expect(describeOpenShiftState(null, { nowMs: NOW, mutations: [] })).toBeNull();
+    expect(describeOpenShiftState(easy, { nowMs: NOW, mutations: [mutation("oc adm cordon w", 5, false)] })).toContain(M1);
+    const described = describeOpenShiftState(easy, { nowMs: NOW, mutations: [mutation(DELETE_FAILED, 40)] })!;
+    expect(described).toContain("oc get machines");
+    expect(described).toContain("oc get nodes");
+    expect(described).toContain("Provisioning");
+  });
+
+  it("leaves a delete the model answered to the model", () => {
+    expect(
+      renderAfter("oc get machines -n openshift-machine-api", [mutation(DELETE_FAILED, 60, false)]),
+    ).toBeNull();
+  });
+
+  it("describes the deletions before the first the model answered", () => {
+    const described = describeOpenShiftState(easy, {
+      nowMs: NOW,
+      mutations: [mutation(DELETE_FAILED, 100), mutation("oc adm cordon w", 50, false)],
+    });
+    expect(described).toContain("Provisioned");
+  });
+
+  it("ages a replacement master's pods from its Node, not from the upgrade", () => {
+    const pods = renderAfter("oc get pods -n openshift-etcd", [mutation(DELETE_FAILED, 200)])!;
+    const replacementRows = pods.split("\n").filter((row) => row.includes(`${INFRA}-`) && !row.includes("master-"));
+    expect(replacementRows.length).toBeGreaterThan(0);
+    for (const row of replacementRows) expect(row).toMatch(/\s50s$/);
+    expect(pods).toMatch(new RegExp(`etcd-${M0}\\s+5/5\\s+Running\\s+0\\s+6d`));
+  });
+
+  it("agrees between etcd operator and member list while the replacement joins", () => {
+    const co = (seconds: number) => renderAfter("oc get co etcd", [mutation(DELETE_FAILED, seconds)])!;
+    expect(co(100)).toContain("2 of 3 members are available");
+    expect(co(100)).toContain("has not joined etcd yet");
+    expect(co(100)).not.toContain("is unhealthy");
+    expect(co(40)).toContain("2 of 3 members are available");
+  });
+
+  it("never lowers the raft term while a member is replaced", () => {
+    const term = (seconds: number) => {
+      const out = renderAfter(
+        `oc rsh -n openshift-etcd etcd-${M0} etcdctl endpoint status --cluster -w table`,
+        [mutation(DELETE_FAILED, seconds)],
+      )!;
+      return Number(out.split("\n").find((row) => row.startsWith("|") && row.includes("https://"))!.split("|")[7]);
+    };
+    expect(term(100)).toBe(term(200));
+    expect(term(100)).toBe(term(10));
+    // The leader holds while a member joins.
+    const leaderRow = (seconds: number) =>
+      renderAfter(`oc rsh -n openshift-etcd etcd-${M0} etcdctl endpoint status --cluster -w table`, [
+        mutation(DELETE_FAILED, seconds),
+      ])!
+        .split("\n")
+        .find((row) => row.includes("true"))!
+        .split("|")[2];
+    expect(leaderRow(100)).toBe(leaderRow(200));
+  });
+
+  it("provisions a healthy master's replacement first and keeps its member until it joins", () => {
+    const deleteHealthy = `oc delete machine ${M0} -n openshift-machine-api`;
+    // The lost master was replaced long ago; M0 was deleted `seconds` ago.
+    const after = (command: string, seconds: number) =>
+      renderAfter(command, [mutation(DELETE_FAILED, seconds + 400), mutation(deleteHealthy, seconds)])!;
+    const machines = (seconds: number) => after("oc get machines -n openshift-machine-api", seconds);
+    const members = (seconds: number) =>
+      after(`oc rsh -n openshift-etcd etcd-${M1} etcdctl member list -w table`, seconds);
+
+    expect(machines(5)).toMatch(new RegExp(`${M0}\\s+Deleting`));
+    expect(machines(5)).toMatch(/-0\s+Provisioning/);
+    expect(members(100)).toContain(M0);
+    expect(members(100).match(/started/g)).toHaveLength(3);
+    expect(after("oc get co etcd", 100)).not.toContain("EtcdMembersDegraded");
+    // Once the replacement's member joins, M0 leaves etcd and then the fleet.
+    expect(members(125)).not.toContain(M0);
+    expect(members(125).match(/started/g)).toHaveLength(3);
+    expect(machines(125)).toMatch(new RegExp(`${M0}\\s+Deleting`));
+    // Having left etcd it has drained: no Node, no etcd pod, no duplicate IP.
+    expect(after("oc get nodes", 125)).not.toContain(M0);
+    expect(after("oc get pods -n openshift-etcd", 125)).not.toContain(`etcd-${M0}`);
+    expect(machines(160)).not.toContain(M0);
+  });
+
+  it("keeps a healthy master's member until a replacement actually joins", () => {
+    const deleteHealthy = `oc delete machine ${M0} -n openshift-machine-api`;
+    const firstReplacement = rows(
+      renderAfter("oc get machines -n openshift-machine-api", [mutation(DELETE_FAILED, 410), mutation(deleteHealthy, 10)]),
+    )
+      .map((row) => row.split(/\s+/)[0])
+      .find((name) => name.endsWith("-0") && name !== M0)!;
+    // The first replacement is deleted 10s in, before it joins.
+    const members = (seconds: number) =>
+      renderAfter(`oc rsh -n openshift-etcd etcd-${M1} etcdctl member list -w table`, [
+        mutation(DELETE_FAILED, seconds + 400),
+        mutation(deleteHealthy, seconds),
+        mutation(`oc delete machine ${firstReplacement} -n openshift-machine-api`, seconds - 10),
+      ])!;
+    // The second replacement starts at 40s and joins at 160s.
+    expect(members(125)).toContain(M0);
+    expect(members(155)).toContain(M0);
+    expect(members(165)).not.toContain(M0);
+    expect(members(165).match(/started/g)).toHaveLength(3);
+  });
+
+  it("only raises the raft term through rolling replacements of every master", () => {
+    // Lost M2 deleted at t=0, then M1 at 200s and M0 at 400s.
+    const mutationsAt = (t: number) => [
+      mutation(DELETE_FAILED, t),
+      ...(t >= 200 ? [mutation(`oc delete machine ${M1} -n openshift-machine-api`, t - 200)] : []),
+      ...(t >= 400 ? [mutation(`oc delete machine ${M0} -n openshift-machine-api`, t - 400)] : []),
+    ];
+    const terms: number[] = [];
+    for (let t = 0; t <= 900; t += 25) {
+      // Ask through any machine whose etcd pod answers at that moment.
+      const names = rows(renderAfter("oc get machines -n openshift-machine-api", mutationsAt(t))).map(
+        (row) => row.split(/\s+/)[0],
+      );
+      const status = names
+        .map((name) =>
+          renderAfter(`oc rsh -n openshift-etcd etcd-${name} etcdctl endpoint status --cluster -w table`, mutationsAt(t)),
+        )
+        .find((output) => output?.includes("https://"));
+      const row = status?.split("\n").find((line) => line.startsWith("|") && line.includes("https://"));
+      if (row) terms.push(Number(row.split("|")[7]));
+    }
+    expect(terms).toHaveLength(37);
+    for (let i = 1; i < terms.length; i++) expect(terms[i]).toBeGreaterThanOrEqual(terms[i - 1]);
+    expect(terms[terms.length - 1]).toBeGreaterThan(terms[0]);
+  });
+
+  it("falls back to the legacy flag when the client sends no mutation list", () => {
+    expect(
+      renderOpenShiftDiagnostic("oc get nodes", easy, { nowMs: NOW, stateMutated: true }),
+    ).toBeNull();
+    expect(renderOpenShiftDiagnostic("oc get nodes", easy, { nowMs: NOW, stateMutated: false })).not.toBeNull();
+  });
+});
+
+describe("commandMutatesState", () => {
+  it("treats etcdctl writes run through oc exec or rsh as state changes", () => {
+    expect(commandMutatesState(`oc exec -n openshift-etcd etcd-${M0} -- etcdctl member remove 8e9e05c52164694d`)).toBe(true);
+    expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl --endpoints=https://10.0.0.6:2379 member remove abc`)).toBe(true);
+    expect(commandMutatesState(`oc exec etcd-${M0} -n openshift-etcd -- sh -c "etcdctl member list; etcdctl defrag"`)).toBe(true);
+    expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl alarm disarm`)).toBe(true);
+    expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl txn --interactive`)).toBe(true);
+    expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl --endpoints https://10.0.0.6:2379 member remove abc`)).toBe(true);
+    expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl -w table member remove abc`)).toBe(true);
+    expect(commandMutatesState(`oc get nodes; oc exec -n openshift-etcd etcd-${M0} -- etcdctl member remove abc`)).toBe(true);
+  });
+
+  it("classifies odd etcdctl words without throwing", () => {
+    for (const word of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+      expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl ${word}`)).toBe(false);
+      expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl ${word} remove`)).toBe(false);
+    }
+  });
+
+  it("keeps etcdctl reads through oc exec or rsh read-only", () => {
+    expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl member list -w table`)).toBe(false);
+    expect(commandMutatesState(`oc exec -n openshift-etcd etcd-${M0} -- etcdctl endpoint status --cluster -w table`)).toBe(false);
+    expect(commandMutatesState(`oc exec -n openshift-etcd etcd-${M0} -- etcdctl alarm list`)).toBe(false);
+    expect(commandMutatesState("oc get pods -n openshift-etcd")).toBe(false);
   });
 });

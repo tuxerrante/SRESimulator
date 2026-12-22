@@ -13,7 +13,17 @@
 import type { Scenario } from "../../../shared/types/game";
 import { kubernetesMinorOf } from "../../../shared/platform-versions";
 import { commandMutatesState, verbIndex } from "../../../shared/clusterStateMutation";
-import { completeMachineInventory, isControlPlaneMachine, machineZone } from "./mock-ai";
+import {
+  completeMachineInventory,
+  isControlPlaneMachine,
+  machineZone,
+  type ModeledMachine,
+} from "./mock-ai";
+import {
+  applyMachineDeletions,
+  type MachineDeletion,
+  type MachineState,
+} from "./openshift-machine-lifecycle";
 
 /** Machines the scenario reports in phase Failed (alert `MachineWithNoRunningPhase`). */
 export function failedMachineNamesOf(scenario: Scenario | null | undefined): string[] {
@@ -44,20 +54,14 @@ const ETCD_VERSION = "3.5.24";
 const ETCD_REVISION = 11;
 const DEFAULT_AGE = "90d";
 
-interface MachineState {
-  name: string;
-  controlPlane: boolean;
-  failed: boolean;
-  zone: number;
-  ip: string;
-}
-
 interface ClusterState {
   clusterVersion: string;
   kubeletVersion: string;
   region: string;
   infraId: string;
   machines: MachineState[];
+  etcdLeader: string | null;
+  raftTerm: number;
   /** Age of pods restarted by the last completed upgrade. */
   podAge: string;
 }
@@ -120,7 +124,11 @@ export function kubeAge(fromMs: number, nowMs: number): string {
   return `${Math.floor(days / 365)}y${days % 365}d`;
 }
 
-function modeledClusterState(scenario: Scenario | null, nowMs: number): ClusterState | null {
+function modeledClusterState(
+  scenario: Scenario | null,
+  nowMs: number,
+  deletions: readonly MachineDeletion[] = [],
+): ClusterState | null {
   if (!scenario || scenario.platform !== "openshift") return null;
   const names = scenario.platformContext?.machineNames;
   if (!names?.length) return null;
@@ -140,17 +148,28 @@ function modeledClusterState(scenario: Scenario | null, nowMs: number): ClusterS
   const infraId = first.slice(0, first.search(/-(?:master|worker)-/));
   let masterIndex = 0;
   let workerIndex = 0;
-  const machines = inventory.map((name, index) => {
+  let masterSlot = 0;
+  let workerSlot = 0;
+  const fleet: MachineState[] = inventory.map((name, index) => {
     const controlPlane = isControlPlaneMachine(name);
     const ip = controlPlane ? `10.0.0.${6 + masterIndex++}` : `10.0.128.${4 + workerIndex++}`;
+    const isFailed = failed.has(name);
     return {
       name,
       controlPlane,
-      failed: failed.has(name),
+      phase: isFailed ? "Failed" : "Running",
+      node: isFailed ? null : "Ready",
+      member: controlPlane,
       zone: machineZone(name, region) ?? (index % 3) + 1,
       ip,
+      slot: controlPlane ? masterSlot++ : workerSlot++,
     };
   });
+  const { machines, unmodelled, etcdLeader, raftTerm } = applyMachineDeletions(fleet, deletions, nowMs, {
+    infraId,
+    suffix: (seed) => fnv1a(seed).toString(36).padStart(5, "0").slice(-5),
+  });
+  if (unmodelled) return null;
 
   const upgradedAt = [...upgradeHistory]
     .reverse()
@@ -161,6 +180,8 @@ function modeledClusterState(scenario: Scenario | null, nowMs: number): ClusterS
     region,
     infraId,
     machines,
+    etcdLeader,
+    raftTerm,
     podAge: upgradedAt ? kubeAge(Date.parse(upgradedAt.timestamp), nowMs) : DEFAULT_AGE,
   };
 }
@@ -460,6 +481,19 @@ function renderList(
   };
 }
 
+const VM_STATE: Record<MachineState["phase"], string> = {
+  Running: "Running",
+  Provisioned: "Running",
+  Provisioning: "Creating",
+  Deleting: "Deleting",
+  Failed: "",
+};
+
+/** AGE of an object created `ageMs` ago; the original fleet predates the incident. */
+function ageOf(ageMs: number | undefined): string {
+  return ageMs === undefined ? DEFAULT_AGE : kubeAge(0, ageMs);
+}
+
 function renderMachines(state: ClusterState, cmd: DiagnosticCommand): RenderedCommand {
   const subscription = (hex16(state.infraId) + hex16(state.region)).replace(
     /^(.{8})(.{4})(.{4})(.{4})/,
@@ -471,16 +505,16 @@ function renderMachines(state: ClusterState, cmd: DiagnosticCommand): RenderedCo
     name: machine.name,
     cells: [
       machine.name,
-      machine.failed ? "Failed" : "Running",
+      machine.phase,
       machine.controlPlane ? "Standard_D8s_v3" : "Standard_D4s_v3",
       state.region,
       String(machine.zone),
-      DEFAULT_AGE,
+      ageOf(machine.ageMs),
     ],
     wide: [
-      machine.failed ? "" : machine.name,
+      machine.node ? machine.name : "",
       `azure:///subscriptions/${subscription}/resourceGroups/${state.infraId}-rg/providers/Microsoft.Compute/virtualMachines/${machine.name}`,
-      machine.failed ? "" : "Running",
+      VM_STATE[machine.phase],
     ],
   }));
   return renderList(
@@ -497,7 +531,7 @@ function renderNodes(state: ClusterState, cmd: DiagnosticCommand): RenderedComma
   const role = cmd.selector ? NODE_SELECTORS[cmd.selector] : undefined;
   const live = state.machines.filter(
     (machine) =>
-      !machine.failed &&
+      machine.node !== null &&
       (role === undefined || (role === "master") === machine.controlPlane),
   );
   const nodes = pickByName(live, cmd.names, "nodes");
@@ -509,9 +543,9 @@ function renderNodes(state: ClusterState, cmd: DiagnosticCommand): RenderedComma
     name: node.name,
     cells: [
       node.name,
-      "Ready",
+      node.node ?? "Ready",
       node.controlPlane ? "control-plane,master" : "worker",
-      DEFAULT_AGE,
+      ageOf(node.nodeAgeMs),
       state.kubeletVersion,
     ],
     wide: [
@@ -533,9 +567,11 @@ function renderNodes(state: ClusterState, cmd: DiagnosticCommand): RenderedComma
 
 /** Pods in openshift-etcd. A deleted Node has no static pod mirror, no guard and no installer pods. */
 function etcdPods(state: ClusterState, selector?: string) {
-  const masters = state.machines.filter((machine) => machine.controlPlane && !machine.failed);
+  const masters = state.machines.filter((machine) => machine.controlPlane && machine.node !== null);
+  // By slot, not by position among the live masters, so a pod keeps its IP while
+  // another master leaves or joins.
   const podIp = (node: MachineState, name: string) =>
-    `10.${128 + masters.indexOf(node)}.0.${10 + (fnv1a(name) % 200)}`;
+    `10.${128 + node.slot}.0.${10 + (fnv1a(name) % 200)}`;
   const pods = masters.flatMap((node) => [
     { name: `etcd-${node.name}`, ready: `${ETCD_CONTAINERS}/${ETCD_CONTAINERS}`, status: "Running", ip: node.ip, node, etcd: true },
     { name: `etcd-guard-${node.name}`, ready: "1/1", status: "Running", ip: podIp(node, `guard-${node.name}`), node, etcd: false },
@@ -550,7 +586,8 @@ function renderEtcdPods(state: ClusterState, cmd: DiagnosticCommand): RenderedCo
   if (!Array.isArray(pods)) return pods;
   const rows = pods.map((pod) => ({
     name: pod.name,
-    cells: [pod.name, pod.ready, pod.status, "0", state.podAge],
+    // A replacement master's pods are as old as its Node; the original ones date from the last upgrade.
+    cells: [pod.name, pod.ready, pod.status, "0", pod.node.nodeAgeMs === undefined ? state.podAge : kubeAge(0, pod.node.nodeAgeMs)],
     wide: [pod.ip, pod.node.name, "<none>", "<none>"],
   }));
   return renderList(
@@ -581,11 +618,21 @@ const CLUSTER_OPERATORS = [
  */
 function renderClusterOperators(state: ClusterState, cmd: DiagnosticCommand): RenderedCommand {
   const masters = state.machines.filter((machine) => machine.controlPlane);
-  const lost = masters.filter((machine) => machine.failed);
+  // Counted by slot: a master handing over keeps its Node and its etcd member
+  // while its replacement provisions in the same slot.
+  const memberSlots = new Set(masters.filter((machine) => machine.member).map((machine) => machine.slot));
+  const slots = new Set(masters.map((machine) => machine.slot)).size;
+  const lost = masters.filter((machine) => machine.member && machine.node === null);
+  const waiting = masters.filter((machine) => !machine.member && !memberSlots.has(machine.slot));
+  const available = masters.filter((machine) => machine.member && machine.node !== null).length;
+  const degradedMessage = [
+    ...(lost.length ? [`${lost.map((m) => m.name).join(", ")} ${lost.length === 1 ? "is" : "are"} unhealthy`] : []),
+    ...(waiting.length ? [`${waiting.map((m) => m.name).join(", ")} ${waiting.length === 1 ? "has" : "have"} not joined etcd yet`] : []),
+  ].join(", ");
   const operators = pickByName(CLUSTER_OPERATORS.map((name) => ({ name })), cmd.names, "clusteroperators.config.openshift.io");
   if (!Array.isArray(operators)) return operators;
   const rows = operators.map(({ name }) => {
-    const degraded = name === "etcd" && lost.length > 0;
+    const degraded = name === "etcd" && available < slots;
     return {
       name,
       cells: [
@@ -596,7 +643,7 @@ function renderClusterOperators(state: ClusterState, cmd: DiagnosticCommand): Re
         degraded ? "True" : "False",
         state.podAge,
         degraded
-          ? `EtcdMembersDegraded: ${masters.length - lost.length} of ${masters.length} members are available, ${lost.map((m) => m.name).join(", ")} ${lost.length === 1 ? "is" : "are"} unhealthy`
+          ? `EtcdMembersDegraded: ${available} of ${slots} members are available, ${degradedMessage}`
           : "",
       ],
       wide: [],
@@ -617,16 +664,18 @@ function renderClusterOperators(state: ClusterState, cmd: DiagnosticCommand): Re
  * Failed Machine is deleted. It fails endpoint status and health instead.
  */
 function renderEtcdctl(state: ClusterState, cmd: DiagnosticCommand): RenderedCommand {
-  const masters = state.machines.filter((machine) => machine.controlPlane);
-  if (!masters.some((m) => !m.failed && cmd.pod === `etcd-${m.name}`)) {
+  // A member is unreachable while its Machine has no Node.
+  const masters = state.machines.filter((machine) => machine.controlPlane && machine.member);
+  const unreachable = (machine: MachineState) => machine.node === null;
+  if (!masters.some((m) => !unreachable(m) && cmd.pod === `etcd-${m.name}`)) {
     return notFound("pods", cmd.pod ?? "");
   }
-  const leader = masters.find((machine) => !machine.failed);
+  const leader = masters.find((machine) => machine.name === state.etcdLeader);
   const id = (machine: MachineState) => hex16(`etcd-member-${machine.name}`);
   const endpoint = (machine: MachineState) => `https://${machine.ip}:2379`;
   const asTable = cmd.output === "table";
   const failure = "\ncommand terminated with exit code 1";
-  const anyFailed = masters.some((machine) => machine.failed);
+  const anyFailed = masters.some(unreachable);
 
   if (cmd.kind === "etcd-member-list") {
     const rows = masters.map((machine) => [
@@ -646,8 +695,8 @@ function renderEtcdctl(state: ClusterState, cmd: DiagnosticCommand): RenderedCom
   }
 
   if (cmd.kind === "etcd-endpoint-status") {
-    const live = masters.filter((machine) => !machine.failed);
-    const term = String(4 + masters.length);
+    const live = masters.filter((machine) => !unreachable(machine));
+    const term = String(state.raftTerm);
     const index = String(380_000_000 + (fnv1a(state.infraId) % 1_000_000));
     const rows = live.map((machine) => [
       endpoint(machine),
@@ -662,7 +711,7 @@ function renderEtcdctl(state: ClusterState, cmd: DiagnosticCommand): RenderedCom
       "",
     ]);
     const errors = masters
-      .filter((machine) => machine.failed)
+      .filter(unreachable)
       .map((machine) => `Failed to get the status of endpoint ${endpoint(machine)} (context deadline exceeded)`);
     const body = asTable
       ? boxTable(
@@ -678,7 +727,7 @@ function renderEtcdctl(state: ClusterState, cmd: DiagnosticCommand): RenderedCom
 
   const took = (machine: MachineState) => `${6 + (fnv1a(machine.name) % 9)}.${String(fnv1a(`t${machine.name}`) % 1000).padStart(3, "0")}ms`;
   const health = masters.map((machine) =>
-    machine.failed
+    unreachable(machine)
       ? { machine, ok: false, took: "5.000913s", error: "context deadline exceeded" }
       : { machine, ok: true, took: took(machine), error: "" },
   );
@@ -708,21 +757,94 @@ function historyMutatesState(history: readonly unknown[] | undefined): boolean {
   });
 }
 
+/** A state-changing command the player ran, and when (server clock). */
+export interface StateMutation {
+  command: string;
+  at: number;
+  /** The renderer answered it; a model answer may not match what the command asked. */
+  rendered: boolean;
+}
+
+export interface RenderOptions {
+  /** The client's window of recent commands. */
+  history?: readonly unknown[];
+  /** The client saw a state change it cannot list. */
+  stateMutated?: boolean;
+  /** Every state-changing command of the session; absent from older clients. */
+  mutations?: readonly StateMutation[];
+  nowMs?: number;
+}
+
+/**
+ * `oc delete machine NAME... -n openshift-machine-api`, the one state change
+ * modelled here. Anything else, including a selector or --all, is the model's.
+ */
+export function parseMachineDeletion(command: string): string[] | null {
+  if (hasShellOperators(command)) return null;
+  const tokens = tokenize(command.trim());
+  if (tokens[0] !== "oc") return null;
+  const at = verbIndex(tokens);
+  if (tokens[at] !== "delete") return null;
+  const parsed = parseOcArgs([...tokens.slice(1, at), ...tokens.slice(at + 1)], false);
+  if (!parsed || parsed.remote.length || parsed.values.namespace !== "openshift-machine-api") return null;
+  // Only -n is understood: -o, -c, -l, --all and the like change what oc prints or deletes.
+  const { output, container, selector } = parsed.values;
+  if (output !== undefined || container !== undefined || selector !== undefined || parsed.booleans.size) {
+    return null;
+  }
+  const [first, ...rest] = parsed.positional;
+  if (!first) return null;
+  // `machine NAME...` or `machine/NAME...`, never a mix.
+  const slash = first.indexOf("/");
+  const names = slash > 0 ? parsed.positional.map((operand) => qualifiedName(operand, first.slice(0, slash))) : rest;
+  const resource = slash > 0 ? first.slice(0, slash) : first;
+  if (!MACHINE_RESOURCES.has(resource) || names.length === 0 || names.some((name) => !name || name.includes("/"))) {
+    return null;
+  }
+  return names;
+}
+
+/** NAME of `resource/NAME`, or "" when the operand names another resource. */
+function qualifiedName(operand: string, resource: string): string {
+  return operand.startsWith(`${resource}/`) ? operand.slice(resource.length + 1) : "";
+}
+
+/**
+ * The deletions in the session so far, or null when a command the model must
+ * answer has changed state (or the client could not say which ones). With
+ * `leading`, the deletions before the first such command instead.
+ */
+function priorDeletions(options: RenderOptions, leading = false): MachineDeletion[] | null {
+  if (!options.mutations) {
+    return options.stateMutated || historyMutatesState(options.history) ? null : [];
+  }
+  const deletions: MachineDeletion[] = [];
+  for (const mutation of options.mutations) {
+    const names = mutation.rendered ? parseMachineDeletion(mutation.command) : null;
+    if (!names) return leading ? deletions : null;
+    deletions.push({ names, at: mutation.at });
+  }
+  return deletions;
+}
+
+/** The cluster after the session's deletions (see `priorDeletions`), or null when it is not modelled. */
+function replayedState(scenario: Scenario | null, options: RenderOptions, leading = false): ClusterState | null {
+  const deletions = priorDeletions(options, leading);
+  return deletions && modeledClusterState(scenario, options.nowMs ?? Date.now(), deletions);
+}
+
 /**
  * Output for a key OpenShift diagnostic rendered from scenario state, or null
- * when the command, the scenario or a state-changing history needs the model.
+ * when the command, the scenario or an unmodelled state change needs the model.
  */
 export function renderOpenShiftDiagnostic(
   command: string,
   scenario: Scenario | null,
-  options: { history?: readonly unknown[]; stateMutated?: boolean; nowMs?: number } = {},
+  options: RenderOptions = {},
 ): RenderedCommand | null {
   const cmd = matchDiagnosticCommand(command);
   if (!cmd) return null;
-  // After a delete or patch the model's STATE CONTINUITY rule takes over;
-  // these tables only know the incident's starting state.
-  if (options.stateMutated || historyMutatesState(options.history)) return null;
-  const state = modeledClusterState(scenario, options.nowMs ?? Date.now());
+  const state = replayedState(scenario, options);
   if (!state) return null;
   switch (cmd.kind) {
     case "machines":
@@ -736,4 +858,69 @@ export function renderOpenShiftDiagnostic(
     default:
       return renderEtcdctl(state, cmd);
   }
+}
+
+/**
+ * Output for `oc delete machine` on a modelled scenario, or null when the
+ * model must answer. The delete takes effect at `options.nowMs`; the client
+ * reports it back with later commands so the next read reflects it.
+ */
+export function renderOpenShiftMutation(
+  command: string,
+  scenario: Scenario | null,
+  options: RenderOptions = {},
+): RenderedCommand | null {
+  const names = parseMachineDeletion(command);
+  if (!names) return null;
+  const deletions = priorDeletions(options);
+  if (!deletions) return null;
+  const nowMs = options.nowMs ?? Date.now();
+  const state = modeledClusterState(scenario, nowMs, deletions);
+  if (!state) return null;
+  const missing = names.filter((name) => !state.machines.some((machine) => machine.name === name));
+  if (missing.length > 0) {
+    // oc deletes the names it finds and reports the rest; only the all-missing
+    // single-name case is rendered here.
+    return names.length === 1 ? notFound("machines.machine.openshift.io", names[0]) : null;
+  }
+  // A delete that would cost etcd its quorum is not modelled.
+  if (!modeledClusterState(scenario, nowMs, [...deletions, { names, at: nowMs }])) return null;
+  return {
+    output: names.map((name) => `machine.machine.openshift.io "${name}" deleted`).join("\n"),
+    exitCode: 0,
+  };
+}
+
+/**
+ * The modelled Machines after the session's deletions, for the mock and
+ * degraded answers, or null when the state is not modelled. Like
+ * `describeOpenShiftState`, it covers the deletions before the first change
+ * the renderer does not model.
+ */
+export function modeledMachineInventory(
+  scenario: Scenario | null,
+  options: RenderOptions = {},
+): ModeledMachine[] | null {
+  const state = replayedState(scenario, options, true);
+  return state?.machines.map(({ name, phase, node }) => ({ name, phase, node })) ?? null;
+}
+
+/**
+ * The Machines and Nodes the renderer models, with the session's deletions
+ * applied, for the model's prompt when it answers a command the renderer does
+ * not (`-o yaml`, `describe`, a pipeline): its tables and the model's agree,
+ * including the machines the scenario never names. Null when the state is not modelled. After a state change the renderer does not model, it covers the deletions
+ * before it.
+ */
+export function describeOpenShiftState(
+  scenario: Scenario | null,
+  options: RenderOptions = {},
+): string | null {
+  // The deletions before any the model answered: it knows the rest from the history.
+  const state = replayedState(scenario, options, true);
+  if (!state) return null;
+  const cmd = { names: [], noHeaders: false, allNamespaces: false };
+  const machines = renderMachines(state, { kind: "machines", ...cmd }).output;
+  const nodes = renderNodes(state, { kind: "nodes", ...cmd }).output;
+  return `oc get machines -n openshift-machine-api\n${machines}\n\noc get nodes\n${nodes}`;
 }

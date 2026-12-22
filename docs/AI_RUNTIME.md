@@ -431,6 +431,62 @@ instruction layer is shared across calls. The command prompt now resolves
 the active gameplay platform before simulation, which is what allows AKS
 sessions to emit `kubectl` output while ARO sessions continue to emit `oc`.
 
+### Deterministic OpenShift diagnostics
+
+For an OpenShift session the command route answers `oc get machines|nodes|co`,
+`oc get pods -n openshift-etcd` and `etcdctl member list|endpoint status|endpoint health`
+(through `oc rsh|exec`) from the scenario instead of the model
+(`backend/src/lib/openshift-state-render.ts`), so the Machines, Nodes, etcd pods
+and members agree with each other and with the alerts. The response carries
+`mode: "scenario-state"` and spends no AI turn.
+
+This applies to a scenario that is a Machine API machine loss: it names its
+machines in `platformContext.machineNames`, has a Machine in phase Failed
+(`MachineWithNoRunningPhase`), and raises only `etcdMembersDown`,
+`MachineWithNoRunningPhase` and `MachineWithoutValidNode`. The curated
+`master-node-deleted` scenario has that shape, and the scenario generator
+asks for it on easy OpenShift scenarios. Anything else goes to the model.
+
+`oc delete machine NAME -n openshift-machine-api` is modelled too
+(`openshift-machine-lifecycle.ts`): the Machine shows `Deleting` for 30
+seconds (its Node cordoned, its etcd member kept), then disappears, and a
+replacement Machine named by Machine API (`<infraID>-<rand>-<index>` for a
+master, the worker name with a new suffix for a worker) is `Provisioning` for a
+minute, `Provisioned` for another minute, and then `Running` with a Node and, for
+a master, an etcd member.
+
+A healthy master is replaced first, as the ControlPlaneMachineSet does: its
+replacement starts provisioning at deletion time, and the old Machine stays
+`Deleting` with its Node cordoned and its etcd member kept until the
+replacement's member joins two minutes later. Then its member, Node and etcd
+pod go, and the Machine is gone 30 seconds after that. If the replacement is
+deleted before it joins, the handover waits for the next one.
+`oc get co etcd` counts members per control plane slot, so the handover does
+not report etcd degraded. The etcd leader and its raft term are replayed through
+every membership change: a leader keeps its seat while it stays reachable, and
+each change of leader adds one to the term.
+
+Deleting a healthy master while etcd has fewer than three reachable members
+is not modelled (the replacement would need quorum recovery), and when the
+model answers a command the renderer does not, its prompt carries the
+Machines and Nodes after the player's deletions. Mock and degraded answers use
+the same replayed Machines, so they never show a deleted one.
+
+The backend keeps no session state, because it runs several replicas and the
+client sends only the last 24 history entries. The client reports every
+state-changing command of the session as `mutations`
+(`{ command, at, rendered }`) with its own `clientTime`, and the backend replays
+them on the server clock. A rendered command that failed (NotFound) changed
+nothing and is left out; a command the model answered stays listed whatever its
+exit code. A reported command longer than 500 characters (the client sends at
+most 501 of them) counts as a change the
+renderer does not model, an etcdctl write run through `oc exec` or `oc rsh` is a
+state change, and a request the backend refused before running it (400, 403, 409
+or 429) is not. Any state change that is not a rendered `oc delete machine` (or a
+list the client could not send, more than 50 commands) hands the rest of the
+session to the model, which keeps its own state-continuity rule and receives the
+state after the deletions that came before it.
+
 ### Fallback behavior
 
 If Azure OpenAI returns empty text (e.g. reasoning tokens consumed the

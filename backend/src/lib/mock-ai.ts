@@ -13,6 +13,7 @@ import {
 } from "../../../shared/types/platform";
 import type { TurnFeedback } from "../../../shared/types/turn-feedback";
 import { utcOffsetMinutes, utcDaysAgo } from "./sim-clock";
+import type { MachineState } from "./openshift-machine-lifecycle";
 
 const REGION = "westus3";
 
@@ -55,7 +56,16 @@ export interface MockCommandSession {
   failedMachineNames?: readonly string[];
   /** Azure region from the scenario's clusterContext. */
   region?: string;
+  /**
+   * The modelled Machines after the session's deletions, complete and in
+   * order. When set it replaces the two name lists, so a deleted Machine is
+   * not shown again.
+   */
+  machines?: readonly ModeledMachine[];
 }
+
+/** A Machine as the deterministic renderer models it. */
+export type ModeledMachine = Pick<MachineState, "name" | "phase" | "node">;
 
 /** OpenShift IPI on Azure names Machines `<infraID>-master-N` and `<infraID>-worker-<region><zone>-<rand>`. */
 const MOCK_OPENSHIFT_INFRA_ID = "ocp-mock-x7k2p";
@@ -298,10 +308,21 @@ function mockClusterCliOutput(
   const isKubectl = type === "kubectl";
   const versions = mockCliVersions(session.platform, session.clusterVersion);
   const region = session.region ?? REGION;
-  const machineNames = session.machineNames?.length
-    ? completeMachineInventory(session.machineNames, region)
-    : completeMachineInventory([`${MOCK_OPENSHIFT_INFRA_ID}-master-0`], region);
-  const failedMachines = new Set(session.failedMachineNames ?? []);
+  const inventory = session.machines;
+  const machineNames = inventory
+    ? inventory.map((machine) => machine.name)
+    : session.machineNames?.length
+      ? completeMachineInventory(session.machineNames, region)
+      : completeMachineInventory([`${MOCK_OPENSHIFT_INFRA_ID}-master-0`], region);
+  // Machines without a Node.
+  const failedMachines = new Set(
+    inventory
+      ? inventory.filter((machine) => machine.node === null).map((machine) => machine.name)
+      : (session.failedMachineNames ?? []),
+  );
+  const phaseOf = (name: string) =>
+    inventory?.find((machine) => machine.name === name)?.phase ??
+    (failedMachines.has(name) ? "Failed" : "Running");
   const commandTokens = command
     .toLowerCase()
     .split(/\s+/)
@@ -369,8 +390,12 @@ function mockClusterCliOutput(
         name = token;
       }
     }
+    if (name && inventory && !inventory.some((machine) => machine.name === name)) {
+      return `Error from server (NotFound): machines.machine.openshift.io "${name}" not found`;
+    }
     name ??= "machine-mock-0";
-    const failed = failedMachines.has(name);
+    const phase = phaseOf(name);
+    const failed = phase === "Failed";
     return [
       `Name:         ${name}`,
       `Namespace:    openshift-machine-api`,
@@ -378,7 +403,7 @@ function mockClusterCliOutput(
       `Annotations:  <none>`,
       `API Version:  machine.openshift.io/v1beta1`,
       `Kind:         Machine`,
-      `Phase:        ${failed ? "Failed" : "Running"}`,
+      `Phase:        ${phase}`,
       `Provider ID:  azure:///subscriptions/mock/resourceGroups/mock/providers/Microsoft.Compute/virtualMachines/${name}`,
       `Conditions:`,
       `  Type     Status  Reason`,
@@ -462,7 +487,7 @@ function mockClusterCliOutput(
     return [
       `${"NAME".padEnd(48)} PHASE     TYPE              REGION    ZONE   AGE`,
       ...machineNames.map((name, index) => {
-        const phase = failedMachines.has(name) ? "Failed" : "Running";
+        const phase = phaseOf(name);
         const type = isControlPlaneMachine(name) ? "Standard_D8s_v3" : "Standard_D4s_v3";
         const zone = machineZone(name, region) ?? (index % 3) + 1;
         return `${name.padEnd(48)} ${phase.padEnd(9)} ${type}   ${region}    ${zone}      90d`;
@@ -519,6 +544,7 @@ export function generateMockCommandOutput(
       machineNames: session?.platform === platform ? session.machineNames : undefined,
       failedMachineNames: session?.platform === platform ? session.failedMachineNames : undefined,
       region: session?.platform === platform ? session.region : undefined,
+      machines: session?.platform === platform ? session.machines : undefined,
     });
   }
 
