@@ -38,7 +38,7 @@ describe("SuggestedCommands", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("lists each runnable suggestion once, newest first, and runs it again", () => {
+  it("lists each runnable suggestion once and runs it again", () => {
     reply("1", "Check:\n```oc\noc get machines -n openshift-machine-api\n```");
     reply("2", "Then:\n```oc\noc get nodes\n```\nNot here:\n```kubectl\nkubectl get nodes\n```");
     reply("3", "Again:\n```oc\noc get machines -n openshift-machine-api\n```");
@@ -51,14 +51,33 @@ describe("SuggestedCommands", () => {
 
     expect(screen.getByRole("button", { name: "Suggested commands (2)" })).toBeTruthy();
     const rows = screen.getAllByRole("listitem");
-    expect(rows.map((row) => within(row).getByTitle(/^oc get/).textContent)).toEqual([
-      "oc get machines -n openshift-machine-api",
-      "oc get nodes",
-    ]);
+    expect(rows).toHaveLength(2);
     expect(within(rows[1]).getByText("ran ×1")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Run oc get nodes" }));
     expect(onRun).toHaveBeenCalledWith("oc get nodes", "oc");
+  });
+
+  it("groups reads before actions, each in the order first suggested", () => {
+    const delete2 = "oc delete machine m-2 -n openshift-machine-api";
+    const etcd = "oc debug node/m-0 -- chroot /host etcdctl endpoint health --cluster";
+    reply("1", `\`\`\`oc\n${etcd}\n\`\`\``);
+    reply("2", "```oc\noc get machines -n openshift-machine-api\n```");
+    reply("3", `\`\`\`oc\n${delete2}\n\`\`\``);
+    reply("4", "```oc\noc describe machine m-3 -n openshift-machine-api\n```");
+    reply("5", "```oc\noc get machines -n openshift-machine-api\n```");
+
+    render(<SuggestedCommands onRunCommand={vi.fn()} />);
+
+    const commandsIn = (name: string) =>
+      within(screen.getByRole("region", { name }))
+        .getAllByRole("listitem")
+        .map((row) => row.querySelector("code")?.textContent);
+    expect(commandsIn("Read")).toEqual([
+      "oc get machines -n openshift-machine-api",
+      "oc describe machine m-3 -n openshift-machine-api",
+    ]);
+    expect(commandsIn("Act")).toEqual([etcd, delete2]);
   });
 
   it("collapses", () => {
