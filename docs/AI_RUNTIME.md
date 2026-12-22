@@ -511,8 +511,10 @@ only when all of these hold:
   phases for up to three minutes after a deletion.
 
 Rendered, mock, degraded and failed answers are always requested again.
-Repeating a read is also free for scoring: the efficiency penalty counts
-distinct commands, so polling Machines and Nodes until a replacement is Running
+Repeating a read is also free for scoring: the efficiency penalty and the
+resolution bonus share one count, in `frontend/src/lib/commandCount.ts`, where a
+repeated read and a refused command cost nothing and a repeated state-changing
+command counts again. Polling Machines and Nodes until a replacement is Running
 costs nothing.
 
 ### Fallback behavior

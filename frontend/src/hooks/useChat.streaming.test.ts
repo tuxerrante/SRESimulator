@@ -264,7 +264,7 @@ describe("useChat streaming", () => {
       });
 
       expect(useGameStore.getState().scoringEvents).toContainEqual(
-        expect.objectContaining({ dimension: "efficiency", points: 10, reason: "Resolved with 2 distinct commands" }),
+        expect.objectContaining({ dimension: "efficiency", points: 10, reason: "Resolved with 2 commands" }),
       );
     });
 

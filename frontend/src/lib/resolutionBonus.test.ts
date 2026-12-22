@@ -10,12 +10,12 @@ const entries = (...commands: string[]): TerminalEntry[] =>
   }));
 
 describe("resolutionEfficiencyBonus", () => {
-  it("rewards a short path and ignores repeats", () => {
+  it("rewards a short path, counting a repeated fix but not a repeated read", () => {
     const bonus = resolutionEfficiencyBonus(
       entries("oc get machines", "oc get machines", FIX, ` ${FIX} `),
     );
     expect(bonus).toMatchObject({ type: "bonus", dimension: "efficiency", points: 10 });
-    expect(bonus?.reason).toBe("Resolved with 2 distinct commands");
+    expect(bonus?.reason).toBe("Resolved with 3 commands");
   });
 
   it("gives less for a longer path and nothing for a long one or none", () => {
@@ -30,6 +30,9 @@ describe("resolutionEfficiencyBonus", () => {
 
   it("gives nothing without a successful state-changing command", () => {
     expect(resolutionEfficiencyBonus(entries("oc get machines -A", "oc whoami"))).toBeNull();
+    for (const notAFix of ["oc get machines -w", "oc adm top nodes", "oc status", "oc gte pods"]) {
+      expect(resolutionEfficiencyBonus(entries(notAFix))).toBeNull();
+    }
     const [failed] = entries(FIX);
     expect(resolutionEfficiencyBonus([{ ...failed, exitCode: 1 }])).toBeNull();
     expect(resolutionEfficiencyBonus([{ ...failed, mode: "refused" }])).toBeNull();
@@ -38,7 +41,7 @@ describe("resolutionEfficiencyBonus", () => {
   it("does not count refused commands", () => {
     const [fix, read, refused] = entries(FIX, "oc get machines", "oc get nodes");
     const bonus = resolutionEfficiencyBonus([fix, read, { ...refused, mode: "refused" }]);
-    expect(bonus?.reason).toBe("Resolved with 2 distinct commands");
+    expect(bonus?.reason).toBe("Resolved with 2 commands");
   });
 
   it("counts a fix run through a node shell or an admin verb", () => {

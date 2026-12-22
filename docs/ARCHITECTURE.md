@@ -320,7 +320,7 @@ You start at **0/100** and earn points through good investigation practices.
 - Running commands without checking the dashboard → safety penalty
 - Running commands during the Reading phase → documentation penalty
 - Exceeding 5 commands → progressive efficiency penalties
-- Resolving the incident after a successful state-changing command → efficiency bonus: +10 for 1-5 distinct commands, +5 for 6-10 (refused commands do not count)
+- Resolving the incident after a successful command that acts on the cluster (a state change, `oc debug`, `exec`, `rsh` or `adm`, except `adm top`) → efficiency bonus: +10 for 1-5 commands, +5 for 6-10, counted like the command-count penalty (a refused command and a repeated read cost nothing, a repeated state-changing command counts again)
 - Command rate limit: each suggested command can only be run once (button shows "Ran" after execution)
 
 ### Grades
