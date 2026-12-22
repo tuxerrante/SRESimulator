@@ -29,6 +29,10 @@ structured SRE method.
 - Guided investigation workflow:
   Reading -> Context -> Facts -> Theory -> Action.
 - Chat-driven command support with terminal-style execution feedback.
+- A Suggested commands strip above the chat: every command the Dungeon Master
+  suggested, grouped into reads and actions, runnable again to poll.
+- Consistent simulated cluster: repeated reads give the same answer, and
+  OpenShift machine deletion is rendered from scenario state.
 - Dashboard context panels for cluster signals and incident clues.
 - Score tracking for efficiency, safety, documentation, and accuracy.
 - Leaderboard to compare performance over time.
