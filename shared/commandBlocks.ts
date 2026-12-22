@@ -20,6 +20,19 @@ function unquote(line: string, depth: number): string | null {
   return line;
 }
 
+/** Whether `line` closes a fence: only the fence's character, at least as many. */
+function closesFence(line: string, fence: string): boolean {
+  const run = line.trim();
+  return run.length >= fence.length && [...run].every((char) => char === fence[0]);
+}
+
+/** Removes up to `width` leading spaces, as CommonMark does inside an indented fence. */
+function dedent(line: string, width: number): string {
+  let cut = 0;
+  while (cut < width && line[cut] === " ") cut++;
+  return line.slice(cut);
+}
+
 /**
  * The runnable command blocks of a chat reply, in order, trimmed, empty ones
  * left out. Follows CommonMark fences as react-markdown renders them: backtick
@@ -46,8 +59,6 @@ export function extractCommandBlocks(
     if (fence[0] === "`" && info.includes("`")) continue;
 
     const language = info.trim().split(/\s+/)[0];
-    const close = new RegExp(`^ *${fence[0]}{${fence.length},}[ \\t]*$`);
-    const dedent = new RegExp(`^ {0,${indent.length}}`);
     const body: string[] = [];
     let closed = false;
     let j = i + 1;
@@ -59,11 +70,11 @@ export function extractCommandBlocks(
         j--;
         break;
       }
-      if (close.test(inner)) {
+      if (closesFence(inner, fence)) {
         closed = true;
         break;
       }
-      body.push(inner.replace(dedent, ""));
+      body.push(dedent(inner, indent.length));
     }
     i = j;
 
