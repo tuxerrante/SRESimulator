@@ -466,6 +466,15 @@ For an OpenShift session the command route answers `oc get machines|nodes|co`,
 and members agree with each other and with the alerts. The response carries
 `mode: "scenario-state"` and spends no AI turn.
 
+A Machine asked for by name in another output format (`-o yaml`, `-o json`,
+`-o jsonpath=...`) is `NotFound` when scenario state has no such Machine. For
+one that exists, `-o jsonpath` answers `{.metadata.name}`, `.namespace`,
+`.uid`, `{.status.phase}`, `{.status.nodeRef.name}` and
+`{.metadata.ownerReferences}` (with its `[0]` or `[*]` `.kind`, `.name`, `.uid`
+and `.apiVersion`) from state: a worker is owned by its MachineSet, a master by
+the ControlPlaneMachineSet `cluster`. Any other template or format goes to the
+model.
+
 This applies to a scenario that is a Machine API machine loss: it names its
 machines in `platformContext.machineNames`, has a Machine in phase Failed
 (`MachineWithNoRunningPhase`), and raises only `etcdMembersDown`,

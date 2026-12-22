@@ -250,6 +250,8 @@ export interface DiagnosticCommand {
   selector?: string;
   /** Pod an `oc rsh` / `oc exec` targets. */
   pod?: string;
+  /** The template of `-o jsonpath=...`, without quotes. */
+  jsonpath?: string;
 }
 
 const VALUE_FLAGS: Record<string, "namespace" | "output" | "selector" | "container"> = {
@@ -406,7 +408,7 @@ export function matchDiagnosticCommand(command: string): DiagnosticCommand | nul
   const parsed = parseOcArgs(args, false);
   if (!parsed || parsed.remote.length || parsed.values.container) return null;
   const output = parsed.values.output;
-  if (output !== undefined && output !== "wide" && output !== "name") return null;
+  const plainOutput = output === undefined || output === "wide" || output === "name";
   const [resource, ...names] = parsed.positional;
   const allNamespaces = parsed.booleans.has("-A") || parsed.booleans.has("--all-namespaces");
   const base = {
@@ -421,8 +423,12 @@ export function matchDiagnosticCommand(command: string): DiagnosticCommand | nul
 
   if (MACHINE_RESOURCES.has(resource)) {
     if (base.selector || (!allNamespaces && ns !== "openshift-machine-api")) return null;
-    return { kind: "machines", ...base };
+    // Other formats only by name: a missing Machine is NotFound in any format.
+    if (!plainOutput && names.length === 0) return null;
+    const jsonpath = output?.match(/^jsonpath=([^]*)$/)?.[1].replace(/^(["'])([^]*)\1$/, "$2");
+    return { kind: "machines", ...base, ...(jsonpath !== undefined && { jsonpath }) };
   }
+  if (!plainOutput) return null;
   if (NODE_RESOURCES.has(resource)) {
     if (base.selector && !NODE_SELECTORS[base.selector]) return null;
     return { kind: "nodes", ...base, allNamespaces: false };
@@ -497,13 +503,64 @@ function ageOf(ageMs: number | undefined): string {
   return ageMs === undefined ? DEFAULT_AGE : kubeAge(0, ageMs);
 }
 
-function renderMachines(state: ClusterState, cmd: DiagnosticCommand): RenderedCommand {
+/** A Kubernetes-style UID, stable per object name. */
+function uidOf(name: string): string {
+  return (hex16(`uid-${name}`) + hex16(`uid2-${name}`)).replace(
+    /^(.{8})(.{4})(.{4})(.{4})(.{12})$/,
+    "$1-$2-$3-$4-$5",
+  );
+}
+
+/** The object that owns a Machine: its MachineSet, or the ControlPlaneMachineSet for a master. */
+function machineOwner(state: ClusterState, machine: MachineState): Record<string, unknown> {
+  const [apiVersion, kind, name] = machine.controlPlane
+    ? ["machine.openshift.io/v1", "ControlPlaneMachineSet", "cluster"]
+    : [
+        "machine.openshift.io/v1beta1",
+        "MachineSet",
+        /-[a-z0-9]{5}$/.test(machine.name)
+          ? machine.name.replace(/-[a-z0-9]{5}$/, "")
+          : `${state.infraId}-worker-${state.region}${machine.zone}`,
+      ];
+  // Keys sorted, as kubectl prints an unstructured object.
+  return { apiVersion, blockOwnerDeletion: true, controller: true, kind, name, uid: uidOf(name) };
+}
+
+/**
+ * `-o jsonpath` fields of one Machine that scenario state knows; undefined for
+ * any other template, which the model answers.
+ */
+function machineJsonpath(state: ClusterState, machine: MachineState, template: string): string | undefined {
+  const owner = machineOwner(state, machine);
+  const fields: Record<string, string> = {
+    "{.metadata.name}": machine.name,
+    "{.metadata.namespace}": "openshift-machine-api",
+    "{.metadata.uid}": uidOf(machine.name),
+    "{.status.phase}": machine.phase,
+    "{.status.nodeRef.name}": machine.node ? machine.name : "",
+    "{.metadata.ownerReferences}": JSON.stringify([owner]),
+  };
+  for (const index of ["*", "0"]) {
+    for (const key of ["kind", "name", "uid", "apiVersion"]) {
+      fields[`{.metadata.ownerReferences[${index}].${key}}`] = String(owner[key]);
+    }
+  }
+  return fields[template.trim()];
+}
+
+function renderMachines(state: ClusterState, cmd: DiagnosticCommand): RenderedCommand | null {
   const subscription = (hex16(state.infraId) + hex16(state.region)).replace(
     /^(.{8})(.{4})(.{4})(.{4})/,
     "$1-$2-$3-$4-",
   );
   const machines = pickByName(state.machines, cmd.names, "machines.machine.openshift.io");
   if (!Array.isArray(machines)) return machines;
+  if (cmd.output !== undefined && cmd.output !== "wide" && cmd.output !== "name") {
+    // One Machine by name: a list would wrap the template around a List.
+    if (cmd.jsonpath === undefined || machines.length !== 1) return null;
+    const value = machineJsonpath(state, machines[0], cmd.jsonpath);
+    return value === undefined ? null : { output: value, exitCode: 0 };
+  }
   const rows = machines.map((machine) => ({
     name: machine.name,
     cells: [
@@ -925,7 +982,7 @@ export function describeOpenShiftState(
   const state = replayedState(scenario, options, true);
   if (!state) return null;
   const cmd = { names: [], noHeaders: false, allNamespaces: false };
-  const machines = renderMachines(state, { kind: "machines", ...cmd }).output;
+  const machines = renderMachines(state, { kind: "machines", ...cmd })?.output ?? "";
   const nodes = renderNodes(state, { kind: "nodes", ...cmd }).output;
   // The model would otherwise invent the deletion timestamp `describe` shows.
   const deleted = state.deletions.map(
