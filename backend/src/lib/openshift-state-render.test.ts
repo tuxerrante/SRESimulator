@@ -9,6 +9,7 @@ import {
   kubeAge,
   matchDiagnosticCommand,
   parseMachineDeletion,
+  parseMachineSetScale,
   renderOpenShiftDiagnostic,
   renderOpenShiftMutation,
   type StateMutation,
@@ -731,5 +732,74 @@ describe("named Machine gets in other output formats", () => {
     ).toBeNull();
     expect(render(`oc get machine ${M0} -n openshift-machine-api -o yaml`)).toBeNull();
     expect(render(`oc get machine ${M0} -n openshift-machine-api -o jsonpath='{.spec.providerSpec}'`)).toBeNull();
+  });
+});
+
+describe("MachineSets", () => {
+  const W = `${INFRA}-worker-eastus21-a1b2c`;
+  // One worker of the eastus21 set (three Machines with the inventory's fillers) is Failed.
+  const workerLost: Scenario = JSON.parse(JSON.stringify(easy));
+  workerLost.platformContext!.machineNames = [M0, M1, M2, W];
+  workerLost.clusterContext.alerts = [
+    { name: "MachineWithNoRunningPhase", severity: "warning", message: `machine ${W} is in phase: Failed`, firingTime: "{{minutesAgo:120}}" },
+    { name: "MachineWithoutValidNode", severity: "warning", message: `machine ${W} does not have valid node reference`, firingTime: "{{minutesAgo:119}}" },
+  ] as Scenario["clusterContext"]["alerts"];
+  const SET = `${INFRA}-worker-eastus21`;
+  const SCALE = `oc scale machineset ${SET} --replicas=4 -n openshift-machine-api`;
+  const renderAt = (command: string, mutations: StateMutation[] = []) =>
+    renderOpenShiftDiagnostic(command, workerLost, { nowMs: NOW, mutations })?.output ?? null;
+  const row = (output: string | null, name: string) =>
+    (output ?? "").split("\n").find((line) => line.startsWith(`${name} `))?.split(/\s+/) ?? [];
+
+  it("shows the set of a Failed worker as not ready", () => {
+    expect(row(renderAt("oc get machinesets -n openshift-machine-api"), SET)).toEqual([SET, "3", "3", "2", "2", "90d"]);
+  });
+
+  it("parses only a namespaced scale with a replica count", () => {
+    expect(parseMachineSetScale(SCALE)).toEqual({ machineSet: SET, replicas: 4 });
+    expect(parseMachineSetScale(`oc scale machineset/${SET} --replicas 3 -n openshift-machine-api`)).toEqual({
+      machineSet: SET,
+      replicas: 3,
+    });
+    expect(parseMachineSetScale(`oc scale machineset ${SET} --replicas=2`)).toBeNull();
+    expect(parseMachineSetScale(`oc scale deployment foo --replicas=2 -n openshift-machine-api`)).toBeNull();
+  });
+
+  it("acknowledges a scale and reports an unknown set", () => {
+    expect(renderOpenShiftMutation(SCALE, workerLost, { nowMs: NOW })).toEqual({
+      output: `machineset.machine.openshift.io/${SET} scaled`,
+      exitCode: 0,
+    });
+    expect(renderOpenShiftMutation(SCALE.replace(SET, `${SET}x`), workerLost, { nowMs: NOW })?.exitCode).toBe(1);
+  });
+
+  it("adds a provisioning Machine on scale up and keeps the Failed one", () => {
+    const mutations = [{ command: SCALE, at: NOW - 30_000, rendered: true }];
+    const machines = renderAt("oc get machines -n openshift-machine-api", mutations) ?? "";
+    expect(row(machines, W)[1]).toBe("Failed");
+    const added = machines.split("\n").filter((line) => line.split(/\s+/)[1] === "Provisioning");
+    expect(added).toHaveLength(1);
+    expect(added[0].startsWith(`${SET}-`)).toBe(true);
+    expect(row(renderAt("oc get machinesets -n openshift-machine-api", mutations), SET).slice(1, 4)).toEqual(["4", "4", "2"]);
+    // Three minutes on it has joined.
+    const later = renderOpenShiftDiagnostic("oc get machinesets -n openshift-machine-api", workerLost, {
+      nowMs: NOW + 150_000,
+      mutations,
+    })?.output ?? null;
+    expect(row(later, SET).slice(1, 4)).toEqual(["4", "4", "3"]);
+  });
+
+  it("removes the Failed Machine first, then the newest, on scale down", () => {
+    const up = { command: SCALE, at: NOW - 300_000, rendered: true };
+    const down = { command: SCALE.replace("=4", "=2"), at: NOW - 60_000, rendered: true };
+    const machines = renderAt("oc get machines -n openshift-machine-api", [up, down]) ?? "";
+    expect(machines).not.toContain(W);
+    expect(machines).toContain(`${SET}-6k9vq`);
+    expect(row(renderAt("oc get machinesets -n openshift-machine-api", [up, down]), SET).slice(1, 4)).toEqual(["2", "2", "2"]);
+  });
+
+  it("renders a watch as the current table", () => {
+    expect(renderAt("oc get machines -n openshift-machine-api -w")).toBe(renderAt("oc get machines -n openshift-machine-api"));
+    expect(renderAt("oc get machinesets -n openshift-machine-api --watch")).not.toBeNull();
   });
 });

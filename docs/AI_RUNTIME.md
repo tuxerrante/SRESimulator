@@ -459,7 +459,7 @@ sessions to emit `kubectl` output while ARO sessions continue to emit `oc`.
 
 ### Deterministic OpenShift diagnostics
 
-For an OpenShift session the command route answers `oc get machines|nodes|co`,
+For an OpenShift session the command route answers `oc get machines|machinesets|nodes|co`,
 `oc get pods -n openshift-etcd` and `etcdctl member list|endpoint status|endpoint health`
 (through `oc rsh|exec`) from the scenario instead of the model
 (`backend/src/lib/openshift-state-render.ts`), so the Machines, Nodes, etcd pods
@@ -475,6 +475,13 @@ and `.apiVersion`) from state: a worker is owned by its MachineSet, a master by
 the ControlPlaneMachineSet `cluster`. Any other template or format goes to the
 model.
 
+A get with `-w` or `--watch` answers with the current table, as a watch prints
+first; running it again shows the next state. Each worker MachineSet is the
+scenario's workers that share a name up to the random suffix: DESIRED starts
+at their count, CURRENT counts the Machines not being deleted and READY and
+AVAILABLE those with a Ready Node, so a set with a Failed worker shows fewer
+ready than desired.
+
 This applies to a scenario that is a Machine API machine loss: it names its
 machines in `platformContext.machineNames`, has a Machine in phase Failed
 (`MachineWithNoRunningPhase`), and raises only `etcdMembersDown`,
@@ -489,6 +496,12 @@ replacement Machine named by Machine API (`<infraID>-<rand>-<index>` for a
 master, the worker name with a new suffix for a worker) is `Provisioning` for a
 minute, `Provisioned` for another minute, and then `Running` with a Node and, for
 a master, an etcd member.
+
+`oc scale machineset NAME --replicas=N -n openshift-machine-api` sets DESIRED.
+Scaling up adds Machines named after the set that go through the same
+Provisioning, Provisioned and Running phases as a replacement; scaling down
+deletes Machines without a Node first, then the newest, with no replacement.
+The Failed Machine stays until it is deleted or scaled away.
 
 A healthy master is replaced first, as the ControlPlaneMachineSet does: its
 replacement starts provisioning at deletion time, and the old Machine stays
