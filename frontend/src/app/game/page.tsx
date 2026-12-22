@@ -25,7 +25,7 @@ export default function GamePage() {
   const sessionToken = useGameStore((s) => s.sessionToken);
   const { executeCommand } = useCommand();
 
-  const [activeTab, setActiveTab] = useState<RightPanelTab>("terminal");
+  const [activeTab, setActiveTab] = useState<RightPanelTab>("guide");
   const [showTour, setShowTour] = useState(() => !hasSeenOnboardingTour());
 
   useEffect(() => {
@@ -67,7 +67,9 @@ export default function GamePage() {
 
   if (!scenario) return null;
 
+  // A game opens on the Guide; running a command shows its output.
   const handleRunCommand = (command: string, type: CompatibleCommandType) => {
+    setActiveTab("terminal");
     executeCommand(command, type);
   };
 

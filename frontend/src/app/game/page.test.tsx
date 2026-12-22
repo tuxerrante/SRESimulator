@@ -1,0 +1,69 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import GamePage from "./page";
+import { useGameStore } from "@/stores/gameStore";
+import type { Scenario } from "@shared/types/game";
+
+const { executeCommand } = vi.hoisted(() => ({ executeCommand: vi.fn() }));
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("@/components/layout/GameLayout", () => ({
+  GameLayout: ({ chatPanel, rightPanel }: { chatPanel: React.ReactNode; rightPanel: React.ReactNode }) => (
+    <div>
+      {chatPanel}
+      {rightPanel}
+    </div>
+  ),
+}));
+vi.mock("@/components/chat/ChatPanel", () => ({
+  ChatPanel: ({ onRunCommand }: { onRunCommand: (command: string, type: "oc") => void }) => (
+    <button onClick={() => onRunCommand("oc get nodes", "oc")}>run</button>
+  ),
+}));
+vi.mock("@/components/onboarding/OnboardingTour", () => ({
+  OnboardingTour: () => null,
+  resetOnboardingTour: vi.fn(),
+  hasSeenOnboardingTour: () => true,
+}));
+vi.mock("@/components/guide/GuidePanel", () => ({ GuidePanel: () => null }));
+vi.mock("@/hooks/useCommand", () => ({ useCommand: () => ({ executeCommand }) }));
+
+const scenario = {
+  id: "s",
+  platform: "openshift",
+  title: "Machine loss",
+  difficulty: "easy",
+  description: "",
+  incidentTicket: {
+    id: "i", severity: "Sev2", title: "t", description: "", customerImpact: "",
+    reportedTime: "2026-12-22T10:00:00Z", clusterName: "c", region: "eastus",
+  },
+  clusterContext: {
+    name: "c", version: "4.21.0", region: "eastus", nodeCount: 6, status: "degraded",
+    recentEvents: [], alerts: [], upgradeHistory: [],
+  },
+} as Scenario;
+
+describe("GamePage", () => {
+  afterEach(() => {
+    cleanup();
+    executeCommand.mockClear();
+    useGameStore.getState().resetGame();
+  });
+
+  it("opens a new game on the Guide", () => {
+    useGameStore.getState().startGame(scenario, "session-token");
+    render(<GamePage />);
+    expect(screen.getByRole("button", { name: "Guide" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("switches to the Terminal when a command is run", () => {
+    useGameStore.getState().startGame(scenario, "session-token");
+    render(<GamePage />);
+    fireEvent.click(screen.getByRole("button", { name: "run" }));
+    expect(screen.getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Guide" }).getAttribute("aria-pressed")).toBe("false");
+    expect(executeCommand).toHaveBeenCalledWith("oc get nodes", "oc");
+  });
+});
