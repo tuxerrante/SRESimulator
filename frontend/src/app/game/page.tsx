@@ -18,7 +18,17 @@ import {
   shouldSendAbandonmentEvent,
 } from "@/lib/gameplayTelemetry";
 
+/**
+ * A new session (Next scenario starts one without leaving /game) remounts the
+ * whole view, so each game opens on the Guide and per-game panel state such as
+ * the Dashboard check starts fresh, as when a game starts from the home page.
+ */
 export default function GamePage() {
+  const sessionToken = useGameStore((s) => s.sessionToken);
+  return <GameView key={sessionToken ?? "no-session"} />;
+}
+
+function GameView() {
   const router = useRouter();
   const scenario = useGameStore((s) => s.scenario);
   const status = useGameStore((s) => s.status);
