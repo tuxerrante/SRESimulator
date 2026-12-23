@@ -1019,7 +1019,9 @@ function watchEvents(
   // Rows keyed by name and compared without AGE, so rendered with a header to find it.
   const headed = { ...cmd, noHeaders: false };
   const snapshot = (atMs: number) => {
-    const lines = at(atMs, headed)?.output.split("\n") ?? [];
+    const rendered = at(atMs, headed);
+    // A watched object that is gone prints nothing more.
+    const lines = rendered?.exitCode === 0 ? rendered.output.split("\n") : [];
     if (cmd.output === "name") return new Map(lines.map((line) => [line, { line, key: line }]));
     const header = lines[0] ?? "";
     const age = header.search(/\bAGE\b/);

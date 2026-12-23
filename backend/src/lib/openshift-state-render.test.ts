@@ -799,6 +799,18 @@ describe("MachineSets", () => {
     expect(row(renderAt("oc get machinesets -n openshift-machine-api", [up, down]), SET).slice(1, 4)).toEqual(["2", "2", "2"]);
   });
 
+  it("counts a replacement still to come when a scale follows a delete", () => {
+    const mutations = [
+      { command: `oc delete machine ${SET}-6k9vq -n openshift-machine-api`, at: NOW - 1_000, rendered: true },
+      { command: SCALE.replace("=4", "=3"), at: NOW - 500, rendered: true },
+    ];
+    const later = renderOpenShiftDiagnostic("oc get machinesets -n openshift-machine-api", workerLost, {
+      nowMs: NOW + 30_000,
+      mutations,
+    })?.output ?? null;
+    expect(row(later, SET).slice(1, 3)).toEqual(["3", "3"]);
+  });
+
   it("watches: the current table, then each row as it changes", () => {
     const mutations = [{ command: SCALE, at: NOW - 2_000, rendered: true }];
     const watched = renderOpenShiftDiagnostic("oc get machines -n openshift-machine-api -w", workerLost, {

@@ -197,12 +197,9 @@ export function applyMachineDeletions(
   for (const deletion of [...deletions].sort((a, b) => a.at - b.at)) {
     if ("machineSet" in deletion) {
       const { machineSet, replicas, at } = deletion;
-      // The set's live Machines: created by now and not being deleted.
+      // The set's Machines not being deleted, a replacement still to come included.
       const owned = tracked.filter(
-        (entry) =>
-          entry.deletion === null &&
-          machineSetOf(entry.machine) === machineSet &&
-          (entry.createdAt === null || entry.createdAt <= at),
+        (entry) => entry.deletion === null && machineSetOf(entry.machine) === machineSet,
       );
       const template = owned[0]?.machine ?? fleet.find((machine) => machineSetOf(machine) === machineSet);
       if (!template) continue;

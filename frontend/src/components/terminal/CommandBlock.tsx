@@ -47,7 +47,8 @@ export function CommandBlock({ entry }: CommandBlockProps) {
   const now = useWatchClock(entry);
   const watch = entry.watch;
   const shownUntil = watch ? Math.min(now, watchEnd(entry, watch)) : 0;
-  const watching = watch !== undefined && now < watchEnd(entry, watch);
+  // A stopped watch ends at once, even when the stop landed between two ticks.
+  const watching = watch !== undefined && watch.stoppedAt === undefined && now < watchEnd(entry, watch);
   const rows = watch
     ? watch.events.filter((event) => entry.timestamp + event.afterMs <= shownUntil).map((event) => event.line)
     : [];

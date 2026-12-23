@@ -111,3 +111,30 @@ describe("CommandBlock watch", () => {
     expect(container.textContent).toContain("^C");
   });
 });
+
+describe("CommandBlock watch stopped while mounted", () => {
+  const T0 = Date.parse("2026-12-23T10:00:00Z");
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("ends at once when Stop lands between ticks", () => {
+    const entry: TerminalEntry = {
+      id: "w2",
+      command: "oc get machines -n openshift-machine-api -w",
+      output: "NAME",
+      timestamp: T0,
+      exitCode: 0,
+      type: "oc",
+      watch: { events: [{ afterMs: 15_000, line: "late" }], durationMs: 18_000 },
+    };
+    const { container, rerender } = render(<CommandBlock entry={entry} />);
+    act(() => vi.advanceTimersByTime(4_700));
+    vi.setSystemTime(T0 + 5_000);
+    rerender(<CommandBlock entry={{ ...entry, watch: { ...entry.watch!, stoppedAt: T0 + 5_000 } }} />);
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(container.textContent).toContain("^C");
+  });
+});
