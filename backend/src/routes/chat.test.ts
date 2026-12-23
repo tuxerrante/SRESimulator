@@ -95,6 +95,7 @@ import {
 import { TURN_FEEDBACK_TOOL } from "../lib/turn-feedback-tool";
 import { aiRateLimit } from "../lib/rate-limit";
 import { chatRouter } from "./chat";
+import { CHAT_MESSAGE_TOO_LONG_ERROR, MAX_CHAT_MESSAGE_CHARS } from "../../../shared/types/chat";
 
 function createDeferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -753,6 +754,122 @@ describe("chatRouter", () => {
       expect(mocks.reserveOptionalAiRequest).toHaveBeenCalledWith({ viewerKey: expect.any(String) });
       expect(mocks.generateAiToolCall).not.toHaveBeenCalled();
       expect(raw).not.toContain('"feedback"');
+    });
+  });
+
+  describe("message limits", () => {
+    async function post(messages: unknown[]): Promise<Response> {
+      let response!: Response;
+      await withChatServer(async (url) => {
+        response = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...defaultChatBody(), messages }),
+        });
+        await response.clone().text();
+      });
+      return response;
+    }
+
+    beforeEach(() => {
+      mocks.streamAiText.mockImplementation(async function* () {
+        yield "ok";
+      });
+    });
+
+    it.each([
+      ["empty", [{ role: "user", content: "   " }], "Chat message is empty"],
+      ["missing", [{ role: "assistant", content: "Welcome." }], "Chat message is empty"],
+      [
+        "over the limit",
+        [{ role: "user", content: "x".repeat(MAX_CHAT_MESSAGE_CHARS + 1) }],
+        CHAT_MESSAGE_TOO_LONG_ERROR,
+      ],
+      [
+        "over the limit after a short one",
+        [
+          { role: "user", content: "hello" },
+          { role: "assistant", content: "Welcome." },
+          { role: "user", content: "x".repeat(MAX_CHAT_MESSAGE_CHARS + 1) },
+          { role: "assistant", content: "" },
+        ],
+        CHAT_MESSAGE_TOO_LONG_ERROR,
+      ],
+    ])("refuses a newest user message that is %s, before any session read", async (_label, messages, error) => {
+      const response = await post(messages);
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error });
+      expect(mocks.sessionGet).not.toHaveBeenCalled();
+      expect(mocks.streamAiText).not.toHaveBeenCalled();
+    });
+
+    it("accepts a newest user message of exactly the limit, unchanged", async () => {
+      const content = "x".repeat(MAX_CHAT_MESSAGE_CHARS);
+      const response = await post([{ role: "user", content }]);
+
+      expect(response.status).toBe(200);
+      expect(mocks.compactHistory.mock.calls[0][0]).toEqual([{ role: "user", content }]);
+    });
+
+    it("truncates older entries over their cap instead of refusing the turn", async () => {
+      const response = await post([
+        { role: "user", content: "u".repeat(MAX_CHAT_MESSAGE_CHARS + 10) },
+        { role: "assistant", content: "a".repeat(20_000) },
+        { role: "user", content: "next" },
+      ]);
+
+      expect(response.status).toBe(200);
+      const history = mocks.compactHistory.mock.calls[0][0];
+      expect(history[0].content).toBe(`${"u".repeat(MAX_CHAT_MESSAGE_CHARS)}\n[truncated]`);
+      expect(history[1].content).toBe(`${"a".repeat(16_000)}\n[truncated]`);
+      expect(history[2]).toEqual({ role: "user", content: "next" });
+    });
+
+    const turns = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        role: i % 2 === 0 ? "user" : "assistant",
+        content: `turn ${i}`,
+      }));
+
+    it("keeps only the newest messages, from a user message, past twice the turn cap", async () => {
+      // The Easy cap is 40 turns: 80 messages are kept. Of 83, the window
+      // would open on reply 3, so it opens on user message 4.
+      const response = await post(turns(83));
+
+      expect(response.status).toBe(200);
+      const history = mocks.compactHistory.mock.calls[0][0];
+      expect(history).toHaveLength(79);
+      expect(history[0]).toEqual({ role: "user", content: "turn 4" });
+      expect(history.at(-1)).toEqual({ role: "user", content: "turn 82" });
+    });
+
+    it("still ends a long session with the closing message at its cap", async () => {
+      mocks.reserveAiTurn.mockResolvedValue("capped");
+      const response = await post(turns(81));
+
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('"sessionLimitReached":true');
+    });
+
+    it("answers a long mock-mode session, which spends no turns", async () => {
+      mocks.getAiReadiness.mockReturnValue({ ready: true, mockMode: true });
+      const response = await post(turns(201));
+
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("data: [DONE]");
+    });
+
+    it("does not split a surrogate pair when it truncates", async () => {
+      const response = await post([
+        { role: "user", content: `${"u".repeat(MAX_CHAT_MESSAGE_CHARS - 1)}\u{1F600}` },
+        { role: "user", content: "next" },
+      ]);
+
+      expect(response.status).toBe(200);
+      expect(mocks.compactHistory.mock.calls[0][0][0].content).toBe(
+        `${"u".repeat(MAX_CHAT_MESSAGE_CHARS - 1)}\n[truncated]`,
+      );
     });
   });
 
