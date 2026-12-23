@@ -151,7 +151,12 @@ describe("createApp", { timeout: 15000 }, () => {
       const { port } = server.address() as AddressInfo;
       const payload = JSON.stringify({
         sessionToken: "invalid-session-token",
-        messages: [{ role: "user", content: "x".repeat(80 * 1024) }],
+        // The bulk rides in history: a newest user message this long is
+        // refused by the route itself, after the parser accepted it.
+        messages: [
+          { role: "assistant", content: "x".repeat(80 * 1024) },
+          { role: "user", content: "next" },
+        ],
         scenario: null,
         currentPhase: "facts",
       });

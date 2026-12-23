@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed (Unreleased)
+
+- Chat messages are limited to 4,000 characters. The chat input shows a
+  counter near the limit and will not send a longer message, and the backend
+  answers one, or an empty one, with a 400. History is bounded instead of
+  refused: the client drops its oldest messages to stay under the 256 KB
+  body limit, and the backend keeps the newest and truncates long entries.
+  A turn that fails is no longer sent back as history, so one oversized
+  paste no longer makes every later turn fail with "JSON payload too large".
+  A 429 offers a retry with the wait the server asks for, unless that wait
+  is an hour or more.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added (0.10.0)
