@@ -30,6 +30,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   bonus, and resolving the incident after a command that acted on the cluster
   earns +10 efficiency for 1-5 charged commands, +5 for 6-10, counted the same
   way as the command-count penalty.
+- `oc get machineset(s)` and `oc scale machineset NAME --replicas=N` on a
+  machine-loss scenario are answered from scenario state: a set with a Failed
+  worker shows fewer ready than desired, scaling up adds Provisioning Machines
+  and scaling down removes Machines without a Node first, then the newest.
+- `oc get ... -w` on a rendered resource is a live watch: the terminal prints
+  each row as it changes, with a spinner and a Stop button, and the next
+  command ends the watch, as Ctrl-C would.
+- Each generated scenario gets a server-side variation (cause, failed machine,
+  region), runs at a higher temperature, and avoids the titles of the last
+  five scenarios played in the browser.
+- When a game ends, a GitHub player can start the next scenario on the same
+  platform and difficulty from the score modal; a guest is offered GitHub
+  sign-in to keep playing.
 
 ### Changed (0.10.0)
 
@@ -56,6 +69,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - A model-answered command no longer shows a time after the terminal's clock:
   the prompt asks for the present to the second, and a timestamp up to an hour
   ahead is moved back to now (a certificate's notAfter stays).
+- `oc get machine NAME` in another output format is `NotFound` when the
+  Machine does not exist, and `-o jsonpath` answers its name, phase, node and
+  owner references (MachineSet for a worker, ControlPlaneMachineSet for a
+  master) from scenario state.
+- Machine phases settle within seconds (Deleting 3s, Provisioning 6s,
+  Provisioned 6s), so a replacement is visible within one watch.
 
 ## [0.9.2] - 2026-12-18
 
