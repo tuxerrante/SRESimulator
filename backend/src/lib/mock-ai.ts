@@ -70,8 +70,9 @@ export type ModeledMachine = Pick<MachineState, "name" | "phase" | "node">;
 /** OpenShift IPI on Azure names Machines `<infraID>-master-N` and `<infraID>-worker-<region><zone>-<rand>`. */
 const MOCK_OPENSHIFT_INFRA_ID = "ocp-mock-x7k2p";
 
+/** An installer master, or one the ControlPlaneMachineSet created: `<infraID>-master-<rand>-N`. */
 export function isControlPlaneMachine(name: string): boolean {
-  return /-master-\d+$/.test(name);
+  return /-master-(?:[a-z0-9]{5}-)?\d+$/.test(name);
 }
 
 /** Azure IPI names workers `<infraID>-worker-<region><zone>-<rand>`; masters have no zone in the name. */

@@ -664,7 +664,8 @@ describe("POST /api/command", () => {
       const scenario = await openshiftEasy();
       const request = {
         sessionToken: "session-123",
-        command: `oc describe machine ${failed} -n openshift-machine-api`,
+        // A flag the renderer does not take, so the mock or the model answers.
+        command: `oc describe machine ${failed} -n openshift-machine-api --show-events=false`,
         type: "oc",
         scenario,
         commandHistory: [],
@@ -675,6 +676,11 @@ describe("POST /api/command", () => {
       const notFound = `Error from server (NotFound): machines.machine.openshift.io "${failed}" not found`;
 
       process.env.AI_MOCK_MODE = "true";
+      const rendered = await postJson(createApp(), "/api/command", {
+        ...request,
+        command: `oc describe machine ${failed} -n openshift-machine-api`,
+      });
+      expect(rendered.body).toMatchObject({ mode: "scenario-state", output: notFound, exitCode: 1 });
       const mock = await postJson(createApp(), "/api/command", request);
       expect(mock.body.mode).toBe("mock");
       expect(mock.body.output).toBe(notFound);

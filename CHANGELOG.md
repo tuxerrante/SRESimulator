@@ -7,6 +7,21 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- `oc describe machine` and `oc logs` of the control plane machine set
+  operator, machine-controller and machineset-controller are answered from
+  scenario state on a machine-loss scenario. They name the Failed Machine and
+  its replacement with the phases `oc get machines` shows, instead of a model
+  answer that could open with another command's table, invent IDs or log
+  nothing about the Failed Machine. A Failed Machine's `-o wide` STATE is
+  `Unknown` and it keeps its nodeRef to the deleted Node, so the control
+  plane machine set logs a `Reconciler error` until the Machine is gone, then
+  creates the replacement. A later read prints the same log lines for the
+  past, and the log keeps its newest 500 lines. The model is told the
+  ControlPlaneMachineSet and Deployment names for the commands it still
+  answers.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added (0.10.0)
