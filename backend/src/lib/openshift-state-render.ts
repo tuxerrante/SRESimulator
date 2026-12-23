@@ -280,8 +280,9 @@ const NODE_SELECTORS: Record<string, "master" | "worker"> = {
   "node-role.kubernetes.io/worker=": "worker",
 };
 
+/** Shell words: a quoted part, spaces and all, stays inside its word (`-o jsonpath='{.a} {.b}'`). */
 function tokenize(command: string): string[] {
-  return (command.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((token) =>
+  return (command.match(/(?:[^\s"']|"[^"]*"|'[^']*'|["'])+/g) ?? []).map((token) =>
     token.replace(/^(["'])(.*)\1$/, "$2"),
   );
 }
