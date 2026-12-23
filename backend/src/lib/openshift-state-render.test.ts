@@ -327,8 +327,8 @@ describe("parseMachineDeletion", () => {
 
 describe("state after oc delete machine", () => {
   const DELETE_FAILED = `oc delete machine ${M2} -n openshift-machine-api`;
-  // Offsets in the lifecycle's original thirds: phases are 10s, 20s and 40s.
-  const at = (seconds: number) => NOW - Math.round((seconds * 1000) / 3);
+  // Offsets in tenths of a second: the phases are a tenth of Azure's (3s, 6s, 6s).
+  const at = (seconds: number) => NOW - seconds * 100;
   const mutation = (command: string, seconds: number, rendered = true): StateMutation => ({
     command,
     at: at(seconds),
@@ -401,7 +401,7 @@ describe("state after oc delete machine", () => {
     const nodes = (seconds: number) =>
       renderAfter("oc get nodes", [mutation(DELETE_FAILED, seconds)]);
     expect(nodes(100)).not.toContain(replacementIn(machines(100)));
-    expect(nodes(200)).toMatch(new RegExp(`${replacementIn(machines(200))}\\s+Ready\\s+control-plane,master\\s+16s`));
+    expect(nodes(200)).toMatch(new RegExp(`${replacementIn(machines(200))}\\s+Ready\\s+control-plane,master\\s+5s`));
     expect(rows(nodes(200))).toHaveLength(8);
     expect(rows(nodes(100))).toHaveLength(7);
   });
@@ -430,7 +430,7 @@ describe("state after oc delete machine", () => {
     expect(during).toMatch(new RegExp(`${worker}\\s+Ready,SchedulingDisabled\\s+worker`));
     const after = renderAfter("oc get nodes", [mutation(command, 200)])!;
     expect(after).not.toContain(worker);
-    expect(after).toMatch(new RegExp(`${INFRA}-worker-eastus21-\\w{5}\\s+Ready\\s+worker\\s+16s`));
+    expect(after).toMatch(new RegExp(`${INFRA}-worker-eastus21-\\w{5}\\s+Ready\\s+worker\\s+5s`));
     expect(rows(after)).toHaveLength(7);
   });
 
@@ -517,9 +517,9 @@ describe("state after oc delete machine", () => {
     expect(described).toContain("oc get machines");
     expect(described).toContain("oc get nodes");
     expect(described).toContain("Provisioning");
-    // NOW is 12:00:00Z and the delete ran 40/3 s before it.
+    // NOW is 12:00:00Z and the delete ran 4s before it.
     expect(described).toContain(
-      `Machine deletions the player ran (a machine missing from the tables above is gone; describe returns NotFound):\nmachine ${M2} deleted at 2026-12-18T11:59:46Z`,
+      `Machine deletions the player ran (a machine missing from the tables above is gone; describe returns NotFound):\nmachine ${M2} deleted at 2026-12-18T11:59:56Z`,
     );
     expect(describeOpenShiftState(easy, { nowMs: NOW, mutations: [] })).not.toContain("deleted at");
   });
@@ -530,7 +530,7 @@ describe("state after oc delete machine", () => {
       mutations: [mutation(DELETE_FAILED, 40), mutation(DELETE_FAILED, 30)],
     })!;
     expect(repeated.match(/deleted at/g)).toHaveLength(1);
-    expect(repeated).toContain(`machine ${M2} deleted at 2026-12-18T11:59:46Z`);
+    expect(repeated).toContain(`machine ${M2} deleted at 2026-12-18T11:59:56Z`);
     const unknown = describeOpenShiftState(easy, {
       nowMs: NOW,
       mutations: [mutation("oc delete machine no-such-machine -n openshift-machine-api", 40)],
@@ -557,7 +557,7 @@ describe("state after oc delete machine", () => {
     const pods = renderAfter("oc get pods -n openshift-etcd", [mutation(DELETE_FAILED, 200)])!;
     const replacementRows = pods.split("\n").filter((row) => row.includes(`${INFRA}-`) && !row.includes("master-"));
     expect(replacementRows.length).toBeGreaterThan(0);
-    for (const row of replacementRows) expect(row).toMatch(/\s16s$/);
+    for (const row of replacementRows) expect(row).toMatch(/\s5s$/);
     expect(pods).toMatch(new RegExp(`etcd-${M0}\\s+5/5\\s+Running\\s+0\\s+6d`));
   });
 
@@ -775,7 +775,7 @@ describe("MachineSets", () => {
   });
 
   it("adds a provisioning Machine on scale up and keeps the Failed one", () => {
-    const mutations = [{ command: SCALE, at: NOW - 10_000, rendered: true }];
+    const mutations = [{ command: SCALE, at: NOW - 2_000, rendered: true }];
     const machines = renderAt("oc get machines -n openshift-machine-api", mutations) ?? "";
     expect(row(machines, W)[1]).toBe("Failed");
     const added = machines.split("\n").filter((line) => line.split(/\s+/)[1] === "Provisioning");
@@ -800,19 +800,19 @@ describe("MachineSets", () => {
   });
 
   it("watches: the current table, then each row as it changes", () => {
-    const mutations = [{ command: SCALE, at: NOW - 5_000, rendered: true }];
+    const mutations = [{ command: SCALE, at: NOW - 2_000, rendered: true }];
     const watched = renderOpenShiftDiagnostic("oc get machines -n openshift-machine-api -w", workerLost, {
       nowMs: NOW,
       mutations,
     })!;
     expect(watched.output).toBe(renderAt("oc get machines -n openshift-machine-api", mutations));
     const added = (watched.output.split("\n").find((line) => line.includes("Provisioning")) ?? "").split(/\s+/)[0];
-    // Provisioned 15s on (20s after the scale), Running 35s on; AGE alone never prints a row.
+    // Provisioned 4s on (6s after the scale), Running 10s on; AGE alone never prints a row.
     expect(watched.watch!.events.map(({ afterMs, line }) => [afterMs, line.split(/\s+/).slice(0, 2).join(" ")])).toEqual([
-      [15_000, `${added} Provisioned`],
-      [35_000, `${added} Running`],
+      [4_000, `${added} Provisioned`],
+      [10_000, `${added} Running`],
     ]);
-    expect(watched.watch!.durationMs).toBe(38_000);
+    expect(watched.watch!.durationMs).toBe(13_000);
   });
 
   it("ends a watch on a settled cluster after a moment and keeps its options", () => {

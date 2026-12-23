@@ -480,7 +480,7 @@ schedule: each row that changes over the next two minutes (AGE alone does not
 count), as an offset from now, and an object's last row when it goes. The
 terminal prints each row when it is due and ends the watch three seconds after
 the last one, when the player presses Stop, or when the next command runs, as
-Ctrl-C would. The schedule assumes nothing else changes the cluster, which the
+Ctrl-C would; a spinner shows while it runs. The schedule assumes nothing else changes the cluster, which the
 next command ending the watch guarantees. Each worker MachineSet is the
 scenario's workers that share a name up to the random suffix: DESIRED starts
 at their count, CURRENT counts the Machines not being deleted and READY and
@@ -495,13 +495,13 @@ machines in `platformContext.machineNames`, has a Machine in phase Failed
 asks for it on easy OpenShift scenarios. Anything else goes to the model.
 
 `oc delete machine NAME -n openshift-machine-api` is modelled too
-(`openshift-machine-lifecycle.ts`): the Machine shows `Deleting` for 10
+(`openshift-machine-lifecycle.ts`): the Machine shows `Deleting` for 3
 seconds (its Node cordoned, its etcd member kept), then disappears, and a
 replacement Machine named by Machine API (`<infraID>-<rand>-<index>` for a
-master, the worker name with a new suffix for a worker) is `Provisioning` for 20
-seconds, `Provisioned` for another 20, and then `Running` with a Node and, for
-a master, an etcd member. The phases are much shorter than on Azure so a player
-waits seconds, not minutes, to see a fix take effect.
+master, the worker name with a new suffix for a worker) is `Provisioning` for 6
+seconds, `Provisioned` for another 6, and then `Running` with a Node and, for
+a master, an etcd member. The phases are a tenth of Azure's so a player sees a
+fix take effect within about 15 seconds.
 
 `oc scale machineset NAME --replicas=N -n openshift-machine-api` sets DESIRED.
 Scaling up adds Machines named after the set that go through the same
@@ -512,8 +512,8 @@ The Failed Machine stays until it is deleted or scaled away.
 A healthy master is replaced first, as the ControlPlaneMachineSet does: its
 replacement starts provisioning at deletion time, and the old Machine stays
 `Deleting` with its Node cordoned and its etcd member kept until the
-replacement's member joins 40 seconds later. Then its member, Node and etcd
-pod go, and the Machine is gone 10 seconds after that. If the replacement is
+replacement's member joins 12 seconds later. Then its member, Node and etcd
+pod go, and the Machine is gone 3 seconds after that. If the replacement is
 deleted before it joins, the handover waits for the next one.
 `oc get co etcd` counts members per control plane slot, so the handover does
 not report etcd degraded. The etcd leader and its raft term are replayed through
@@ -568,7 +568,7 @@ only when all of these hold:
   and unknown verbs, may have changed state.
 - No state-changing entry (the ones reported as `mutations` above) is less than
   five minutes old, because the renderer's Machine lifecycle keeps changing
-  phases for up to a minute after a deletion.
+  phases for under 20 seconds after a deletion.
 
 Rendered, mock, degraded and failed answers are always requested again.
 Repeating a read is also free for scoring: the efficiency penalty and the

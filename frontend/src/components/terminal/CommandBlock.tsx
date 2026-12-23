@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
 import type { TerminalEntry, TerminalWatch } from "@shared/types/terminal";
 import { stripTerminalCommandEcho } from "@shared/stripTerminalCommandEcho";
 import { useGameStore } from "@/stores/gameStore";
@@ -51,6 +52,11 @@ export function CommandBlock({ entry }: CommandBlockProps) {
     ? watch.events.filter((event) => entry.timestamp + event.afterMs <= shownUntil).map((event) => event.line)
     : [];
   const displayOutput = [stripTerminalCommandEcho(entry.output, entry.command), ...rows].join("\n");
+  // A running watch is the last entry (the next command ends it): keep its new rows in view.
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (watch) end.current?.scrollIntoView?.({ block: "end" });
+  }, [watch, rows.length, watching]);
 
   return (
     <div className="font-mono text-sm mb-3">
@@ -70,7 +76,8 @@ export function CommandBlock({ entry }: CommandBlockProps) {
       </pre>
       {watching && (
         <div className="flex items-center gap-2 text-xs mt-0.5 pl-4 text-zinc-500">
-          <span className="animate-pulse">watching…</span>
+          <Loader2 size={12} className="animate-spin text-emerald-400" aria-hidden="true" />
+          <span>watching…</span>
           <button
             type="button"
             onClick={() => stopWatch(entry.id, Date.now())}
@@ -81,6 +88,7 @@ export function CommandBlock({ entry }: CommandBlockProps) {
         </div>
       )}
       {watch && !watching && <div className="text-xs mt-0.5 pl-4 text-zinc-500">^C</div>}
+      <div ref={end} />
       {entry.exitCode !== 0 && (
         <div className="text-red-400 text-xs mt-0.5 pl-4">
           exit code: {entry.exitCode}

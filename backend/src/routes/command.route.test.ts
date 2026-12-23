@@ -577,7 +577,7 @@ describe("POST /api/command", () => {
         scenario,
         commandHistory: [],
         stateMutated: true,
-        mutations: [{ command: deleteCommand, at: clientNow - 5_000, rendered: true }],
+        mutations: [{ command: deleteCommand, at: clientNow - 1_000, rendered: true }],
         clientTime: clientNow,
       });
       expect(read.body.mode).toBe("scenario-state");
@@ -611,7 +611,7 @@ describe("POST /api/command", () => {
         commandHistory: [],
         stateMutated: true,
         mutations: [
-          { command: "oc delete machine <machine-name> -n openshift-machine-api", at: Date.now() - 5_000, rendered: true },
+          { command: "oc delete machine <machine-name> -n openshift-machine-api", at: Date.now() - 1_000, rendered: true },
         ],
         clientTime: Date.now(),
       });
@@ -628,7 +628,7 @@ describe("POST /api/command", () => {
         scenario,
         commandHistory: [],
         stateMutated: true,
-        mutations: [{ command: deleteCommand, at: Date.now() - 40_000, rendered: true }],
+        mutations: [{ command: deleteCommand, at: Date.now() - 12_000, rendered: true }],
         clientTime: Date.now(),
       });
       expect(generateAiTextMock).toHaveBeenCalledTimes(1);
@@ -641,8 +641,8 @@ describe("POST /api/command", () => {
       const scenario = await openshiftEasy();
       const patch = `oc patch machine x -n openshift-machine-api --type merge -p '${"x".repeat(600)}'`;
       const mutations = [
-        { command: deleteCommand, at: Date.now() - 40_000, rendered: true },
-        { command: patch, at: Date.now() - 20_000, rendered: true },
+        { command: deleteCommand, at: Date.now() - 12_000, rendered: true },
+        { command: patch, at: Date.now() - 6_000, rendered: true },
       ];
       const read = await postJson(createApp(), "/api/command", {
         sessionToken: "session-123",
