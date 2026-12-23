@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { expect, it, describe } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandBlock } from "./CommandBlock";
 import type { TerminalEntry } from "@shared/types/terminal";
 
@@ -61,5 +61,80 @@ describe("CommandBlock", () => {
 
     rerender(<CommandBlock entry={{ ...entry, mode: undefined }} />);
     expect(screen.queryByText("(repeated; nothing changed since)")).toBeNull();
+  });
+});
+
+describe("CommandBlock watch", () => {
+  const T0 = Date.parse("2026-12-23T10:00:00Z");
+  const watched = (stoppedAt?: number): TerminalEntry => ({
+    id: "w",
+    command: "oc get machines -n openshift-machine-api -w",
+    output: "NAME   PHASE\nm-new  Provisioning",
+    timestamp: T0,
+    exitCode: 0,
+    type: "oc",
+    mode: "scenario-state",
+    watch: {
+      events: [
+        { afterMs: 15_000, line: "m-new  Provisioned" },
+        { afterMs: 35_000, line: "m-new  Running" },
+      ],
+      durationMs: 38_000,
+      ...(stoppedAt === undefined ? {} : { stoppedAt }),
+    },
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("prints each row when it is due, then ends", () => {
+    const { container } = render(<CommandBlock entry={watched()} />);
+    const text = () => container.querySelector("pre")?.textContent ?? "";
+    expect(text()).not.toContain("Provisioned");
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    act(() => vi.advanceTimersByTime(16_000));
+    expect(text()).toContain("m-new  Provisioned");
+    expect(text()).not.toContain("Running");
+    act(() => vi.advanceTimersByTime(23_000));
+    expect(text()).toContain("m-new  Running");
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(container.textContent).toContain("^C");
+  });
+
+  it("prints nothing after it was stopped", () => {
+    const { container } = render(<CommandBlock entry={watched(T0 + 10_000)} />);
+    act(() => vi.advanceTimersByTime(40_000));
+    expect(container.querySelector("pre")?.textContent).not.toContain("Provisioned");
+    expect(container.textContent).toContain("^C");
+  });
+});
+
+describe("CommandBlock watch stopped while mounted", () => {
+  const T0 = Date.parse("2026-12-23T10:00:00Z");
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("ends at once when Stop lands between ticks", () => {
+    const entry: TerminalEntry = {
+      id: "w2",
+      command: "oc get machines -n openshift-machine-api -w",
+      output: "NAME",
+      timestamp: T0,
+      exitCode: 0,
+      type: "oc",
+      watch: { events: [{ afterMs: 15_000, line: "late" }], durationMs: 18_000 },
+    };
+    const { container, rerender } = render(<CommandBlock entry={entry} />);
+    act(() => vi.advanceTimersByTime(4_700));
+    vi.setSystemTime(T0 + 5_000);
+    rerender(<CommandBlock entry={{ ...entry, watch: { ...entry.watch!, stoppedAt: T0 + 5_000 } }} />);
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(container.textContent).toContain("^C");
   });
 });

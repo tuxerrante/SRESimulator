@@ -40,9 +40,26 @@ export interface MachineDeletion {
   at: number;
 }
 
-const DELETING_MS = 30_000;
-const PROVISIONING_MS = 60_000;
-const PROVISIONED_MS = 120_000;
+/** `oc scale machineset NAME --replicas=N`. */
+export interface MachineSetScale {
+  machineSet: string;
+  replicas: number;
+  /** Server-clock time the scale ran. */
+  at: number;
+}
+
+export type MachineEvent = MachineDeletion | MachineSetScale;
+
+const WORKER_SUFFIX = /-[a-z0-9]{5}$/;
+
+/** The MachineSet that owns a worker Machine: its name without the random suffix; null for a master. */
+export function machineSetOf(machine: Pick<MachineState, "name" | "controlPlane">): string | null {
+  return machine.controlPlane || !WORKER_SUFFIX.test(machine.name) ? null : machine.name.replace(WORKER_SUFFIX, "");
+}
+
+const DELETING_MS = 3_000;
+const PROVISIONING_MS = 6_000;
+const PROVISIONED_MS = 12_000;
 
 interface Tracked {
   machine: MachineState;
@@ -112,7 +129,7 @@ function replacementFor(deleted: MachineState, seed: string, infraId: string): M
   const index = deleted.name.match(/-(\d+)$/)?.[1] ?? "0";
   const name = deleted.controlPlane
     ? `${infraId}-${seed}-${index}`
-    : deleted.name.replace(/-[a-z0-9]{5}$/, `-${seed}`);
+    : deleted.name.replace(WORKER_SUFFIX, `-${seed}`);
   return { ...deleted, name, phase: "Running", node: "Ready", member: deleted.controlPlane };
 }
 
@@ -131,6 +148,8 @@ interface MachineFleet {
   etcdLeader: string | null;
   /** Its raft term: one more for each change of leader. */
   raftTerm: number;
+  /** Each worker MachineSet's desired replicas, in the order first seen. */
+  machineSets: { name: string; desired: number }[];
   /** The deletions that took effect, oldest first: a repeat or an unknown name is not one. */
   applied: { name: string; at: number }[];
 }
@@ -157,7 +176,7 @@ function electLeader(machines: readonly MachineState[]): MachineState | null {
  */
 export function applyMachineDeletions(
   fleet: readonly MachineState[],
-  deletions: readonly MachineDeletion[],
+  deletions: readonly MachineEvent[],
   nowMs: number,
   naming: { infraId: string; suffix: (seed: string) => string },
 ): MachineFleet {
@@ -169,7 +188,52 @@ export function applyMachineDeletions(
     deletion: null,
     replaces: null,
   }));
+  const desired = new Map<string, number>();
+  for (const machine of fleet) {
+    const set = machineSetOf(machine);
+    if (set) desired.set(set, (desired.get(set) ?? 0) + 1);
+  }
+  let added = 0;
   for (const deletion of [...deletions].sort((a, b) => a.at - b.at)) {
+    if ("machineSet" in deletion) {
+      const { machineSet, replicas, at } = deletion;
+      // The set's Machines not being deleted, a replacement still to come included.
+      const owned = tracked.filter(
+        (entry) => entry.deletion === null && machineSetOf(entry.machine) === machineSet,
+      );
+      const template = owned[0]?.machine ?? fleet.find((machine) => machineSetOf(machine) === machineSet);
+      if (!template) continue;
+      desired.set(machineSet, replicas);
+      // Scaling down removes Machines without a Node first, then the newest.
+      const doomed = [...owned]
+        .sort(
+          (a, b) =>
+            Number(lifeStateAt(a, at)?.node !== null) - Number(lifeStateAt(b, at)?.node !== null) ||
+            (b.createdAt ?? -Infinity) - (a.createdAt ?? -Infinity),
+        )
+        .slice(0, Math.max(0, owned.length - replicas));
+      for (const entry of doomed) {
+        entry.deletion = { at, memberUntil: at + DELETING_MS, goneAt: at + DELETING_MS };
+        applied.push({ name: entry.machine.name, at });
+      }
+      for (let i = owned.length; i < replicas; i++) {
+        const name = `${machineSet}-${naming.suffix(`${machineSet}@${at}#${i}`)}`;
+        tracked.push({
+          machine: {
+            ...template,
+            name,
+            phase: "Running",
+            node: "Ready",
+            member: false,
+            ip: `10.0.129.${4 + added++}`,
+          },
+          createdAt: at,
+          deletion: null,
+          replaces: null,
+        });
+      }
+      continue;
+    }
     for (const name of deletion.names) {
       const index = tracked.findIndex(
         (candidate) =>
@@ -241,5 +305,6 @@ export function applyMachineDeletions(
     etcdLeader: leader,
     raftTerm: 4 + controlPlane + (initial?.slot ?? 0) + elections,
     applied,
+    machineSets: [...desired].map(([name, count]) => ({ name, desired: count })),
   };
 }

@@ -21,7 +21,8 @@ import {
 } from "./mock-ai";
 import {
   applyMachineDeletions,
-  type MachineDeletion,
+  machineSetOf,
+  type MachineEvent,
   type MachineState,
 } from "./openshift-machine-lifecycle";
 
@@ -64,13 +65,23 @@ interface ClusterState {
   raftTerm: number;
   /** The Machine deletions that took effect, oldest first. */
   deletions: { name: string; at: number }[];
+  /** Each worker MachineSet's desired replicas. */
+  machineSets: { name: string; desired: number }[];
   /** Age of pods restarted by the last completed upgrade. */
   podAge: string;
+}
+
+/** A row a watch prints `afterMs` after the command ran. */
+export interface WatchEvent {
+  afterMs: number;
+  line: string;
 }
 
 export interface RenderedCommand {
   output: string;
   exitCode: number;
+  /** For `get -w`: the rows the watch prints later, if nothing else changes the cluster. */
+  watch?: { events: WatchEvent[]; durationMs: number };
 }
 
 interface HistoryLike {
@@ -129,7 +140,7 @@ export function kubeAge(fromMs: number, nowMs: number): string {
 function modeledClusterState(
   scenario: Scenario | null,
   nowMs: number,
-  deletions: readonly MachineDeletion[] = [],
+  deletions: readonly MachineEvent[] = [],
 ): ClusterState | null {
   if (!scenario || scenario.platform !== "openshift") return null;
   const names = scenario.platformContext?.machineNames;
@@ -167,7 +178,7 @@ function modeledClusterState(
       slot: controlPlane ? masterSlot++ : workerSlot++,
     };
   });
-  const { machines, unmodelled, etcdLeader, raftTerm, applied } = applyMachineDeletions(fleet, deletions, nowMs, {
+  const { machines, unmodelled, etcdLeader, raftTerm, applied, machineSets } = applyMachineDeletions(fleet, deletions, nowMs, {
     infraId,
     suffix: (seed) => fnv1a(seed).toString(36).padStart(5, "0").slice(-5),
   });
@@ -185,6 +196,7 @@ function modeledClusterState(
     etcdLeader,
     raftTerm,
     deletions: applied,
+    machineSets,
     podAge: upgradedAt ? kubeAge(Date.parse(upgradedAt.timestamp), nowMs) : DEFAULT_AGE,
   };
 }
@@ -233,6 +245,7 @@ function boxTable(headers: string[], rows: string[][]): string {
 
 export type DiagnosticKind =
   | "machines"
+  | "machinesets"
   | "nodes"
   | "etcd-pods"
   | "clusteroperators"
@@ -252,9 +265,13 @@ export interface DiagnosticCommand {
   pod?: string;
   /** The template of `-o jsonpath=...`, without quotes. */
   jsonpath?: string;
+  /** `get -w`: print the table, then each row as it changes. */
+  watch?: boolean;
 }
 
-const VALUE_FLAGS: Record<string, "namespace" | "output" | "selector" | "container"> = {
+type ValueFlag = "namespace" | "output" | "selector" | "container" | "replicas";
+
+const VALUE_FLAGS: Record<string, ValueFlag> = {
   "-n": "namespace",
   "--namespace": "namespace",
   "-o": "output",
@@ -263,10 +280,16 @@ const VALUE_FLAGS: Record<string, "namespace" | "output" | "selector" | "contain
   "--selector": "selector",
   "-c": "container",
   "--container": "container",
+  "--replicas": "replicas",
 };
-const BOOLEAN_FLAGS = new Set(["-A", "--all-namespaces", "--no-headers", "-T", "-t", "-i", "-it", "-ti", "--tty", "--stdin", "-q", "--quiet"]);
+// A watch prints the current table, then a row each time an object changes.
+const WATCH_FLAGS = new Set(["-w", "--watch"]);
+const BOOLEAN_FLAGS = new Set([...WATCH_FLAGS, "-A", "--all-namespaces", "--no-headers", "-T", "-t", "-i", "-it", "-ti", "--tty", "--stdin", "-q", "--quiet"]);
 
 const MACHINE_RESOURCES = new Set(["machine", "machines", "machine.machine.openshift.io", "machines.machine.openshift.io"]);
+const MACHINESET_RESOURCES = new Set([
+  "machineset", "machinesets", "machineset.machine.openshift.io", "machinesets.machine.openshift.io",
+]);
 const NODE_RESOURCES = new Set(["node", "nodes", "no"]);
 const POD_RESOURCES = new Set(["pod", "pods", "po"]);
 const CO_RESOURCES = new Set(["co", "clusteroperator", "clusteroperators", "clusteroperators.config.openshift.io"]);
@@ -304,7 +327,7 @@ function hasShellOperators(command: string): boolean {
 
 interface ParsedArgs {
   positional: string[];
-  values: Partial<Record<"namespace" | "output" | "selector" | "container", string>>;
+  values: Partial<Record<ValueFlag, string>>;
   booleans: Set<string>;
   /** Tokens after the pod (rsh) or after `--` (exec). */
   remote: string[];
@@ -407,7 +430,7 @@ export function matchDiagnosticCommand(command: string): DiagnosticCommand | nul
 
   if (verb !== "get") return null;
   const parsed = parseOcArgs(args, false);
-  if (!parsed || parsed.remote.length || parsed.values.container) return null;
+  if (!parsed || parsed.remote.length || parsed.values.container || parsed.values.replicas) return null;
   const output = parsed.values.output;
   const plainOutput = output === undefined || output === "wide" || output === "name";
   const [resource, ...names] = parsed.positional;
@@ -416,6 +439,7 @@ export function matchDiagnosticCommand(command: string): DiagnosticCommand | nul
     output,
     names,
     noHeaders: parsed.booleans.has("--no-headers"),
+    watch: [...WATCH_FLAGS].some((flag) => parsed.booleans.has(flag)),
     allNamespaces,
     selector: parsed.values.selector,
   };
@@ -424,12 +448,16 @@ export function matchDiagnosticCommand(command: string): DiagnosticCommand | nul
 
   if (MACHINE_RESOURCES.has(resource)) {
     if (base.selector || (!allNamespaces && ns !== "openshift-machine-api")) return null;
-    // Other formats only by name: a missing Machine is NotFound in any format.
-    if (!plainOutput && names.length === 0) return null;
+    // Other formats only by name, never watched: a missing Machine is NotFound in any format.
+    if (!plainOutput && (names.length === 0 || base.watch)) return null;
     const jsonpath = output?.match(/^jsonpath=([^]*)$/)?.[1].replace(/^(["'])([^]*)\1$/, "$2");
     return { kind: "machines", ...base, ...(jsonpath !== undefined && { jsonpath }) };
   }
   if (!plainOutput) return null;
+  if (MACHINESET_RESOURCES.has(resource)) {
+    if (base.selector || (!allNamespaces && ns !== "openshift-machine-api")) return null;
+    return { kind: "machinesets", ...base };
+  }
   if (NODE_RESOURCES.has(resource)) {
     if (base.selector && !NODE_SELECTORS[base.selector]) return null;
     return { kind: "nodes", ...base, allNamespaces: false };
@@ -519,9 +547,7 @@ function machineOwner(state: ClusterState, machine: MachineState): Record<string
     : [
         "machine.openshift.io/v1beta1",
         "MachineSet",
-        /-[a-z0-9]{5}$/.test(machine.name)
-          ? machine.name.replace(/-[a-z0-9]{5}$/, "")
-          : `${state.infraId}-worker-${state.region}${machine.zone}`,
+        machineSetOf(machine) ?? `${state.infraId}-worker-${state.region}${machine.zone}`,
       ];
   // Keys sorted, as kubectl prints an unstructured object.
   return { apiVersion, blockOwnerDeletion: true, controller: true, kind, name, uid: uidOf(name) };
@@ -584,6 +610,24 @@ function renderMachines(state: ClusterState, cmd: DiagnosticCommand): RenderedCo
     ["NAME", "PHASE", "TYPE", "REGION", "ZONE", "AGE"],
     ["NODE", "PROVIDERID", "STATE"],
     "machine.machine.openshift.io",
+    "openshift-machine-api",
+  );
+}
+
+function renderMachineSets(state: ClusterState, cmd: DiagnosticCommand): RenderedCommand {
+  const sets = pickByName(state.machineSets, cmd.names, "machinesets.machine.openshift.io");
+  if (!Array.isArray(sets)) return sets;
+  const rows = sets.map((set) => {
+    const owned = state.machines.filter((machine) => machineSetOf(machine) === set.name && machine.phase !== "Deleting");
+    const ready = String(owned.filter((machine) => machine.node === "Ready").length);
+    return { name: set.name, cells: [set.name, String(set.desired), String(owned.length), ready, ready, DEFAULT_AGE], wide: [] };
+  });
+  return renderList(
+    cmd,
+    rows,
+    ["NAME", "DESIRED", "CURRENT", "READY", "AVAILABLE", "AGE"],
+    [],
+    "machineset.machine.openshift.io",
     "openshift-machine-api",
   );
 }
@@ -865,6 +909,27 @@ export function parseMachineDeletion(command: string): string[] | null {
   return names;
 }
 
+/** `oc scale machineset NAME --replicas=N -n openshift-machine-api`, or null for any other line. */
+export function parseMachineSetScale(command: string): { machineSet: string; replicas: number } | null {
+  if (hasShellOperators(command)) return null;
+  const tokens = tokenize(command.trim());
+  if (tokens[0] !== "oc") return null;
+  const at = verbIndex(tokens);
+  if (tokens[at] !== "scale") return null;
+  const parsed = parseOcArgs([...tokens.slice(1, at), ...tokens.slice(at + 1)], false);
+  if (!parsed || parsed.remote.length || parsed.values.namespace !== "openshift-machine-api") return null;
+  const { output, container, selector, replicas } = parsed.values;
+  if (output !== undefined || container !== undefined || selector !== undefined || parsed.booleans.size) return null;
+  if (replicas === undefined || !/^\d{1,2}$/.test(replicas)) return null;
+  const [first, second, ...rest] = parsed.positional;
+  if (!first || rest.length) return null;
+  const slash = first.indexOf("/");
+  const resource = slash > 0 ? first.slice(0, slash) : first;
+  const machineSet = slash > 0 ? first.slice(slash + 1) : second;
+  if (!MACHINESET_RESOURCES.has(resource) || !machineSet || (slash > 0 && second !== undefined)) return null;
+  return { machineSet, replicas: Number(replicas) };
+}
+
 /** NAME of `resource/NAME`, or "" when the operand names another resource. */
 function qualifiedName(operand: string, resource: string): string {
   return operand.startsWith(`${resource}/`) ? operand.slice(resource.length + 1) : "";
@@ -875,15 +940,16 @@ function qualifiedName(operand: string, resource: string): string {
  * answer has changed state (or the client could not say which ones). With
  * `leading`, the deletions before the first such command instead.
  */
-function priorDeletions(options: RenderOptions, leading = false): MachineDeletion[] | null {
+function priorDeletions(options: RenderOptions, leading = false): MachineEvent[] | null {
   if (!options.mutations) {
     return options.stateMutated || historyMutatesState(options.history) ? null : [];
   }
-  const deletions: MachineDeletion[] = [];
+  const deletions: MachineEvent[] = [];
   for (const mutation of options.mutations) {
     const names = mutation.rendered ? parseMachineDeletion(mutation.command) : null;
-    if (!names) return leading ? deletions : null;
-    deletions.push({ names, at: mutation.at });
+    const scale = mutation.rendered && !names ? parseMachineSetScale(mutation.command) : null;
+    if (!names && !scale) return leading ? deletions : null;
+    deletions.push(names ? { names, at: mutation.at } : { ...scale!, at: mutation.at });
   }
   return deletions;
 }
@@ -905,11 +971,25 @@ export function renderOpenShiftDiagnostic(
 ): RenderedCommand | null {
   const cmd = matchDiagnosticCommand(command);
   if (!cmd) return null;
-  const state = replayedState(scenario, options);
-  if (!state) return null;
+  const nowMs = options.nowMs ?? Date.now();
+  const at = (atMs: number, asked: DiagnosticCommand = cmd) => {
+    const state = replayedState(scenario, { ...options, nowMs: atMs });
+    return state && renderDiagnostic(state, asked);
+  };
+  const rendered = at(nowMs);
+  if (!rendered || !cmd.watch || rendered.exitCode !== 0) return rendered;
+  const events = watchEvents(cmd, nowMs, at);
+  // The terminal ends the watch shortly after the last change, as a player would press Ctrl-C.
+  const durationMs = (events[events.length - 1]?.afterMs ?? 0) + WATCH_SETTLE_MS;
+  return { ...rendered, watch: { events, durationMs } };
+}
+
+function renderDiagnostic(state: ClusterState, cmd: DiagnosticCommand): RenderedCommand | null {
   switch (cmd.kind) {
     case "machines":
       return renderMachines(state, cmd);
+    case "machinesets":
+      return renderMachineSets(state, cmd);
     case "nodes":
       return renderNodes(state, cmd);
     case "etcd-pods":
@@ -919,6 +999,55 @@ export function renderOpenShiftDiagnostic(
     default:
       return renderEtcdctl(state, cmd);
   }
+}
+
+/** How far ahead a watch looks: past the longest lifecycle (a master handover). */
+const WATCH_MS = 2 * 60_000;
+const WATCH_STEP_MS = 1_000;
+const WATCH_SETTLE_MS = 3_000;
+
+/**
+ * The rows a watch prints over the next WATCH_MS: an object's row each time
+ * it changes, and its last row when it goes, as kubectl prints a DELETED
+ * event. The AGE column alone does not make a change.
+ */
+function watchEvents(
+  cmd: DiagnosticCommand,
+  nowMs: number,
+  at: (atMs: number, asked: DiagnosticCommand) => RenderedCommand | null,
+): WatchEvent[] {
+  // Rows keyed by name and compared without AGE, so rendered with a header to find it.
+  const headed = { ...cmd, noHeaders: false };
+  const snapshot = (atMs: number) => {
+    const rendered = at(atMs, headed);
+    // A watched object that is gone prints nothing more.
+    const lines = rendered?.exitCode === 0 ? rendered.output.split("\n") : [];
+    if (cmd.output === "name") return new Map(lines.map((line) => [line, { line, key: line }]));
+    const header = lines[0] ?? "";
+    const age = header.search(/\bAGE\b/);
+    const ageEnd = age < 0 ? -1 : header.slice(age + 3).search(/\S/);
+    const rows = new Map<string, { line: string; key: string }>();
+    for (const line of lines.slice(1).filter(Boolean)) {
+      const name = line.split(/\s+/)[cmd.allNamespaces ? 1 : 0];
+      const key =
+        age < 0 ? line : line.slice(0, age) + (ageEnd < 0 ? "" : line.slice(age + 3 + ageEnd));
+      rows.set(name, { line, key: key.replace(/\s+/g, " ") });
+    }
+    return rows;
+  };
+  const events: WatchEvent[] = [];
+  let previous = snapshot(nowMs);
+  for (let t = nowMs + WATCH_STEP_MS; t <= nowMs + WATCH_MS; t += WATCH_STEP_MS) {
+    const current = snapshot(t);
+    for (const [name, row] of current) {
+      if (previous.get(name)?.key !== row.key) events.push({ afterMs: t - nowMs, line: row.line });
+    }
+    for (const [name, row] of previous) {
+      if (!current.has(name)) events.push({ afterMs: t - nowMs, line: row.line });
+    }
+    previous = current;
+  }
+  return events;
 }
 
 /**
@@ -932,12 +1061,20 @@ export function renderOpenShiftMutation(
   options: RenderOptions = {},
 ): RenderedCommand | null {
   const names = parseMachineDeletion(command);
-  if (!names) return null;
+  const scale = names ? null : parseMachineSetScale(command);
+  if (!names && !scale) return null;
   const deletions = priorDeletions(options);
   if (!deletions) return null;
   const nowMs = options.nowMs ?? Date.now();
   const state = modeledClusterState(scenario, nowMs, deletions);
   if (!state) return null;
+  if (scale) {
+    if (!state.machineSets.some((set) => set.name === scale.machineSet)) {
+      return notFound("machinesets.machine.openshift.io", scale.machineSet);
+    }
+    return { output: `machineset.machine.openshift.io/${scale.machineSet} scaled`, exitCode: 0 };
+  }
+  if (!names) return null;
   const missing = names.filter((name) => !state.machines.some((machine) => machine.name === name));
   if (missing.length > 0) {
     // oc deletes the names it finds and reports the rest; only the all-missing
@@ -985,6 +1122,7 @@ export function describeOpenShiftState(
   const cmd = { names: [], noHeaders: false, allNamespaces: false };
   const machines = renderMachines(state, { kind: "machines", ...cmd })?.output ?? "";
   const nodes = renderNodes(state, { kind: "nodes", ...cmd }).output;
+  const machineSets = renderMachineSets(state, { kind: "machinesets", ...cmd }).output;
   // The model would otherwise invent the deletion timestamp `describe` shows.
   const deleted = state.deletions.map(
     ({ name, at }) => `machine ${name} deleted at ${new Date(at).toISOString().slice(0, 19)}Z`,
@@ -992,6 +1130,7 @@ export function describeOpenShiftState(
   return [
     `oc get machines -n openshift-machine-api\n${machines}`,
     `oc get nodes\n${nodes}`,
+    `oc get machinesets -n openshift-machine-api\n${machineSets}`,
     ...(deleted.length
       ? [
           "Machine deletions the player ran (a machine missing from the tables above is gone; describe returns NotFound):\n" +

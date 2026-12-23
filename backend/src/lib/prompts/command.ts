@@ -56,7 +56,7 @@ export function buildSimNow(reportedTime: string | undefined): string {
   const now = utcNow();
   // Models round "now" to a whole minute or ten, which puts a date header
   // minutes before the terminal's own clock.
-  const present = `A timestamp that stands for the present (a date line, "Last Updated", "as of", the latest transition) is ${now} to the second: never round it.`;
+  const present = `A timestamp that stands for the present (a date line, "Last Updated", "as of", the latest transition) is ${now} to the second: never round it. An AGE column is a duration (45s, 12m, 3h, 90d), never a timestamp.`;
   return reportedTime
     ? `The current UTC time is ${now}. The incident ticket was originally reported at ${reportedTime}. Alerts and recent events have their own timestamps in the scenario context — use those as the temporal anchor for command output. All timestamps in your output must be in the past relative to ${now}. ${present}`
     : `The current UTC time is ${now}. Use consistent, realistic timestamps. All timestamps must be in the past relative to ${now}. ${present}`;

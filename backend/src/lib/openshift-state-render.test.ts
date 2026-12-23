@@ -9,6 +9,7 @@ import {
   kubeAge,
   matchDiagnosticCommand,
   parseMachineDeletion,
+  parseMachineSetScale,
   renderOpenShiftDiagnostic,
   renderOpenShiftMutation,
   type StateMutation,
@@ -326,7 +327,8 @@ describe("parseMachineDeletion", () => {
 
 describe("state after oc delete machine", () => {
   const DELETE_FAILED = `oc delete machine ${M2} -n openshift-machine-api`;
-  const at = (seconds: number) => NOW - seconds * 1000;
+  // Offsets in tenths of a second: the phases are a tenth of Azure's (3s, 6s, 6s).
+  const at = (seconds: number) => NOW - seconds * 100;
   const mutation = (command: string, seconds: number, rendered = true): StateMutation => ({
     command,
     at: at(seconds),
@@ -399,7 +401,7 @@ describe("state after oc delete machine", () => {
     const nodes = (seconds: number) =>
       renderAfter("oc get nodes", [mutation(DELETE_FAILED, seconds)]);
     expect(nodes(100)).not.toContain(replacementIn(machines(100)));
-    expect(nodes(200)).toMatch(new RegExp(`${replacementIn(machines(200))}\\s+Ready\\s+control-plane,master\\s+50s`));
+    expect(nodes(200)).toMatch(new RegExp(`${replacementIn(machines(200))}\\s+Ready\\s+control-plane,master\\s+5s`));
     expect(rows(nodes(200))).toHaveLength(8);
     expect(rows(nodes(100))).toHaveLength(7);
   });
@@ -428,7 +430,7 @@ describe("state after oc delete machine", () => {
     expect(during).toMatch(new RegExp(`${worker}\\s+Ready,SchedulingDisabled\\s+worker`));
     const after = renderAfter("oc get nodes", [mutation(command, 200)])!;
     expect(after).not.toContain(worker);
-    expect(after).toMatch(new RegExp(`${INFRA}-worker-eastus21-\\w{5}\\s+Ready\\s+worker\\s+50s`));
+    expect(after).toMatch(new RegExp(`${INFRA}-worker-eastus21-\\w{5}\\s+Ready\\s+worker\\s+5s`));
     expect(rows(after)).toHaveLength(7);
   });
 
@@ -515,9 +517,9 @@ describe("state after oc delete machine", () => {
     expect(described).toContain("oc get machines");
     expect(described).toContain("oc get nodes");
     expect(described).toContain("Provisioning");
-    // NOW is 12:00:00Z and the delete ran 40s before it.
+    // NOW is 12:00:00Z and the delete ran 4s before it.
     expect(described).toContain(
-      `Machine deletions the player ran (a machine missing from the tables above is gone; describe returns NotFound):\nmachine ${M2} deleted at 2026-12-18T11:59:20Z`,
+      `Machine deletions the player ran (a machine missing from the tables above is gone; describe returns NotFound):\nmachine ${M2} deleted at 2026-12-18T11:59:56Z`,
     );
     expect(describeOpenShiftState(easy, { nowMs: NOW, mutations: [] })).not.toContain("deleted at");
   });
@@ -528,7 +530,7 @@ describe("state after oc delete machine", () => {
       mutations: [mutation(DELETE_FAILED, 40), mutation(DELETE_FAILED, 30)],
     })!;
     expect(repeated.match(/deleted at/g)).toHaveLength(1);
-    expect(repeated).toContain(`machine ${M2} deleted at 2026-12-18T11:59:20Z`);
+    expect(repeated).toContain(`machine ${M2} deleted at 2026-12-18T11:59:56Z`);
     const unknown = describeOpenShiftState(easy, {
       nowMs: NOW,
       mutations: [mutation("oc delete machine no-such-machine -n openshift-machine-api", 40)],
@@ -555,7 +557,7 @@ describe("state after oc delete machine", () => {
     const pods = renderAfter("oc get pods -n openshift-etcd", [mutation(DELETE_FAILED, 200)])!;
     const replacementRows = pods.split("\n").filter((row) => row.includes(`${INFRA}-`) && !row.includes("master-"));
     expect(replacementRows.length).toBeGreaterThan(0);
-    for (const row of replacementRows) expect(row).toMatch(/\s50s$/);
+    for (const row of replacementRows) expect(row).toMatch(/\s5s$/);
     expect(pods).toMatch(new RegExp(`etcd-${M0}\\s+5/5\\s+Running\\s+0\\s+6d`));
   });
 
@@ -725,11 +727,114 @@ describe("named Machine gets in other output formats", () => {
   });
 
   it("leaves other templates and formats of an existing Machine to the model", () => {
+    expect(render(`oc get machine ${M0} -n openshift-machine-api -o jsonpath='{.status.phase}' -w`)).toBeNull();
     expect(render(`oc get machine ${M0} -n openshift-machine-api -o jsonpath='{.metadata.name} {.status.phase}'`)).toBeNull();
     expect(
       render("oc get machines -n openshift-machine-api -o jsonpath='{range .items[*]}{.metadata.name} {.status.phase}{end}'"),
     ).toBeNull();
     expect(render(`oc get machine ${M0} -n openshift-machine-api -o yaml`)).toBeNull();
     expect(render(`oc get machine ${M0} -n openshift-machine-api -o jsonpath='{.spec.providerSpec}'`)).toBeNull();
+  });
+});
+
+describe("MachineSets", () => {
+  const W = `${INFRA}-worker-eastus21-a1b2c`;
+  // One worker of the eastus21 set (three Machines with the inventory's fillers) is Failed.
+  const workerLost: Scenario = JSON.parse(JSON.stringify(easy));
+  workerLost.platformContext!.machineNames = [M0, M1, M2, W];
+  workerLost.clusterContext.alerts = [
+    { name: "MachineWithNoRunningPhase", severity: "warning", message: `machine ${W} is in phase: Failed`, firingTime: "{{minutesAgo:120}}" },
+    { name: "MachineWithoutValidNode", severity: "warning", message: `machine ${W} does not have valid node reference`, firingTime: "{{minutesAgo:119}}" },
+  ] as Scenario["clusterContext"]["alerts"];
+  const SET = `${INFRA}-worker-eastus21`;
+  const SCALE = `oc scale machineset ${SET} --replicas=4 -n openshift-machine-api`;
+  const renderAt = (command: string, mutations: StateMutation[] = []) =>
+    renderOpenShiftDiagnostic(command, workerLost, { nowMs: NOW, mutations })?.output ?? null;
+  const row = (output: string | null, name: string) =>
+    (output ?? "").split("\n").find((line) => line.startsWith(`${name} `))?.split(/\s+/) ?? [];
+
+  it("shows the set of a Failed worker as not ready", () => {
+    expect(row(renderAt("oc get machinesets -n openshift-machine-api"), SET)).toEqual([SET, "3", "3", "2", "2", "90d"]);
+  });
+
+  it("parses only a namespaced scale with a replica count", () => {
+    expect(parseMachineSetScale(SCALE)).toEqual({ machineSet: SET, replicas: 4 });
+    expect(parseMachineSetScale(`oc scale machineset/${SET} --replicas 3 -n openshift-machine-api`)).toEqual({
+      machineSet: SET,
+      replicas: 3,
+    });
+    expect(parseMachineSetScale(`oc scale machineset ${SET} --replicas=2`)).toBeNull();
+    expect(parseMachineSetScale(`oc scale deployment foo --replicas=2 -n openshift-machine-api`)).toBeNull();
+  });
+
+  it("acknowledges a scale and reports an unknown set", () => {
+    expect(renderOpenShiftMutation(SCALE, workerLost, { nowMs: NOW })).toEqual({
+      output: `machineset.machine.openshift.io/${SET} scaled`,
+      exitCode: 0,
+    });
+    expect(renderOpenShiftMutation(SCALE.replace(SET, `${SET}x`), workerLost, { nowMs: NOW })?.exitCode).toBe(1);
+  });
+
+  it("adds a provisioning Machine on scale up and keeps the Failed one", () => {
+    const mutations = [{ command: SCALE, at: NOW - 2_000, rendered: true }];
+    const machines = renderAt("oc get machines -n openshift-machine-api", mutations) ?? "";
+    expect(row(machines, W)[1]).toBe("Failed");
+    const added = machines.split("\n").filter((line) => line.split(/\s+/)[1] === "Provisioning");
+    expect(added).toHaveLength(1);
+    expect(added[0].startsWith(`${SET}-`)).toBe(true);
+    expect(row(renderAt("oc get machinesets -n openshift-machine-api", mutations), SET).slice(1, 4)).toEqual(["4", "4", "2"]);
+    // Three minutes on it has joined.
+    const later = renderOpenShiftDiagnostic("oc get machinesets -n openshift-machine-api", workerLost, {
+      nowMs: NOW + 150_000,
+      mutations,
+    })?.output ?? null;
+    expect(row(later, SET).slice(1, 4)).toEqual(["4", "4", "3"]);
+  });
+
+  it("removes the Failed Machine first, then the newest, on scale down", () => {
+    const up = { command: SCALE, at: NOW - 300_000, rendered: true };
+    const down = { command: SCALE.replace("=4", "=2"), at: NOW - 60_000, rendered: true };
+    const machines = renderAt("oc get machines -n openshift-machine-api", [up, down]) ?? "";
+    expect(machines).not.toContain(W);
+    expect(machines).toContain(`${SET}-6k9vq`);
+    expect(row(renderAt("oc get machinesets -n openshift-machine-api", [up, down]), SET).slice(1, 4)).toEqual(["2", "2", "2"]);
+  });
+
+  it("counts a replacement still to come when a scale follows a delete", () => {
+    const mutations = [
+      { command: `oc delete machine ${SET}-6k9vq -n openshift-machine-api`, at: NOW - 1_000, rendered: true },
+      { command: SCALE.replace("=4", "=3"), at: NOW - 500, rendered: true },
+    ];
+    const later = renderOpenShiftDiagnostic("oc get machinesets -n openshift-machine-api", workerLost, {
+      nowMs: NOW + 30_000,
+      mutations,
+    })?.output ?? null;
+    expect(row(later, SET).slice(1, 3)).toEqual(["3", "3"]);
+  });
+
+  it("watches: the current table, then each row as it changes", () => {
+    const mutations = [{ command: SCALE, at: NOW - 2_000, rendered: true }];
+    const watched = renderOpenShiftDiagnostic("oc get machines -n openshift-machine-api -w", workerLost, {
+      nowMs: NOW,
+      mutations,
+    })!;
+    expect(watched.output).toBe(renderAt("oc get machines -n openshift-machine-api", mutations));
+    const added = (watched.output.split("\n").find((line) => line.includes("Provisioning")) ?? "").split(/\s+/)[0];
+    // Provisioned 4s on (6s after the scale), Running 10s on; AGE alone never prints a row.
+    expect(watched.watch!.events.map(({ afterMs, line }) => [afterMs, line.split(/\s+/).slice(0, 2).join(" ")])).toEqual([
+      [4_000, `${added} Provisioned`],
+      [10_000, `${added} Running`],
+    ]);
+    expect(watched.watch!.durationMs).toBe(13_000);
+  });
+
+  it("ends a watch on a settled cluster after a moment and keeps its options", () => {
+    const settled = renderOpenShiftDiagnostic("oc get machinesets -n openshift-machine-api --watch --no-headers", workerLost, {
+      nowMs: NOW,
+    })!;
+    expect(settled.output.startsWith("NAME")).toBe(false);
+    expect(settled.watch).toEqual({ events: [], durationMs: 3_000 });
+    expect(renderAt("oc get machines -n openshift-machine-api")).not.toBeNull();
+    expect(render("oc get machines -n openshift-machine-api")!.watch).toBeUndefined();
   });
 });
