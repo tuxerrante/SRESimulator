@@ -460,11 +460,61 @@ sessions to emit `kubectl` output while ARO sessions continue to emit `oc`.
 ### Deterministic OpenShift diagnostics
 
 For an OpenShift session the command route answers `oc get machines|machinesets|nodes|co`,
-`oc get pods -n openshift-etcd` and `etcdctl member list|endpoint status|endpoint health`
-(through `oc rsh|exec`) from the scenario instead of the model
+`oc get pods -n openshift-etcd`, `etcdctl member list|endpoint status|endpoint health`
+(through `oc rsh|exec`), `oc describe machine` and `oc logs` of the Machine API
+controllers from the scenario instead of the model
 (`backend/src/lib/openshift-state-render.ts`), so the Machines, Nodes, etcd pods
 and members agree with each other and with the alerts. The response carries
 `mode: "scenario-state"` and spends no AI turn.
+
+`oc describe machine [NAME...] -n openshift-machine-api` prints the Machine as
+machine-api and the etcd operator leave it, in kubectl's generic describer
+layout (`backend/src/lib/kubectl-describe.ts`, labels `key=value`, annotations
+`key: value`): its owner, the `EtcdQuorumOperator` pre-drain hook on a master,
+the providerID, addresses, the Drainable, InstanceExists and Terminable
+conditions and its nodeRef. A Failed Machine shows `instance-state: Unknown`,
+`InstanceExists=False` (`InstanceMissing`, since the alert started firing),
+`can't find created instance` and a nodeRef to the Node the cloud deleted,
+since nodelink never clears it; `-o wide` prints that Node in its NODE column
+and `{.status.nodeRef.name}` returns it. A Machine the player deleted shows
+its deletion timestamp, keeps a master's hook while its etcd member is listed,
+then a Drained condition, with the drain controller's events (DrainBlocked,
+DrainProceeds, DrainSucceeded, or DrainSkipped without a nodeRef). A
+replacement lists the Azure actuator's Created and Updated events; an
+original Machine has none other within the three-hour event TTL. As kubectl
+does, `describe machine NAME` with no such Machine describes the ones whose
+name starts with NAME, and a missing name among several prints the others
+and then its NotFound error. On OpenShift 5.0 (kubectl 1.36) the events are
+left out when more than one object is described, a name is missing or a
+prefix matched; OpenShift 4.21 and 4.22 print them. Field labels follow
+kubectl 1.36's `smartLabelFor` on every version (kubectl 1.35 spells a few,
+such as `Provider Id`, differently).
+
+`oc logs deployment/NAME [-c CONTAINER] [--tail=N] -n openshift-machine-api`
+answers for `control-plane-machine-set-operator` and for the
+`machine-controller` and `machineset-controller` containers of
+`machine-api-controllers` (the first is the default, with kubectl's
+"Defaulted container" line). The lines
+(`backend/src/lib/openshift-controller-logs.ts`) use the messages, verbosity
+and release-5.0 source lines of the upstream controllers, replayed once over
+the Machine lifecycle: every lifecycle change, the requeues chained to one,
+and the 10-minute resyncs and backed-off retries since the incident, so a
+later read prints the same lines for the past. The log keeps its newest 500
+lines, as a rotated container log would. With the Failed master's nodeRef
+naming a deleted Node, every control plane machine set reconcile ends in
+`"Reconciler error" ... failed to get Node` until that Machine is gone; it
+then logs "Created replacement machine" with `name="<Unknown>"` for the empty
+index, and "Waiting for machine to become ready" every 5 seconds for the
+replacement. A healthy master that hands over counts as ready while its Node
+is there. On OpenShift 5.0 the key/values print each key once, as klog
+v2.140 does; release 4 prints the repeated `namespace` and `name`. The
+machine-controller shows the pre-drain hook blocking the drain, `Could not
+find node from noderef` once the etcd operator has removed the member and the
+hook, then `deleting node` and `Node ... not found`. A Deployment that
+openshift-machine-api does not have, a `--tail` below -1 and an unknown
+container get kubectl's client-side `error: ...` lines (kubectl 1.36 lists
+the pod's containers), and the other operators' and containers' logs, `-f`,
+`--since` and pod names go to the model.
 
 A Machine asked for by name in another output format (`-o yaml`, `-o json`,
 `-o jsonpath=...`) is `NotFound` when scenario state has no such Machine. For
@@ -525,7 +575,11 @@ is not modelled (the replacement would need quorum recovery), and when the
 model answers a command the renderer does not, its prompt carries the
 Machines and Nodes after the player's deletions and the server-clock time of
 each deletion that took effect (the first one for a machine deleted twice), so
-a `describe` shows the deletion timestamp the player caused. Only the
+`-o yaml` shows the deletion timestamp the player caused. The same context names
+the ControlPlaneMachineSet `cluster` and the Machine API Deployments and
+containers, and the command prompt asks for this command's output alone and
+for a controller's logs to name the objects it reconciles, as the state gives
+them. Only the
 deletions before the first state change the model answered are listed; a
 later rendered deletion reaches the model through the command history alone,
 without its time. Mock and degraded answers use the same replayed Machines,

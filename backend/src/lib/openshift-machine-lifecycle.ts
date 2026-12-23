@@ -12,6 +12,8 @@
  * A healthy master is replaced first: the ControlPlaneMachineSet creates its
  * replacement at deletion time, and the etcd operator's deletion hook keeps the
  * old Machine and its etcd member until the replacement's member has joined.
+ * A Failed master's member is unreachable: the etcd operator removes it, and
+ * then the hook, shortly after the deletion.
  */
 
 type MachinePhase = "Running" | "Failed" | "Deleting" | "Provisioning" | "Provisioned";
@@ -32,6 +34,12 @@ export interface MachineState {
   ageMs?: number;
   /** Milliseconds since the Node joined; undefined for the original fleet. */
   nodeAgeMs?: number;
+  /**
+   * For a Deleting Machine, when the drain controller let it go on: at once
+   * without a nodeRef, once the etcd operator's pre-drain hook is gone for a
+   * master, after the drain otherwise.
+   */
+  drainedAt?: number;
 }
 
 export interface MachineDeletion {
@@ -58,8 +66,12 @@ export function machineSetOf(machine: Pick<MachineState, "name" | "controlPlane"
 }
 
 const DELETING_MS = 3_000;
-const PROVISIONING_MS = 6_000;
+export const PROVISIONING_MS = 6_000;
 const PROVISIONED_MS = 12_000;
+/** How long the drain controller takes to drain a Node. */
+const DRAIN_MS = 900;
+/** How long the etcd operator takes to remove an unreachable member of a deleted master. */
+const MEMBER_REMOVAL_MS = 1_500;
 
 interface Tracked {
   machine: MachineState;
@@ -74,6 +86,11 @@ interface Tracked {
   } | null;
   /** The healthy master this replacement takes over from, while that handover is pending. */
   replaces: Tracked | null;
+}
+
+/** Whether status.nodeRef is set: once a Node joined, and never cleared. */
+export function hasNodeRef(machine: Pick<MachineState, "ageMs" | "nodeAgeMs">): boolean {
+  return machine.ageMs === undefined || machine.nodeAgeMs !== undefined;
 }
 
 /** The Machine as it looks at `at`, ignoring deletion; null before it exists. */
@@ -100,7 +117,8 @@ function lifeStateAt(tracked: Tracked, at: number): MachineState | null {
 
 function materialise(tracked: Tracked, nowMs: number): MachineState[] {
   const { deletion } = tracked;
-  if (deletion === null) {
+  // A deletion still to come, in a replay of the whole session read at an earlier time.
+  if (deletion === null || nowMs < deletion.at) {
     const state = lifeStateAt(tracked, nowMs);
     return state ? [state] : [];
   }
@@ -108,10 +126,16 @@ function materialise(tracked: Tracked, nowMs: number): MachineState[] {
   const before = lifeStateAt(tracked, deletion.at);
   if (!before) return [];
   const handingOver = nowMs < deletion.memberUntil;
+  const nodeRef = hasNodeRef(before);
   return [
     {
       ...before,
       phase: "Deleting",
+      drainedAt: !nodeRef
+        ? deletion.at
+        : before.controlPlane && before.member
+          ? deletion.memberUntil
+          : deletion.at + DRAIN_MS,
       member: before.member && handingOver,
       // A master that handed over has left etcd and drained: its Node is gone.
       node: before.node && handingOver ? "Ready,SchedulingDisabled" : null,
@@ -127,8 +151,9 @@ function materialise(tracked: Tracked, nowMs: number): MachineState[] {
 /** The Machine a MachineSet or the control plane machine set creates for a deleted one. */
 function replacementFor(deleted: MachineState, seed: string, infraId: string): MachineState {
   const index = deleted.name.match(/-(\d+)$/)?.[1] ?? "0";
+  // The ControlPlaneMachineSet names it <cluster ID>-<role>-<random>-<index>.
   const name = deleted.controlPlane
-    ? `${infraId}-${seed}-${index}`
+    ? `${infraId}-master-${seed}-${index}`
     : deleted.name.replace(WORKER_SUFFIX, `-${seed}`);
   return { ...deleted, name, phase: "Running", node: "Ready", member: deleted.controlPlane };
 }
@@ -178,20 +203,94 @@ export function applyMachineDeletions(
   fleet: readonly MachineState[],
   deletions: readonly MachineEvent[],
   nowMs: number,
-  naming: { infraId: string; suffix: (seed: string) => string },
+  naming: Naming,
 ): MachineFleet {
+  const { tracked, unmodelled, applied, desiredAt } = replay(fleet, deletions, naming);
+
+  // Replay elections at every moment a member can join, leave or go dark, so
+  // the term only grows and a leader keeps its seat while it stays reachable.
+  const changes = [
+    ...new Set(
+      tracked.flatMap((entry) => [
+        entry.deletion?.at ?? null,
+        entry.deletion?.memberUntil ?? null,
+        entry.deletion?.goneAt ?? null,
+        entry.createdAt === null ? null : entry.createdAt + PROVISIONED_MS,
+      ]),
+    ),
+  ]
+    .filter((at): at is number => at !== null && at <= nowMs)
+    .sort((a, b) => a - b);
+  const initial = electLeader(fleet);
+  let leader = initial?.name ?? null;
+  let elections = 0;
+  for (const at of changes) {
+    const machines = tracked.flatMap((entry) => materialise(entry, at));
+    if (machines.some((machine) => machine.name === leader && isVoter(machine))) continue;
+    leader = electLeader(machines)?.name ?? null;
+    elections++;
+  }
+  const controlPlane = fleet.filter((machine) => machine.controlPlane).length;
+  return {
+    machines: tracked.flatMap((entry) => materialise(entry, nowMs)),
+    unmodelled,
+    etcdLeader: leader,
+    raftTerm: 4 + controlPlane + (initial?.slot ?? 0) + elections,
+    applied,
+    machineSets: desiredAt(Infinity),
+  };
+}
+
+export interface FleetTimeline {
+  /** The Machines, and each worker MachineSet's desired replicas, at a time. */
+  at(atMs: number): { machines: MachineState[]; machineSets: { name: string; desired: number }[] };
+  /** Every time a Machine appears, changes phase, Node, etcd membership or drain, or goes; oldest first. */
+  breakpoints: number[];
+}
+
+/**
+ * The fleet over the whole session from one replay of its events, or null
+ * when they are not modelled. A read at an earlier time sees only the events
+ * made by then, as `applyMachineDeletions` would with those events alone.
+ */
+export function machineTimeline(
+  fleet: readonly MachineState[],
+  deletions: readonly MachineEvent[],
+  naming: Naming,
+): FleetTimeline | null {
+  const { tracked, unmodelled, desiredAt } = replay(fleet, deletions, naming);
+  if (unmodelled) return null;
+  const breakpoints = new Set<number>();
+  for (const { createdAt, deletion } of tracked) {
+    if (createdAt !== null) [0, PROVISIONING_MS, PROVISIONED_MS].forEach((offset) => breakpoints.add(createdAt + offset));
+    if (deletion) {
+      [deletion.at, deletion.at + DRAIN_MS, deletion.memberUntil, deletion.goneAt].forEach((at) => breakpoints.add(at));
+    }
+  }
+  return {
+    at: (atMs) => ({ machines: tracked.flatMap((entry) => materialise(entry, atMs)), machineSets: desiredAt(atMs) }),
+    breakpoints: [...breakpoints].sort((a, b) => a - b),
+  };
+}
+
+type Naming = { infraId: string; suffix: (seed: string) => string };
+
+/** Every event applied to the fleet, in time order. */
+function replay(fleet: readonly MachineState[], deletions: readonly MachineEvent[], naming: Naming) {
   let unmodelled = false;
   const applied: { name: string; at: number }[] = [];
+  const scales: MachineSetScale[] = [];
   const tracked: Tracked[] = fleet.map((machine) => ({
     machine,
     createdAt: null,
     deletion: null,
     replaces: null,
   }));
-  const desired = new Map<string, number>();
+  // Each worker MachineSet's replicas before any scale: its Machines in the fleet.
+  const initialDesired = new Map<string, number>();
   for (const machine of fleet) {
     const set = machineSetOf(machine);
-    if (set) desired.set(set, (desired.get(set) ?? 0) + 1);
+    if (set) initialDesired.set(set, (initialDesired.get(set) ?? 0) + 1);
   }
   let added = 0;
   for (const deletion of [...deletions].sort((a, b) => a.at - b.at)) {
@@ -203,7 +302,7 @@ export function applyMachineDeletions(
       );
       const template = owned[0]?.machine ?? fleet.find((machine) => machineSetOf(machine) === machineSet);
       if (!template) continue;
-      desired.set(machineSet, replicas);
+      scales.push(deletion);
       // Scaling down removes Machines without a Node first, then the newest.
       const doomed = [...owned]
         .sort(
@@ -257,7 +356,9 @@ export function applyMachineDeletions(
       const createdAt = handover ? deletion.at : deletion.at + DELETING_MS;
       const joinedAt = createdAt + PROVISIONED_MS;
       const goneAt = (handover ? joinedAt : deletion.at) + DELETING_MS;
-      deleted.deletion = { at: deletion.at, memberUntil: handover ? joinedAt : goneAt, goneAt };
+      // A Failed master's unreachable member goes first, then the hook that holds its drain.
+      const memberUntil = handover ? joinedAt : target?.controlPlane && target.member ? deletion.at + MEMBER_REMOVAL_MS : goneAt;
+      deleted.deletion = { at: deletion.at, memberUntil, goneAt };
       // A replacement deleted before it joined leaves its predecessor's
       // handover to the next replacement.
       const pending = deleted.replaces;
@@ -275,36 +376,10 @@ export function applyMachineDeletions(
     }
   }
 
-  // Replay elections at every moment a member can join, leave or go dark, so
-  // the term only grows and a leader keeps its seat while it stays reachable.
-  const changes = [
-    ...new Set(
-      tracked.flatMap((entry) => [
-        entry.deletion?.at ?? null,
-        entry.deletion?.memberUntil ?? null,
-        entry.deletion?.goneAt ?? null,
-        entry.createdAt === null ? null : entry.createdAt + PROVISIONED_MS,
-      ]),
-    ),
-  ]
-    .filter((at): at is number => at !== null && at <= nowMs)
-    .sort((a, b) => a - b);
-  const initial = electLeader(fleet);
-  let leader = initial?.name ?? null;
-  let elections = 0;
-  for (const at of changes) {
-    const machines = tracked.flatMap((entry) => materialise(entry, at));
-    if (machines.some((machine) => machine.name === leader && isVoter(machine))) continue;
-    leader = electLeader(machines)?.name ?? null;
-    elections++;
-  }
-  const controlPlane = fleet.filter((machine) => machine.controlPlane).length;
-  return {
-    machines: tracked.flatMap((entry) => materialise(entry, nowMs)),
-    unmodelled,
-    etcdLeader: leader,
-    raftTerm: 4 + controlPlane + (initial?.slot ?? 0) + elections,
-    applied,
-    machineSets: [...desired].map(([name, count]) => ({ name, desired: count })),
+  const desiredAt = (atMs: number) => {
+    const counts = new Map(initialDesired);
+    for (const scale of scales) if (scale.at <= atMs) counts.set(scale.machineSet, scale.replicas);
+    return [...counts].map(([name, count]) => ({ name, desired: count }));
   };
+  return { tracked, unmodelled, applied, desiredAt };
 }

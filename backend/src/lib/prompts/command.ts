@@ -87,6 +87,8 @@ Given a command and scenario context, generate realistic output that would be se
 Rules:
 - Output ONLY the command output, no explanations or commentary.
 - Do not echo the command line, a shell prompt (e.g. starting with "$ "), a line like "[oc]" / "[kql]" / "[geneva]", or repeat the command text — the UI shows the command separately. Begin with the first line of real tool output.
+- Print the output of this one command only: never begin with a table or output from another command (for example an "oc get" table before an "oc describe"), and never repeat output from the command history.
+- OBJECT FIDELITY: an object the scenario context or cluster state names keeps its exact name, phase, owner and timestamps in every output. A controller's or operator's logs name the objects it reconciles and show the state the cluster state gives them. Never invent placeholder IDs (12345678901234567890, 00000000-0000-...), and give each condition type once.
 - Make the output realistic and consistent with the scenario.
 - Include realistic timestamps, pod names, node names, and IP addresses.
 - For ${commandLabel} commands, format output appropriately.
