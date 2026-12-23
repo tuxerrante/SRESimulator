@@ -22,7 +22,11 @@ import {
   ScenarioCatalogError,
 } from "../lib/scenario-catalog";
 import { getRuntimePlatformProfile } from "../lib/platform-profiles";
-import { buildScenarioGenerationPrompt } from "../lib/prompts/scenario-generator";
+import {
+  buildScenarioGenerationPrompt,
+  parseRecentTitles,
+  pickScenarioVariation,
+} from "../lib/prompts/scenario-generator";
 import { utcNow } from "../lib/sim-clock";
 import { verifyTurnstileToken } from "../lib/turnstile";
 import {
@@ -65,6 +69,8 @@ interface ScenarioRequestBody {
   platform?: PlatformId;
   difficulty: Difficulty;
   turnstileToken?: string;
+  /** Titles of the player's last scenarios; see parseRecentTitles. */
+  recentTitles?: unknown;
 }
 
 const INCIDENT_SEVERITIES = ["Sev1", "Sev2", "Sev3", "Sev4"] as const;
@@ -78,6 +84,9 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * ONE_DAY_MS;
 const TIMESTAMP_GRACE_MS = 5 * 60 * 1000;
 const DEFAULT_SCENARIO_TIMEOUT_MS = 12000;
+// Chat and command answers stay at temperature 0; a generated scenario needs
+// sampling, or the same prompt returns the same incident every time.
+const SCENARIO_GENERATION_TEMPERATURE = 0.9;
 // End-to-end application deadline for POST /api/scenario. It must respond
 // before the 30s Envoy Gateway timeout, leaving serialization headroom.
 const DEFAULT_SCENARIO_REQUEST_BUDGET_MS = 24000;
@@ -856,6 +865,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
           generateAiText({
             maxTokens: 1024,
             route: "scenario",
+            temperature: SCENARIO_GENERATION_TEMPERATURE,
             budgetViewerKey: viewerKey,
             signal,
             system: buildScenarioGenerationPrompt({
@@ -863,6 +873,8 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
               difficulty,
               currentDate,
               scenarioContext,
+              variation: pickScenarioVariation(platform, difficulty),
+              recentTitles: parseRecentTitles(body.recentTitles),
             }),
             messages: [
               {

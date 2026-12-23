@@ -20,6 +20,7 @@ import { APP_RELEASE_URL, APP_VERSION } from "@/lib/release";
 import { getAnonymousVerificationMessage } from "@/lib/auth/anonymous-verification";
 import { collectBrowserFingerprintHash } from "@/lib/auth/fingerprint";
 import { buildScenarioRequestBody } from "@/lib/auth/scenario-request";
+import { loadRecentScenarioTitles } from "@/lib/recent-scenarios";
 import { fetchJsonObject } from "@/lib/api-client";
 import { usePolledJson } from "@/hooks/usePolledJson";
 import { buildSafeRequestId, buildTelemetryHeaders } from "@/lib/telemetry/request-context";
@@ -212,6 +213,7 @@ export default function HomePage() {
               viewer,
               fingerprintHash,
               turnstileToken,
+              recentTitles: loadRecentScenarioTitles(),
             })
           ),
         },

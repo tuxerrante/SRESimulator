@@ -14,6 +14,7 @@ import {
   buildSixtyEventGame,
 } from "@shared/testing/scoring-fixtures";
 import type { GithubViewer } from "@shared/auth/viewer";
+import { loadRecentScenarioTitles } from "@/lib/recent-scenarios";
 
 const mockStorage = new Map<string, string>();
 const localStorageMock: Storage = {
@@ -93,6 +94,11 @@ describe("gameStore", () => {
       expect(state.phaseHistory).toEqual(["reading"]);
       expect(state.messages).toEqual([]);
       expect(state.commandCount).toBe(0);
+    });
+
+    it("remembers the scenario title for the next scenario request", () => {
+      useGameStore.getState().startGame(mockScenario, "token-123");
+      expect(loadRecentScenarioTitles()[0]).toBe(mockScenario.title);
     });
   });
 

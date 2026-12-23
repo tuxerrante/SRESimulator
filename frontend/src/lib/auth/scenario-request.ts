@@ -8,19 +8,23 @@ interface BuildScenarioRequestBodyInput {
   viewer: Viewer;
   fingerprintHash: string | null;
   turnstileToken: string | null;
+  recentTitles?: string[];
 }
 
 export function buildScenarioRequestBody(input: BuildScenarioRequestBodyInput): Record<string, unknown> {
+  const recent = input.recentTitles?.length ? { recentTitles: input.recentTitles } : {};
   if (input.viewer?.kind === "github") {
     return {
       platform: input.platform,
       difficulty: input.difficulty,
+      ...recent,
     };
   }
 
   return {
     platform: input.platform,
     difficulty: input.difficulty,
+    ...recent,
     fingerprintHash: input.fingerprintHash,
     turnstileToken: input.turnstileToken,
   };

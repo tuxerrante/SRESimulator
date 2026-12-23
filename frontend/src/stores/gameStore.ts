@@ -16,6 +16,7 @@ import {
   computeScore,
   normalizeScoringEvent,
 } from "@shared/types/scoring";
+import { rememberScenarioTitle } from "@/lib/recent-scenarios";
 
 const NICKNAME_KEY = "sre-nickname";
 const PLATFORM_KEY = "sre-platform";
@@ -184,7 +185,8 @@ export const useGameStore = create<GameState>((set) => ({
   setStatus: (status) => set({ status }),
   setScenario: (scenario) => set({ scenario }),
 
-  startGame: (scenario, sessionToken) =>
+  startGame: (scenario, sessionToken) => {
+    rememberScenarioTitle(scenario.title);
     set({
       status: "playing",
       selectedPlatform: scenario.platform,
@@ -203,7 +205,8 @@ export const useGameStore = create<GameState>((set) => ({
       score: { ...initialScore },
       scoringEvents: [],
       isStreaming: false,
-    }),
+    });
+  },
 
   endGame: () =>
     set({
