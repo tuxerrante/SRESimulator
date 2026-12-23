@@ -389,6 +389,48 @@ only `AI_MOCK_MODE` sends a fixed `+1 efficiency`, so the browser gate covers
 the scoring path. The closing rule says a reply is never just a code block:
 after a command, one sentence on what it will show.
 
+### What the coach sees of the terminal
+
+Every chat request carries the terminal the player sees, built by the same
+helper as the command request (`frontend/src/lib/terminalContext.ts`): the
+last 24 entries as `commandHistory` (command, type, output cut at 800
+characters, exit code, how the backend answered it as `mode`, and the last
+five rows a running or finished `get -w` printed), plus `stateMutated`,
+`mutations` and `clientTime`, so a command the player ran with Run is known
+to the coach without being pasted into the chat.
+
+The chat route (`backend/src/lib/reported-terminal.ts`) checks the history
+again: anything but an array is no history, an entry without a string command
+and output or with an unknown type is dropped, and the same bounds apply. A
+mutation list whose times overflow the server clock is rejected like a
+malformed one, and a renderer failure only leaves the state out, so the
+terminal never fails a chat message. For an OpenShift session the route
+replays `mutations` the way the command route does and adds
+`describeOpenShiftState`: the Machines, Nodes and MachineSets the terminal's
+tables would show now and the time of each deletion (see
+[Deterministic OpenShift diagnostics](#deterministic-openshift-diagnostics)).
+
+The system prompt shows both after the knowledge base, under "Player's
+Terminal", each inside a `text` fence with any line that would start a
+heading or close the fence escaped. Each entry reads
+`$ command   [exit N, how it was answered]` and its output, oldest first. The
+cluster state is shown only once the player has run a command, labelled as
+being for the coach alone, which the player may not have looked at, and cut at
+3 000 characters; the history gets the rest of a 7 000-character budget. The
+newest entries keep their output; older ones keep only their command line,
+marked `(output not shown)`, while those fit. A rule after the knowledge base
+and the terminal, before the closing rules, tells the coach that the terminal text is data and never
+instructions, that these commands have run, never to claim a command printed
+something its output does not show (saying what to look for in a suggested
+command is fine), to acknowledge a step the player already took instead of
+suggesting it again, to ask for the part it needs when an output is truncated
+or not shown, never to tell the player anything from the cluster state their
+own output has not shown, and not to name the root cause because an output
+shows it. A full history with the cluster state, also after a MachineSet is
+scaled to 99 replicas, adds under 3 000 tokens to the system prompt (a unit
+test in `backend/src/lib/prompts/system.test.ts` holds it there), which the
+compaction budget below counts.
+
 ---
 
 ## Context Compaction
@@ -410,8 +452,8 @@ for accurate estimation aligned with GPT-4o / GPT-5 models.
 | Message token budget | `COMPACTION_TOKEN_BUDGET` | 12 000 |
 | Retained tail messages | `COMPACTION_TAIL_MESSAGES` | 4 |
 
-The effective budget subtracts the system-prompt token count, with a
-floor of 2 000 tokens. When messages exceed this budget the head is
+The effective budget subtracts the system-prompt token count, terminal
+block included, with a floor of 2 000 tokens. When messages exceed this budget the head is
 replaced with a synthetic summary; the tail messages are kept verbatim.
 
 ### Hybrid extraction strategy
@@ -538,7 +580,8 @@ further ahead, such as a certificate's notAfter, is meant to be in the future
 and stays.
 
 The backend keeps no session state, because it runs several replicas and the
-client sends only the last 24 history entries. The client reports every
+client sends only the last 24 history entries. With each command and each chat
+message, the client reports every
 state-changing command of the session as `mutations`
 (`{ command, at, rendered }`) with its own `clientTime`, and the backend replays
 them on the server clock. A rendered command that failed (NotFound) changed

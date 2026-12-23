@@ -13,14 +13,8 @@ import {
 import type { CompatibleCommandType } from "@shared/types/platform";
 import type { TerminalEntry, TerminalWatch } from "@shared/types/terminal";
 import { chargedCommands, isKnownRead } from "@/lib/commandCount";
-import {
-  commandMutatesState,
-  MAX_MUTATION_COMMAND_CHARS,
-  MAX_REPORTED_MUTATIONS,
-} from "@shared/clusterStateMutation";
+import { buildTerminalContext, changedState } from "@/lib/terminalContext";
 
-const MAX_COMMAND_HISTORY = 24;
-const MAX_ENTRY_OUTPUT_CHARS = 800;
 const READING_PHASE_PENALTY = "Ran commands during Reading phase";
 const COMMAND_TIMEOUT_ERROR_MESSAGE =
   "Error: Command request timed out (504). Please try running the command again.";
@@ -38,20 +32,6 @@ function parseWatch(raw: unknown): TerminalWatch | undefined {
       typeof event?.afterMs === "number" && typeof event?.line === "string",
   );
   return { events: valid, durationMs };
-}
-
-/**
- * Whether an entry may have changed cluster state. A rendered answer that failed
- * (NotFound) and a refused request changed nothing; for a model answer, or none,
- * an error does not prove that, so the command counts and the backend hands the
- * session to the model.
- */
-function changedState(entry: TerminalEntry): boolean {
-  return (
-    commandMutatesState(entry.command) &&
-    entry.mode !== "refused" &&
-    (entry.exitCode === 0 || entry.mode !== "scenario-state")
-  );
 }
 
 /**
@@ -191,20 +171,7 @@ export function useCommand() {
           });
           return;
         }
-        const commandHistory = entries.slice(-MAX_COMMAND_HISTORY).map((e) => ({
-          command: e.command,
-          output: e.output.length > MAX_ENTRY_OUTPUT_CHARS
-            ? e.output.slice(0, MAX_ENTRY_OUTPUT_CHARS) + "\n...(truncated)"
-            : e.output,
-          type: e.type,
-        }));
-        const mutations = entries
-          .filter(changedState)
-          .map((e) => ({
-            command: e.command.slice(0, MAX_MUTATION_COMMAND_CHARS + 1),
-            at: e.timestamp,
-            rendered: e.mode === "scenario-state",
-          }));
+        const terminalContext = buildTerminalContext(entries, Date.now());
         telemetryHeaders = await buildTelemetryHeaders(activeSessionToken);
 
         const response = await fetch("/api/command", {
@@ -218,10 +185,7 @@ export function useCommand() {
             command,
             type,
             scenario,
-            commandHistory,
-            // The history above is a window; these cover the whole session.
-            stateMutated: mutations.length > 0,
-            mutations: mutations.length <= MAX_REPORTED_MUTATIONS ? mutations : undefined,
+            ...terminalContext,
             clientTime: Date.now(),
           }),
         });

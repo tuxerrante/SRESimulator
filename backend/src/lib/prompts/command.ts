@@ -32,24 +32,48 @@ function formatCommandHistory(history: CommandHistoryEntry[] | undefined): strin
     })
     .filter((h) => h.command !== "" || h.output !== "");
 
-  if (sanitized.length === 0) return "";
-
-  const lines: string[] = [];
-  let totalChars = 0;
-
-  for (let index = sanitized.length - 1; index >= 0; index -= 1) {
-    const h = sanitized[index]!;
-    const line = `$ ${h.command}\n${h.output}`;
-    const nextTotal = totalChars + line.length + (lines.length > 0 ? 2 : 0);
-    if (nextTotal > MAX_HISTORY_CHARS) break;
-    lines.unshift(line);
-    totalChars = nextTotal;
-  }
-
+  const lines = formatHistoryEntries(
+    sanitized.map((h) => ({ heading: `$ ${h.command}`, output: h.output })),
+    MAX_HISTORY_CHARS,
+  );
   if (lines.length === 0) return "";
 
   return `\n\nPreviously Executed Commands (oldest to newest):
 ${lines.join("\n\n")}`;
+}
+
+/**
+ * The newest entries that fit in `maxChars` (separators included), oldest
+ * first, each its heading line and output. With `headingOnlyOverBudget`, the
+ * entries older than the first one that does not fit keep their heading alone,
+ * marked, while those still fit.
+ */
+export function formatHistoryEntries(
+  entries: readonly { heading: string; output: string }[],
+  maxChars: number,
+  headingOnlyOverBudget = false,
+): string[] {
+  const lines: string[] = [];
+  let totalChars = 0;
+  let withOutput = true;
+
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const { heading, output } = entries[index]!;
+    const separator = lines.length > 0 ? 2 : 0;
+    const full = `${heading}\n${output}`;
+    if (withOutput && totalChars + separator + full.length <= maxChars) {
+      lines.unshift(full);
+      totalChars += separator + full.length;
+      continue;
+    }
+    withOutput = false;
+    const short = `${heading}\n(output not shown)`;
+    if (!headingOnlyOverBudget || totalChars + separator + short.length > maxChars) break;
+    lines.unshift(short);
+    totalChars += separator + short.length;
+  }
+
+  return lines;
 }
 
 export function buildSimNow(reportedTime: string | undefined): string {

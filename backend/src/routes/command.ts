@@ -26,7 +26,6 @@ import {
   renderOpenShiftDiagnostic,
   renderOpenShiftMutation,
   type RenderOptions,
-  type StateMutation,
 } from "../lib/openshift-state-render";
 import { isScenario } from "../lib/scenario-validation";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
@@ -48,56 +47,17 @@ import type {
 } from "../../../shared/types/platform";
 import { stripTerminalCommandEcho } from "../../../shared/stripTerminalCommandEcho";
 import { clampFutureTimestamps } from "../lib/sim-clock";
-import { MAX_MUTATION_COMMAND_CHARS, MAX_REPORTED_MUTATIONS } from "../../../shared/clusterStateMutation";
+import { reportedRenderOptions, type ReportedTerminal } from "../lib/reported-terminal";
 
 export const commandRouter = Router();
 const VALID_COMMAND_TYPES = ["oc", "kubectl", "kql", "geneva"] as const;
 
-interface CommandRequestBody {
+interface CommandRequestBody extends ReportedTerminal {
   sessionToken: string;
   command: string;
   type: CompatibleCommandType;
   scenario: Scenario | null;
   commandHistory?: unknown;
-  /** The client saw this session run a state-changing command. */
-  stateMutated?: unknown;
-  /** Every state-changing command of the session, with its client timestamp and whether the renderer answered it. */
-  mutations?: unknown;
-  /** The client clock when it sent this request, to align `mutations` timestamps. */
-  clientTime?: unknown;
-}
-
-/** The reported mutations on the server clock, or undefined when the client sent none or a bad list. */
-function parseReportedMutations(
-  mutations: unknown,
-  clientTime: unknown,
-  nowMs: number,
-  resolve: (command: string) => string,
-): StateMutation[] | undefined {
-  if (!Array.isArray(mutations) || mutations.length > MAX_REPORTED_MUTATIONS) return undefined;
-  const skew = typeof clientTime === "number" && Number.isFinite(clientTime) ? nowMs - clientTime : 0;
-  const parsed: StateMutation[] = [];
-  for (const entry of mutations) {
-    if (!isRecord(entry)) return undefined;
-    const { command, at, rendered } = entry;
-    if (
-      typeof rendered !== "boolean" ||
-      typeof command !== "string" ||
-      typeof at !== "number" ||
-      !Number.isFinite(at)
-    ) {
-      return undefined;
-    }
-    // An oversized command is not parsed: it stands as a change the renderer
-    // does not model, so the deletions before it still replay.
-    const oversized = command.length > MAX_MUTATION_COMMAND_CHARS;
-    parsed.push({
-      command: oversized ? "" : resolve(command),
-      at: Math.min(nowMs, at + skew),
-      rendered: rendered && !oversized,
-    });
-  }
-  return parsed;
 }
 
 type LooseHistoryEntry = {
@@ -223,7 +183,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     }
 
     const body = req.body as unknown as CommandRequestBody;
-    const { command, type, commandHistory, stateMutated } = body;
+    const { command, type, commandHistory } = body;
     const rawScenario = body.scenario;
     if (rawScenario != null && !isScenario(rawScenario)) {
       res.status(400).json({ error: "Invalid scenario payload" });
@@ -283,16 +243,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
 
     // Key OpenShift diagnostics come from scenario state, not the model, so
     // etcd pods, members and nodes agree across commands. No AI turn is spent.
-    const nowMs = Date.now();
-    const renderOptions = {
-      history: commandHistoryResolved,
-      stateMutated: stateMutated === true,
-      // The client keeps the command as typed, with any <placeholder>.
-      mutations: parseReportedMutations(body.mutations, body.clientTime, nowMs, (reported) =>
-        resolveAngleBracketPlaceholders(reported, scenario),
-      ),
-      nowMs,
-    };
+    const renderOptions = reportedRenderOptions(body, commandHistoryResolved, scenario, Date.now());
     requestRenderOptions = renderOptions;
     const rendered =
       session.platform === "openshift" && type === "oc"
