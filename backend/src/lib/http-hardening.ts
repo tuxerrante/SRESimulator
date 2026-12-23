@@ -4,16 +4,17 @@ import express, {
   type RequestHandler,
 } from "express";
 import helmet from "helmet";
+import { MAX_CHAT_REQUEST_BYTES } from "../../../shared/types/chat";
 
 const JSON_BODY_LIMITS = {
-  chat: "256kb",
+  chat: MAX_CHAT_REQUEST_BYTES,
   command: "128kb",
   scenario: "64kb",
   scores: "64kb",
   gameplay: "64kb",
 } as const;
 
-function createJsonBodyParser(limit: string): RequestHandler {
+function createJsonBodyParser(limit: string | number): RequestHandler {
   return express.json({ limit });
 }
 
