@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import type { Scenario } from "../../../../shared/types/game";
+import { OPENSHIFT_DOCS_URL } from "../../../../shared/platform-versions";
 import { getRuntimePlatformProfile } from "../platform-profiles";
 import { buildScoreRepairPrompt, buildSystemPrompt } from "./system";
 
@@ -485,6 +486,98 @@ describe("buildSystemPrompt", () => {
     expect(hcpPrompt).toContain("`oc describe node <node-name>`");
     expect(hcpPrompt).not.toContain("`oc describe machine <machine-name>`");
     expect(hcpPrompt).not.toContain("access.redhat.com/support/policy/updates/openshift");
+  });
+
+  describe("documentation links", () => {
+    // Built in pieces: scripts/game-platform-versions.test.sh flags a whole
+    // versioned docs link outside shared/platform-versions.ts.
+    const DOCS = "https://docs.redhat.com/en/documentation/";
+    const KB = `[OpenShift 5.0 Docs: Checking the control plane machine set](${DOCS}red_hat_openshift/5.0/troubleshoot-cpmso_checking_status_troubleshoot)`;
+
+    function hcpPrompt(version: string): string {
+      return buildSystemPrompt(
+        KB,
+        makeScenario({
+          platform: "aro-hcp",
+          clusterContext: { ...makeScenario().clusterContext, version },
+        }),
+        "facts",
+        getRuntimePlatformProfile("aro-hcp"),
+      );
+    }
+
+    it("pins the OpenShift docs reference and the KB links to the cluster's minor", () => {
+      const prompt = hcpPrompt("4.22.25");
+      expect(prompt).toContain(
+        `[OpenShift guest-cluster documentation](${DOCS}openshift_container_platform/4.22/)`,
+      );
+      expect(prompt).toContain(
+        `[OpenShift 4.22 Docs: Checking the control plane machine set](${DOCS}openshift_container_platform/4.22/troubleshoot-cpmso_checking_status_troubleshoot)`,
+      );
+      expect(prompt).not.toContain(OPENSHIFT_DOCS_URL);
+      expect(prompt).not.toContain(`${DOCS}red_hat_openshift/`);
+    });
+
+    it("keeps only the KB links the chat can open, the others as plain labels", () => {
+      const prompt = buildSystemPrompt(
+        [
+          "- **References:**",
+          "  - [Machine API Operator Troubleshooting](https://github.com/openshift/machine-api-operator/blob/main/docs/user/TroubleShooting.md)",
+          "  - [Red Hat solution](https://access.redhat.com/solutions/7005009)",
+          "  - [ARO custom DNS](https://learn.microsoft.com/en-us/azure/openshift/howto-custom-dns)",
+          "```bash\ncurl -k https://oauth-openshift.apps.example/healthz\n```",
+        ].join("\n"),
+        makeScenario({ clusterContext: { ...makeScenario().clusterContext, version: "4.22.25" } }),
+        "facts",
+        openshiftProfile,
+      );
+      expect(prompt).toContain("  - Machine API Operator Troubleshooting\n");
+      expect(prompt).not.toContain("machine-api-operator/blob");
+      expect(prompt).toContain("[Red Hat solution](https://access.redhat.com/solutions/7005009)");
+      expect(prompt).toContain("  - ARO custom DNS\n");
+      expect(prompt).toContain("curl -k https://oauth-openshift.apps.example/healthz");
+    });
+
+    it("uses the default docs version for a cluster outside the window", () => {
+      expect(hcpPrompt("4.18.6")).toContain(
+        `[OpenShift guest-cluster documentation](${OPENSHIFT_DOCS_URL})`,
+      );
+    });
+
+    it("leaves AKS references unversioned", () => {
+      const prompt = buildSystemPrompt(
+        "kb",
+        makeScenario({ platform: "aks" }),
+        "facts",
+        getRuntimePlatformProfile("aks"),
+      );
+      expect(prompt).toContain("[AKS documentation](https://learn.microsoft.com/en-us/azure/aks/)");
+      expect(prompt).not.toContain(DOCS);
+    });
+
+    it.each(["openshift", "aro-hcp", "aks"] as const)(
+      "closes with the off-track link rule, right before the feedback rule (%s)",
+      (platform) => {
+        const prompt = buildSystemPrompt(
+          "## KB Section\nkb body",
+          makeScenario({ platform }),
+          "facts",
+          getRuntimePlatformProfile(platform),
+        );
+        const ruleIndex = prompt.indexOf("## Off-Track Requests");
+        expect(ruleIndex).toBeGreaterThan(prompt.indexOf("## KB Section"));
+        expect(ruleIndex).toBeGreaterThan(prompt.indexOf("## AKS CLI reminder"));
+        const sections = prompt.split("\n## ").map((section) => section.split("\n")[0]);
+        expect(sections.slice(-2)).toEqual([
+          "Off-Track Requests",
+          "Reply Markers (REQUIRED in every reply)",
+        ]);
+        expect(prompt).toContain("push back in one sentence and end the visible reply with exactly one Markdown link");
+        expect(prompt).toContain("from a knowledge base **References:** list");
+        expect(prompt).toContain("never invent, shorten or re-version a documentation path.");
+        expect(prompt).not.toContain("[References]");
+      },
+    );
   });
 
   it("keeps OpenShift references and placeholders OpenShift scoped", () => {

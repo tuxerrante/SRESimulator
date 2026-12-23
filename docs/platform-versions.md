@@ -13,15 +13,19 @@ comes from one module, [`shared/platform-versions.ts`](../shared/platform-versio
   session scenario's cluster version;
 - `PLATFORM_VERSION_CHECK` records when the windows were read from upstream
   and when they are next due for review;
-- `OPENSHIFT_DOCS_URL` is the OpenShift documentation version the in-game links
-  and the knowledge base point at.
+- `openshiftDocsUrl` builds the OpenShift docs link for a platform's cluster
+  version: its minor when that is in the platform's window, otherwise the default
+  docs version (`OPENSHIFT_DOCS_VERSION`, which the knowledge base links are
+  written against). `pinOpenShiftDocsLinks` moves the knowledge base links
+  the chat prompt injects to the session cluster's minor.
 
 Readers: the scenario generator prompt and the AI scenario validator
 (`backend/src/lib/prompts/scenario-generator.ts`, `backend/src/routes/scenario.ts`),
 the catalog loader (`backend/src/lib/scenario-catalog.ts`), the mock AI
 (`backend/src/lib/mock-ai.ts`), the README demo page
-(`frontend/src/app/readme-demo/[state]/page.tsx`) and the platform docs links
-(`shared/types/platform.ts`).
+(`frontend/src/app/readme-demo/[state]/page.tsx`), the platform docs links
+(`shared/types/platform.ts`) and the chat prompt's docs links
+(`backend/src/lib/prompts/system.ts`).
 
 These are game content, not infrastructure pins. The k3s and Traefik versions
 that run the game live in [`versions.env`](../versions.env); keeping the two
@@ -47,8 +51,8 @@ platform refresh never touches the deploy.
   rejected and the request falls back to the catalog.
 - `scripts/game-platform-versions.test.sh` (part of `make test-shell`) fails on
   a platform version literal in app source outside the module and the unit
-  tests, and on an OpenShift docs link that is not on `OPENSHIFT_DOCS_URL`'s
-  version. Knowledge base prose may still name historical versions
+  tests, and on an OpenShift docs link in source or the knowledge base that is
+  not on `OPENSHIFT_DOCS_VERSION`. Knowledge base prose may still name historical versions
   ("fixed in 4.14.39"): those are facts about the past, not the version the
   game presents.
 
@@ -75,13 +79,21 @@ uses 1.33, [4.21](https://docs.redhat.com/en/documentation/red_hat_openshift/4.2
 1.35 and [5.0](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/whats_new-rn_ocp_about_this_release)
 1.36.
 
-OpenShift docs links use version 5.0, the latest stable release, which both
-the OpenShift and the ARO HCP windows include. From 4.20 Red Hat publishes the docs under
-`docs.redhat.com/en/documentation/red_hat_openshift/<version>/<topic>`;
-`docs.openshift.com` and the `openshift_container_platform/<version>/html/...`
-paths now redirect, and the old deep links no longer resolve to the same topic.
-Every knowledge base link was checked on 2026-12-13 and returned HTTP 200 with
-the expected page title (a made-up topic under the same prefix returns 404).
+Knowledge base OpenShift docs links are written against version 5.0, the
+latest stable release, which both the OpenShift and the ARO HCP windows
+include. The chat prompt re-pins them, and the OpenShift docs reference, to
+the session cluster's minor, so a 4.22 cluster gets 4.22 links. Red Hat serves
+the docs at
+`docs.redhat.com/en/documentation/openshift_container_platform/<version>/<topic>`;
+`red_hat_openshift/<version>/<topic>` answers with a 301 to that path, so the
+chat accepts both and the prompt uses the canonical one. `docs.openshift.com`
+redirects too, and the old `openshift_container_platform/<version>/html/...`
+deep links land on the docs front page with HTTP 200, not on their topic.
+The knowledge base topic slugs exist under the same slug on 4.21, 4.22 and
+5.0, and a made-up topic returns 404. On 4.20 every slug but
+`secure-post_install_using_rbac_to_define_and_apply_permissions` exists; that
+one is cited only by the OpenShift knowledge base, whose window starts at
+4.21.
 
 ## Scenario ranges
 
@@ -156,8 +168,9 @@ that date `scripts/game-platform-versions.test.sh` prints a warning in
    window fails to load: re-check its failure mode on the new minors and
    update its `validVersions`, versions and this table, or mark it for
    retirement.
-4. Re-point the knowledge base docs links if the docs version changed and
-   check that each one still opens the same topic.
+4. Re-point the knowledge base docs links if the docs version changed, and
+   check that each knowledge base topic still opens on every window minor
+   (`make check-kb-docs-links`).
 
 A Renovate custom datasource does not fit: the windows depend on ARO install
 availability and end-of-life dates that lag upstream OpenShift by months, and

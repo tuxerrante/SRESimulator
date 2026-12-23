@@ -7,6 +7,26 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed (Unreleased)
+
+- When a player asks for something wrong, unsafe or out of place, the Dungeon
+  Master pushes back and ends the reply with one official documentation link.
+  OpenShift docs links in the prompt and the knowledge base follow the
+  session cluster's minor (4.22 on a 4.22 cluster), and the chat keeps links
+  to any window minor, Red Hat solutions and OpenShift runbooks clickable
+  instead of greying them out.
+- Knowledge base retrieval matches whole words (plurals and word starts
+  included), always keeps the section the scenario matches best, and caps
+  what the player's message adds to any section, so a long or repeated
+  message cannot crowd out the scenario's best-matching section and moves
+  the others only a little. Each OpenShift catalog scenario keeps its own
+  section and docs links: the failed-Machine
+  section on master-node-deleted, `etcd Insufficient Members` on
+  etcd-quorum-loss, `MCO Broken` on mco-permissions-drift. AKS scenarios no
+  longer pull in the AKS "Command vocabulary" section, which only matched
+  through "and" inside "command"; AKS prompts keep their kubectl-only
+  guidance from the platform prompt and the AKS CLI reminder.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added (0.10.0)

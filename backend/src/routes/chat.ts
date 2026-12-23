@@ -272,9 +272,13 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       scenario?.title,
       scenario?.description,
       ...(scenario?.clusterContext.alerts.map((a) => a.name) ?? []),
-      messages[messages.length - 1]?.content,
     ].filter(Boolean) as string[];
-    const knowledgeBase = queryKnowledgeSections(sections, queryTerms, 8000);
+    const knowledgeBase = queryKnowledgeSections(
+      sections,
+      queryTerms,
+      8000,
+      messages[messages.length - 1]?.content,
+    );
     const feedbackMode = getTurnFeedbackMode(readiness.provider);
     const withTool = feedbackMode === "tool";
     const systemPrompt = buildSystemPrompt(
