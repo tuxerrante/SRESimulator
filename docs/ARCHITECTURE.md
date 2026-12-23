@@ -433,7 +433,7 @@ window falls back to the catalog (see [platform-versions.md](platform-versions.m
 
 ### `POST /api/chat`
 
-Streaming chat endpoint. Builds a system prompt with Dungeon Master persona, methodology enforcement, active scenario, and knowledge base. Chat history is automatically compacted when token estimates exceed the budget. Returns SSE stream from the configured provider (or a mock stream in mock mode).
+Streaming chat endpoint. Builds a system prompt with Dungeon Master persona, methodology enforcement, active scenario, knowledge base, and the player's terminal: its last commands with their output and, for a modelled OpenShift session, the replayed cluster state (see [AI_RUNTIME.md — What the coach sees of the terminal](AI_RUNTIME.md#what-the-coach-sees-of-the-terminal)). Chat history is automatically compacted when token estimates exceed the budget. Returns SSE stream from the configured provider (or a mock stream in mock mode).
 
 ### `POST /api/command`
 

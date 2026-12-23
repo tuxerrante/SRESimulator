@@ -7,6 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed (Unreleased)
+
+- The Dungeon Master knows what the player ran in the terminal. Each chat
+  message carries the last commands with their exit code and output, and for
+  an OpenShift machine-loss scenario the backend adds the cluster state after
+  the player's deletions and scaling, so a command run with Run, such as
+  `oc delete machine`, no longer has to be pasted into the chat. The coach is
+  told never to claim output it was not shown, to move on when the player
+  already took a step, to ask for an output that was cut, and to keep the
+  cluster state, which the player may not have seen, to itself.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added (0.10.0)

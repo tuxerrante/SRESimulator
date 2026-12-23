@@ -1,7 +1,10 @@
 import express from "express";
+import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
+import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Scenario } from "../../../shared/types/game";
 
 const mocks = vi.hoisted(() => ({
   captureBackendRouteError: vi.fn(),
@@ -78,6 +81,14 @@ vi.mock("../lib/context-compactor", () => ({
   estimateTokens: mocks.estimateTokens,
 }));
 
+// Real by default; one test makes it throw.
+vi.mock("../lib/openshift-state-render", async () => {
+  const actual = await vi.importActual<typeof import("../lib/openshift-state-render")>(
+    "../lib/openshift-state-render",
+  );
+  return { ...actual, describeOpenShiftState: vi.fn(actual.describeOpenShiftState) };
+});
+
 vi.mock("../lib/telemetry/capture", () => ({
   captureBackendRouteError: mocks.captureBackendRouteError,
 }));
@@ -94,6 +105,7 @@ import {
 } from "../lib/ai-runtime";
 import { TURN_FEEDBACK_TOOL } from "../lib/turn-feedback-tool";
 import { aiRateLimit } from "../lib/rate-limit";
+import { describeOpenShiftState } from "../lib/openshift-state-render";
 import { chatRouter } from "./chat";
 
 function createDeferred<T = void>() {
@@ -959,6 +971,167 @@ describe("chatRouter", () => {
 
       expect(secondEvent).toBe(`data: ${JSON.stringify({ text: " second" })}\n\n`);
       expect(doneEvent).toBe("data: [DONE]\n\n");
+    });
+  });
+
+  describe("the player's terminal", () => {
+    async function postChat(extra: Record<string, unknown>, scenario: unknown = null) {
+      mocks.streamAiText.mockImplementation(async function* () {
+        yield "ok";
+      });
+      let status = 0;
+      await withChatServer(async (url) => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...defaultChatBody(), scenario, ...extra }),
+        });
+        status = response.status;
+        await response.text();
+      });
+      return { status, terminal: mocks.buildSystemPrompt.mock.calls[0]?.[5] };
+    }
+
+    async function machineLossSession(): Promise<Scenario> {
+      const scenario = JSON.parse(
+        readFileSync(
+          join(__dirname, "../../../scenarios/openshift/easy/master-node-deleted.json"),
+          "utf8",
+        ).replace(/\{\{(?:minutesAgo|daysAgo):\d+\}\}/g, "2026-12-12T12:00:00.000Z"),
+      ) as Scenario;
+      mocks.sessionGet.mockResolvedValue({
+        ...(await mocks.sessionGet()),
+        scenarioId: scenario.id,
+        scenarioTitle: scenario.title,
+        scenarioPayload: JSON.stringify(scenario),
+      });
+      return scenario;
+    }
+
+    it("hands the prompt the bounded history, dropping malformed entries", async () => {
+      const entries = Array.from({ length: 30 }, (_, index) => ({
+        command: `oc get pods -n ns-${index}`,
+        output: "x".repeat(2_000),
+        type: "oc",
+        exitCode: 0,
+      }));
+      const { status, terminal } = await postChat({
+        commandHistory: [
+          ...entries.slice(0, 26),
+          { command: "rm -rf /", output: "", type: "bash" },
+          { command: 42, output: "nope", type: "oc" },
+          "not an entry",
+          {
+            command: "oc get machines -n openshift-machine-api -w",
+            output: "NAME PHASE",
+            type: "oc",
+            exitCode: 0,
+            mode: "scenario-state",
+            watchRows: ["m-1 Running", 7, "m-2 Deleting"],
+          },
+        ],
+      });
+
+      expect(status).toBe(200);
+      // The last 24 entries, of which the three malformed ones are dropped.
+      expect(terminal.history).toHaveLength(21);
+      expect(terminal.history[0].command).toBe("oc get pods -n ns-6");
+      expect(terminal.history[0].output).toBe(`${"x".repeat(800)}\n...(truncated)`);
+      expect(terminal.history.at(-1)).toEqual({
+        command: "oc get machines -n openshift-machine-api -w",
+        output: "NAME PHASE",
+        type: "oc",
+        exitCode: 0,
+        mode: "scenario-state",
+        watchRows: ["m-1 Running", "m-2 Deleting"],
+      });
+      // Not a modelled machine-loss scenario: no replayed state.
+      expect(terminal.clusterState).toBeNull();
+    });
+
+    it("answers without the terminal when the client sends none or garbage", async () => {
+      for (const extra of [{}, { commandHistory: "oops", mutations: { a: 1 }, clientTime: "now" }]) {
+        mocks.buildSystemPrompt.mockClear();
+        const { status, terminal } = await postChat(extra);
+        expect(status).toBe(200);
+        expect(terminal).toEqual({ history: [], clusterState: null });
+      }
+    });
+
+    it("gives the coach the replayed cluster state after the player's deletion", async () => {
+      const scenario = await machineLossSession();
+      const failed = "ocp-prod-eastus2-04-x7k2p-master-2";
+      const deleteCommand = `oc delete machine ${failed} -n openshift-machine-api`;
+      // A client clock an hour behind: unaligned, the deletion would replay
+      // as an hour old and the Machine would be gone.
+      const clientNow = Date.now() - 3_600_000;
+      const { status, terminal } = await postChat(
+        {
+          commandHistory: [
+            {
+              command: deleteCommand,
+              output: `machine.machine.openshift.io "${failed}" deleted`,
+              type: "oc",
+              exitCode: 0,
+              mode: "scenario-state",
+            },
+          ],
+          stateMutated: true,
+          mutations: [{ command: deleteCommand, at: clientNow - 1_000, rendered: true }],
+          clientTime: clientNow,
+        },
+        scenario,
+      );
+
+      expect(status).toBe(200);
+      expect(terminal.history[0].command).toBe(deleteCommand);
+      expect(terminal.clusterState).toMatch(new RegExp(`${failed}\\s+Deleting`));
+      expect(terminal.clusterState).toContain(`machine ${failed} deleted at`);
+    });
+
+    it("answers with no state when reported times overflow the server clock", async () => {
+      const scenario = await machineLossSession();
+      const { status, terminal } = await postChat(
+        {
+          commandHistory: [{ command: "oc get nodes", output: "x", type: "oc", exitCode: 0 }],
+          stateMutated: true,
+          mutations: [
+            {
+              command: "oc delete machine ocp-prod-eastus2-04-x7k2p-master-2 -n openshift-machine-api",
+              at: -1e308,
+              rendered: true,
+            },
+          ],
+          clientTime: 1e308,
+        },
+        scenario,
+      );
+      expect(status).toBe(200);
+      expect(terminal.clusterState).toBeNull();
+      // Rejected as a bad list, not caught as a renderer failure.
+      expect(mocks.captureBackendRouteError).not.toHaveBeenCalled();
+    });
+
+    it("answers without the state when the renderer fails", async () => {
+      const scenario = await machineLossSession();
+      vi.mocked(describeOpenShiftState).mockImplementationOnce(() => {
+        throw new RangeError("Invalid time value");
+      });
+      const { status, terminal } = await postChat({ mutations: [], clientTime: Date.now() }, scenario);
+      expect(status).toBe(200);
+      expect(terminal.clusterState).toBeNull();
+      expect(mocks.captureBackendRouteError).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.any(RangeError),
+        "Chat cluster state replay failed",
+      );
+    });
+
+    it("shows the scenario's own state before any change", async () => {
+      const scenario = await machineLossSession();
+      const { terminal } = await postChat({ mutations: [], clientTime: Date.now() }, scenario);
+      expect(terminal.clusterState).toMatch(/ocp-prod-eastus2-04-x7k2p-master-2\s+Failed/);
+      expect(terminal.clusterState).not.toContain("deleted at");
     });
   });
 

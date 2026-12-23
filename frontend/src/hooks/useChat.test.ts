@@ -131,4 +131,82 @@ describe("useChat", () => {
       "Error: Something went wrong. Please try again.",
     );
   });
+
+  it("sends the terminal the player sees and the session's state changes with each message", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error("network down"));
+    vi.stubGlobal("fetch", fetchMock);
+    useGameStore.getState().startGame(createScenario(), "session-raw-token");
+    const add = useGameStore.getState().addTerminalEntry;
+    const now = Date.now();
+    add({
+      id: "1",
+      command: "oc get nodes",
+      output: "z".repeat(1_000),
+      timestamp: now - 60_000,
+      exitCode: 0,
+      type: "oc",
+    });
+    add({
+      id: "2",
+      command: "oc delete machine m-2 -n openshift-machine-api",
+      output: 'machine.machine.openshift.io "m-2" deleted',
+      timestamp: now - 30_000,
+      exitCode: 0,
+      type: "oc",
+      mode: "scenario-state",
+    });
+    add({
+      id: "3",
+      command: "oc get machines -n openshift-machine-api -w",
+      output: "NAME PHASE",
+      timestamp: now - 20_000,
+      exitCode: 0,
+      type: "oc",
+      mode: "scenario-state",
+      // Stopped after the first row: the second never printed.
+      watch: {
+        events: [
+          { afterMs: 1_000, line: "m-3 Provisioning" },
+          { afterMs: 15_000, line: "m-3 Running" },
+        ],
+        durationMs: 60_000,
+        stoppedAt: now - 10_000,
+      },
+    });
+
+    const { result } = renderHook(() => useChat());
+    await act(async () => {
+      await result.current.sendMessage("I deleted the failed machine");
+    });
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.commandHistory).toEqual([
+      {
+        command: "oc get nodes",
+        output: `${"z".repeat(800)}\n...(truncated)`,
+        type: "oc",
+        exitCode: 0,
+      },
+      {
+        command: "oc delete machine m-2 -n openshift-machine-api",
+        output: 'machine.machine.openshift.io "m-2" deleted',
+        type: "oc",
+        exitCode: 0,
+        mode: "scenario-state",
+      },
+      {
+        command: "oc get machines -n openshift-machine-api -w",
+        output: "NAME PHASE",
+        type: "oc",
+        exitCode: 0,
+        mode: "scenario-state",
+        watchRows: ["m-3 Provisioning"],
+      },
+    ]);
+    expect(body.stateMutated).toBe(true);
+    expect(body.mutations).toEqual([
+      { command: "oc delete machine m-2 -n openshift-machine-api", at: now - 30_000, rendered: true },
+    ]);
+    expect(typeof body.clientTime).toBe("number");
+  });
 });
