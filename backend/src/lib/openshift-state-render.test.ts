@@ -82,6 +82,7 @@ describe("matchDiagnosticCommand", () => {
   it.each([
     "oc get machines",
     "oc get machines -n openshift-machine-api -o yaml",
+    "oc get machines -n openshift-machine-api -o jsonpath='{.items[*].metadata.name}'",
     "oc get pods -n openshift-monitoring",
     "oc get pods -A",
     "oc get pods -n openshift-etcd -l app=guard",
@@ -690,5 +691,45 @@ describe("commandMutatesState", () => {
     expect(commandMutatesState(`oc exec -n openshift-etcd etcd-${M0} -- etcdctl endpoint status --cluster -w table`)).toBe(false);
     expect(commandMutatesState(`oc exec -n openshift-etcd etcd-${M0} -- etcdctl alarm list`)).toBe(false);
     expect(commandMutatesState("oc get pods -n openshift-etcd")).toBe(false);
+  });
+});
+
+describe("named Machine gets in other output formats", () => {
+  const worker = () =>
+    out("oc get machines -n openshift-machine-api -o name")
+      .split("\n")
+      .map((line) => line.replace("machine.machine.openshift.io/", ""))
+      .find((name) => name.includes("-worker-"))!;
+
+  it("answers a missing Machine with NotFound in any format", () => {
+    for (const format of ["-o yaml", "-o json", "-o jsonpath='{.metadata.ownerReferences}'"]) {
+      expect(render(`oc get machine ${INFRA}-worker-eastus21-zzzzz -n openshift-machine-api ${format}`)).toEqual({
+        output: `Error from server (NotFound): machines.machine.openshift.io "${INFRA}-worker-eastus21-zzzzz" not found`,
+        exitCode: 1,
+      });
+    }
+  });
+
+  it("renders a worker's MachineSet owner and a master's ControlPlaneMachineSet", () => {
+    const name = worker();
+    const owners = JSON.parse(
+      out(`oc get machine ${name} -n openshift-machine-api -o jsonpath='{.metadata.ownerReferences}'`),
+    );
+    expect(owners).toEqual([
+      expect.objectContaining({ kind: "MachineSet", name: name.replace(/-[a-z0-9]{5}$/, ""), controller: true }),
+    ]);
+    expect(out(`oc get machine ${M0} -n openshift-machine-api -o jsonpath="{.metadata.ownerReferences[0].kind}"`)).toBe(
+      "ControlPlaneMachineSet",
+    );
+    expect(out(`oc get machine ${name} -n openshift-machine-api -ojsonpath={.status.phase}`)).toBe("Running");
+  });
+
+  it("leaves other templates and formats of an existing Machine to the model", () => {
+    expect(render(`oc get machine ${M0} -n openshift-machine-api -o jsonpath='{.metadata.name} {.status.phase}'`)).toBeNull();
+    expect(
+      render("oc get machines -n openshift-machine-api -o jsonpath='{range .items[*]}{.metadata.name} {.status.phase}{end}'"),
+    ).toBeNull();
+    expect(render(`oc get machine ${M0} -n openshift-machine-api -o yaml`)).toBeNull();
+    expect(render(`oc get machine ${M0} -n openshift-machine-api -o jsonpath='{.spec.providerSpec}'`)).toBeNull();
   });
 });
