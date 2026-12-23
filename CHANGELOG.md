@@ -7,13 +7,74 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Fixed
+## [0.10.0] - 2026-12-22
+
+### Added (0.10.0)
+
+- `oc delete machine` on an OpenShift machine-loss scenario is answered from
+  scenario state, without a model call. The Machine is Deleting, then gone,
+  and its replacement moves through Provisioning and Provisioned to Running
+  with a Node. A healthy master hands over: its etcd member stays until the
+  replacement's has joined. Machines, nodes, cluster operators, etcd pods and
+  `etcdctl` (leader and raft term included) follow the same state, and the
+  mock and degraded answers no longer show a deleted Machine again. A delete
+  that would cost etcd its quorum, or any other state change, still hands the
+  session to the model.
+- Generated easy OpenShift scenarios are machine-loss incidents with the
+  shape the renderer models, so generated games reach it.
+- A collapsible "Suggested commands" list under the chat header gathers every
+  runnable command the Dungeon Master suggested, once each: reads first, then
+  the commands that act on the cluster, each in the order first suggested,
+  with Copy, Run and how often it ran; a command can be run again.
+- Efficiency can be earned: the mentor's score examples include an efficiency
+  bonus, and resolving the incident after a command that acted on the cluster
+  earns +10 efficiency for 1-5 charged commands, +5 for 6-10, counted the same
+  way as the command-count penalty.
+- `oc get machineset(s)` and `oc scale machineset NAME --replicas=N` on a
+  machine-loss scenario are answered from scenario state: a set with a Failed
+  worker shows fewer ready than desired, scaling up adds Provisioning Machines
+  and scaling down removes Machines without a Node first, then the newest.
+- `oc get ... -w` on a rendered resource is a live watch: the terminal prints
+  each row as it changes, with a spinner and a Stop button, and the next
+  command ends the watch, as Ctrl-C would.
+- Each generated scenario gets a server-side variation (cause, failed machine,
+  region), runs at a higher temperature, and avoids the titles of the last
+  five scenarios played in the browser.
+- When a game ends, a GitHub player can start the next scenario on the same
+  platform and difficulty from the score modal; a guest is offered GitHub
+  sign-in to keep playing.
+
+### Changed (0.10.0)
+
+- Next.js 16.5.2 and Sentry SDK 11.27 for the frontend and the backend;
+  vitest 5 for the test suites.
+
+### Fixed (0.10.0)
 
 - OpenShift machine-loss scenarios no longer contradict themselves across
   commands: `oc get machines`, `oc get nodes`, `oc get pods -n openshift-etcd`,
   `oc get co` and `etcdctl member list` / `endpoint status` / `endpoint health`
   through `oc rsh` or `oc exec` are now rendered from scenario state, without a
   model call, until the player runs a state-changing command.
+- Repeating a read the model answered shows the same answer, marked as
+  repeated, without a model call, as long as only reads ran since and no state
+  change happened in the last 5 minutes.
+- The command-count penalty counts distinct commands, so polling is free and
+  the penalty never fires twice for one count; running commands during the
+  Reading phase costs documentation once per game.
+- `oc describe machine` after a deletion shows the time the player ran the
+  delete: the model's prompt carries each deletion's time.
+- A new game opens on the Guide, and running a command from the chat switches
+  to the Terminal.
+- A model-answered command no longer shows a time after the terminal's clock:
+  the prompt asks for the present to the second, and a timestamp up to an hour
+  ahead is moved back to now (a certificate's notAfter stays).
+- `oc get machine NAME` in another output format is `NotFound` when the
+  Machine does not exist, and `-o jsonpath` answers its name, phase, node and
+  owner references (MachineSet for a worker, ControlPlaneMachineSet for a
+  master) from scenario state.
+- Machine phases settle within seconds (Deleting 3s, Provisioning 6s,
+  Provisioned 6s), so a replacement is visible within one watch.
 
 ## [0.9.2] - 2026-12-18
 
