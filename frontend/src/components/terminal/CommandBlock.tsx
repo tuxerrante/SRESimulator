@@ -1,7 +1,9 @@
 "use client";
 
-import type { TerminalEntry } from "@shared/types/terminal";
+import { useEffect, useState } from "react";
+import type { TerminalEntry, TerminalWatch } from "@shared/types/terminal";
 import { stripTerminalCommandEcho } from "@shared/stripTerminalCommandEcho";
+import { useGameStore } from "@/stores/gameStore";
 import { cn } from "@/lib/utils";
 
 interface CommandBlockProps {
@@ -15,9 +17,40 @@ const TYPE_COLORS: Record<string, string> = {
   geneva: "text-purple-400",
 };
 
+const WATCH_TICK_MS = 500;
+
+/** When the watch stops printing: stopped by the player or the next command, or at its end. */
+function watchEnd(entry: TerminalEntry, watch: TerminalWatch): number {
+  return watch.stoppedAt ?? entry.timestamp + watch.durationMs;
+}
+
+/** The clock a running watch reveals its rows by; it stops ticking once the watch ends. */
+function useWatchClock(entry: TerminalEntry): number {
+  const [now, setNow] = useState(() => Date.now());
+  const end = entry.watch ? watchEnd(entry, entry.watch) : 0;
+  useEffect(() => {
+    if (!entry.watch || Date.now() >= end) return;
+    const timer = setInterval(() => {
+      const at = Date.now();
+      setNow(at);
+      if (at >= end) clearInterval(timer);
+    }, WATCH_TICK_MS);
+    return () => clearInterval(timer);
+  }, [entry.watch, end]);
+  return now;
+}
+
 export function CommandBlock({ entry }: CommandBlockProps) {
   const time = new Date(entry.timestamp).toLocaleTimeString();
-  const displayOutput = stripTerminalCommandEcho(entry.output, entry.command);
+  const stopWatch = useGameStore((s) => s.stopWatch);
+  const now = useWatchClock(entry);
+  const watch = entry.watch;
+  const shownUntil = watch ? Math.min(now, watchEnd(entry, watch)) : 0;
+  const watching = watch !== undefined && now < watchEnd(entry, watch);
+  const rows = watch
+    ? watch.events.filter((event) => entry.timestamp + event.afterMs <= shownUntil).map((event) => event.line)
+    : [];
+  const displayOutput = [stripTerminalCommandEcho(entry.output, entry.command), ...rows].join("\n");
 
   return (
     <div className="font-mono text-sm mb-3">
@@ -35,6 +68,19 @@ export function CommandBlock({ entry }: CommandBlockProps) {
       <pre className="mt-1 text-zinc-400 whitespace-pre-wrap text-xs leading-relaxed pl-4">
         {displayOutput}
       </pre>
+      {watching && (
+        <div className="flex items-center gap-2 text-xs mt-0.5 pl-4 text-zinc-500">
+          <span className="animate-pulse">watching…</span>
+          <button
+            type="button"
+            onClick={() => stopWatch(entry.id, Date.now())}
+            className="rounded border border-zinc-700 px-1.5 text-zinc-300 hover:bg-zinc-800"
+          >
+            Stop
+          </button>
+        </div>
+      )}
+      {watch && !watching && <div className="text-xs mt-0.5 pl-4 text-zinc-500">^C</div>}
       {entry.exitCode !== 0 && (
         <div className="text-red-400 text-xs mt-0.5 pl-4">
           exit code: {entry.exitCode}

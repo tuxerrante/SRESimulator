@@ -57,9 +57,9 @@ export function machineSetOf(machine: Pick<MachineState, "name" | "controlPlane"
   return machine.controlPlane || !WORKER_SUFFIX.test(machine.name) ? null : machine.name.replace(WORKER_SUFFIX, "");
 }
 
-const DELETING_MS = 30_000;
-const PROVISIONING_MS = 60_000;
-const PROVISIONED_MS = 120_000;
+const DELETING_MS = 10_000;
+const PROVISIONING_MS = 20_000;
+const PROVISIONED_MS = 40_000;
 
 interface Tracked {
   machine: MachineState;

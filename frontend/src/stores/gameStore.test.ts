@@ -551,3 +551,33 @@ describe("gameStore", () => {
     });
   });
 });
+
+describe("terminal watches", () => {
+  beforeEach(() => useGameStore.getState().resetGame());
+  const entry = (id: string, timestamp: number, durationMs?: number) => ({
+    id,
+    command: durationMs === undefined ? "oc get nodes" : "oc get machines -n openshift-machine-api -w",
+    output: "",
+    timestamp,
+    exitCode: 0,
+    type: "oc" as const,
+    ...(durationMs === undefined ? {} : { watch: { events: [], durationMs } }),
+  });
+  const watchOf = (id: string) =>
+    useGameStore.getState().terminalEntries.find((candidate) => candidate.id === id)?.watch;
+
+  it("ends a running watch when the next command runs, not one already over", () => {
+    const store = useGameStore.getState();
+    store.addTerminalEntry(entry("over", 0, 1_000));
+    store.addTerminalEntry(entry("running", 5_000, 60_000));
+    store.addTerminalEntry(entry("next", 20_000));
+    expect(watchOf("over")?.stoppedAt).toBeUndefined();
+    expect(watchOf("running")?.stoppedAt).toBe(20_000);
+  });
+
+  it("stops one watch on request", () => {
+    useGameStore.getState().addTerminalEntry(entry("running", 5_000, 60_000));
+    useGameStore.getState().stopWatch("running", 9_000);
+    expect(watchOf("running")?.stoppedAt).toBe(9_000);
+  });
+});

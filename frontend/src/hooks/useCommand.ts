@@ -11,7 +11,7 @@ import {
   REQUEST_ID_HEADER,
 } from "@shared/telemetry/constants";
 import type { CompatibleCommandType } from "@shared/types/platform";
-import type { TerminalEntry } from "@shared/types/terminal";
+import type { TerminalEntry, TerminalWatch } from "@shared/types/terminal";
 import { chargedCommands, isKnownRead } from "@/lib/commandCount";
 import {
   commandMutatesState,
@@ -27,6 +27,18 @@ const COMMAND_TIMEOUT_ERROR_MESSAGE =
 
 /** Statuses the command route answers before running the command, so nothing changed. */
 const REFUSED_STATUSES = new Set([400, 403, 409, 429]);
+
+/** The watch schedule of a rendered `get -w`, or undefined when the answer has none. */
+function parseWatch(raw: unknown): TerminalWatch | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const { events, durationMs } = raw as { events?: unknown; durationMs?: unknown };
+  if (!Array.isArray(events) || typeof durationMs !== "number") return undefined;
+  const valid = events.filter(
+    (event): event is { afterMs: number; line: string } =>
+      typeof event?.afterMs === "number" && typeof event?.line === "string",
+  );
+  return { events: valid, durationMs };
+}
 
 /**
  * Whether an entry may have changed cluster state. A rendered answer that failed
@@ -260,6 +272,7 @@ export function useCommand() {
             : typeof data.mode === "string"
               ? data.mode
               : undefined,
+          watch: parseWatch(data.watch),
         };
 
         recordEntry(entry);

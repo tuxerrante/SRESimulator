@@ -71,9 +71,17 @@ interface ClusterState {
   podAge: string;
 }
 
+/** A row a watch prints `afterMs` after the command ran. */
+export interface WatchEvent {
+  afterMs: number;
+  line: string;
+}
+
 export interface RenderedCommand {
   output: string;
   exitCode: number;
+  /** For `get -w`: the rows the watch prints later, if nothing else changes the cluster. */
+  watch?: { events: WatchEvent[]; durationMs: number };
 }
 
 interface HistoryLike {
@@ -257,6 +265,8 @@ export interface DiagnosticCommand {
   pod?: string;
   /** The template of `-o jsonpath=...`, without quotes. */
   jsonpath?: string;
+  /** `get -w`: print the table, then each row as it changes. */
+  watch?: boolean;
 }
 
 type ValueFlag = "namespace" | "output" | "selector" | "container" | "replicas";
@@ -272,7 +282,7 @@ const VALUE_FLAGS: Record<string, ValueFlag> = {
   "--container": "container",
   "--replicas": "replicas",
 };
-// A watch prints the current table and then waits; the snapshot is that table.
+// A watch prints the current table, then a row each time an object changes.
 const WATCH_FLAGS = new Set(["-w", "--watch"]);
 const BOOLEAN_FLAGS = new Set([...WATCH_FLAGS, "-A", "--all-namespaces", "--no-headers", "-T", "-t", "-i", "-it", "-ti", "--tty", "--stdin", "-q", "--quiet"]);
 
@@ -429,6 +439,7 @@ export function matchDiagnosticCommand(command: string): DiagnosticCommand | nul
     output,
     names,
     noHeaders: parsed.booleans.has("--no-headers"),
+    watch: [...WATCH_FLAGS].some((flag) => parsed.booleans.has(flag)),
     allNamespaces,
     selector: parsed.values.selector,
   };
@@ -960,8 +971,20 @@ export function renderOpenShiftDiagnostic(
 ): RenderedCommand | null {
   const cmd = matchDiagnosticCommand(command);
   if (!cmd) return null;
-  const state = replayedState(scenario, options);
-  if (!state) return null;
+  const nowMs = options.nowMs ?? Date.now();
+  const at = (atMs: number, asked: DiagnosticCommand = cmd) => {
+    const state = replayedState(scenario, { ...options, nowMs: atMs });
+    return state && renderDiagnostic(state, asked);
+  };
+  const rendered = at(nowMs);
+  if (!rendered || !cmd.watch || rendered.exitCode !== 0) return rendered;
+  const events = watchEvents(cmd, nowMs, at);
+  // The terminal ends the watch shortly after the last change, as a player would press Ctrl-C.
+  const durationMs = (events[events.length - 1]?.afterMs ?? 0) + WATCH_SETTLE_MS;
+  return { ...rendered, watch: { events, durationMs } };
+}
+
+function renderDiagnostic(state: ClusterState, cmd: DiagnosticCommand): RenderedCommand | null {
   switch (cmd.kind) {
     case "machines":
       return renderMachines(state, cmd);
@@ -976,6 +999,53 @@ export function renderOpenShiftDiagnostic(
     default:
       return renderEtcdctl(state, cmd);
   }
+}
+
+/** How far ahead a watch looks: past the longest lifecycle (a master handover). */
+const WATCH_MS = 2 * 60_000;
+const WATCH_STEP_MS = 1_000;
+const WATCH_SETTLE_MS = 3_000;
+
+/**
+ * The rows a watch prints over the next WATCH_MS: an object's row each time
+ * it changes, and its last row when it goes, as kubectl prints a DELETED
+ * event. The AGE column alone does not make a change.
+ */
+function watchEvents(
+  cmd: DiagnosticCommand,
+  nowMs: number,
+  at: (atMs: number, asked: DiagnosticCommand) => RenderedCommand | null,
+): WatchEvent[] {
+  // Rows keyed by name and compared without AGE, so rendered with a header to find it.
+  const headed = { ...cmd, noHeaders: false };
+  const snapshot = (atMs: number) => {
+    const lines = at(atMs, headed)?.output.split("\n") ?? [];
+    if (cmd.output === "name") return new Map(lines.map((line) => [line, { line, key: line }]));
+    const header = lines[0] ?? "";
+    const age = header.search(/\bAGE\b/);
+    const ageEnd = age < 0 ? -1 : header.slice(age + 3).search(/\S/);
+    const rows = new Map<string, { line: string; key: string }>();
+    for (const line of lines.slice(1).filter(Boolean)) {
+      const name = line.split(/\s+/)[cmd.allNamespaces ? 1 : 0];
+      const key =
+        age < 0 ? line : line.slice(0, age) + (ageEnd < 0 ? "" : line.slice(age + 3 + ageEnd));
+      rows.set(name, { line, key: key.replace(/\s+/g, " ") });
+    }
+    return rows;
+  };
+  const events: WatchEvent[] = [];
+  let previous = snapshot(nowMs);
+  for (let t = nowMs + WATCH_STEP_MS; t <= nowMs + WATCH_MS; t += WATCH_STEP_MS) {
+    const current = snapshot(t);
+    for (const [name, row] of current) {
+      if (previous.get(name)?.key !== row.key) events.push({ afterMs: t - nowMs, line: row.line });
+    }
+    for (const [name, row] of previous) {
+      if (!current.has(name)) events.push({ afterMs: t - nowMs, line: row.line });
+    }
+    previous = current;
+  }
+  return events;
 }
 
 /**

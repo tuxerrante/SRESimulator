@@ -92,6 +92,7 @@ interface GameState {
   setCheckedDashboard: (checked: boolean) => void;
 
   addTerminalEntry: (entry: TerminalEntry) => void;
+  stopWatch: (id: string, at: number) => void;
   setExecuting: (executing: boolean) => void;
 
   addScoringEvent: (event: ScoringEvent) => void;
@@ -105,6 +106,18 @@ const initialScore: Score = {
   accuracy: 0,
   total: 0,
 };
+
+/** Entries whose watch (only `id`'s, when given) was still running at `at`, stopped then. */
+function stopWatches(entries: TerminalEntry[], at: number, id?: string): TerminalEntry[] {
+  return entries.map((entry) =>
+    entry.watch &&
+    entry.watch.stoppedAt === undefined &&
+    (id === undefined || entry.id === id) &&
+    at < entry.timestamp + entry.watch.durationMs
+      ? { ...entry, watch: { ...entry.watch, stoppedAt: at } }
+      : entry,
+  );
+}
 
 export const useGameStore = create<GameState>((set) => ({
   nickname: null,
@@ -269,10 +282,16 @@ export const useGameStore = create<GameState>((set) => ({
 
   setCheckedDashboard: (checked) => set({ checkedDashboard: checked }),
 
+  // The terminal runs one command at a time: a new one ends a running watch, as Ctrl-C would.
   addTerminalEntry: (entry) =>
     set((state) => ({
-      terminalEntries: [...state.terminalEntries, entry],
+      terminalEntries: [...stopWatches(state.terminalEntries, entry.timestamp), entry],
       commandCount: state.commandCount + 1,
+    })),
+
+  stopWatch: (id, at) =>
+    set((state) => ({
+      terminalEntries: stopWatches(state.terminalEntries, at, id),
     })),
 
   setExecuting: (isExecuting) => set({ isExecuting }),
