@@ -9,7 +9,9 @@ import {
   scoreToGrade,
   sendCompletionTelemetryIfNeeded,
 } from "@/lib/gameplayTelemetry";
-import { Trophy, Target, Shield, FileText, Crosshair, X, Check, Loader2 } from "lucide-react";
+import { requestScenario } from "@/lib/scenario-start";
+import { Github } from "@/components/icons/Github";
+import { Trophy, Target, Shield, FileText, Crosshair, X, Check, Loader2, ArrowRight } from "lucide-react";
 
 const DIMENSIONS = [
   { key: "efficiency" as const, label: "Efficiency", icon: Target, color: "blue", description: "Number of commands vs optimal path" },
@@ -29,11 +31,15 @@ export function ScoreBreakdown() {
   const storedNickname = useGameStore((s) => s.nickname);
   const updateNickname = useGameStore((s) => s.setNickname);
   const viewer = useGameStore((s) => s.viewer);
+  const authConfigured = useGameStore((s) => s.authConfigured);
+  const startGame = useGameStore((s) => s.startGame);
 
   const [nickname, setNickname] = useState(storedNickname ?? "");
   const [submitState, setSubmitState] = useState<"idle" | "submitting" | "submitted">("idle");
   const [submitMessage, setSubmitMessage] = useState("Submitted!");
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [startingNext, setStartingNext] = useState(false);
+  const [nextError, setNextError] = useState<string | null>(null);
 
   const handleClose = () => {
     resetGame();
@@ -41,6 +47,31 @@ export function ScoreBreakdown() {
   };
 
   const grade = scoreToGrade(score.total);
+
+  // Starts a new game with the platform and difficulty just played. It does
+  // not submit the score: Save Best Score stays a separate, explicit choice.
+  const handleNextScenario = async () => {
+    if (!viewer || !scenario || startingNext) return;
+    setStartingNext(true);
+    setNextError(null);
+    try {
+      const next = await requestScenario(
+        {
+          platform: scenario.platform,
+          difficulty: scenario.difficulty,
+          viewer,
+          fingerprintHash: null,
+          turnstileToken: null,
+        },
+        sessionToken,
+      );
+      startGame(next.scenario, next.sessionToken);
+      router.push("/game");
+    } catch (error) {
+      setNextError(error instanceof Error ? error.message : "Something went wrong");
+      setStartingNext(false);
+    }
+  };
 
   const handleSubmit = async () => {
     const callsign = viewer?.githubLogin ?? nickname.trim();
@@ -231,8 +262,9 @@ export function ScoreBreakdown() {
                   />
                 )}
                 <button
+                  type="button"
                   onClick={handleSubmit}
-                  disabled={!(viewer?.githubLogin ?? nickname.trim()) || submitState === "submitting"}
+                  disabled={!(viewer?.githubLogin ?? nickname.trim()) || submitState === "submitting" || startingNext}
                   className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-medium hover:bg-amber-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                 >
                   {submitState === "submitting" ? (
@@ -251,7 +283,43 @@ export function ScoreBreakdown() {
               {submitMessage}
             </div>
           )}
+          {viewer ? (
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={handleNextScenario}
+                disabled={startingNext || submitState === "submitting"}
+                className="w-full py-2 rounded-lg bg-amber-600 text-white text-sm font-medium hover:bg-amber-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              >
+                {startingNext ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <ArrowRight size={14} />
+                )}
+                {startingNext ? "Starting next scenario..." : "Next scenario"}
+              </button>
+              {submitState !== "submitted" ? (
+                <div className="text-xs text-zinc-500">
+                  Save your score first to keep it; the next scenario does not save it.
+                </div>
+              ) : null}
+              {nextError ? (
+                <div role="alert" className="text-xs text-red-400">{nextError}</div>
+              ) : null}
+            </div>
+          ) : authConfigured ? (
+            <form action="/api/auth/github/login" method="get">
+              <button
+                type="submit"
+                className="w-full py-2 rounded-lg bg-amber-600 text-white text-sm font-medium hover:bg-amber-500 transition-colors flex items-center justify-center gap-2"
+              >
+                <Github size={16} />
+                Sign in with GitHub to keep playing
+              </button>
+            </form>
+          ) : null}
           <button
+            type="button"
             onClick={handleClose}
             className="w-full py-2 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-300 text-sm font-medium hover:bg-zinc-700 transition-colors"
           >
