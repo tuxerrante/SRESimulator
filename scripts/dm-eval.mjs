@@ -183,8 +183,9 @@ async function main() {
       history.push({ role: "user", content: playerText });
       const knowledgeBase = queryKnowledgeSections(
         sections,
-        [scenario.title, scenario.description, ...scenario.clusterContext.alerts.map((a) => a.name), playerText],
+        [scenario.title, scenario.description, ...scenario.clusterContext.alerts.map((a) => a.name)],
         8000,
+        playerText,
       );
 
       const requestsBefore = providerRequests;

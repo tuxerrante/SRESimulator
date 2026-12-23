@@ -147,19 +147,80 @@ export async function loadKnowledgeSections(
   return allSections;
 }
 
+// Query words too common to say which section a query is about.
+const QUERY_STOPWORDS = new Set([
+  "and", "are", "but", "can", "for", "from", "has", "its", "not", "now",
+  "off", "one", "out", "ten", "than", "that", "the", "then", "this",
+  "two", "was", "what", "when", "why", "with",
+]);
+
+/** Lower-case words of `text`, camelCase split ("etcdMembersDown"). */
+function words(text: string): string[] {
+  return text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().match(/[a-z0-9]+/g) ?? [];
+}
+
+/** "members" and "member" compare equal; "ss" endings ("access") stay. */
+function stem(word: string): string {
+  return word.length > 3 && word.endsWith("s") && !word.endsWith("ss")
+    ? word.slice(0, -1)
+    : word;
+}
+
+/**
+ * True when a query word names a title word: the same word up to a plural
+ * `s`, or, from four letters, the start of it ("delete" in "Deleted").
+ */
+function matchesTitleWord(queryWord: string, titleWord: string): boolean {
+  return (
+    stem(queryWord) === stem(titleWord) ||
+    (queryWord.length >= 4 && titleWord.startsWith(queryWord))
+  );
+}
+
+function significantWords(text: string): string[] {
+  return words(text).filter((word) => word.length > 2 && !QUERY_STOPWORDS.has(word));
+}
+
+// Most a player's message adds to any section's score: one scenario title
+// word's worth.
+const MAX_PLAYER_SCORE = 3;
+
+function titleScore(titleWords: string[], queryWords: Iterable<string>, weight: number): number {
+  let score = 0;
+  for (const word of queryWords) {
+    if (titleWords.some((titleWord) => matchesTitleWord(word, titleWord))) score += weight;
+  }
+  return score;
+}
+
+function keywordScore(keywords: string[], text: string, weight: number): number {
+  return keywords.filter((keyword) => text.includes(keyword)).length * weight;
+}
+
+/**
+ * The knowledge base sections for a turn, after the investigation
+ * methodology, within `maxChars`. `queryTerms` describe the scenario: each
+ * word naming a section title word (see matchesTitleWord) scores 3 per
+ * occurrence, each tech term the section shares with them 2. `playerMessage`
+ * is the player's latest message: each distinct word or shared tech term
+ * scores 1, at most MAX_PLAYER_SCORE per section. The section the scenario
+ * scores highest is always taken first, so no message can push it out; the
+ * rest follow by total score, so a message only reorders sections the
+ * scenario scores within MAX_PLAYER_SCORE of each other.
+ */
 export function queryKnowledgeSections(
   sections: KBSection[],
   queryTerms: string[],
   maxChars: number = 8000,
+  playerMessage: string = "",
 ): string {
-  const queryLower = queryTerms
-    .filter(Boolean)
-    .map((term) => term.toLowerCase())
-    .join(" ");
-  const queryWords = queryLower.split(/\s+/).filter((word) => word.length > 2);
+  const scenarioText = queryTerms.filter(Boolean).join(" ").toLowerCase();
+  const scenarioWords = queryTerms.flatMap(significantWords);
+  const playerText = playerMessage.toLowerCase();
+  const playerWords = new Set(significantWords(playerMessage));
 
   const investigationSections: KBSection[] = [];
-  const scoredSections: Array<{ section: KBSection; score: number }> = [];
+  const scoredSections: Array<{ section: KBSection; scenario: number; score: number }> = [];
 
   for (const section of sections) {
     if (section.source === INVESTIGATION_FILE) {
@@ -167,22 +228,28 @@ export function queryKnowledgeSections(
       continue;
     }
 
-    let score = 0;
-    const titleLower = section.title.toLowerCase();
-
-    for (const word of queryWords) {
-      if (titleLower.includes(word)) score += 3;
-    }
-    for (const keyword of section.keywords) {
-      if (queryLower.includes(keyword)) score += 2;
-    }
+    const titleWords = words(section.title);
+    const scenario =
+      titleScore(titleWords, scenarioWords, 3) + keywordScore(section.keywords, scenarioText, 2);
+    const player = Math.min(
+      MAX_PLAYER_SCORE,
+      titleScore(titleWords, playerWords, 1) + keywordScore(section.keywords, playerText, 1),
+    );
+    const score = scenario + player;
 
     if (score > 0) {
-      scoredSections.push({ section, score });
+      scoredSections.push({ section, scenario, score });
     }
   }
 
-  scoredSections.sort((left, right) => right.score - left.score);
+  const top = scoredSections.reduce<(typeof scoredSections)[number] | null>(
+    (best, entry) => (entry.scenario > (best?.scenario ?? 0) ? entry : best),
+    null,
+  );
+  scoredSections.sort(
+    (left, right) =>
+      Number(right === top) - Number(left === top) || right.score - left.score,
+  );
 
   const separator = "\n\n---\n\n";
   const investigationText = investigationSections

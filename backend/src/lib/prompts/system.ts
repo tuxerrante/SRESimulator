@@ -5,19 +5,40 @@ import type { RuntimePlatformProfile } from "../platform-profiles";
 import type { TurnFeedbackMode } from "../ai-runtime";
 import { getResourceIdentifiersCsv } from "./scenario-resources";
 import { PLATFORM_PROMPT_FRAGMENTS } from "./platform";
+import { pinOpenShiftDocsLinks } from "../../../../shared/platform-versions";
 import {
-  PLATFORM_DOCUMENTATION_REFERENCES,
+  getPlatformDocumentationReferences,
+  isDocumentationUrlAllowedForPlatform,
   type PlatformId,
 } from "../../../../shared/types/platform";
 
-function formatDocumentationReferences(platform: PlatformId): string {
-  return PLATFORM_DOCUMENTATION_REFERENCES[platform]
+const MARKDOWN_LINK = /\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g;
+
+/**
+ * The knowledge base as the prompt shows it: OpenShift docs links pinned to
+ * the cluster's minor, and every link the chat would render as grey text
+ * reduced to its label, so each link the model can copy is clickable.
+ */
+function prepareKnowledgeBase(
+  knowledgeBase: string,
+  platform: PlatformId,
+  clusterVersion?: string,
+): string {
+  return pinOpenShiftDocsLinks(knowledgeBase, platform, clusterVersion).replace(
+    MARKDOWN_LINK,
+    (link: string, label: string, url: string) =>
+      isDocumentationUrlAllowedForPlatform(platform, url) ? link : label,
+  );
+}
+
+function formatDocumentationReferences(platform: PlatformId, clusterVersion?: string): string {
+  return getPlatformDocumentationReferences(platform, clusterVersion)
     .map((reference) => `[${reference.label}](${reference.url})`)
     .join(", ");
 }
 
-function getSupportGuidance(platform: PlatformId): string {
-  const references = formatDocumentationReferences(platform);
+function getSupportGuidance(platform: PlatformId, clusterVersion?: string): string {
+  const references = formatDocumentationReferences(platform, clusterVersion);
   if (platform === "aks") {
     return `## AKS Support Guidance
 Use AKS-managed cluster language. The managed control plane is provider-owned, so investigations should focus on workloads, nodes, node pools, add-ons, and observable platform symptoms rather than direct control-plane remediation.
@@ -46,6 +67,12 @@ const SCORE_EXAMPLES = `- Spotted the key facts: documentation +3
 - Chose to skip ahead: efficiency -1
 - Skipped to fix without investigation: safety -5
 - Correct hypothesis or resolution: accuracy +5`;
+
+// Placed after the knowledge base, right before the feedback rule, for the
+// same recency reason as that rule: the short-reply rules above would
+// otherwise win on free models and drop the link.
+const OFF_TRACK_RULE = `## Off-Track Requests
+When the player asks for something wrong, unsafe or out of place for this incident (a fix before any evidence, a destructive or irreversible step, a tool or resource this platform does not have, or a topic unrelated to the cluster), push back in one sentence and end the visible reply with exactly one Markdown link, the one closest to the request, copied character for character from the Documentation References above or from a knowledge base **References:** list. Those are the only links the player can open: never invent, shorten or re-version a documentation path.`;
 
 const NO_BARE_CODE_RULE =
   "A reply is never just a code block: after a command, add one sentence on what it will show.";
@@ -96,7 +123,8 @@ export function buildSystemPrompt(
       : profile.id === "aro-hcp"
         ? "`oc describe node <node-name>`"
         : "`kubectl describe node <node-name>`";
-  const supportGuidance = getSupportGuidance(profile.id);
+  const clusterVersion = scenario?.clusterContext.version;
+  const supportGuidance = getSupportGuidance(profile.id, clusterVersion);
 
   // The model carries an OpenShift/`oc` pretraining bias, so restate the
   // kubectl-only constraint AFTER the knowledge base: a late, high-recency
@@ -178,7 +206,7 @@ ${fragments.commandGuidance}
 
 ${supportGuidance}
 
-Use \`[References]\` from KB entries.
+Use the **References:** links from KB entries.
 
 When the knowledge base shows example commands with angle-bracket placeholders (e.g. ${placeholderExampleCommand}), substitute concrete names from the Active Scenario and the "Named resources" line — do not repeat raw \`<placeholder>\` tokens in suggested commands.
 
@@ -195,7 +223,9 @@ ${SCORE_EXAMPLES}
 ${scenarioContext}
 
 ## Knowledge Base Reference
-${knowledgeBase}${finalCliDirective}
+${prepareKnowledgeBase(knowledgeBase, profile.id, clusterVersion)}${finalCliDirective}
+
+${OFF_TRACK_RULE}
 
 ${buildFeedbackRule(currentPhase, feedbackMode)}
 `;
