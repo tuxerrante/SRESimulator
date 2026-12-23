@@ -727,6 +727,7 @@ describe("named Machine gets in other output formats", () => {
   });
 
   it("leaves other templates and formats of an existing Machine to the model", () => {
+    expect(render(`oc get machine ${M0} -n openshift-machine-api -o jsonpath='{.status.phase}' -w`)).toBeNull();
     expect(render(`oc get machine ${M0} -n openshift-machine-api -o jsonpath='{.metadata.name} {.status.phase}'`)).toBeNull();
     expect(
       render("oc get machines -n openshift-machine-api -o jsonpath='{range .items[*]}{.metadata.name} {.status.phase}{end}'"),

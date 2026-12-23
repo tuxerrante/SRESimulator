@@ -448,8 +448,8 @@ export function matchDiagnosticCommand(command: string): DiagnosticCommand | nul
 
   if (MACHINE_RESOURCES.has(resource)) {
     if (base.selector || (!allNamespaces && ns !== "openshift-machine-api")) return null;
-    // Other formats only by name: a missing Machine is NotFound in any format.
-    if (!plainOutput && names.length === 0) return null;
+    // Other formats only by name, never watched: a missing Machine is NotFound in any format.
+    if (!plainOutput && (names.length === 0 || base.watch)) return null;
     const jsonpath = output?.match(/^jsonpath=([^]*)$/)?.[1].replace(/^(["'])([^]*)\1$/, "$2");
     return { kind: "machines", ...base, ...(jsonpath !== undefined && { jsonpath }) };
   }
