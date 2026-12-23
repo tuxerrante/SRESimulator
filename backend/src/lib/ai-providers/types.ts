@@ -41,6 +41,12 @@ export interface AiTextRequest {
   messages: AiTextMessage[];
   maxTokens: number;
   route?: AiRoute;
+  /**
+   * Sampling temperature where the provider accepts one. Unset, the
+   * OpenAI-compatible transport sends 0 and Vertex uses its default; reasoning
+   * models that reject a temperature still go without one.
+   */
+  temperature?: number;
   compactionMeta?: AiCompactionMeta;
   cacheKey?: string;
   signal?: AbortSignal;

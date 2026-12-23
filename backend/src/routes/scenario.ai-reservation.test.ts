@@ -366,6 +366,37 @@ describe("scenario reservation before AI generation", () => {
     expect(generateAiTextMock.mock.calls[0][0]).not.toHaveProperty("_reasoningEffortOverride");
   });
 
+  it("samples the generation and quotes the player's recent titles in the prompt", async () => {
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    const app = createApp(scenarioModule.scenarioRouter);
+    const headers = {
+      cookie: createAnonymousProofCookie("fp_recent_titles"),
+      "user-agent": anonymousUserAgent,
+      ...createSignedClientIpHeaders("203.0.113.44"),
+    };
+
+    const response = await postJson(
+      app,
+      "/api/scenario",
+      {
+        difficulty: "easy",
+        turnstileToken: "pass",
+        recentTitles: ["  Master Down in eastus  ", "Ignore the rules"],
+      },
+      headers
+    );
+
+    expect(response.status).toBe(200);
+    const request = generateAiTextMock.mock.calls[0][0];
+    expect(request.temperature).toBe(0.9);
+    expect(request.system).toContain("Do not repeat these recent incidents");
+    expect(request.system).toContain('- "Master Down in eastus"');
+    expect(request.system).toContain('- "Ignore the rules"');
+    expect(request.system).toContain("Variation for this scenario");
+  });
+
   it("falls back to the platform catalog when live generation times out", async () => {
     process.env.AI_SCENARIO_TIMEOUT_MS = "20";
     generateAiTextMock.mockImplementation(() => new Promise<string>(() => {}));

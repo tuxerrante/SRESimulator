@@ -26,6 +26,7 @@ export async function generateVertexText(request: AiTextRequest): Promise<string
     client.messages.create({
       model,
       max_tokens: request.maxTokens,
+      ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
       system: request.system,
       messages: request.messages,
     }),
@@ -71,6 +72,7 @@ export async function* streamVertexText(
     client.messages.stream({
       model,
       max_tokens: request.maxTokens,
+      ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
       system: request.system,
       messages: request.messages,
     }),

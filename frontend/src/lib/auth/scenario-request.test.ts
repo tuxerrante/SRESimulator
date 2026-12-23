@@ -39,4 +39,27 @@ describe("buildScenarioRequestBody", () => {
       difficulty: "hard",
     });
   });
+
+  it("sends the recent titles when there are any", () => {
+    expect(
+      buildScenarioRequestBody({
+        platform: "openshift",
+        difficulty: "medium",
+        viewer: null,
+        fingerprintHash: null,
+        turnstileToken: null,
+        recentTitles: ["Master Down"],
+      })
+    ).toMatchObject({ recentTitles: ["Master Down"] });
+    expect(
+      buildScenarioRequestBody({
+        platform: "openshift",
+        difficulty: "medium",
+        viewer: null,
+        fingerprintHash: null,
+        turnstileToken: null,
+        recentTitles: [],
+      })
+    ).not.toHaveProperty("recentTitles");
+  });
 });

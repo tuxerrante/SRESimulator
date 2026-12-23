@@ -243,8 +243,8 @@ async function runOpenAiCompatibleRequest(
   const effortField = target.reasoningEffortField ?? "reasoning_effort";
   // OpenAI reasoning models reject a non-default temperature, so the top-level
   // field travels without one. OpenRouter drops any parameter the routed model
-  // does not support, so it keeps temperature 0 for the non-reasoning models a
-  // slug may point at.
+  // does not support, so it keeps the temperature (0 unless the request asks
+  // for another) for the non-reasoning models a slug may point at.
   const omitTemperature = includeReasoningEffort && effortField === "reasoning_effort";
   let effortBody: Record<string, unknown> = {};
   if (reasoningEffort) {
@@ -263,7 +263,7 @@ async function runOpenAiCompatibleRequest(
   const body: Record<string, unknown> = {
     ...(target.modelField ? { [target.modelField]: target.modelValue } : {}),
     messages: toWireMessages({ ...request, tools }),
-    ...(omitTemperature ? {} : { temperature: 0 }),
+    ...(omitTemperature ? {} : { temperature: request.temperature ?? 0 }),
     ...effortBody,
     ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
     // OpenRouter validates the tool schema on every request that carries

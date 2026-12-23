@@ -45,7 +45,8 @@ Azure OpenAI and OpenRouter share one transport
 (`ai-providers/openai-compatible.ts`). Each contributes only a per-request
 descriptor naming its URL, auth header, model field, token-budget field, and
 which optional parameters it accepts: OpenRouter sends `model`,
-`max_tokens`, `temperature: 0` and the effort as `reasoning: { effort }`, and
+`max_tokens`, the request's temperature (0 unless the route sets one) and the
+effort as `reasoning: { effort }`, and
 no `prompt_cache_key`, while Azure keeps the deployment in the URL,
 `max_completion_tokens`, the top-level `reasoning_effort`, and its
 deployment-not-found fallback. The descriptor's `reasoningEffortField` picks
@@ -141,7 +142,7 @@ empty content, and a low effort is what makes the `command` route answer in
 time. OpenRouter drops the field for a model without reasoning ("If the chosen
 model doesn't support a request parameter [...] then the parameter is
 ignored.", [API overview](https://openrouter.ai/docs/api-reference/overview)),
-so it is sent for every slug and `temperature: 0` stays in the body. If an
+so it is sent for every slug and the temperature stays in the body. If an
 upstream rejects `reasoning` anyway, as an HTTP error or in-band in a stream
 before any text, the request is retried once without it
 and the slug is remembered for the life of the process, as Azure does for a
@@ -240,6 +241,31 @@ Runtime prompt builders compose platform sessions in this order:
 
 Scenario generation and catalog startup validation also reject platformContext
 keys and issue vocabulary that belong to another platform.
+
+### Scenario generation
+
+`POST /api/scenario` builds its prompt with
+`buildScenarioGenerationPrompt` (`backend/src/lib/prompts/scenario-generator.ts`).
+Two inputs make each generated scenario differ from the last:
+
+- **Variation picks.** `pickScenarioVariation` chooses, per request, an Azure
+  region from a short list and, for easy OpenShift, whether the failed machine
+  is a master (and which index) or a worker and which cause lost its VM (only
+  causes that replacing the Machine fixes, so the machine-loss shape the
+  deterministic renderer depends on is unchanged). Every other platform and
+  difficulty gets a focus area from a per-platform list that stays inside that
+  platform's generation guidance.
+- **Avoid-list.** The frontend keeps the titles of the player's last five
+  scenarios in `localStorage` (`frontend/src/lib/recent-scenarios.ts`) and
+  sends them as `recentTitles`. The backend accepts an array of at most five
+  strings, trims each and caps it at 120 characters, and ignores the field
+  otherwise. The titles go into the prompt JSON-quoted, as data under a "do not
+  repeat these recent incidents" line. A catalog-served scenario ignores them.
+
+The scenario request carries `temperature: 0.9`; chat and command requests
+carry none, so the OpenAI-compatible transport sends `temperature: 0` for them
+and Vertex uses its default. Reasoning models on Azure still go without a
+temperature (see [Reasoning-model compatibility](#reasoning-model-compatibility)).
 
 ### Azure OpenAI API version
 

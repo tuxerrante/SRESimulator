@@ -132,6 +132,17 @@ describe("openrouter provider", () => {
     expect(headers.authorization).toBe("Bearer test-key");
   });
 
+  it("sends the request's temperature and 0 when it has none", async () => {
+    const fetchMock = vi.fn().mockImplementation(() => okResponse("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await generateAiText({ ...BASIC_REQUEST, route: "scenario", temperature: 0.9 });
+    await generateAiText({ ...BASIC_REQUEST, route: "chat" });
+
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)).temperature).toBe(0.9);
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).temperature).toBe(0);
+  });
+
   it("does not retry under the other max-tokens spelling when the field is named in an error", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       errorResponse(400, { error: { message: "max_tokens is not supported for this model" } }),
