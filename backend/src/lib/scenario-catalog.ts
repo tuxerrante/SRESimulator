@@ -38,11 +38,14 @@ function invalidCatalog(message: string): ScenarioCatalogError {
   return new ScenarioCatalogError(message, "Scenario catalog is invalid.", 500);
 }
 
+/** The catalog loaded, but holds no scenario for the requested slot. */
+export class ScenarioSlotEmptyError extends ScenarioCatalogError {}
+
 function unavailableCatalog(
   platform: PlatformId,
   difficulty: Difficulty,
-): ScenarioCatalogError {
-  return new ScenarioCatalogError(
+): ScenarioSlotEmptyError {
+  return new ScenarioSlotEmptyError(
     `Scenario catalog is not available for ${platform}/${difficulty}.`,
     `Scenario catalog is not available for ${platform}/${difficulty}.`,
     503,
@@ -416,7 +419,8 @@ export async function assertCatalogCoverage(): Promise<void> {
     for (const difficulty of DIFFICULTIES) {
       if (catalog[platform][difficulty].length === 0) {
         throw invalidCatalog(
-          `Missing scenario coverage for ${platform}/${difficulty}`,
+          `Missing scenario coverage for ${platform}/${difficulty}. This repository ships only easy scenarios: ` +
+            "point SCENARIO_CATALOG_DIR at a full catalog, or unset SCENARIO_SOURCE to generate scenarios",
         );
       }
     }

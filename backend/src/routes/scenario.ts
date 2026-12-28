@@ -20,6 +20,7 @@ import {
   getCatalogScenario,
   isCatalogScenarioSource,
   ScenarioCatalogError,
+  ScenarioSlotEmptyError,
 } from "../lib/scenario-catalog";
 import { getRuntimePlatformProfile } from "../lib/platform-profiles";
 import {
@@ -693,11 +694,23 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       console.warn(
         `[scenario] ${degradedReason}; returning catalog fallback for ${platform}/${difficulty}`,
       );
+      let source = `scenario-catalog-${degradedReason}`;
       const fallbackScenario = await deadline.waitWithin(
         "catalog-fallback-read",
         getCatalogScenario({
           platform,
           difficulty,
+        }).catch((catalogError: unknown) => {
+          // The repository catalog is easy-only. An empty slot still gets a
+          // playable game; a broken catalog stays an error.
+          if (!(catalogError instanceof ScenarioSlotEmptyError)) {
+            throw catalogError;
+          }
+          console.warn(
+            `[scenario] no catalog scenario for ${platform}/${difficulty}; returning a mock scenario`,
+          );
+          source = `scenario-mock-${degradedReason}`;
+          return generateMockScenario(difficulty, platform);
         }),
         // Leave persistence and cleanup budget so the fallback can still
         // return a session.
@@ -710,7 +723,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       );
       const fallbackSession = await createSessionForScenario(
         fallbackScenario,
-        `scenario-catalog-${degradedReason}`,
+        source,
       );
       res.json({
         scenario: fallbackScenario,
@@ -814,7 +827,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
     // ahead of the knowledge-base read for one round, so that a slow
     // filesystem eating the deadline could not relabel a spent budget as a
     // timeout -- but that trade was the wrong way round. The mislabel costs a
-    // `degradedReason` on a response that is a catalog scenario either way;
+    // `degradedReason` on a response that is a fallback scenario either way;
     // the early charge costs a real slot out of an account capped at 50
     // requests a day, on exactly the requests that are already going badly.
     //

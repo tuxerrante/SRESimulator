@@ -5,7 +5,7 @@ import {
   kubernetesMinorOf,
 } from "../../../shared/platform-versions";
 import { PLATFORM_IDS, PLATFORM_PROFILES } from "../../../shared/types/platform";
-import { getVersionRangeViolation } from "./scenario-validation";
+import { getVersionRangeViolation, isScenario } from "./scenario-validation";
 import {
   generateMockScenario,
   generateMockChatResponse,
@@ -62,9 +62,10 @@ describe("generateMockScenario", () => {
     ).toBe("warning");
   });
 
-  it.each(PLATFORM_IDS)("keeps every %s mock version inside the platform window", (platform) => {
+  it.each(PLATFORM_IDS)("keeps every %s mock a valid session scenario inside the platform window", (platform) => {
     for (const difficulty of ["easy", "medium", "hard"] as const) {
       const scenario = generateMockScenario(difficulty, platform);
+      expect(isScenario(scenario)).toBe(true);
       expect(
         getVersionRangeViolation(scenario.clusterContext, PLATFORM_VERSION_WINDOWS[platform]),
       ).toBeNull();

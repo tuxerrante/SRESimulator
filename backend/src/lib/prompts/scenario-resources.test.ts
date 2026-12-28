@@ -112,13 +112,41 @@ function catalogScenario(file: string): Scenario {
   ) as Scenario;
 }
 
+/** A scenario whose events name one degraded machine among healthy ones. */
+function syntheticScenario(machineNames: string[], recentEvents: string[]): Scenario {
+  const base = makeScenario();
+  return {
+    ...base,
+    platformContext: { machineNames },
+    clusterContext: { ...base.clusterContext, name: "synthetic", recentEvents, alerts: [] },
+  };
+}
+
+const degradedWorker = syntheticScenario(
+  ["synthetic-worker-a", "synthetic-worker-b", "synthetic-worker-c"],
+  ["synthetic: node synthetic-worker-b is Degraded"],
+);
+
 describe("resolveAngleBracketPlaceholders on the OpenShift catalog", () => {
-  it.each([
-    ["easy/master-node-deleted.json", "oc delete machine <machine-name> -n openshift-machine-api", "ocp-prod-eastus2-04-x7k2p-master-2"],
-    ["hard/etcd-quorum-loss.json", "oc delete machine <machine-name> -n openshift-machine-api", "ocp-prod-centralus-03-h5w9d-master-1"],
-    ["medium/mco-permissions-drift.json", "oc debug node/<node-name>", "ocp-stage-westeurope-02-r8m4t-worker-westeurope1-b2xnd"],
-  ])("%s resolves %s to the broken resource", (file, command, expected) => {
-    expect(resolveAngleBracketPlaceholders(command, catalogScenario(file))).toContain(expected);
+  it.each<[string, Scenario, string, string]>([
+    [
+      "the easy catalog scenario",
+      catalogScenario("easy/master-node-deleted.json"),
+      "oc delete machine <machine-name> -n openshift-machine-api",
+      "ocp-prod-eastus2-04-x7k2p-master-2",
+    ],
+    [
+      "an unreachable master over a degraded one",
+      syntheticScenario(
+        ["synthetic-master-0", "synthetic-master-1", "synthetic-master-2"],
+        ["synthetic: synthetic-master-2 is Degraded", "synthetic: synthetic-master-1 is unreachable"],
+      ),
+      "oc delete machine <machine-name> -n openshift-machine-api",
+      "synthetic-master-1",
+    ],
+    ["a degraded worker", degradedWorker, "oc debug node/<node-name>", "synthetic-worker-b"],
+  ])("resolves the placeholder to the broken resource: %s", (_name, scenario, command, expected) => {
+    expect(resolveAngleBracketPlaceholders(command, scenario)).toContain(expected);
   });
 
   it("keeps an explicit healthy target off the failed member", () => {
@@ -152,10 +180,9 @@ describe("resolveAngleBracketPlaceholders on the OpenShift catalog", () => {
   it("keeps an explicit healthy worker off the degraded worker", () => {
     const resolved = resolveAngleBracketPlaceholders(
       "oc debug node/<healthy-worker>",
-      catalogScenario("medium/mco-permissions-drift.json"),
+      degradedWorker,
     );
-    expect(resolved).not.toContain("b2xnd");
-    expect(resolved).toMatch(/r8m4t-worker-westeurope1-(?:6k9vq|p7hzc)/);
+    expect(resolved).toMatch(/synthetic-worker-[ac]$/);
   });
 
   it("leaves healthy-sounding placeholders for other resources alone", () => {

@@ -589,8 +589,12 @@ entire completion budget), the backend:
 Command generation has a 12-second default application timeout so the degraded
 mock response is returned before the public edge request budget can emit a 504.
 Scenario generation uses the same 12-second edge-safe budget and falls back to
-the matching curated platform catalog on timeout, provider throttling, or an
-invalid generated payload.
+the matching curated platform catalog on timeout, provider throttling, a spent
+budget, or an invalid generated payload. The repository catalog has easy
+scenarios only: when the catalog has none for the requested platform and
+difficulty, the fallback is a mock scenario with the same `degradedReason`. A
+catalog file that fails validation is still an error, not a reason to use the
+mock.
 
 ---
 
@@ -666,7 +670,7 @@ configuration. The other two do not, and a consumer reading `rejected` as
 - `/api/scenario` never answers 429 under `degrade`. With
   `AI_DEGRADE_ON_QUOTA_EXHAUSTED=false` -- the one combination that reports
   `rejected` without `AI_GLOBAL_DAILY_EXHAUSTED_MODE=reject` -- it still serves
-  a catalog scenario at HTTP 200, labelled `degradedReason: "throttled"` rather
+  a fallback scenario at HTTP 200, labelled `degradedReason: "throttled"` rather
   than `"quota_exhausted"`. Only `AI_GLOBAL_DAILY_EXHAUSTED_MODE=reject` makes
   it refuse, and that mode refuses above every route alike.
 - `/api/ai/probe?live=true` always refuses, `simulated` included. A mock
@@ -769,7 +773,7 @@ of the day reads as an outage rather than as a limit:
 
 | Route | Degraded response |
 | ------------- | ----------------------------------------------------------------- |
-| `/api/scenario` | curated catalog scenario with `degradedReason: "quota_exhausted"` |
+| `/api/scenario` | curated catalog scenario, or a mock one when the catalog has none for the slot, with `degradedReason: "quota_exhausted"` |
 | `/api/command` | mock command output with `degradedReason: "quota_exhausted"` |
 | `/api/chat` | mock SSE text frames, then `{"degraded":true,"degradedReason":"quota_exhausted"}` before `[DONE]` |
 
@@ -809,7 +813,9 @@ anyone has to remember to pass:
   most in the `free-e2e` gate, which drives four simulated players through
   chat and command with mock AI.
 - **`SCENARIO_SOURCE=catalog`** — `/api/scenario` serves a curated scenario and
-  returns before the charge.
+  returns before the charge. It needs a catalog that covers every platform and
+  difficulty, so set `SCENARIO_CATALOG_DIR` to a full one: with the
+  easy-only repository catalog the backend refuses to start.
 - **Every probe that answers from configuration alone** — an invalid readiness,
   a probe without `?live=true`, and an unauthorized production caller all
   return above the call site, because none of them sends anything.
@@ -893,7 +899,7 @@ streaming response can be read without parsing a body:
 with `degraded` once it has actually chosen simulated output, because the
 routes disagree: with `AI_DEGRADE_ON_QUOTA_EXHAUSTED=false`, chat and command
 answer a spent budget with a 429 while `/api/scenario` still returns a
-playable catalog session. A header set before the answer exists would be a
+playable fallback session. A header set before the answer exists would be a
 guess on two routes out of three. `store-unavailable` is deliberately *not*
 overwritten: it is the only signal that the window store, rather than the
 account, is what degraded the deployment, and an operator reading logs during

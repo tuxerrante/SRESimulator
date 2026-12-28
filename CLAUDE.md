@@ -40,7 +40,7 @@ The game enforces the "Scientific Method of Investigation" as defined in the ARO
 - **Integrations:**
   - **AI Runtime:** Supports Vertex AI and Azure OpenAI, plus `AI_MOCK_MODE` for local simulation.
   - **Command Simulation:** Gameplay commands are generated and simulated by the backend during normal play.
-  - **Scenario Manager:** Loads JSON scenario catalogs from `./scenarios`.
+  - **Scenario Manager:** Loads JSON scenario catalogs from `./scenarios` (easy only) or from `SCENARIO_CATALOG_DIR`; see `docs/CONTENT_BOUNDARY.md`.
   - **Storage:** Postgres by default (`make dev-db` locally, Neon when deployed); Azure SQL remains supported; JSON/in-memory when `STORAGE_BACKEND` is unset.
 
 ### Shared Project Layout
@@ -48,7 +48,7 @@ The game enforces the "Scientific Method of Investigation" as defined in the ARO
 - `frontend/` - Next.js UI
 - `backend/` - Express API server
 - `shared/` - Cross-app types and helpers
-- `scenarios/` - JSON scenario catalogs by difficulty
+- `scenarios/` - Public JSON scenario catalog, easy scenarios only; never add medium or hard files here
 - `knowledge_base/` - Markdown files loaded into AI context
 - `docs/` - Living technical docs
 - `infra/` and `helm/` - deployment and environment infrastructure
@@ -133,6 +133,9 @@ The game enforces the "Scientific Method of Investigation" as defined in the ARO
 ---
 
 ## 5. Game Mechanics & Difficulty Levels
+
+The scenarios below are design examples. Only easy ones ship in `scenarios/`;
+medium and hard games are generated, or come from an external catalog.
 
 ### Level 1: "The Junior SRE" (Easy)
 

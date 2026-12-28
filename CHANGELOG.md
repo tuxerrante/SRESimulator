@@ -7,6 +7,20 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed (unreleased)
+
+- When a medium or hard game cannot be generated (timeout, throttling, spent
+  budget or invalid answer) and the catalog has no scenario for it, the player
+  gets a mock scenario, still marked as degraded, instead of an error.
+- `SCENARIO_SOURCE=catalog` now needs a full catalog in `SCENARIO_CATALOG_DIR`.
+  Without it the backend refuses to start and says why.
+
+### Removed (unreleased)
+
+- The medium and hard scenario files. This repository ships only easy
+  scenarios; `docs/CONTENT_BOUNDARY.md` says what is public and how to use an
+  external catalog.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added (0.10.0)
