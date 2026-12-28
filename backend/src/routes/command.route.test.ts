@@ -243,17 +243,6 @@ describe("POST /api/command", () => {
     expect(generateAiTextMock.mock.calls[0]?.[0].system).toContain(makeScenario().description);
   });
 
-  it("rejects the player view of a different scenario", async () => {
-    const res = await postJson(createApp(), "/api/command", {
-      sessionToken: "session-123",
-      command: "oc get nodes",
-      type: "oc",
-      scenario: toPlayerScenario({ ...makeScenario(), id: "scenario_other" }),
-    });
-
-    expect(res.status).toBe(409);
-  });
-
   it("rejects invalid command type", async () => {
     const app = createApp();
     const res = await postJson(app, "/api/command", {

@@ -21,10 +21,7 @@ export interface Scenario {
   validVersions?: VersionRange;
 }
 
-/**
- * What the browser gets of a scenario. It has no `description` (root cause
- * and fix), and its `id` is opaque: see backend/src/lib/player-scenario.ts.
- */
+/** What the browser gets: no `description` (root cause and fix), hashed `id`. */
 export type PlayerScenario = Pick<
   Scenario,
   | "id"

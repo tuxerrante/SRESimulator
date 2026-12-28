@@ -207,17 +207,12 @@ export function getVersionRangeViolation(
     : null;
 }
 
-/**
- * A scenario as a client sends it back: the player view, or the full shape
- * from a tab opened before the description stopped being sent.
- */
-export type ClientScenario = PlayerScenario & Partial<Pick<Scenario, "description">>;
-
 export function isScenario(value: unknown): value is Scenario {
-  return isClientScenario(value) && typeof value.description === "string";
+  return isPlayerScenario(value) && "description" in value && typeof value.description === "string";
 }
 
-export function isClientScenario(value: unknown): value is ClientScenario {
+/** Also true for the full shape, which tabs opened before a deploy still send. */
+export function isPlayerScenario(value: unknown): value is PlayerScenario {
   if (!isRecord(value)) {
     return false;
   }
@@ -233,7 +228,6 @@ export function isClientScenario(value: unknown): value is ClientScenario {
     typeof value.platform !== "string" ||
     !VALID_PLATFORMS.has(value.platform as Scenario["platform"]) ||
     typeof value.title !== "string" ||
-    (value.description !== undefined && typeof value.description !== "string") ||
     typeof value.difficulty !== "string" ||
     !VALID_DIFFICULTIES.has(value.difficulty as Scenario["difficulty"])
   ) {

@@ -10,9 +10,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Security (Unreleased)
 
 - `POST /api/scenario` no longer sends the root cause and fix to the browser.
-  The player gets only the ticket, the cluster context and the platform
-  context, with an id that does not name the cause. Chat and commands read the
-  full scenario from the session; games already open keep working.
+  Placeholders such as `<worker>` no longer resolve to names that only the
+  solution mentions. Games already open keep working.
 
 ## [0.10.0] - 2026-12-22
 

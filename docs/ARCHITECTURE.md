@@ -431,15 +431,10 @@ platform windows in `shared/platform-versions.ts`: catalog scenarios declare a
 `validVersions` range inside their window and a generated scenario outside the
 window falls back to the catalog (see [platform-versions.md](platform-versions.md)).
 
-The full scenario is stored in the session and never sent. The response holds
-the player view (`PlayerScenario`), built by a field whitelist in
-`backend/src/lib/player-scenario.ts`: title, difficulty, incident ticket,
-cluster context and platform context, plus an opaque id hashed from the real
-one. `description` (root cause and fix) and `validVersions` stay on the server.
-`/api/chat` and `/api/command` check the scenario the client sends back
-against the session and then use the stored one, so the prompts keep the
-description; the client's copy is used only for a session with no stored
-payload.
+The full scenario stays in the session. The browser gets `PlayerScenario`
+(`backend/src/lib/player-scenario.ts`), which has no `description` (root cause
+and fix) and a hashed id. `/api/chat` and `/api/command` check the scenario the
+client sends back, then use the stored one.
 
 ### `POST /api/chat`
 

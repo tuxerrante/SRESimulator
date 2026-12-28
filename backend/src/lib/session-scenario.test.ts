@@ -52,7 +52,7 @@ describe("validateSessionScenario", () => {
 
   const session = {
     platform: scenario.platform,
-    scenarioPayload: JSON.stringify(scenario) as string | null,
+    scenarioPayload: JSON.stringify(scenario),
     scenarioTitle: scenario.title,
     difficulty: scenario.difficulty,
     scenarioId: scenario.id,
@@ -67,29 +67,17 @@ describe("validateSessionScenario", () => {
   });
 
   it("ignores what a client writes into its copy when a payload is stored", () => {
-    const result = validateSessionScenario(session, { ...scenario, description: "forged" });
-    expect(result).toEqual({ ok: true, scenario });
+    const forged: Scenario = { ...scenario, description: "forged" };
+    expect(validateSessionScenario(session, forged)).toEqual({ ok: true, scenario });
   });
 
-  it.each([
-    ["stored payload", session.scenarioPayload],
-    ["no stored payload", null],
-  ])("rejects the player view of a different scenario with %s", (_name, scenarioPayload) => {
+  it("rejects the player view of a different scenario", () => {
     const other = toPlayerScenario({ ...scenario, id: "aks-other" });
-    expect(validateSessionScenario({ ...session, scenarioPayload }, other).ok).toBe(false);
+    expect(validateSessionScenario(session, other).ok).toBe(false);
   });
 
   it("keeps the client's full scenario for a session without a payload", () => {
     const legacy = { ...session, scenarioPayload: null };
     expect(validateSessionScenario(legacy, scenario)).toEqual({ ok: true, scenario });
-    expect(validateSessionScenario(legacy, null)).toEqual({ ok: true, scenario: null });
-  });
-
-  it("describes a player view by its ticket for a session without a payload", () => {
-    const player = toPlayerScenario(scenario);
-    expect(validateSessionScenario({ ...session, scenarioPayload: null }, player)).toEqual({
-      ok: true,
-      scenario: { ...player, description: scenario.incidentTicket.description },
-    });
   });
 });

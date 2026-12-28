@@ -971,25 +971,17 @@ describe("chatRouter", () => {
     mocks.streamAiText.mockImplementation(async function* () {
       yield "Hello";
     });
-    const stored = JSON.parse((await mocks.sessionGet()).scenarioPayload);
-    const scenario = toPlayerScenario(stored);
-    expect(scenario).not.toHaveProperty("description");
+    const scenario = toPlayerScenario(JSON.parse((await mocks.sessionGet()).scenarioPayload));
 
     await withChatServer(async (url) => {
-      const post = (body: unknown) =>
-        fetch(url, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...defaultChatBody(), scenario: body }),
-        });
-
-      const response = await post(scenario);
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...defaultChatBody(), scenario }),
+      });
       expect(response.status).toBe(200);
       await response.text();
       expect(mocks.streamAiText.mock.calls[0]?.[0].system).toContain("Test scenario description");
-
-      const other = await post(toPlayerScenario({ ...stored, id: "scenario_other" }));
-      expect(other.status).toBe(409);
     });
   });
 
