@@ -16,6 +16,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   simulated output. A paraphrase or a translation is covered by the prompt
   only.
 
+### Fixed (Unreleased)
+
+- The backend no longer stops with an unhandled error when a chat reply is
+  aborted between two chunks of the provider stream, for example because the
+  player closed the page.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added (0.10.0)

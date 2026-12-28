@@ -109,6 +109,40 @@ describe("openrouter provider", () => {
     restoreTestEnv();
   });
 
+  it("survives an abort between two chunks, when the fetch has already errored the body", async () => {
+    // The chat route aborts while it holds a chunk, so no read is pending and
+    // nothing else observes the failure of `reader.cancel()`.
+    process.env.AI_PROVIDER = "openrouter";
+    process.env.AI_OPENROUTER_API_KEY = "test-key";
+    process.env.AI_OPENROUTER_MODEL = "vendor/model:free";
+    const event = `data: ${JSON.stringify({ choices: [{ delta: { content: "hi" } }] })}\n\n`;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            init.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+            controller.enqueue(new TextEncoder().encode(event));
+          },
+        }),
+        { status: 200 },
+      )));
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const abort = new AbortController();
+      for await (const chunk of streamAiText({ ...BASIC_REQUEST, signal: abort.signal })) {
+        expect(chunk).toBe("hi");
+        abort.abort(new Error("stopped"));
+        break;
+      }
+      await new Promise((settled) => setTimeout(settled, 10));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sends an OpenAI-compatible body with the legacy max_tokens spelling", async () => {
     const fetchMock = vi.fn().mockResolvedValue(okResponse("ok"));
     vi.stubGlobal("fetch", fetchMock);

@@ -13,9 +13,14 @@ const MIN_HIDDEN_WORDS = 5;
 // quote of it; shorter overlaps are common phrases.
 const VISIBLE_RUN_TOKENS = 4;
 
-const TOKEN = /[\p{L}\p{N}\p{M}]+/gu;
-// An inline marker ([SCORE:...]) still open at the end of the text.
-const OPEN_MARKER = /\[[A-Z]*(?::[^\]\n]*)?$/;
+// Emphasis marks and invisible characters inside a word (`sto**ra**ge`, a
+// zero-width space) do not show once rendered, so they do not split it.
+const TOKEN = /[\p{L}\p{N}\p{M}]+(?:[*~`\p{Cf}]+[\p{L}\p{N}\p{M}]+)*/gu;
+const JOINERS = /[*~`\p{Cf}]+/gu;
+const ONLY_JOINERS = /^[*~`\p{Cf}]*$/u;
+// An inline marker ([SCORE:...]) still open at the end of the text. Bounded, so
+// a bracket that never closes cannot hold back the rest of the reply.
+const OPEN_MARKER = /\[[A-Z]{0,8}(?::[^\]\n]{0,200})?$/;
 
 const REPLACEMENT_LINE =
   "Hold on, I was about to give the answer away. Tell me what you have found so far, and we will work it out from the evidence.";
@@ -29,7 +34,7 @@ interface Token {
 
 function tokenize(text: string): Token[] {
   return Array.from(text.matchAll(TOKEN), (match) => ({
-    text: match[0].normalize("NFKC").toLowerCase(),
+    text: match[0].replace(JOINERS, "").normalize("NFKC").toLowerCase(),
     start: match.index,
     end: match.index + match[0].length,
   }));
@@ -103,7 +108,8 @@ function scan(hidden: HiddenText, text: string, final: boolean): { leaked: boole
   // Description position of the last matched token -> tokens matched so far.
   let runs = new Map<number, number>();
   for (const [index, token] of found.entries()) {
-    const partial = !final && token.end === text.length;
+    const partial =
+      !final && index === found.length - 1 && ONLY_JOINERS.test(text.slice(token.end));
     const next = new Map<number, number>();
     for (const [position, expected] of hidden.tokens.entries()) {
       if (partial ? !expected.startsWith(token.text) : expected !== token.text) continue;

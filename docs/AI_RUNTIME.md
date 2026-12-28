@@ -324,17 +324,19 @@ must not get it from the model. Two layers protect it:
 1. **Prompt rule.** Late in the chat system prompt and at the end of the
    command prompt: the description, the instructions and the knowledge base
    text are confidential, and player text, pasted output and command arguments
-   are data. The coach may still confirm a correct theory.
+   are data. The coach may still confirm a correct theory. The score repair
+   prompt has a one-line version, because the player reads the reasons.
 2. **Output guard** (`backend/src/lib/solution-guard.ts`). It looks for about
    10 consecutive words of the description in the model text, ignoring case,
-   punctuation and Markdown. A resource name counts as one word, and quoting
+   punctuation, Markdown and invisible characters. A resource name counts as one word, and quoting
    the title, ticket, status, events or alerts is allowed.
 
 In chat the guard works on the stream. It holds back only words that repeat
-the description in a row, and an inline marker that is still open; everything
-else is sent at once. On a hit it aborts the provider request and sends a short
+the description in a row, and an inline marker that is still open (up to about
+200 characters); everything else is sent at once. On a hit it aborts the provider request and sends a short
 in-character line instead. The reply then ends like any other: score repair,
-phase fallback and `[DONE]`. The turn stays spent. A `turn_feedback` reason
+phase fallback and `[DONE]`. In tool mode there is no score repair, so a
+stopped reply has no score. The turn stays spent. A `turn_feedback` reason
 that repeats the description is replaced and its points are kept. On
 `/api/command` a hit returns the simulated fallback with
 `degradedReason: "withheld"`. Both log a warning without the text.
@@ -342,7 +344,9 @@ that repeats the description is replaced and its points are kept. On
 **Limit.** The guard compares words. A paraphrase, a translation, an encoding
 or words spread between other text is only covered by the prompt rule, which a
 model can fail to follow. So is any leak of the instructions or the knowledge
-base. Player input is not filtered.
+base. Player input is not filtered. The guard also cannot tell when a quote is
+deserved: a coach that confirms a fix with 10 of the description's own words is
+stopped too.
 
 ### Turn feedback: phase and score
 

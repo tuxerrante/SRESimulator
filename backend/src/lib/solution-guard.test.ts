@@ -87,9 +87,12 @@ describe("createSolutionGuard", () => {
     ["case", DESCRIPTION.toUpperCase()],
     ["bold words", DESCRIPTION.split(" ").map((word) => `**${word}**`).join(" ")],
     ["a quoted list", DESCRIPTION.split(" ").map((word) => `> - _${word}_`).join("\n")],
+    ["bold inside words", DESCRIPTION.replace(/(\w)(\w)/g, "$1**$2**")],
+    ["invisible characters inside words", DESCRIPTION.replace(/(\w)(\w)/g, "$1\u200b$2")],
     ["other punctuation", DESCRIPTION.replace(/[ ,.-]+/g, " | ")],
   ])("ignores %s", (_label, text) => {
-    expect(stream([text]).leaked).toBe(true);
+    expect(stream([text])).toMatchObject({ leaked: true });
+    expect(stream([...text]).text).not.toMatch(/[a-z]/i);
   });
 
   it("passes normal coaching, a confirmed theory included, unchanged", () => {
@@ -141,6 +144,13 @@ describe("createSolutionGuard", () => {
     ]);
     expect(leaked).toBe(true);
     expect(text).toBe("Good.\n[PHASE:facts]\n");
+  });
+
+  it("stops holding back a bracket that never closes", () => {
+    const { sent, leaked } = stream(["[NOTE: ", ...Array<string>(100).fill("word "), "end"]);
+    expect(leaked).toBe(false);
+    expect(sent.findIndex((text) => text !== "")).toBeLessThan(50);
+    expect(sent.join("")).toBe(`[NOTE: ${"word ".repeat(100)}end`);
   });
 
   it("passes everything through without a scenario", () => {

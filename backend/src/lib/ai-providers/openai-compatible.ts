@@ -478,7 +478,9 @@ async function* parseOpenAiCompatibleStream(
   const decoder = new TextDecoder();
   let buffer = "";
   const onAbort = () => {
-    void reader.cancel(toAbortError(signal?.reason));
+    // The same signal aborts the fetch, which errors the body first; cancel()
+    // then rejects, and an unhandled rejection would end the process.
+    reader.cancel(toAbortError(signal?.reason)).catch(() => undefined);
   };
   signal?.addEventListener("abort", onAbort, { once: true });
 
