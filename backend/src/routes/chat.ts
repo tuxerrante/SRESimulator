@@ -19,7 +19,7 @@ import {
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
 import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
-import { buildLeakReplacement, createSolutionGuard, redactFeedback } from "../lib/solution-guard";
+import { createSolutionGuard, redactFeedback } from "../lib/solution-guard";
 import { needsScoreRepair, repairTurnScores } from "../lib/turn-feedback-repair";
 import { TURN_FEEDBACK_TOOL, toModelHistoryMessage } from "../lib/turn-feedback-tool";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
@@ -309,9 +309,6 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     };
     req.on("close", onClientClose);
 
-    // Separate from the stream's own controller: stopping a leaking reply must
-    // leave the score repair, which runs on that signal, alive.
-    const leakController = new AbortController();
     const stream = streamAiText({
       maxTokens: MAX_CHAT_TOKENS,
       system: systemPrompt,
@@ -319,7 +316,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       route: "chat",
       budgetViewerKey: viewerKey,
       cacheKey: scenario?.title ?? "no-scenario",
-      signal: AbortSignal.any([streamController.signal, leakController.signal]),
+      signal: streamController.signal,
       ...(withTool ? { tools: [TURN_FEEDBACK_TOOL] } : {}),
       compactionMeta: {
         compacted: compaction.compacted,
@@ -353,15 +350,13 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       if (text) res.write(`data: ${JSON.stringify({ text })}\n\n`);
     };
     const guard = createSolutionGuard(scenario);
-    // Sends what the guard released, and the in-character line on a leak.
-    // Everything after the model (markers, score repair) sees the sent text.
-    const writeGuarded = ({ text, leaked }: ReturnType<typeof guard.push>): void => {
+    // Markers and score repair work on the sent text, not the model's.
+    const writeGuarded = ({ text, leaked }: { text: string; leaked: boolean }): void => {
       if (leaked) console.warn("[chat] reply repeated the hidden scenario description; stopped it");
-      const safe = leaked ? text + buildLeakReplacement(replyText + text) : text;
-      if (!safe) return;
-      phaseFallback.observe(safe);
-      replyText += safe;
-      res.write(sseFrame({ text: safe }));
+      if (!text) return;
+      phaseFallback.observe(text);
+      replyText += text;
+      res.write(sseFrame({ text }));
     };
     try {
       for await (const chunk of stream) {
@@ -384,10 +379,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
         aiTurn.markAnswered();
         const guarded = guard.push(chunk);
         writeGuarded(guarded);
-        if (guarded.leaked) {
-          leakController.abort(new Error("Reply stopped by the solution guard"));
-          break;
-        }
+        if (guarded.leaked) break;
       }
       writeGuarded(guard.end());
       // Hybrid: a reply that came back without a valid score gets one forced

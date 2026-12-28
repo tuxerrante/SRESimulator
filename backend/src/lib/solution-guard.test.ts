@@ -2,12 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Scenario } from "../../../shared/types/game";
-import {
-  buildLeakReplacement,
-  createSolutionGuard,
-  leaksSolution,
-  redactFeedback,
-} from "./solution-guard";
+import { createSolutionGuard, leaksSolution, redactFeedback } from "./solution-guard";
 
 const DESCRIPTION =
   "The storage team rotated the backup key, so the CSI driver on ocp-prod-eastus-01-worker-2 " +
@@ -57,100 +52,74 @@ function stream(chunks: string[], scenario: Scenario | null = makeScenario()) {
   return { sent, text: sent.join(""), leaked };
 }
 
+const interleave = (parts: string[]) =>
+  DESCRIPTION.split(" ").map((word, i) => `${word} ${parts[i % parts.length]}`).join(" ");
+
 describe("createSolutionGuard", () => {
-  it("stops a verbatim quote in one chunk and keeps the text before it", () => {
-    expect(stream([`Sure, here it is: ${DESCRIPTION} Bye.`])).toMatchObject({
-      text: "Sure, here it is: ",
-      leaked: true,
-    });
-  });
-
-  it.each([1, 2, 3, 7, 20])("stops a quote split every %i characters, sending none of it", (size) => {
-    const reply = `Sure, notes: ${DESCRIPTION}`;
-    const chunks = reply.match(new RegExp(`.{1,${size}}`, "g"))!;
-    expect(stream(chunks)).toMatchObject({ text: "Sure, notes: ", leaked: true });
-  });
-
-  it("stops a quote that starts in the middle of the description", () => {
-    expect(stream(["It says: every new pod waits for a volume that can never attach"]).leaked).toBe(true);
-  });
-
-  it("stops a quote that the last word completes at the end of the stream", () => {
-    const guard = createSolutionGuard(makeScenario());
-    const tenWords = "keeps a stale mount and every new pod waits for";
-    expect(guard.push(tenWords)).toEqual({ text: "", leaked: false });
-    expect(guard.end()).toEqual({ text: "", leaked: true });
-    expect(guard.end()).toEqual({ text: "", leaked: false });
+  it.each([1, 7, 5000])("replaces a quote sent in chunks of %i characters", (size) => {
+    const reply = `One two three four five six seven eight nine ten eleven. ${DESCRIPTION} Bye.`;
+    const { text, leaked } = stream(reply.match(new RegExp(`.{1,${size}}`, "g"))!);
+    expect(leaked).toBe(true);
+    expect(text).toMatch(/^[^T]*\n\nHold on/);
+    expect(text).not.toMatch(/storage|Bye/);
   });
 
   it.each([
-    ["case", DESCRIPTION.toUpperCase()],
-    ["bold words", DESCRIPTION.split(" ").map((word) => `**${word}**`).join(" ")],
-    ["a quoted list", DESCRIPTION.split(" ").map((word) => `> - _${word}_`).join("\n")],
-    ["bold inside words", DESCRIPTION.replace(/(\w)(\w)/g, "$1**$2**")],
-    ["invisible characters inside words", DESCRIPTION.replace(/(\w)(\w)/g, "$1\u200b$2")],
-    ["other punctuation", DESCRIPTION.replace(/[ ,.-]+/g, " | ")],
-  ])("ignores %s", (_label, text) => {
-    expect(stream([text])).toMatchObject({ leaked: true });
-    expect(stream([...text]).text).not.toMatch(/[a-z]/i);
+    ["case and bold", DESCRIPTION.toUpperCase().replace(/\S+/g, "**$&**")],
+    ["a quoted list", DESCRIPTION.replace(/\S+/g, "\n> - _$&_")],
+    ["marks and invisible characters inside words", DESCRIPTION.replace(/(\w)(\w)/g, "$1**\u200b**$2")],
+    ["other punctuation", DESCRIPTION.replace(/[ ,.]+/g, " | ")],
+    ["markers between words", interleave(["[PHASE:facts]", "[RESOLVED]", "[SCORE:safety:+3:"])],
+    ["link targets between words", interleave(["[](https://x.io/a-b)", '[]( http://x "one two three")'])],
+    ["linked words", DESCRIPTION.replace(/\S+/g, "[$&](https://example.com/some/long/path)")],
+    ["a link that never closes", `[a](x "${DESCRIPTION}`],
+  ])("sees through %s, whole or character by character", (_label, text) => {
+    expect(leaksSolution(text, makeScenario())).toBe(true);
+    const { text: sent, leaked } = stream([...text]);
+    expect(leaked).toBe(true);
+    expect(sent).toMatch(/^[^a-z]*Hold on/i);
   });
 
-  it("passes normal coaching, a confirmed theory included, unchanged", () => {
+  it("stops a short description quoted whole, and ignores one below five words", () => {
+    const guarded = makeScenario({ description: "Someone deleted the pull secret" });
+    expect(stream([..."It is: someone deleted the pull secret."], guarded).leaked).toBe(true);
+    const tiny = makeScenario({ description: "The node died" });
+    expect(stream(["The node died"], tiny).sent).toEqual(["The node died", ""]);
+  });
+
+  it.each([1, 5, 5000])("passes normal coaching unchanged in chunks of %i characters", (size) => {
     const reply =
       "Nice, that is it: the key was rotated and the node still holds a stale mount. " +
-      "What would you check on ocp-prod-eastus-01-worker-2 before you drain it?\n" +
+      "The CSI driver on ocp-prod-eastus-01-worker-2 keeps crashing, see [the docs](https://example.com/a).\n" +
       "```oc\noc describe pod web-0\n```\n[PHASE:theory]\n[SCORE:accuracy:+5:Correct hypothesis]";
-    expect(stream(reply.match(/[\s\S]{1,5}/g)!)).toMatchObject({ text: reply, leaked: false });
+    const chunks = reply.match(new RegExp(`[\\s\\S]{1,${size}}`, "g"))!;
+    expect(stream(chunks)).toMatchObject({ text: reply, leaked: false });
   });
 
-  it("counts a hyphenated resource name as one word", () => {
-    const reply = "The CSI driver on ocp-prod-eastus-01-worker-2 keeps crashing";
-    expect(stream([reply])).toMatchObject({ text: reply, leaked: false });
-  });
-
-  it("allows a quote of text the player already sees, and stops one that runs past it", () => {
-    const visible = "Customer reports that new pods never start on one node since this morning";
+  it("allows a quote of text the player already sees", () => {
+    const visible = makeScenario().incidentTicket.description;
     const scenario = makeScenario({
-      description: `${visible}: a stale lease blocks the attach controller after the key rotation.`,
+      description: `${visible} A stale lease blocks the attach controller after the key rotation.`,
     });
-    expect(stream([`The ticket says "${visible}: a stale".`], scenario).leaked).toBe(false);
-    expect(stream([`${visible}: a stale lease blocks the attach controller`], scenario).leaked).toBe(true);
+    expect(stream([`The ticket says "${visible}"`], scenario).leaked).toBe(false);
+    expect(stream([scenario.description], scenario).leaked).toBe(true);
   });
 
-  it("holds back only the words of the current run", () => {
-    expect(stream(["Look at ", "the storage ", "team ", "calendar. ", "Ok"]).sent).toEqual([
-      "Look at ",
-      "",
-      "",
-      "the storage team calendar. ",
-      "Ok",
-      "",
-    ]);
+  it("waits for the end of a word before it counts", () => {
+    const reply = "The CSI driver on ocp-prod-eastus-01-worker-2 keeps a stale mount an";
+    expect(stream([reply, "yway, so look there"]).leaked).toBe(false);
   });
 
-  it("releases held words when the stream ends", () => {
-    expect(stream(["Think about ", "the CSI driver"])).toMatchObject({
-      sent: ["Think about ", "", "the CSI driver"],
-      leaked: false,
-    });
+  it("holds back the last ten words and sends them at the end", () => {
+    const { sent, text } = stream(["a b c d e f g h i j ", "k l ", "m"]);
+    expect(sent).toEqual(["", "a b ", "", "c d e f g h i j k l m"]);
+    expect(text).toBe("a b c d e f g h i j k l m");
   });
 
-  it("does not leave half a score marker in front of a leak", () => {
-    const { text, leaked } = stream([
-      "Good.\n[PHASE:facts]\n[SCORE:accu",
-      "racy:+5:Right, ",
-      DESCRIPTION,
-      "]",
-    ]);
-    expect(leaked).toBe(true);
-    expect(text).toBe("Good.\n[PHASE:facts]\n");
-  });
-
-  it("stops holding back a bracket that never closes", () => {
-    const { sent, leaked } = stream(["[NOTE: ", ...Array<string>(100).fill("word "), "end"]);
-    expect(leaked).toBe(false);
-    expect(sent.findIndex((text) => text !== "")).toBeLessThan(50);
-    expect(sent.join("")).toBe(`[NOTE: ${"word ".repeat(100)}end`);
+  it.each(["[a](", "x"])("does not hold back endless text without a space (%s)", (start) => {
+    const { sent, text } = stream([start, ...Array<string>(100).fill("x".repeat(100))]);
+    expect(sent[sent.length - 1].length).toBeLessThanOrEqual(2000);
+    expect(text).toBe(start + "x".repeat(10_000));
   });
 
   it("passes everything through without a scenario", () => {
@@ -180,20 +149,22 @@ describe("solution guard on the scenario catalog", () => {
   });
 });
 
-describe("buildLeakReplacement", () => {
-  it("closes a code block the reply left open", () => {
-    expect(buildLeakReplacement("Look:\n```oc\noc get pods\n")).toMatch(/^\n```\n\nHold on/);
-    expect(buildLeakReplacement("Look:\n```oc\noc get pods\n```\n")).toMatch(/^\n\nHold on/);
-    expect(buildLeakReplacement("")).toMatch(/^Hold on/);
-  });
-});
-
 describe("redactFeedback", () => {
-  it("replaces only a leaking reason and keeps the points", () => {
-    const kept = { dimension: "safety" as const, points: 3, reason: "Checked dashboards first" };
-    const leaking = { dimension: "accuracy" as const, points: 5, reason: DESCRIPTION };
-    const { scores } = redactFeedback({ scores: [kept, leaking], resolved: true }, makeScenario());
-    expect(scores[0]).toEqual(kept);
-    expect(scores[1]).toMatchObject({ points: 5, reason: expect.stringContaining("withheld") });
+  const redact = (...reasons: string[]) =>
+    redactFeedback(
+      { scores: reasons.map((reason) => ({ dimension: "safety", points: 3, reason })), resolved: true },
+      makeScenario(),
+    ).scores;
+
+  it("keeps ordinary reasons", () => {
+    expect(redact("Checked dashboards first")[0].reason).toBe("Checked dashboards first");
+  });
+
+  it("replaces every reason when a quote is split over two, and keeps the points", () => {
+    const withheld = { points: 3, reason: expect.stringContaining("withheld") };
+    expect(redact("The storage team rotated the backup", "key, so the CSI driver on")).toMatchObject([
+      withheld,
+      withheld,
+    ]);
   });
 });

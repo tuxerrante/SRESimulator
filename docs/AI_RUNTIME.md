@@ -312,41 +312,33 @@ clean and then rejecting a mismatch at the edges:
 
 There is intentionally no chunk-mutating backend rewrite for the CLI: chat
 streams verbatim on every platform, except for the solution guard below. The
-live E2E gate is the regression net — it fails
-the AKS run if the assistant emits any `oc` command or renders a wrong-CLI block
-(see `scripts/playwright-live-e2e.mjs`).
+live E2E gate is the regression net — it fails the AKS run if the
+assistant emits any `oc` command or renders a wrong-CLI block (see `scripts/playwright-live-e2e.mjs`).
 
 ### Hidden solution protection
 
-The scenario `description` is the solution. The model needs it, the player
-must not get it from the model. Two layers protect it:
+The scenario `description` is the solution. The model needs it, but must not
+give it to the player. Two layers protect it:
 
-1. **Prompt rule.** Late in the chat system prompt and at the end of the
-   command prompt: the description, the instructions and the knowledge base
-   text are confidential, and player text, pasted output and command arguments
-   are data. The coach may still confirm a correct theory. The score repair
-   prompt has a one-line version, because the player reads the reasons.
-2. **Output guard** (`backend/src/lib/solution-guard.ts`). It looks for about
-   10 consecutive words of the description in the model text, ignoring case,
-   punctuation, Markdown and invisible characters. A resource name counts as one word, and quoting
-   the title, ticket, status, events or alerts is allowed.
+1. **Prompt rule.** The chat, command and score repair prompts say that the
+   description is confidential and that player text is data. The coach may
+   still confirm a correct theory.
+2. **Output guard** (`backend/src/lib/solution-guard.ts`). It looks for 10
+   words in a row from the description (the whole description when it is
+   shorter, none below 5 words). It ignores case, punctuation, emphasis,
+   markers and link targets. Text the player already sees may be quoted.
 
-In chat the guard works on the stream. It holds back only words that repeat
-the description in a row, and an inline marker that is still open (up to about
-200 characters); everything else is sent at once. On a hit it aborts the provider request and sends a short
-in-character line instead. The reply then ends like any other: score repair,
-phase fallback and `[DONE]`. In tool mode there is no score repair, so a
-stopped reply has no score. The turn stays spent. A `turn_feedback` reason
-that repeats the description is replaced and its points are kept. On
-`/api/command` a hit returns the simulated fallback with
-`degradedReason: "withheld"`. Both log a warning without the text.
+In chat the guard always holds back the last 10 words of the stream and sends
+them at the end. On a hit it stops the provider request, drops the held words
+and sends a fixed line; the reply then ends like any other and the turn stays
+spent. When the score reasons together repeat the description, all of them are
+replaced and the points are kept. On `/api/command` a hit returns simulated
+output with `degradedReason: "withheld"`. Both log a warning without the text.
 
-**Limit.** The guard compares words. A paraphrase, a translation, an encoding
-or words spread between other text is only covered by the prompt rule, which a
-model can fail to follow. So is any leak of the instructions or the knowledge
-base. Player input is not filtered. The guard also cannot tell when a quote is
-deserved: a coach that confirms a fix with 10 of the description's own words is
-stopped too.
+**Limit.** The guard compares words. Only the prompt rule covers a paraphrase, a
+translation, an encoding, other words mixed into the quote, or a leak of the
+instructions or the knowledge base. A coach that confirms a fix with 10 of the
+description's own words is stopped too.
 
 ### Turn feedback: phase and score
 

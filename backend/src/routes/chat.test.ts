@@ -772,12 +772,8 @@ describe("chatRouter", () => {
     });
 
     async function post(chunks: string[], failure?: Error) {
-      const seen: { signal?: AbortSignal; pulled: number; returned: boolean } = {
-        pulled: 0,
-        returned: false,
-      };
-      mocks.streamAiText.mockImplementation(async function* (request: { signal: AbortSignal }) {
-        seen.signal = request.signal;
+      const seen = { pulled: 0, returned: false };
+      mocks.streamAiText.mockImplementation(async function* () {
         try {
           for (const chunk of chunks) {
             seen.pulled += 1;
@@ -812,27 +808,19 @@ describe("chatRouter", () => {
 
       const { frames, text, seen } = await post(chunks);
 
-      expect(text.startsWith("Sure: \n\nHold on")).toBe(true);
+      expect(text.startsWith("\n\nHold on")).toBe(true);
       expect(text).toContain(LINE);
       expect(text).not.toMatch(/Someone|rotated|More/);
       expect(text.endsWith("\n[PHASE:reading]")).toBe(true);
       expect(frames[frames.length - 1]).toBe("[DONE]");
       expect(frames.filter((frame) => frame === "[DONE]")).toHaveLength(1);
       expect(frames.some((frame) => frame.includes('"error"'))).toBe(false);
-      expect(seen.signal?.aborted).toBe(true);
       expect(seen.returned).toBe(true);
       expect(seen.pulled).toBeLessThan(chunks.length);
       expect(mocks.releaseAiTurn).not.toHaveBeenCalled();
       expect(mocks.captureBackendRouteError).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("hidden scenario description"));
       expect(JSON.stringify(warn.mock.calls)).not.toContain("rotated");
-    });
-
-    it("keeps a phase marker sent before the leak and adds no second one", async () => {
-      const { text } = await post(["[PHASE:facts]\n", SECRET, " end"]);
-
-      expect(text).toContain("[PHASE:facts]");
-      expect(text).not.toContain("[PHASE:reading]");
     });
 
     it("still repairs the score after a leak, from the text that was sent, with a clean reason", async () => {

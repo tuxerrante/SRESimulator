@@ -145,14 +145,6 @@ class CommandMissingOutputError extends Error {
   }
 }
 
-/** The answer repeated the hidden scenario description; the text stays out of the message. */
-class CommandSolutionLeakError extends Error {
-  constructor() {
-    super("Command output repeated the hidden scenario description");
-    this.name = "CommandSolutionLeakError";
-  }
-}
-
 function buildMockCommandResponse(
   command: string,
   type: CompatibleCommandType,
@@ -439,10 +431,17 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       throw new CommandMissingOutputError();
     }
     aiTurn.markAnswered();
-    // After markAnswered: the model did answer, so asking for the solution
-    // costs a turn like any other command.
     if (leaksSolution(output, scenario)) {
-      throw new CommandSolutionLeakError();
+      console.warn("[command] output repeated the hidden scenario description; returning simulated output");
+      res.json(
+        buildMockCommandResponse(commandResolved, type, {
+          degradedReason: "withheld",
+          platform: session.platform,
+          scenario,
+          renderOptions,
+        }),
+      );
+      return;
     }
 
     res.json({ output, exitCode: 0 });
@@ -477,12 +476,6 @@ commandRouter.post("/", async (req: Request, res: Response) => {
         renderOptions: requestRenderOptions,
       });
     };
-
-    if (error instanceof CommandSolutionLeakError) {
-      console.warn(`[command] ${message}; returning simulated output`);
-      res.json(buildFallbackFromRequest("withheld"));
-      return;
-    }
 
     if (
       error instanceof CommandGenerationTimeoutError ||

@@ -547,6 +547,8 @@ async function* parseOpenAiCompatibleStream(
     throw new Error(`${providerLabel} stream ended before the completion marker`);
   } finally {
     signal?.removeEventListener("abort", onAbort);
+    // Closes the request when the consumer stops early.
+    reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }

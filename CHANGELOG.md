@@ -9,18 +9,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Security (Unreleased)
 
-- The hidden scenario description is better protected. The chat and command
-  prompts treat it, the prompt itself and the knowledge base as confidential
-  and player text as data. The backend also stops a chat reply that starts to
-  repeat the description word for word, and answers such a command with
-  simulated output. A paraphrase or a translation is covered by the prompt
-  only.
+- The AI must keep the hidden scenario description confidential, and the
+  backend stops a chat reply, score reason or command output that repeats it
+  word for word. Only the prompt covers a paraphrase or a translation.
 
 ### Fixed (Unreleased)
 
-- The backend no longer stops with an unhandled error when a chat reply is
-  aborted between two chunks of the provider stream, for example because the
-  player closed the page.
+- The backend no longer crashes when a chat reply is aborted between two
+  chunks of the provider stream, for example when the player closes the page.
 
 ## [0.10.0] - 2026-12-22
 
