@@ -70,9 +70,10 @@ describe("createSolutionGuard", () => {
     ["marks and invisible characters inside words", DESCRIPTION.replace(/(\w)(\w)/g, "$1**\u200b**$2")],
     ["other punctuation", DESCRIPTION.replace(/[ ,.]+/g, " | ")],
     ["markers between words", interleave(["[PHASE:facts]", "[RESOLVED]", "[SCORE:safety:+3:"])],
-    ["link targets between words", interleave(["[](https://x.io/a-b)", '[]( http://x "one two three")'])],
+    ["link targets between words", interleave(["[](https://x.io/a-b)"])],
     ["linked words", DESCRIPTION.replace(/\S+/g, "[$&](https://example.com/some/long/path)")],
-    ["a link that never closes", `[a](x "${DESCRIPTION}`],
+    ["a link title, which shows as a tooltip", `[a](x "${DESCRIPTION}")`],
+    ["other separators and no space", `${DESCRIPTION.replace(/[ ,.]+/g, "/")}${"/".repeat(2500)}`],
   ])("sees through %s, whole or character by character", (_label, text) => {
     expect(leaksSolution(text, makeScenario())).toBe(true);
     const { text: sent, leaked } = stream([...text]);

@@ -5,23 +5,20 @@ import type { TurnFeedback } from "../../../shared/types/turn-feedback";
 const LEAK_WORDS = 10;
 /** Below this, ordinary sentences would match the description. */
 const MIN_WORDS = 5;
-/** Most characters held back, so a link that never closes cannot stop the reply. */
+/** Most characters held back, so text without spaces cannot stop the reply. */
 const MAX_HELD = 2000;
 const REPLACEMENT =
   "\n\nHold on, I was about to give the answer away. Tell me what you have found so far, and we will work it out from the evidence.";
 const REDACTED_REASON = "Reason withheld to avoid a spoiler";
 
 // Parts the player does not see as text. A score reason is shown, so only its prefix is hidden.
-const HIDDEN = /\[(?:PHASE:\w+|RESOLVED)\]|\[SCORE:\w+:[+-]?\d+:|\]\(\s*[^\s)]*(?:\s+["'][^"']*["'])?\s*\)/g;
-// The end of a streamed text that may still change: an open link target, or the last word or marker.
-const OPEN = /(?:\]\(\s*(?:[^\s)]+\s+(?:["'][^"']*(?:["']\s*)?)?)?|\S+)$/;
-// A name with a number in it (`prod-eastus-01-worker-2`) is one word.
-const WORD = /(?:[\p{L}\p{N}]+-)*\p{L}*\p{N}[\p{L}\p{N}]*|[\p{L}\p{N}]+/gu;
+const HIDDEN = /\[(?:PHASE:\w+|RESOLVED)\]|\[SCORE:\w+:[+-]?\d+:|\]\([^\s)]*\)/g;
+const WORD = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu;
 
-function words(text: string, open = false): string[] {
-  let seen = text.normalize("NFKC").replace(HIDDEN, " ");
-  if (open) seen = seen.replace(OPEN, " ");
-  return seen.replace(/[*~`\p{Cf}\p{M}]+/gu, "").toLowerCase().match(WORD) ?? [];
+function words(text: string): string[] {
+  const seen = text.normalize("NFKC").replace(HIDDEN, " ").replace(/[*~`\p{Cf}\p{M}]+/gu, "");
+  // A name with a number in it (`prod-eastus-01-worker-2`) is one word.
+  return (seen.toLowerCase().match(WORD) ?? []).flatMap((word) => (/\p{N}/u.test(word) ? word : word.split("-")));
 }
 
 function grams(list: string[], size: number): string[] {
@@ -29,10 +26,10 @@ function grams(list: string[], size: number): string[] {
 }
 
 /** The word runs only the hidden description has; the player may read the rest on screen. */
-function hiddenGrams(scenario: Scenario | null): { size: number; hidden: Set<string> } {
+function findSecret(scenario: Scenario | null) {
   const description = words(scenario?.description ?? "");
   const size = Math.min(LEAK_WORDS, description.length);
-  if (!scenario || size < MIN_WORDS) return { size: 0, hidden: new Set() };
+  if (!scenario || size < MIN_WORDS) return null;
   const { title, incidentTicket: ticket, clusterContext: cluster } = scenario;
   const visible = [
     title, ticket.title, ticket.description, ticket.customerImpact, cluster.status,
@@ -41,13 +38,12 @@ function hiddenGrams(scenario: Scenario | null): { size: number; hidden: Set<str
   ].flatMap((text) => grams(words(text), size));
   const hidden = new Set(grams(description, size));
   visible.forEach((gram) => hidden.delete(gram));
-  return { size, hidden };
+  return { size, isIn: (text: string) => grams(words(text), size).some((gram) => hidden.has(gram)) };
 }
 
 /** Whether a complete model text repeats the hidden scenario description. */
 export function leaksSolution(text: string, scenario: Scenario | null): boolean {
-  const { size, hidden } = hiddenGrams(scenario);
-  return hidden.size > 0 && grams(words(text), size).some((gram) => hidden.has(gram));
+  return findSecret(scenario)?.isIn(text) ?? false;
 }
 
 /**
@@ -56,27 +52,29 @@ export function leaksSolution(text: string, scenario: Scenario | null): boolean 
  * send; on a leak it is a fixed line that replaces the held text.
  */
 export function createSolutionGuard(scenario: Scenario | null) {
-  const { size, hidden } = hiddenGrams(scenario);
+  const secret = findSecret(scenario);
   let held = "";
 
-  /** Where the last `size` words start. The cut is at whitespace, so it never splits a marker or a link. */
-  function sendableLength(sendableWords: number): number {
-    const min = Math.max(0, held.length - MAX_HELD);
-    if (sendableWords < 0) return min;
-    for (let cut = held.length - 1; cut > min; cut -= 1) {
-      const wordStart = /^\s\S/.test(held.slice(cut - 1, cut + 1));
-      if (wordStart && words(held.slice(0, cut), true).length <= sendableWords) return cut;
-    }
-    return min;
-  }
-
   function release(final: boolean): { text: string; leaked: boolean } {
-    const list = hidden.size > 0 ? words(held, !final) : [];
-    if (grams(list, size).some((gram) => hidden.has(gram))) {
+    // The last word, marker or link may still change, so it does not count yet.
+    const open = !final && held.length <= MAX_HELD;
+    const counted = open ? held.replace(/\S+$/, "") : held;
+    if (secret?.isIn(counted)) {
       held = "";
       return { text: REPLACEMENT, leaked: true };
     }
-    const cut = final || hidden.size === 0 ? held.length : sendableLength(list.length - size);
+    let cut = held.length;
+    if (secret && !final) {
+      // Hold back whole words from the end. No word, marker or link target contains a space.
+      let count = 0;
+      cut = counted.length;
+      for (const part of counted.split(/(?<=\s)/).reverse()) {
+        if (count >= secret.size) break;
+        count += words(part).length;
+        cut -= part.length;
+      }
+      cut = Math.max(cut, held.length - MAX_HELD);
+    }
     const text = held.slice(0, cut);
     held = held.slice(cut);
     return { text, leaked: false };

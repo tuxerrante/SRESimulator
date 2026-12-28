@@ -312,8 +312,9 @@ clean and then rejecting a mismatch at the edges:
 
 There is intentionally no chunk-mutating backend rewrite for the CLI: chat
 streams verbatim on every platform, except for the solution guard below. The
-live E2E gate is the regression net — it fails the AKS run if the
-assistant emits any `oc` command or renders a wrong-CLI block (see `scripts/playwright-live-e2e.mjs`).
+live E2E gate is the regression net — it fails the AKS run if the assistant
+emits any `oc` command or renders a wrong-CLI block
+(see `scripts/playwright-live-e2e.mjs`).
 
 ### Hidden solution protection
 
