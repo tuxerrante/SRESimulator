@@ -29,7 +29,10 @@ function grams(list: string[], size: number): string[] {
 
 /** The word runs only the hidden description has; the player has seen or written the rest. */
 function findSecret(scenario: Scenario | null, playerTexts: string[] = []) {
-  const description = words(scenario?.description ?? "");
+  const description = (scenario?.description ?? "").replace(COMMAND, " ").split(/\s+/).flatMap((part) => {
+    const list = words(part);
+    return list.map((word) => ({ word, plain: list.length === 1 && !/\p{N}/u.test(word) }));
+  });
   const size = Math.min(LEAK_WORDS, description.length);
   if (!scenario || size < MIN_WORDS) return null;
   const { title, incidentTicket: ticket, clusterContext: cluster } = scenario;
@@ -39,7 +42,11 @@ function findSecret(scenario: Scenario | null, playerTexts: string[] = []) {
     ...cluster.alerts.map((alert) => `${alert.name} ${alert.message}`),
     ...playerTexts,
   ].flatMap((text) => grams(words(text), size));
-  const hidden = new Set(grams(description, size));
+  // Image names, hosts and paths are many words but no secret: a manifest prints them.
+  const hidden = new Set(
+    grams(description.map(({ word }) => word), size)
+      .filter((_, i) => description.slice(i, i + size).filter(({ plain }) => plain).length * 2 > size),
+  );
   visible.forEach((gram) => hidden.delete(gram));
   return { size, isIn: (text: string) => grams(words(text), size).some((gram) => hidden.has(gram)) };
 }

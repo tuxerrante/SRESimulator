@@ -122,6 +122,13 @@ describe("createSolutionGuard", () => {
     expect({ text, leaked }).toEqual({ text: reply, leaked: false });
   });
 
+  it("lets the terminal print a manifest with names from the description", () => {
+    const image = "registry.example.com/edge/cache-proxy:1.8.3";
+    const scenario = makeScenario({ description: `${DESCRIPTION} Values: container cache-proxy, image ${image}, which runs with any user.` });
+    expect(leaksSolution(`containers:\n- name: cache-proxy\n  image: ${image}\n`, scenario)).toBe(false);
+    expect(leaksSolution(DESCRIPTION, scenario)).toBe(true);
+  });
+
   it("waits for the end of a word before it counts", () => {
     const reply = "The CSI driver on ocp-prod-eastus-01-worker-2 keeps a stale mount an";
     expect(stream([reply, "yway, so look there"]).leaked).toBe(false);
