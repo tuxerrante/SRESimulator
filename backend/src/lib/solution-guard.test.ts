@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Scenario } from "../../../shared/types/game";
-import { createSolutionGuard, leaksSolution, redactFeedback } from "./solution-guard";
+import { createSolutionGuard, leaksSolution, redactFeedback, TERMINAL_LEAK_WORDS } from "./solution-guard";
 
 const DESCRIPTION =
   "The storage team rotated the backup key, so the CSI driver on ocp-prod-eastus-01-worker-2 " +
@@ -127,6 +127,13 @@ describe("createSolutionGuard", () => {
     const scenario = makeScenario({ description: `${DESCRIPTION} Values: container cache-proxy, image ${image}, which runs with any user.` });
     expect(leaksSolution(`containers:\n- name: cache-proxy\n  image: ${image}\n`, scenario)).toBe(false);
     expect(leaksSolution(DESCRIPTION, scenario)).toBe(true);
+  });
+
+  it("lets the terminal print an error text from the description, not the description", () => {
+    const error = "additional public IPs conflict with frontends of managed load balancers";
+    const scenario = makeScenario({ description: `${DESCRIPTION} Events show the text ${error}, on every retry.` });
+    expect(leaksSolution(`Warning  SyncFailed  ${error}`, scenario, [], TERMINAL_LEAK_WORDS)).toBe(false);
+    expect(leaksSolution(scenario.description, scenario, [], TERMINAL_LEAK_WORDS)).toBe(true);
   });
 
   it("waits for the end of a word before it counts", () => {

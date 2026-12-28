@@ -330,7 +330,8 @@ give it to the player. Two layers protect it:
    markers and link targets. The coach may quote what the player already sees
    or wrote, and may suggest any `oc`, `kubectl` or `az` command. Runs made
    mostly of names, hosts, paths or numbers do not count, because a real
-   manifest prints them.
+   manifest prints them. Terminal output needs 20 words, because it must print
+   the error texts that the description names.
 
 In chat the guard always holds back the last 10 words of the stream and sends
 them at the end. On a hit it stops the provider request, drops the held words

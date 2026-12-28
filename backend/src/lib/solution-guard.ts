@@ -3,6 +3,8 @@ import type { TurnFeedback } from "../../../shared/types/turn-feedback";
 
 /** Description words in a row that count as a leak; a shorter description leaks when quoted whole. */
 const LEAK_WORDS = 10;
+/** Terminal output needs a longer run: it must print the error texts the description names as evidence. */
+export const TERMINAL_LEAK_WORDS = 20;
 /** Below this, ordinary sentences would match the description. */
 const MIN_WORDS = 5;
 /** Most characters held back, so text without spaces cannot stop the reply. */
@@ -28,12 +30,12 @@ function grams(list: string[], size: number): string[] {
 }
 
 /** The word runs only the hidden description has; the player has seen or written the rest. */
-function findSecret(scenario: Scenario | null, playerTexts: string[] = []) {
+function findSecret(scenario: Scenario | null, playerTexts: string[] = [], leakWords = LEAK_WORDS) {
   const description = (scenario?.description ?? "").replace(COMMAND, " ").split(/\s+/).flatMap((part) => {
     const list = words(part);
     return list.map((word) => ({ word, plain: list.length === 1 && !/\p{N}/u.test(word) }));
   });
-  const size = Math.min(LEAK_WORDS, description.length);
+  const size = Math.min(leakWords, description.length);
   if (!scenario || size < MIN_WORDS) return null;
   const { title, incidentTicket: ticket, clusterContext: cluster } = scenario;
   const visible = [
@@ -52,8 +54,13 @@ function findSecret(scenario: Scenario | null, playerTexts: string[] = []) {
 }
 
 /** Whether a complete model text repeats the hidden scenario description. */
-export function leaksSolution(text: string, scenario: Scenario | null, playerTexts?: string[]): boolean {
-  return findSecret(scenario, playerTexts)?.isIn(text) ?? false;
+export function leaksSolution(
+  text: string,
+  scenario: Scenario | null,
+  playerTexts?: string[],
+  leakWords?: number,
+): boolean {
+  return findSecret(scenario, playerTexts, leakWords)?.isIn(text) ?? false;
 }
 
 /**
