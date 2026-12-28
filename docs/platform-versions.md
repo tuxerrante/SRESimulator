@@ -142,24 +142,94 @@ the expected page title (a made-up topic under the same prefix returns 404).
 
 ## Refreshing
 
+`.github/workflows/platform-version-refresh.yml` runs every Monday (and by
+hand) and does the mechanical part with
+`scripts/refresh-platform-versions.mjs`. Run the same thing locally with:
+
+```bash
+node scripts/refresh-platform-versions.mjs --windows --scenarios scenarios --check
+```
+
+Drop `--check` to write the changes. `--scenarios <dir>` can be repeated and
+can point at a catalog outside this repository, with the same
+`<platform>/<difficulty>/*.json` layout. `--data <dir>` reads the upstream
+files from a folder instead of the network, and `--report <file>` saves the
+report. The exit code is 0 when done, 1 when `--check` finds changes, 2 on an
+error.
+
+### What the script changes
+
+| Item | Rule |
+| --- | --- |
+| Drop a minor | Its end of life is on or before today + 90 days. OpenShift counts Extended Update Support. ARO HCP does not (the hosted calendar has none). AKS counts community support, not LTS. |
+| Add a minor | OpenShift and AKS only: it is newer than the window, released, and in support past the next review. OpenShift also needs two patches in its stable channel and a readable Kubernetes minor. Older minors that a person left out stay out. |
+| Sample upgrade | Moves to the last two patches of the same OpenShift minor. |
+| Docs version | Moves only when a newer OpenShift minor joins the window. |
+| Check dates | Move when something above changes, or in the last 30 days before the review. |
+| Scenario patches | The story's versions move to the newest patches of the same minor, in the fields and in the text. Steps, order and status stay the same. A patch never goes back. |
+| Scenario range | Shrinks to the window. It never grows: a person must confirm that the failure still happens on a new minor. |
+| Scenario on a dropped minor | All its minors shift by the same number of releases inside `validVersions`, so an upgrade across minors stays one. If it does not fit, the file stays as it is and the report says so. |
+
+Everything else goes in the report under "Needs a person": new minors that a
+scenario does not cover yet (this includes ranges that stop early on purpose),
+scenarios with no supported minor left, new minors for ARO HCP, docs links to
+move, and the evidence tables above. The bot does not edit this file, so
+the versions quoted in the tables are the ones from the last review by hand.
+
+### Data sources and their limits
+
+- Dates: the [OpenShift](https://github.com/endoflife-date/endoflife.date/blob/master/products/red-hat-openshift.md)
+  and [AKS](https://github.com/endoflife-date/endoflife.date/blob/master/products/azure-kubernetes-service.md)
+  pages of endoflife.date. It is a community copy of the vendor pages, so
+  check a dropped or added minor on the vendor page.
+- OpenShift patches: the stable channels in
+  [cincinnati-graph-data](https://github.com/openshift/cincinnati-graph-data/tree/master/channels).
+  They list versions, not dates or upgrade edges. The last two patches are
+  real releases, but **the edge between them is not proven**; the same is true
+  for a pair that crosses a minor. Check it in the update graph when it
+  matters.
+- Kubernetes minor of a new OpenShift minor: the version label in the
+  `openshift/kubernetes` release branch.
+- AKS patches: there is no open list we can trust. A patch stays while its
+  minor is supported. A scenario that must move takes the AKS sample pair if
+  it fits, otherwise the report asks for a person.
+
+If a page is missing, empty or has an unexpected shape, the script stops and
+changes nothing.
+
+### The bot's pull request
+
+The workflow keeps one pull request on `bot/platform-version-refresh`, with the
+report and the test result in its body. When only a person can act, the same
+report goes to one issue; close the issue once read, and it opens again only
+if the list changes. If a person pushes a commit to the bot branch, the
+workflow stops updating it until that pull request is merged or closed.
+
+GitHub does not start CI on a pull request opened or updated with
+`GITHUB_TOKEN`, so `ci-gate` stays pending. Do one of these:
+
+- close and reopen the pull request (simplest; do it again if the bot updates
+  it later);
+- push a commit to the branch, for example the docs edits the report asks for.
+
+The repository setting "Allow GitHub Actions to create and approve pull
+requests" (Settings, Actions, General) must be on, or opening the pull request
+fails.
+
+### By hand
+
 Review the windows every quarter, by `PLATFORM_VERSION_CHECK.reviewBy`. After
 that date `scripts/game-platform-versions.test.sh` prints a warning in
 `make test-shell` (and CI) but does not fail the build.
 
-1. Read the four lifecycle sources in the windows table on the day of the
-   check and apply the rule above.
-2. Update `PLATFORM_VERSION_WINDOWS`, `PLATFORM_VERSION_CHECK` and, when the
-   newest minor supported by both ARO architectures changes, the docs version
-   in `shared/platform-versions.ts`. Pick sample patches that exist in the
-   OpenShift update graph or the AKS release notes.
-3. Run `make test` and `make test-shell`. Every scenario whose range left the
-   window fails to load: re-check its failure mode on the new minors and
-   update its `validVersions`, versions and this table, or mark it for
-   retirement.
-4. Re-point the knowledge base docs links if the docs version changed and
+1. Read the lifecycle sources in the windows table and compare them with what
+   the bot proposed.
+2. Work through the "Needs a person" list. For each scenario, re-check its
+   failure mode on the new minor, then update its `validVersions` and the
+   table above, or retire it.
+3. Re-point the knowledge base docs links if the docs version changed and
    check that each one still opens the same topic.
+4. Run `make test` and `make test-shell`.
 
-A Renovate custom datasource does not fit: the windows depend on ARO install
-availability and end-of-life dates that lag upstream OpenShift by months, and
-moving a bound is only correct after the scenarios are re-checked on the new
-minor. A bot that bumps a number would skip exactly the part that matters.
+Renovate does not fit: it moves pins, and these are support windows whose
+scenarios must be re-checked before a range can grow.

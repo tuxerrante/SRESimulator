@@ -1,0 +1,207 @@
+---
+name: Platform version refresh
+
+# Keeps the game's platform windows and the catalog versions inside upstream
+# support. Rules, report and what a person checks: docs/platform-versions.md.
+"on":
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-version-refresh
+  cancel-in-progress: false
+
+jobs:
+  # Installs npm packages and runs the tests, so it only gets a read token.
+  refresh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      changed: ${{ steps.refresh.outputs.changed }}
+      review: ${{ steps.refresh.outputs.review }}
+      tests: ${{ steps.tests.outcome }}
+    steps:
+      - name: Harden runner
+        # v2.21.0
+        uses: >-
+          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        # v6.0.2
+        uses: >-
+          actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun toolchain
+        uses: ./.github/actions/setup-bun-toolchain
+
+      - name: Refresh windows and scenarios
+        id: refresh
+        env:
+          OUT: ${{ runner.temp }}/platform-refresh
+        run: |
+          set -euo pipefail
+          node scripts/refresh-platform-versions.mjs \
+            --windows --scenarios scenarios --report "$OUT/report.md"
+          cat "$OUT/report.md" >> "$GITHUB_STEP_SUMMARY"
+          git diff --binary > "$OUT/changes.patch"
+          changed=false
+          review=false
+          if [ -s "$OUT/changes.patch" ]; then changed=true; fi
+          if grep -q '^## Needs a person$' "$OUT/report.md"; then
+            review=true
+          fi
+          echo "changed=${changed}" >> "$GITHUB_OUTPUT"
+          echo "review=${review}" >> "$GITHUB_OUTPUT"
+
+      - name: Install backend dependencies
+        if: steps.refresh.outputs.changed == 'true'
+        run: make install WORKSPACES=backend
+
+      # A failure still opens the pull request, which says so: a scenario that
+      # left its window needs a person, not a silent red run.
+      - name: Run the backend and version tests
+        id: tests
+        if: steps.refresh.outputs.changed == 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          bash scripts/game-platform-versions.test.sh
+          cd backend
+          npx vitest run
+
+      - name: Upload the report and the patch
+        # v4.6.2
+        uses: >-
+          actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: platform-refresh
+          path: ${{ runner.temp }}/platform-refresh
+          retention-days: 7
+
+  # Holds the write token, so it runs no repository code: it applies the patch
+  # and calls gh.
+  publish:
+    needs: refresh
+    if: >-
+      needs.refresh.outputs.changed == 'true' ||
+      needs.refresh.outputs.review == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Harden runner
+        # v2.21.0
+        uses: >-
+          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        # v6.0.2
+        uses: >-
+          actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - name: Download the report and the patch
+        # v4.3.0
+        uses: >-
+          actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: platform-refresh
+          path: ${{ runner.temp }}/platform-refresh
+
+      - name: Open or update the pull request
+        if: needs.refresh.outputs.changed == 'true'
+        env:
+          BRANCH: bot/platform-version-refresh
+          OUT: ${{ runner.temp }}/platform-refresh
+          BOT_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          TESTS: ${{ needs.refresh.outputs.tests }}
+          TITLE: "chore(platform): refresh supported versions"
+        run: |
+          set -euo pipefail
+          {
+            cat "$OUT/report.md"
+            echo
+            echo "Backend and version tests: **${TESTS}**."
+            echo
+            echo "CI does not start by itself on this pull request. Close and"
+            echo "reopen it to start CI, then review and merge."
+          } > "$OUT/body.md"
+
+          pr="$(gh pr list --head "$BRANCH" --base main --state open \
+            --json number --jq '.[0].number // empty')"
+          if [ -n "$pr" ]; then
+            # Never overwrite what a person pushed to the bot branch.
+            git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+            authors="$(git log --no-merges --format=%ae \
+              "origin/main..origin/$BRANCH")"
+            if grep -qvxF "$BOT_EMAIL" <<< "${authors:-$BOT_EMAIL}"; then
+              msg="Pull request #${pr} has commits from a person; not updated."
+              echo "::warning::${msg}"
+              echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "$BOT_EMAIL"
+          git switch -c "$BRANCH"
+          git apply --index "$OUT/changes.patch"
+          git commit -m "$TITLE"
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --body-file "$OUT/body.md"
+          else
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" \
+              --body-file "$OUT/body.md"
+          fi
+
+      # Closing the issue means "read": it opens again only when the list
+      # changes.
+      - name: Open or update the review issue
+        if: needs.refresh.outputs.changed != 'true'
+        env:
+          OUT: ${{ runner.temp }}/platform-refresh
+          TITLE: "Platform versions: a person has to check"
+        run: |
+          set -euo pipefail
+          issue="$(gh issue list --app github-actions --state all \
+            --limit 200 --json number,title,state,body \
+            | jq -c --arg title "$TITLE" \
+              'map(select(.title == $title)) | first // empty')"
+          if [ -z "$issue" ]; then
+            gh issue create --title "$TITLE" --body-file "$OUT/report.md"
+            exit 0
+          fi
+          number="$(jq -r .number <<< "$issue")"
+          body="$(jq -r .body <<< "$issue" | tr -d '\r')"
+          if [ "$body" = "$(cat "$OUT/report.md")" ]; then
+            echo "Issue #${number} is up to date."
+            exit 0
+          fi
+          gh issue edit "$number" --body-file "$OUT/report.md"
+          if [ "$(jq -r .state <<< "$issue")" = "CLOSED" ]; then
+            gh issue reopen "$number"
+          fi
+
+      - name: Fail when the tests failed
+        if: needs.refresh.outputs.tests == 'failure'
+        run: |
+          echo "::error::The refreshed versions fail the tests."
+          exit 1

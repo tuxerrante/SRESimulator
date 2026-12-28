@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PLATFORM_VERSION_CHECK,
   PLATFORM_VERSION_WINDOWS,
+  formatVersionRange,
   isRangeWithin,
   isVersionInRange,
   kubernetesMinorOf,
@@ -69,7 +70,7 @@ describe("platform version windows", () => {
     expect(isRangeWithin({ min: "4.23", max: "5.0" }, hcp)).toBe(false);
     expect(
       getVersionRangeViolation({ version: "4.23.0", upgradeHistory: [] }, hcp),
-    ).toBe("clusterContext.version 4.23.0 is outside 4.20, 4.21, 4.22 or 5.0");
+    ).toBe(`clusterContext.version 4.23.0 is outside ${formatVersionRange(hcp)}`);
   });
 
   it.each(PLATFORM_IDS)("%s window maps every minor to a Kubernetes minor", (platform) => {
