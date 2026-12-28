@@ -61,19 +61,15 @@ function parseLifecycle(text, platform) {
 
 /** Released patches of `minor` in its stable channel, oldest first. */
 function parseChannel(text, minor) {
-  const [head, list] = text.split(/^versions:\s*$/m);
-  if (list === undefined || !head.split("\n").includes(`name: stable-${minor}`)) {
+  const [head, list = ""] = text.split(/^versions:\s*$/m);
+  const lines = list.split("\n").map((line) => line.replace(/#.*/, "").trim()).filter(Boolean);
+  const known = lines.every((line) => /^- \d+\.\d+\.\d+([-+]\S+)?$/.test(line));
+  if (!known || !head.split("\n").includes(`name: stable-${minor}`)) {
     throw new Error(`stable-${minor}: unexpected file`);
   }
-  const patches = new Set();
-  for (const line of list.split("\n")) {
-    if (/^\s*(#.*)?$/.test(line)) continue;
-    const match = /^\s*- (\d+\.\d+\.\d+)([-+]\S+)?\s*(#.*)?$/.exec(line);
-    if (!match) throw new Error(`stable-${minor}: unexpected line ${line}`);
-    if (!match[2] && minorOf(match[1]) === minor) patches.add(match[1]);
-  }
-  if (patches.size === 0) throw new Error(`stable-${minor}: no ${minor} patch`);
-  return [...patches].sort(compareVersions);
+  const patches = lines.map((line) => line.slice(2)).filter((v) => minorOf(v) === minor && !/[-+]/.test(v));
+  if (patches.length === 0) throw new Error(`stable-${minor}: no ${minor} patch`);
+  return [...new Set(patches)].sort(compareVersions);
 }
 
 /** Computes the new file contents and the report; writes nothing. */

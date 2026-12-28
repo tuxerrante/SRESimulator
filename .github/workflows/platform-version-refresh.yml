@@ -48,8 +48,9 @@ jobs:
           TITLE: "chore(platform): refresh OpenShift patch versions"
         run: |
           if git diff --quiet; then exit 0; fi
-          pr="$(gh pr list --head "$BRANCH" --state open \
-            --json url --jq '.[0].url // empty')"
+          # A fork can use the same branch name: it must not stop the bot.
+          pr="$(gh pr list --head "$BRANCH" --json url,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not))[0].url // empty')"
           if [ -n "$pr" ]; then
             echo "::notice::Merge or close ${pr} to get a fresh one."
             exit 0
