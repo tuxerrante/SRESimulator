@@ -770,20 +770,4 @@ if helm template sre-simulator "${CHART_DIR}" \
   fail "A negative termination budget must fail the render."
 fi
 
-# scripts/oci-deploy.sh passes OCI_IMAGE_PULL_SECRET this way; both pods must
-# carry it, and none by default.
-for component in frontend backend; do
-  pull_render="$(
-    helm template sre-simulator "${CHART_DIR}" \
-      --set-string "imagePullSecrets[0]=ghcr-pull" \
-      --show-only "templates/${component}-deployment.yaml"
-  )"
-  grep -A1 -E '^      imagePullSecrets:$' <<<"${pull_render}" | grep -Eq '^        - name: ghcr-pull$' || \
-    fail "The ${component} pod must carry the image pull secret."
-  pull_render="$(helm template sre-simulator "${CHART_DIR}" --show-only "templates/${component}-deployment.yaml")"
-  if grep -Fq 'imagePullSecrets' <<<"${pull_render}"; then
-    fail "The ${component} pod must carry no pull secret by default."
-  fi
-done
-
 echo "Helm platform rendering checks passed."

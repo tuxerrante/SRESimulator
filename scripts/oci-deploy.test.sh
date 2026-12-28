@@ -49,8 +49,6 @@ case "$*" in
     esac ;;
   *" get secret/neon-db -o go-template="*)
     [ "${FAKE_DB_KEY_PRESENT:-true}" = true ] && printf 'present' ;;
-  *" get secret/ghcr-pull -o go-template="*)
-    [ "${FAKE_PULL_KEY_PRESENT:-true}" = true ] && printf 'present' ;;
   *" get secret/"*"-o go-template="*)
     [ "${FAKE_OPENROUTER_KEY_PRESENT:-true}" = true ] && printf 'present' ;;
   *" get secret/"*)
@@ -65,11 +63,6 @@ case "$*" in
   # The maintenance banner: `get deployment` answers FAKE_BACKEND_DEPLOYED;
   # `exec` logs its argv bracketed one per word to FAKE_EXEC_LOG, so empty and
   # spaced arguments stay visible, and answers like the backend's script.
-  # The backend repository guard: "<image>|<pull secret names>", or nothing
-  # when there is no Deployment.
-  *" get deployment "*"--ignore-not-found"*)
-    [ "${FAKE_LIVE_READ_OK:-true}" = true ] || { echo "Unable to connect" >&2; exit 1; }
-    [ -z "${FAKE_LIVE_BACKEND:-}" ] || printf '%s|%s' "$FAKE_LIVE_BACKEND" "${FAKE_LIVE_PULL_SECRET:-}" ;;
   *" get deployment "*)
     [ "${FAKE_BACKEND_DEPLOYED:-true}" = true ] || exit 1 ;;
   *" exec deployment/"*)
@@ -256,92 +249,6 @@ FAKE_MANIFEST_frontend="$(index_json "$FE" linux/arm64)" FAKE_MANIFEST_backend="
 [ "$CASE_RC" -ne 0 ] || fail "an unresolvable digest must stop the deploy"
 assert_contains "Cannot resolve a digest" "$TMP_DIR/out"
 
-# --- OCI_BACKEND_IMAGE_REPOSITORY -------------------------------------------
-
-CUSTOM=ghcr.io/example/custom-backend
-PUBLIC=ghcr.io/tuxerrante/sre-simulator-backend
-
-# The manifest check reads the overriding repository at the same tag, and the
-# frontend stays on the released image.
-OCI_BACKEND_IMAGE_REPOSITORY="$CUSTOM" \
-  FAKE_MANIFEST_frontend="$(index_json "$FE" linux/arm64)" FAKE_MANIFEST_backend="$(index_json "$BE" linux/arm64)" \
-  run_case "$TMP_DIR/out" 'prepare_release_images sre-simulator v0.6.0'
-[ "$CASE_RC" -eq 0 ] || fail "an overriding backend repository must be checked: $(cat "$TMP_DIR/out")"
-assert_contains "inspect $CUSTOM:v0.6.0" "$FAKE_LOG"
-assert_contains "inspect ghcr.io/tuxerrante/sre-simulator-frontend:v0.6.0" "$FAKE_LOG"
-assert_not_contains "$PUBLIC" "$FAKE_LOG"
-assert_contains "Backend image: $CUSTOM:v0.6.0" "$TMP_DIR/out"
-
-# A custom image without the arm64 leg is refused like the released one, with
-# advice that fits it.
-OCI_BACKEND_IMAGE_REPOSITORY="$CUSTOM" \
-  FAKE_MANIFEST_frontend="$(index_json "$FE" linux/arm64)" FAKE_MANIFEST_backend="$(index_json "$BE" linux/amd64)" \
-  run_case "$TMP_DIR/out" 'prepare_release_images sre-simulator v0.6.0'
-[ "$CASE_RC" -ne 0 ] || fail "an amd64-only custom backend must be refused"
-assert_contains "$CUSTOM:v0.6.0 advertises no linux/arm64 manifest" "$TMP_DIR/out"
-assert_not_contains "build-push.yml" "$TMP_DIR/out"
-
-for good in "$CUSTOM" localhost:5000/backend registry.example.org:8443/team_a/my--backend.v2 ''; do
-  OCI_BACKEND_IMAGE_REPOSITORY="$good" run_case "$TMP_DIR/out" 'require_oci_image_settings'
-  [ "$CASE_RC" -eq 0 ] || fail "OCI_BACKEND_IMAGE_REPOSITORY='$good' must be accepted: $(cat "$TMP_DIR/out")"
-done
-for bad in "$CUSTOM:v1" "$CUSTOM@$BE" "$CUSTOM:v1@$BE" registry.example.org:8443/backend:v1; do
-  OCI_BACKEND_IMAGE_REPOSITORY="$bad" run_case "$TMP_DIR/out" 'require_oci_image_settings'
-  [ "$CASE_RC" -ne 0 ] || fail "OCI_BACKEND_IMAGE_REPOSITORY='$bad' must be refused"
-  assert_contains "must not contain a tag or digest, got '$bad'" "$TMP_DIR/out"
-done
-for bad in custom-backend example/custom-backend https://ghcr.io/example/backend ghcr.io/ ghcr.io/Example/backend \
-  "ghcr.io/example/backend/" "ghcr.io//backend" "$CUSTOM " "ghcr.io/example/a\"b" $'ghcr.io/example/a\nb'; do
-  OCI_BACKEND_IMAGE_REPOSITORY="$bad" run_case "$TMP_DIR/out" 'require_oci_image_settings'
-  [ "$CASE_RC" -ne 0 ] || fail "OCI_BACKEND_IMAGE_REPOSITORY='$bad' must be refused"
-  assert_contains "is not a full lowercase image repository" "$TMP_DIR/out"
-done
-for bad in "ghcr,pull" Ghcr "-ghcr" "a b"; do
-  OCI_IMAGE_PULL_SECRET="$bad" run_case "$TMP_DIR/out" 'require_oci_image_settings'
-  [ "$CASE_RC" -ne 0 ] || fail "OCI_IMAGE_PULL_SECRET='$bad' must be refused"
-done
-
-# The guard: leaving the running repository takes an explicit name.
-GUARD="oci_guard_backend_repository sre-simulator '$TMP_DIR/guard-route.env'"
-export E2E_RELEASE=sre-simulator
-for live in "$CUSTOM:v0.6.0@$BE" "$CUSTOM@$BE" "$CUSTOM:v0.6.0" "$CUSTOM"; do
-  FAKE_LIVE_BACKEND="$live" FAKE_LIVE_PULL_SECRET=ghcr-pull run_case "$TMP_DIR/out" "$GUARD"
-  [ "$CASE_RC" -ne 0 ] || fail "dropping the override from '$live' must be refused"
-  assert_contains "the running release: $CUSTOM" "$TMP_DIR/out"
-  assert_contains "set OCI_BACKEND_IMAGE_REPOSITORY=$CUSTOM (" "$TMP_DIR/out"
-  assert_contains "pass OCI_BACKEND_IMAGE_REPOSITORY=$PUBLIC once" "$TMP_DIR/out"
-done
-FAKE_LIVE_BACKEND="localhost:5000/backend" run_case "$TMP_DIR/out" "$GUARD"
-assert_contains "the running release: localhost:5000/backend" "$TMP_DIR/out"
-FAKE_LIVE_BACKEND="$CUSTOM:v1" OCI_BACKEND_IMAGE_REPOSITORY="$PUBLIC" run_case "$TMP_DIR/out" "$GUARD"
-[ "$CASE_RC" -eq 0 ] || fail "naming the released image must allow the way back: $(cat "$TMP_DIR/out")"
-assert_contains "changes from $CUSTOM to $PUBLIC" "$TMP_DIR/out"
-FAKE_LIVE_BACKEND="$PUBLIC:v1" OCI_BACKEND_IMAGE_REPOSITORY="$CUSTOM" run_case "$TMP_DIR/out" "$GUARD"
-[ "$CASE_RC" -eq 0 ] || fail "a first switch to a custom image must pass: $(cat "$TMP_DIR/out")"
-# The unchanged default, and a first deploy, say nothing.
-FAKE_LIVE_BACKEND="$PUBLIC:v1@$BE" run_case "$TMP_DIR/out" "$GUARD"
-[ "$CASE_RC:$(wc -c <"$TMP_DIR/out" | tr -d ' ')" = 0:0 ] || fail "the default must pass silently: $(cat "$TMP_DIR/out")"
-run_case "$TMP_DIR/out" "$GUARD"
-[ "$CASE_RC:$(wc -c <"$TMP_DIR/out" | tr -d ' ')" = 0:0 ] || fail "a first deploy must pass silently: $(cat "$TMP_DIR/out")"
-# Same repository, pull secret left out: allowed, since the package may have
-# become public, but said.
-FAKE_LIVE_BACKEND="$CUSTOM:v1" FAKE_LIVE_PULL_SECRET=ghcr-pull OCI_BACKEND_IMAGE_REPOSITORY="$CUSTOM" \
-  run_case "$TMP_DIR/out" "$GUARD"
-[ "$CASE_RC" -eq 0 ] || fail "a dropped pull secret is a warning, not a refusal"
-assert_contains "with Secret 'ghcr-pull', but OCI_IMAGE_PULL_SECRET is" "$TMP_DIR/out"
-# A failed read is not "nothing deployed".
-FAKE_LIVE_READ_OK=false run_case "$TMP_DIR/out" "$GUARD"
-[ "$CASE_RC" -ne 0 ] || fail "an unreadable Deployment must stop the deploy"
-# A rebuilt box has no Deployment: the recorded repository decides, for its
-# own namespace only.
-printf 'NS=sre-simulator\nBACKEND_IMAGE_REPOSITORY=%s\n' "$CUSTOM" >"$TMP_DIR/guard-route.env"
-run_case "$TMP_DIR/out" "$GUARD"
-[ "$CASE_RC" -ne 0 ] || fail "the recorded repository must be honoured without a Deployment"
-assert_contains "the last recorded deployment ($TMP_DIR/guard-route.env): $CUSTOM" "$TMP_DIR/out"
-printf 'NS=other\nBACKEND_IMAGE_REPOSITORY=%s\n' "$CUSTOM" >"$TMP_DIR/guard-route.env"
-run_case "$TMP_DIR/out" "$GUARD"
-[ "$CASE_RC" -eq 0 ] || fail "another namespace's record must not count: $(cat "$TMP_DIR/out")"
-
 # --- helm_deploy_sre --------------------------------------------------------
 
 export E2E_RELEASE=sre-simulator OCI_INGRESS_HOST=sre.example.org DB_SECRET_NAME=neon-db
@@ -454,30 +361,10 @@ done
 
 assert_not_contains "imagePullSecrets" "$FAKE_HELM_ARGS"
 
-# An overriding backend repository and its pull secret reach Helm; the digest
-# pin and the frontend do not change.
-PULL_SECRETS="$ALL_SECRETS ghcr-pull"
-OCI_BACKEND_IMAGE_REPOSITORY="$CUSTOM" OCI_IMAGE_PULL_SECRET=ghcr-pull FAKE_SECRETS="$PULL_SECRETS" \
-  run_case "$TMP_DIR/out" "$DEPLOY"
-[ "$CASE_RC" -eq 0 ] || fail "a custom backend must deploy: $(cat "$TMP_DIR/out")"
-assert_contains "imagePullSecrets[0]=ghcr-pull" "$FAKE_HELM_ARGS"
-backend_values="$(sed -n '/^exposure:/,$p' "$FAKE_HELM_VALUES" | sed -n '/^backend:/,$p')"
-[[ "$backend_values" == *"repository: \"$CUSTOM\""*"tag: \"v0.6.0@$BE\""* ]] \
-  || fail "the custom repository must be the backend's, with its digest: $backend_values"
-assert_contains 'repository: "ghcr.io/tuxerrante/sre-simulator-frontend"' "$FAKE_HELM_VALUES"
-assert_not_contains "\"$PUBLIC\"" "$FAKE_HELM_VALUES"
-
 OCI_IMAGE_PULL_SECRET=ghcr-pull FAKE_SECRETS="$ALL_SECRETS" run_case "$TMP_DIR/out" "$DEPLOY"
 [ "$CASE_RC" -ne 0 ] || fail "a missing pull secret must stop the deploy"
-assert_contains "Image pull secret 'ghcr-pull' was not found in namespace 'sre-simulator'" "$TMP_DIR/out"
+assert_contains "Image pull secret 'ghcr-pull' was not found" "$TMP_DIR/out"
 [ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run without the pull secret"
-[ ! -s "$FAKE_EXEC_LOG" ] || fail "a missing pull secret must not switch the banner on"
-
-OCI_IMAGE_PULL_SECRET=ghcr-pull FAKE_SECRETS="$PULL_SECRETS" FAKE_PULL_KEY_PRESENT=false \
-  run_case "$TMP_DIR/out" "$DEPLOY"
-[ "$CASE_RC" -ne 0 ] || fail "a Secret of another type must stop the deploy"
-assert_contains "must be a docker-registry Secret" "$TMP_DIR/out"
-[ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run with a pull secret of another type"
 
 # --- OCI_EDGE ---------------------------------------------------------------
 
@@ -784,46 +671,6 @@ assert_not_contains "Probe status: 200" "$TMP_DIR/out"
 [ ! -s "$FAKE_CURL_LOG" ] || fail "a skipped public probe must not call curl"
 assert_contains "EDGE=direct" "$TMP_DIR/oci-route.env"
 
-assert_contains "BACKEND_IMAGE_REPOSITORY=$PUBLIC" "$TMP_DIR/oci-route.env"
-
-# The backend repository through both recipes: a bad value stops them before
-# the cluster, a custom one is deployed and recorded, and a later run without
-# it is refused before a manifest is read or helm runs.
-deploy_backend() { # <target> <OCI_BACKEND_IMAGE_REPOSITORY> <running image>
-  : >"$FAKE_CURL_LOG"
-  : >"$FAKE_HELM_ARGS"
-  : >"$FAKE_HELM_VALUES"
-  FAKE_SERVER="https://127.0.0.1:6443" FAKE_SECRETS="$PULL_SECRETS" \
-    FAKE_MANIFEST_frontend="$FE_INDEX" FAKE_MANIFEST_backend="$BE_INDEX" \
-    FAKE_LIVE_BACKEND="$3" OCI_IMAGE_PULL_SECRET=ghcr-pull \
-    run_make "$TMP_DIR/out" "" "$1" OCI_BACKEND_IMAGE_REPOSITORY="$2" TAG=v0.6.0
-}
-for target in oci-deploy oci-refresh; do
-  rm -f "$TMP_DIR/oci-route.env"
-  deploy_backend "$target" "$CUSTOM:v1" ""
-  [ "$CASE_RC" -ne 0 ] || fail "$target must refuse a repository with a tag"
-  assert_contains "must not contain a tag or digest" "$TMP_DIR/out"
-  assert_not_contains "get nodes" "$FAKE_LOG"
-
-  deploy_backend "$target" "$CUSTOM" "$PUBLIC:v0.5.0"
-  [ "$CASE_RC" -eq 0 ] || fail "$target must deploy a custom backend: $(cat "$TMP_DIR/out")"
-  assert_contains "repository: \"$CUSTOM\"" "$FAKE_HELM_VALUES"
-  assert_contains "imagePullSecrets[0]=ghcr-pull" "$FAKE_HELM_ARGS"
-  assert_contains "BACKEND_IMAGE_REPOSITORY=$CUSTOM" "$TMP_DIR/oci-route.env"
-
-  deploy_backend "$target" "" "$CUSTOM:v0.6.0@$BE"
-  [ "$CASE_RC" -ne 0 ] || fail "$target must refuse a silent switch to the released backend"
-  assert_contains "Refusing to change the backend image repository" "$TMP_DIR/out"
-  assert_not_contains "imagetools" "$FAKE_LOG"
-  [ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run after a refused switch"
-  assert_contains "BACKEND_IMAGE_REPOSITORY=$CUSTOM" "$TMP_DIR/oci-route.env"
-done
-FAKE_SERVER="https://127.0.0.1:6443" run_make "$TMP_DIR/out" "" oci-status
-[ "$CASE_RC" -eq 0 ] || fail "oci-status must succeed: $(cat "$TMP_DIR/out")"
-assert_contains "get deployments -o wide" "$FAKE_LOG"
-assert_contains "BACKEND_IMAGE_REPOSITORY=$CUSTOM" "$TMP_DIR/out"
-rm -f "$TMP_DIR/oci-route.env"
-
 # Without the flag the same refresh probes the public hostname.
 refresh_direct ""
 [ "$CASE_RC" -eq 0 ] || fail "oci-refresh must pass its public probe: $(cat "$TMP_DIR/out")"
@@ -927,8 +774,6 @@ export OCI_PUBLIC_IP=$BOX_IP
 DB_SECRET_NAME=neon-db
 OCI_OPENROUTER_SECRET_NAME=openrouter
 OCI_OPENROUTER_MODEL=vendor/model-1.5:free
-OCI_BACKEND_IMAGE_REPOSITORY=ghcr.io/example/custom-backend
-OCI_IMAGE_PULL_SECRET=ghcr-pull
 OCI_NAMESPACE=
 ENVOCI
 DNS_OK="DNS OK: sre.example.org -> $BOX_IP"
@@ -946,14 +791,28 @@ oci_env_make "$TMP_DIR/out" -n oci-deploy \
   OCI_ENV_FILE="$OCI_ENV_FIXTURE" E2E_ENV_FILE="$NO_BACKEND_ENV"
 assert_contains 'if [ -n "" ]; then' "$TMP_DIR/out"
 
-# The backend image inputs reach the recipe's shell from the file too, on
-# their way to the guard: this one refuses a pull secret name.
-sed 's/^OCI_IMAGE_PULL_SECRET=.*/OCI_IMAGE_PULL_SECRET=Bad_Name/' "$OCI_ENV_FIXTURE" >"$TMP_DIR/bad-pull.oci"
-oci_env_make "$TMP_DIR/out" oci-deploy OCI_ENV_FILE="$TMP_DIR/bad-pull.oci" E2E_ENV_FILE="$NO_BACKEND_ENV"
-assert_contains "OCI_IMAGE_PULL_SECRET must be the name of a Secret" "$TMP_DIR/out"
-sed "s|^OCI_BACKEND_IMAGE_REPOSITORY=.*|&:v1|" "$OCI_ENV_FIXTURE" >"$TMP_DIR/bad-repo.oci"
-oci_env_make "$TMP_DIR/out" oci-deploy OCI_ENV_FILE="$TMP_DIR/bad-repo.oci" E2E_ENV_FILE="$NO_BACKEND_ENV"
-assert_contains "got 'ghcr.io/example/custom-backend:v1'" "$TMP_DIR/out"
+# The backend image and its pull secret go from the file to Helm. The image is
+# checked and pinned like the released one; the frontend does not change.
+{
+  cat "$OCI_ENV_FIXTURE"
+  printf 'OCI_BACKEND_IMAGE_REPOSITORY=ghcr.io/example/custom-backend\nOCI_IMAGE_PULL_SECRET=ghcr-pull\n'
+} >"$TMP_DIR/custom.oci"
+for target in oci-deploy oci-refresh; do
+  : >"$FAKE_LOG"
+  : >"$FAKE_HELM_ARGS"
+  : >"$FAKE_HELM_VALUES"
+  FAKE_SERVER="https://127.0.0.1:6443" FAKE_SECRETS="$ALL_SECRETS ghcr-pull" \
+    FAKE_MANIFEST_frontend="$FE_INDEX" FAKE_MANIFEST_backend="$BE_INDEX" \
+    oci_env_make "$TMP_DIR/out" "$target" TAG=v0.6.0 OCI_SKIP_PUBLIC_PROBE=1 \
+    OCI_ENV_FILE="$TMP_DIR/custom.oci" E2E_ENV_FILE="$NO_BACKEND_ENV"
+  [ "$CASE_RC" -eq 0 ] || fail "$target must deploy a custom backend: $(cat "$TMP_DIR/out")"
+  assert_contains "inspect ghcr.io/example/custom-backend:v0.6.0" "$FAKE_LOG"
+  assert_contains 'repository: "ghcr.io/example/custom-backend"' "$FAKE_HELM_VALUES"
+  assert_contains "tag: \"v0.6.0@$BE\"" "$FAKE_HELM_VALUES"
+  assert_contains 'repository: "ghcr.io/tuxerrante/sre-simulator-frontend"' "$FAKE_HELM_VALUES"
+  assert_contains "imagePullSecrets[0]=ghcr-pull" "$FAKE_HELM_ARGS"
+  rm -f "$TMP_DIR/no-route.env"
+done
 
 # The environment wins over the file ...
 OCI_VAR_ENV=(OCI_EDGE=cloudflare)

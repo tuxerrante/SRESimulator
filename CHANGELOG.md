@@ -9,12 +9,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added (Unreleased)
 
-- `make oci-deploy` and `oci-refresh` can take the backend image from another,
-  possibly private, repository: `OCI_BACKEND_IMAGE_REPOSITORY` names it and
-  `OCI_IMAGE_PULL_SECRET` the Secret that pulls it. The arm64 and digest
-  checks run against that repository. A later deploy without the variable is
-  refused instead of going back to the released image. `make oci-status` lists
-  the running images.
+- `make oci-deploy` and `oci-refresh` can use another backend image
+  (`OCI_BACKEND_IMAGE_REPOSITORY`) and a pull secret for a private one
+  (`OCI_IMAGE_PULL_SECRET`).
 
 ## [0.10.0] - 2026-12-22
 
