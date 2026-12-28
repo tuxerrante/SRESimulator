@@ -1675,15 +1675,13 @@ jobs:
           # Traefik binds these on the host. Now and then it crash-loops with
           # "listen tcp :443: bind: address already in use", and this names
           # the holder. Every TCP state, not only LISTEN: any bound socket
-          # can refuse the bind.
+          # can refuse the bind. The log is public: names, PIDs and cgroups
+          # only, never command lines or environments.
           echo "--- who holds the Traefik host ports ---"
           ports='sport = :80 or sport = :443 or sport = :8080 or sport = :9100'
           sudo ss -tanpe --cgroup "( ${ports} )" || true
           echo "--- bound but not listening ---"
           sudo ss -tnpe --cgroup --bound-inactive "( ${ports} )" || true
-          echo "--- processes ---"
-          ps -eo pid,ppid,lstart,user,args --sort=start_time | cut -c1-200 \
-            || true
           echo "--- probe namespace ---"
           kubectl -n shape-probe get all -o wide || true
           echo "--- installed manifest ---"
