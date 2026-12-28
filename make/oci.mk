@@ -84,6 +84,11 @@ OCI_SKIP_PUBLIC_PROBE ?=
 OCI_IMAGE_TAG ?= latest
 OCI_IMAGE_REGISTRY ?= ghcr.io
 OCI_IMAGE_OWNER ?= tuxerrante
+# Backend image from another repository (full name, no tag; TAG applies to both
+# images), and the docker-registry Secret in OCI_NAMESPACE that pulls it when it
+# is private. Empty means the released image and no pull secret.
+OCI_BACKEND_IMAGE_REPOSITORY ?=
+OCI_IMAGE_PULL_SECRET ?=
 OCI_REQUIRED_PLATFORM ?= linux/arm64
 OCI_OPENROUTER_SECRET_NAME ?=
 OCI_OPENROUTER_SECRET_KEY ?= api-key
@@ -140,7 +145,8 @@ export OCI_EDGE OCI_INGRESS_HOST OCI_PUBLIC_IP OCI_SKIP_PUBLIC_PROBE OCI_SECRETS
 export OCI_MAINTENANCE_BANNER OCI_MAINTENANCE_MINUTES OCI_MAINTENANCE_MESSAGE OCI_MAINTENANCE_LEAD_SECONDS
 export OCI_BACKUP_R2_ACCOUNT_ID OCI_BACKUP_R2_BUCKET OCI_BACKUP_R2_ENDPOINT OCI_BACKUP_AGE_RECIPIENT \
   OCI_BACKUP_OP_AGE_KEY OCI_BACKUP_OP_R2_READ_ITEM
-export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQUIRED_PLATFORM OCI_KUBE_API_SERVER OCI_KUBE_CONTEXT
+export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_BACKEND_IMAGE_REPOSITORY OCI_IMAGE_PULL_SECRET \
+  OCI_REQUIRED_PLATFORM OCI_KUBE_API_SERVER OCI_KUBE_CONTEXT
 export OCI_GRAFANA_PROM_URL OCI_GRAFANA_PROM_USER OCI_GRAFANA_LOKI_URL OCI_GRAFANA_LOKI_USER
 export OCI_USAGE_GITHUB_USER
 export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_SECRET_KEY OCI_OPENROUTER_MODEL OCI_AUTH_SECRET_NAME OCI_OPENROUTER_MODEL_CHAT OCI_OPENROUTER_MODEL_COMMAND OCI_OPENROUTER_MODEL_SCENARIO OCI_OPENROUTER_MODEL_PROBE
@@ -157,7 +163,7 @@ export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_SECRET_KEY OCI_OPENROUTER_MODEL
 oci-secrets: ## Create the Secrets oci-deploy needs, prompting for values (OCI_SECRETS_REPLACE=<name> replaces one)
 	@bash scripts/oci-secrets.sh
 
-oci-deploy: ## Deploy released GHCR images to the OCI k3s box and print the public URL
+oci-deploy: ## Deploy released GHCR images to the OCI k3s box and print the public URL (OCI_BACKEND_IMAGE_REPOSITORY= for another backend image)
 	@set -eo pipefail; \
 	if [ -n "$(OCI_MISSING_VARS)" ]; then \
 		echo "Missing required env vars: $(OCI_MISSING_VARS)"; \
@@ -166,18 +172,19 @@ oci-deploy: ## Deploy released GHCR images to the OCI k3s box and print the publ
 	fi; \
 	export CLUSTER_FLAVOR=oci; \
 	. scripts/select-deploy.sh; \
-	require_oci_edge; require_oci_skip_public_probe; require_oci_maintenance_settings; \
+	require_oci_edge; require_oci_image_settings; require_oci_skip_public_probe; require_oci_maintenance_settings; \
 	NS="$(OCI_NAMESPACE)"; \
 	TAG="$${TAG:-$(OCI_IMAGE_TAG)}"; \
 	PROBE_TOKEN="$$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"; \
 	echo "Using namespace: $$NS"; \
 	cluster_login; \
 	print_cluster_login_summary; \
+	oci_guard_backend_repository "$$NS" "$(OCI_METADATA_FILE)"; \
 	prepare_release_images "$$NS" "$$TAG"; \
 	helm_deploy_sre "$$NS" "$$TAG" "$$PROBE_TOKEN"; \
 	wait_for_rollout "$$NS"; \
 	mkdir -p "$$(dirname "$(OCI_METADATA_FILE)")"; \
-	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nEDGE=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$$OCI_EDGE" "oci" > "$(OCI_METADATA_FILE)"; \
+	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nEDGE=%s\nBACKEND_IMAGE_REPOSITORY=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$$OCI_EDGE" "$$(oci_image_repository backend)" "oci" > "$(OCI_METADATA_FILE)"; \
 	oci_public_probe "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
 	oci_maintenance_end "$$NS"; \
 	echo "OCI deployment is ready."; \
@@ -201,16 +208,17 @@ oci-refresh: ## Redeploy the OCI namespace at TAG=... (defaults to the recorded 
 		RECORDED_EDGE="$$(sed -n 's/^EDGE=//p' "$(OCI_METADATA_FILE)")"; \
 	fi; \
 	$(if $(strip $(OCI_EDGE)),,OCI_EDGE="$${RECORDED_EDGE:-cloudflare}";) \
-	require_oci_edge; require_oci_skip_public_probe; require_oci_maintenance_settings; \
+	require_oci_edge; require_oci_image_settings; require_oci_skip_public_probe; require_oci_maintenance_settings; \
 	TAG="$${TAG:-$${RECORDED_TAG:-$(OCI_IMAGE_TAG)}}"; \
 	PROBE_TOKEN="$$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"; \
 	echo "Refreshing namespace $$NS at tag $$TAG (edge $$OCI_EDGE)"; \
 	cluster_login; \
+	oci_guard_backend_repository "$$NS" "$(OCI_METADATA_FILE)"; \
 	prepare_release_images "$$NS" "$$TAG"; \
 	helm_deploy_sre "$$NS" "$$TAG" "$$PROBE_TOKEN"; \
 	wait_for_rollout "$$NS"; \
 	mkdir -p "$$(dirname "$(OCI_METADATA_FILE)")"; \
-	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nEDGE=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$$OCI_EDGE" "oci" > "$(OCI_METADATA_FILE)"; \
+	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nEDGE=%s\nBACKEND_IMAGE_REPOSITORY=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$$OCI_EDGE" "$$(oci_image_repository backend)" "oci" > "$(OCI_METADATA_FILE)"; \
 	oci_public_probe "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
 	oci_maintenance_end "$$NS"; \
 	echo "OCI deployment refreshed."; \
@@ -280,7 +288,7 @@ oci-dns-check: ## Direct edge only: check that OCI_INGRESS_HOST's A record is th
 	require_oci_edge; \
 	oci_dns_check
 
-oci-status: ## Show OCI namespace status (pods, ingress, Traefik middlewares)
+oci-status: ## Show OCI namespace status (pods, images, ingress, Traefik middlewares)
 	@set -e; \
 	export CLUSTER_FLAVOR=oci; \
 	. scripts/select-deploy.sh; \
@@ -295,6 +303,9 @@ oci-status: ## Show OCI namespace status (pods, ingress, Traefik middlewares)
 	echo ""; \
 	echo "Pods:"; \
 	"$$KUBE_CLI" -n "$$NS" get pods -o wide 2>/dev/null || echo "  (no pods)"; \
+	echo ""; \
+	echo "Deployments and images:"; \
+	"$$KUBE_CLI" -n "$$NS" get deployments -o wide 2>/dev/null || echo "  (no deployments)"; \
 	echo ""; \
 	echo "Ingress:"; \
 	"$$KUBE_CLI" -n "$$NS" get ingress 2>/dev/null || echo "  (no ingress)"; \

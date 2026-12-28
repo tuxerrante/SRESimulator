@@ -49,9 +49,42 @@ require_oci_edge() {
   esac
 }
 
+# Checked at the start of the deploy targets, before anything touches the
+# cluster. OCI_BACKEND_IMAGE_REPOSITORY replaces the backend's repository only;
+# the tag stays TAG and the digest is resolved from it, so neither may be in
+# the value. The registry host is required: without it a two-part name would
+# mean Docker Hub.
+require_oci_image_settings() {
+  local repo="${OCI_BACKEND_IMAGE_REPOSITORY:-}" secret="${OCI_IMAGE_PULL_SECRET:-}"
+  local host_re='^([a-z0-9-]+(\.[a-z0-9-]+)+|localhost)(:[0-9]+)?/'
+  local repo_re='^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)+$'
+  local name_re='^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$'
+
+  if [ -n "$repo" ]; then
+    if [[ "$repo" == *@* || "${repo##*/}" == *:* ]]; then
+      echo "OCI_BACKEND_IMAGE_REPOSITORY must not contain a tag or digest, got '${repo}'." >&2
+      echo "Pass the repository alone (ghcr.io/example/custom-backend); TAG selects the tag of both images." >&2
+      return 1
+    fi
+    if ! [[ "$repo" =~ $host_re && "$repo" =~ $repo_re ]]; then
+      echo "OCI_BACKEND_IMAGE_REPOSITORY is not a full lowercase image repository, got '${repo}'." >&2
+      echo "Expected <registry host>/<path>, for example ghcr.io/example/custom-backend." >&2
+      return 1
+    fi
+  fi
+  if [ -n "$secret" ] && ! [[ "$secret" =~ $name_re ]]; then
+    echo "OCI_IMAGE_PULL_SECRET must be the name of a Secret, got a value that is not a Kubernetes name." >&2
+    return 1
+  fi
+}
+
 # Usage: oci_image_repository <component>
 oci_image_repository() {
   local component=$1
+  if [ "$component" = backend ] && [ -n "${OCI_BACKEND_IMAGE_REPOSITORY:-}" ]; then
+    printf '%s\n' "$OCI_BACKEND_IMAGE_REPOSITORY"
+    return 0
+  fi
   printf '%s/%s/sre-simulator-%s\n' \
     "$OCI_IMAGE_REGISTRY" "$OCI_IMAGE_OWNER" "$component"
 }
@@ -109,6 +142,54 @@ print_cluster_login_summary() {
   echo "Nodes ready: $ready/$total"
 }
 
+# Usage: oci_guard_backend_repository <namespace> <metadata-file>
+# Refuses a deploy that would move the backend to the default repository only
+# because OCI_BACKEND_IMAGE_REPOSITORY was left out this time. The running
+# Deployment decides; without one (a rebuilt box) the repository the last
+# deploy recorded for this namespace does. A repository named explicitly is
+# always honoured, the default one included, which is the way back.
+oci_guard_backend_repository() {
+  local ns=$1 metadata=$2 deploy="${E2E_RELEASE}-backend"
+  local wanted live image pull_secret="" current="" source
+
+  wanted="$(oci_image_repository backend)"
+  # --ignore-not-found: no Deployment is an empty answer, so a nonzero status
+  # is a failed read, which must not pass for "nothing deployed".
+  if ! live=$(kubectl --context "$OCI_KUBE_CONTEXT" -n "$ns" get deployment "$deploy" --ignore-not-found \
+      -o 'jsonpath={.spec.template.spec.containers[?(@.name=="backend")].image}{"|"}{.spec.template.spec.imagePullSecrets[*].name}'); then
+    echo "Cannot read the running backend image from ${ns}/${deploy}." >&2
+    return 1
+  fi
+  image="${live%%|*}"
+  if [ -n "$image" ]; then
+    source="the running release"
+    pull_secret="${live#*|}"
+    current="${image%%@*}"
+    # A colon after the last slash is a tag; one before it is a registry port.
+    [[ "${current##*/}" != *:* ]] || current="${current%:*}"
+  elif [ -f "$metadata" ] && [ "$(sed -n 's/^NS=//p' "$metadata")" = "$ns" ]; then
+    source="the last recorded deployment (${metadata})"
+    current="$(sed -n 's/^BACKEND_IMAGE_REPOSITORY=//p' "$metadata")"
+  fi
+  [ -n "$current" ] || return 0
+
+  if [ "$current" != "$wanted" ]; then
+    if [ -z "${OCI_BACKEND_IMAGE_REPOSITORY:-}" ]; then
+      echo "Refusing to change the backend image repository without being asked." >&2
+      echo "  ${source}: ${current}" >&2
+      echo "  this deploy: ${wanted} (OCI_BACKEND_IMAGE_REPOSITORY is not set)" >&2
+      echo "To keep it, set OCI_BACKEND_IMAGE_REPOSITORY=${current} (and OCI_IMAGE_PULL_SECRET if it is private)," >&2
+      echo "in .env.oci so that later deploys have it too." >&2
+      echo "To switch on purpose, pass OCI_BACKEND_IMAGE_REPOSITORY=${wanted} once." >&2
+      return 1
+    fi
+    echo "Backend image repository changes from ${current} to ${wanted}."
+  elif [ -n "$pull_secret" ] && [ -z "${OCI_IMAGE_PULL_SECRET:-}" ]; then
+    echo "Warning: the running release pulls its images with Secret '${pull_secret}', but OCI_IMAGE_PULL_SECRET is" >&2
+    echo "not set, so this deploy drops it. A private image then fails with ImagePullBackOff." >&2
+  fi
+}
+
 # Usage: inspect_release_image <repository> <tag>
 # Prints the digest of the multi-arch index the tag points at, after checking
 # that the index carries OCI_REQUIRED_PLATFORM. One inspect yields both, so the
@@ -121,6 +202,10 @@ print_cluster_login_summary() {
 # visible, and name the workflow that publishes the arm64 leg.
 inspect_release_image() {
   local repo=$1 tag=$2 manifest media digest platforms
+  local fix="Publish a release so build-push.yml emits the arm64 leg, or pick a tag that already has one."
+  if [ "$repo" = "${OCI_BACKEND_IMAGE_REPOSITORY:-}" ]; then
+    fix="Publish that tag as a multi-arch index with a ${OCI_REQUIRED_PLATFORM} entry, or pick a tag that has one."
+  fi
 
   require_cli docker || return 1
   require_cli jq || return 1
@@ -128,7 +213,7 @@ inspect_release_image() {
   if ! manifest=$(docker buildx imagetools inspect "${repo}:${tag}" --format '{{json .Manifest}}' 2>/dev/null) \
       || [ -z "$manifest" ]; then
     echo "Cannot read the image manifest for ${repo}:${tag}." >&2
-    echo "Check the tag exists and that you are logged in to ${OCI_IMAGE_REGISTRY}." >&2
+    echo "Check the tag exists and that you are logged in to ${repo%%/*} on this machine." >&2
     return 1
   fi
 
@@ -138,7 +223,7 @@ inspect_release_image() {
     *image.index*|*manifest.list*) ;;
     *)
       echo "${repo}:${tag} is a single-platform image (${media:-unknown media type}), not a multi-arch index." >&2
-      echo "Publish a release so build-push.yml emits the arm64 leg, or pick a tag that already has one." >&2
+      echo "$fix" >&2
       return 1
       ;;
   esac
@@ -148,8 +233,7 @@ inspect_release_image() {
     echo "${repo}:${tag} advertises no ${OCI_REQUIRED_PLATFORM} manifest." >&2
     echo "Platforms present: $(printf '%s' "$platforms" | grep -v '^$' | tr '\n' ' ')" >&2
     echo "The OCI box is aarch64; an amd64-only image CrashLoopBackOffs with" >&2
-    echo "'exec format error'. Publish a release so build-push.yml emits the" >&2
-    echo "arm64 leg, or pick a tag that already has one." >&2
+    echo "'exec format error'. $fix" >&2
     return 1
   fi
 
@@ -177,6 +261,7 @@ prepare_release_images() {
   OCI_FRONTEND_DIGEST="$(inspect_release_image "$(oci_image_repository frontend)" "$tag")" || return 1
   OCI_BACKEND_DIGEST="$(inspect_release_image "$(oci_image_repository backend)" "$tag")" || return 1
   echo "Verified ${OCI_REQUIRED_PLATFORM} manifests for frontend and backend at tag $tag."
+  echo "Backend image: $(oci_image_repository backend):${tag}"
   echo "Pinned frontend@${OCI_FRONTEND_DIGEST} backend@${OCI_BACKEND_DIGEST}"
 }
 
@@ -229,6 +314,7 @@ helm_deploy_sre() {
     return 1
   fi
 
+  require_oci_image_settings || return 1
   require_oci_edge || return 1
   local edge_values=()
   if [ "$OCI_EDGE" = direct ]; then
@@ -334,6 +420,23 @@ helm_deploy_sre() {
     fi
   done
 
+  # A private image needs its docker-registry Secret in this namespace. A
+  # missing one is only a kubelet warning and then ImagePullBackOff, which helm
+  # --wait reports as a timeout. The chart gives it to both Deployments.
+  local pull_flags=()
+  if [ -n "${OCI_IMAGE_PULL_SECRET:-}" ]; then
+    if ! secret_exists_in_namespace "$ns" "$OCI_IMAGE_PULL_SECRET"; then
+      echo "Image pull secret '${OCI_IMAGE_PULL_SECRET}' was not found in namespace '${ns}'." >&2
+      echo "Create it as described in docs/operations/oci/README.md (Backend image from another registry), then rerun." >&2
+      return 1
+    fi
+    if ! secret_has_key "$ns" "$OCI_IMAGE_PULL_SECRET" .dockerconfigjson; then
+      echo "Image pull secret '${OCI_IMAGE_PULL_SECRET}' has no '.dockerconfigjson' key; it must be a docker-registry Secret." >&2
+      return 1
+    fi
+    pull_flags=(--set-string "imagePullSecrets[0]=$OCI_IMAGE_PULL_SECRET")
+  fi
+
   echo "Edge: ${OCI_EDGE}"
   values_file="$(write_oci_exposure_values)" || return 1
 
@@ -353,6 +456,7 @@ helm_deploy_sre() {
       --set-string "database.secretConnectionStringKey=$OCI_DB_SECRET_KEY" \
       "${ai_flags[@]}" \
       "${auth_flags[@]}" \
+      ${pull_flags[@]+"${pull_flags[@]}"} \
       --wait --timeout 15m >/dev/null; then
     rc=0
   else

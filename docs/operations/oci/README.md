@@ -915,6 +915,8 @@ answer 403 `github_required`.
 | `OCI_OPENROUTER_MODEL_{CHAT,COMMAND,SCENARIO,PROBE}` | no | Per-route overrides |
 | `OCI_NAMESPACE` | no | Default `sre-simulator` |
 | `TAG` / `OCI_IMAGE_TAG` | no | Released image tag; default `latest` |
+| `OCI_BACKEND_IMAGE_REPOSITORY` | no | Full repository of another backend image, without tag or digest, e.g. `ghcr.io/example/custom-backend`; default the released image. `TAG` applies to it too; see [Backend image from another registry](#backend-image-from-another-registry) |
+| `OCI_IMAGE_PULL_SECRET` | for a private image | Name of an existing docker-registry Secret in `OCI_NAMESPACE`; both Deployments pull with it |
 | `OCI_KUBE_API_SERVER` | no | Expected API server, default `https://127.0.0.1:6443` |
 | `OCI_EDGE` | no | `cloudflare` (default) or `direct`; see [Direct edge](#direct-edge-no-cloudflare) |
 | `OCI_PUBLIC_IP` | no | Box address for `oci-dns-check`; default `public_ip` from the `infra/oci` Terraform state |
@@ -948,6 +950,65 @@ hands Azure its own `DB_SECRET_NAME`. Precedence, highest first: the command
 line, the environment, `.env.oci` (`OCI_ENV_FILE=` points elsewhere), then
 `backend/.env.local` (`E2E_ENV_FILE`). An empty value in `.env.oci` is
 ignored.
+
+## Backend image from another registry
+
+`OCI_BACKEND_IMAGE_REPOSITORY` deploys a backend image of your own, for
+example one built from the released backend with an extended scenario catalog.
+The frontend stays the released image. One `TAG` selects both, so publish
+yours under the release tag it was built from, as a multi-arch index with a
+`linux/arm64` entry: the checks for the platform and the digest are the same
+as for the released image.
+
+For a private package:
+
+1. Create a GitHub personal access token (classic) with only the
+   `read:packages` scope. It is stored in the cluster, so do not reuse one
+   that can write.
+2. Log this machine in, because `make oci-deploy` reads the manifest from
+   here: `docker login ghcr.io -u <user>` and paste the token at the prompt.
+3. Store it as a docker-registry Secret. The token is typed without echo and
+   reaches `jq` and `kubectl` only through the environment and a pipe, so it
+   is in no command line and not in the shell history:
+
+   ```bash
+   printf 'GitHub user: '; read -r GHCR_USER
+   printf 'read:packages token: '; read -rs GHCR_TOKEN; echo
+   GHCR_USER="$GHCR_USER" GHCR_TOKEN="$GHCR_TOKEN" jq -n '{
+     apiVersion: "v1", kind: "Secret", type: "kubernetes.io/dockerconfigjson",
+     metadata: {name: "ghcr-pull", namespace: "sre-simulator"},
+     stringData: {".dockerconfigjson": ({auths: {"ghcr.io": {
+       auth: ("\(env.GHCR_USER):\(env.GHCR_TOKEN)" | @base64)}}} | tojson)}
+   }' | kubectl create -f -
+   unset GHCR_USER GHCR_TOKEN
+   ```
+
+   To rotate the token, run the same block with `kubectl replace -f -`. On a
+   box without the namespace yet, run `make oci-secrets` first; it creates it.
+4. Put both inputs in `.env.oci`, so that every later deploy has them, then
+   `make oci-deploy TAG=vX.Y.Z`:
+
+   ```bash
+   OCI_BACKEND_IMAGE_REPOSITORY=ghcr.io/example/custom-backend
+   OCI_IMAGE_PULL_SECRET=ghcr-pull
+   ```
+
+Both Deployments get the pull secret, so an expired or revoked token can also
+stop the box from pulling the public frontend image. Rotate it before it
+expires.
+
+`oci-deploy` and `oci-refresh` compare the repository with the one the running
+backend uses or, when nothing is running, with the one recorded in
+`data/oci-route.env`. If they differ and `OCI_BACKEND_IMAGE_REPOSITORY` is not
+set, the target refuses and changes nothing. To return to the released image,
+remove both lines from `.env.oci` and name it once:
+
+```bash
+make oci-refresh OCI_BACKEND_IMAGE_REPOSITORY=ghcr.io/tuxerrante/sre-simulator-backend
+```
+
+`make oci-down` and a box rebuild delete the pull secret with everything else;
+create it again before the next deploy.
 
 ## Direct edge (no Cloudflare)
 
@@ -1030,12 +1091,12 @@ order.
 | `make oci-ssh` | Opens a shell on the box |
 | `make oci-kubeconfig` | Writes `~/.kube/sre-simulator-free` for the SSH tunnel |
 | `make oci-secrets` | Checks the context, creates the DB, OpenRouter and auth Secrets that do not exist yet from prompts, replaces those in `OCI_SECRETS_REPLACE` keeping their other keys, restarts the Deployments that read a written Secret, prints the key names |
-| `make oci-deploy` | Checks the context, the `linux/arm64` manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml` (+ `values-oci-direct.yaml` when `OCI_EDGE=direct`); waits for rollout and the public probe; records the deployment in `data/oci-route.env`. Shows the maintenance banner from just before Helm until the probe passes |
+| `make oci-deploy` | Checks the context, the `linux/arm64` manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; checks `OCI_IMAGE_PULL_SECRET` when set, and refuses to leave the running backend image repository unless the new one is named; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml` (+ `values-oci-direct.yaml` when `OCI_EDGE=direct`); waits for rollout and the public probe; records the deployment in `data/oci-route.env`. Shows the maintenance banner from just before Helm until the probe passes |
 | `make oci-refresh` | Same, defaulting `TAG` and `OCI_EDGE` to the recorded ones |
 | `make oci-maintenance-on` | Checks the context and shows the red maintenance banner on every page for `MINUTES` (default 15, at most 240), with an optional one-line `MESSAGE`; a message containing `$` goes through the environment, since make expands it on the command line |
 | `make oci-maintenance-off` | Checks the context and hides the banner now |
 | `make oci-dns-check` | Direct edge only (skips on the Cloudflare edge, recorded or default). Resolves the A record of `OCI_INGRESS_HOST` and fails unless it is exactly the box's public IP, naming the address to set |
-| `make oci-status` | Lists pods, the Ingress, Traefik middlewares and the recorded deployment |
+| `make oci-status` | Lists pods, the Deployments with their images, the Ingress, Traefik middlewares and the recorded deployment |
 | `make oci-down` | Asks for the namespace name, then deletes it. Neon and OpenRouter are external and untouched |
 | `make oci-observability-secret` | Reads the Grafana Cloud write token from stdin (or a no-echo prompt), refuses an empty or multi-line one before touching the cluster, then checks the context and creates or replaces Secret `grafana-cloud-write` in `monitoring`; prints the key names |
 | `make oci-observability-deploy` | Checks the endpoints, the context and the Secret, then installs or upgrades `grafana/k8s-monitoring` at the `versions.env` pin with `helm/k8s-monitoring/values-oci.yaml` and waits for the Alloy DaemonSet |
@@ -1085,7 +1146,17 @@ before Helm, because it would otherwise crashloop with `exec format error`.
 - **Anonymous Easy 503 or chat 400 on a direct edge**: the release still
   trusts `CF-Connecting-IP`; `make oci-refresh OCI_EDGE=direct`.
 - **Roll back**: `helm -n sre-simulator rollback sre-simulator`, or
-  `make oci-refresh TAG=<previous-tag>`.
+  `make oci-refresh TAG=<previous-tag>`. `helm rollback` restores that
+  revision's backend repository and pull secret too; `oci-refresh` keeps the
+  configured ones, and `<previous-tag>` must exist in that repository.
+- **Refusing to change the backend image repository**: the running release uses
+  another backend image than this deploy would. Set
+  `OCI_BACKEND_IMAGE_REPOSITORY` as the message says
+  ([why](#backend-image-from-another-registry)).
+- **`ImagePullBackOff`**: the pull secret is missing, expired or for another
+  registry; `kubectl -n sre-simulator describe pod` shows the registry's
+  answer. Replace it
+  ([steps](#backend-image-from-another-registry)), then `make oci-refresh`.
 - **Nothing in Grafana Cloud**: `make oci-observability-status`, then the
   Alloy log command in [step 8](#8-ship-metrics-and-logs-to-grafana-cloud).
   A 401 means the token or a user ID is wrong (rerun
