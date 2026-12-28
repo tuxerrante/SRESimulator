@@ -44,8 +44,7 @@ platform refresh never touches the deploy.
   same diff.
 - A generated scenario must keep `clusterContext.version` and every
   `upgradeHistory` version inside the platform window. Anything else is
-  rejected and the request falls back to the catalog, or to a mock scenario
-  when the catalog has none for that platform and difficulty.
+  rejected and the request falls back to the catalog.
 - `scripts/game-platform-versions.test.sh` (part of `make test-shell`) fails on
   a platform version literal in app source outside the module and the unit
   tests, and on an OpenShift docs link that is not on `OPENSHIFT_DOCS_URL`'s

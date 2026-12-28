@@ -41,9 +41,9 @@ into a derived image:
 The public simulator must run with only what is in this repository:
 
 - With AI generation on (the default), every platform and difficulty is
-  playable. If generation fails, the player gets a catalog scenario, or a mock
-  scenario when the catalog has none for that platform and difficulty. Both are
-  marked `mode: "degraded"`.
+  playable. If generation fails, the player gets a catalog scenario marked
+  `mode: "degraded"`. Without one for that platform and difficulty, the player
+  is asked to try again later or to play an easy one.
 - With `AI_MOCK_MODE=true` every scenario is a mock, unless
   `SCENARIO_SOURCE=catalog` is also set.
 - `SCENARIO_SOURCE=catalog` serves only catalog scenarios, so it needs at least

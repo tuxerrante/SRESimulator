@@ -9,9 +9,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed (unreleased)
 
-- When a medium or hard game cannot be generated (timeout, throttling, spent
-  budget or invalid answer) and the catalog has no scenario for it, the player
-  gets a mock scenario, still marked as degraded, instead of an error.
+- When a medium or hard game cannot be generated and the catalog has no scenario
+  for it, the player is asked to try again or to play an easy one.
 - `SCENARIO_SOURCE=catalog` now needs a full catalog in `SCENARIO_CATALOG_DIR`.
   Without it the backend refuses to start and says why.
 

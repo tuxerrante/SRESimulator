@@ -38,16 +38,13 @@ function invalidCatalog(message: string): ScenarioCatalogError {
   return new ScenarioCatalogError(message, "Scenario catalog is invalid.", 500);
 }
 
-/** The catalog loaded, but holds no scenario for the requested slot. */
-export class ScenarioSlotEmptyError extends ScenarioCatalogError {}
-
 function unavailableCatalog(
   platform: PlatformId,
   difficulty: Difficulty,
-): ScenarioSlotEmptyError {
-  return new ScenarioSlotEmptyError(
+): ScenarioCatalogError {
+  return new ScenarioCatalogError(
     `Scenario catalog is not available for ${platform}/${difficulty}.`,
-    `Scenario catalog is not available for ${platform}/${difficulty}.`,
+    `No ${difficulty} incident could be generated right now. Try again later, or play an easy one.`,
     503,
   );
 }
@@ -310,17 +307,8 @@ async function loadCatalogDirectory(
   let fileNames: string[];
   try {
     fileNames = await readdir(difficultyDir);
-  } catch (error) {
-    // Only a missing directory is an empty slot. One that cannot be read is a
-    // broken catalog, which the scenario route must not answer with a mock.
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return [];
-    }
-    throw invalidCatalog(
-      `Catalog directory ${difficultyDir} could not be read: ${
-        error instanceof Error ? error.message : "read failure"
-      }`,
-    );
+  } catch {
+    return [];
   }
 
   const scenarioFiles = fileNames

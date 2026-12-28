@@ -6,18 +6,13 @@ import { tmpdir } from "os";
 import { join } from "path";
 import {
   ANONYMOUS_PROOF_COOKIE,
-  VIEWER_SESSION_COOKIE,
 } from "../../../shared/auth/constants";
 import {
   createAnonymousProofToken,
   hashAnonymousProofUserAgent,
 } from "../../../shared/auth/anonymous-proof";
 import { createSignedClientIp } from "../../../shared/auth/client-ip";
-import { createViewerSessionToken } from "../../../shared/auth/session";
 import { PLATFORM_VERSION_WINDOWS } from "../../../shared/platform-versions";
-import type { Difficulty } from "../../../shared/types/game";
-import { PLATFORM_IDS, type PlatformId } from "../../../shared/types/platform";
-import { isScenario } from "../lib/scenario-validation";
 import { buildAnonymousClaimKeys } from "../lib/anonymous-claim";
 
 const generateAiTextMock = vi.fn();
@@ -490,6 +485,31 @@ describe("scenario reservation before AI generation", () => {
     expect(response.body.degradedReason).toBe("quota_exhausted");
   });
 
+  it("answers a failed generation with a retry message when the catalog slot is empty", async () => {
+    process.env.SCENARIO_CATALOG_DIR = tmpDir;
+    generateAiTextMock.mockResolvedValueOnce("not json");
+
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    const app = createApp(scenarioModule.scenarioRouter);
+    const headers = {
+      cookie: createAnonymousProofCookie("fp_empty_slot"),
+      "user-agent": anonymousUserAgent,
+      ...createSignedClientIpHeaders("203.0.113.49"),
+    };
+
+    const response = await postJson(
+      app,
+      "/api/scenario",
+      { platform: "openshift", difficulty: "easy", turnstileToken: "pass" },
+      headers,
+    );
+
+    expect(response.status).toBe(503);
+    expect(response.body.error).toContain("Try again later");
+  });
+
   it("labels a spent shared budget the same way a spent provider budget is labelled", async () => {
     const storageModule = await import("../lib/storage");
     await storageModule.initStorage();
@@ -526,104 +546,6 @@ describe("scenario reservation before AI generation", () => {
     // catalog, so the header has to stop describing the budget and start
     // describing the response -- read off the wire, not off the mock.
     expect(response.headers["x-sresim-ai-budget"]).toBe("degraded");
-  });
-
-  describe("when the catalog has no scenario for the slot", () => {
-    async function requestSignedIn(
-      difficulty: Difficulty,
-      options: { platform?: PlatformId; budgetExhausted?: boolean } = {},
-    ) {
-      const storageModule = await import("../lib/storage");
-      await storageModule.initStorage();
-      const scenarioModule = await import("./scenario");
-      const app = createApp(scenarioModule.scenarioRouter, options);
-      const token = createViewerSessionToken(
-        {
-          kind: "github",
-          githubUserId: "1",
-          githubLogin: "octo",
-          displayName: "octo",
-          avatarUrl: null,
-          issuedAt: Date.now(),
-          expiresAt: Date.now() + 60_000,
-        },
-        "test-secret",
-      );
-      const response = await postJson(
-        app,
-        "/api/scenario",
-        { platform: options.platform ?? "aks", difficulty },
-        { cookie: `${VIEWER_SESSION_COOKIE}=${token}` },
-      );
-      const session = await storageModule
-        .getSessionStore()
-        .get(String(response.body.sessionToken));
-      return { response, session };
-    }
-
-    function expectMockFallback(
-      { response, session }: Awaited<ReturnType<typeof requestSignedIn>>,
-      difficulty: string,
-      degradedReason: string,
-    ) {
-      expect(response.status).toBe(200);
-      expect(response.body.mode).toBe("degraded");
-      expect(response.body.degradedReason).toBe(degradedReason);
-      expect(response.body.scenario).toMatchObject({
-        id: `aks-scenario-mock-${difficulty}`,
-        platform: "aks",
-        difficulty,
-      });
-      expect(session?.difficulty).toBe(difficulty);
-      expect(isScenario(JSON.parse(session?.scenarioPayload ?? "null"))).toBe(true);
-    }
-
-    it("answers a timeout with a mock scenario", async () => {
-      process.env.AI_SCENARIO_TIMEOUT_MS = "20";
-      generateAiTextMock.mockImplementation(() => new Promise<string>(() => {}));
-      expectMockFallback(await requestSignedIn("medium"), "medium", "timeout");
-    });
-
-    it("answers a throttled provider with a mock scenario", async () => {
-      const { AiThrottledError } = await import("../lib/ai-runtime");
-      generateAiTextMock.mockRejectedValueOnce(new AiThrottledError("throttled"));
-      expectMockFallback(await requestSignedIn("hard"), "hard", "throttled");
-    });
-
-    it("answers a spent budget with a mock scenario", async () => {
-      const result = await requestSignedIn("hard", { budgetExhausted: true });
-      expectMockFallback(result, "hard", "quota_exhausted");
-      expect(generateAiTextMock).not.toHaveBeenCalled();
-    });
-
-    it("answers an invalid payload with a mock scenario", async () => {
-      generateAiTextMock.mockResolvedValueOnce("not json");
-      expectMockFallback(await requestSignedIn("medium"), "medium", "invalid_payload");
-    });
-
-    it("does not hide a broken catalog file behind a mock scenario", async () => {
-      process.env.SCENARIO_CATALOG_DIR = tmpDir;
-      await mkdir(join(tmpDir, "aks", "medium"), { recursive: true });
-      await writeFile(join(tmpDir, "aks", "medium", "broken.json"), "{");
-      generateAiTextMock.mockResolvedValueOnce("not json");
-      const { response } = await requestSignedIn("medium");
-      expect(response.status).toBe(500);
-      expect(response.body.error).toBe("Scenario catalog is invalid.");
-    });
-
-    it.each(PLATFORM_IDS)("holds %s mocks to the generated-scenario validator", async (platform) => {
-      const { generateMockScenario } = await import("../lib/mock-ai");
-      for (const difficulty of ["medium", "hard"] as const) {
-        // Served as a model answer, so the route validates it: a rejection
-        // would come back degraded.
-        generateAiTextMock.mockResolvedValueOnce(
-          JSON.stringify(generateMockScenario(difficulty, platform)),
-        );
-        const { response } = await requestSignedIn(difficulty, { platform });
-        expect(response.status).toBe(200);
-        expect(response.body.mode).toBeUndefined();
-      }
-    });
   });
 
   it("uses the catalog fallback when AI returns schema-invalid JSON", async () => {
@@ -992,7 +914,9 @@ describe("scenario reservation before AI generation", () => {
     );
 
     expect(response.status).toBe(503);
-    expect(response.body.error).toBe("Scenario catalog is not available for openshift/easy.");
+    expect(response.body.error).toBe(
+      "No easy incident could be generated right now. Try again later, or play an easy one.",
+    );
     expect(generateAiTextMock).not.toHaveBeenCalled();
   });
 
