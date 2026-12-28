@@ -148,6 +148,9 @@ describe("buildScenarioGenerationPrompt", () => {
     expect(prompt).toContain(
       "Both MUST name the visible symptom, never the cause, the component to fix or the solution.",
     );
+    expect(prompt).toContain(
+      "Put the cause in the top-level description instead, not in incidentTicket.description.",
+    );
     expect(prompt).toContain('"title": "3-6 word visible symptom, never the cause');
     expect(prompt).toContain('"title": "Customer-facing symptom, never the cause');
   });

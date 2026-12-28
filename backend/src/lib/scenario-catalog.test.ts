@@ -58,7 +58,7 @@ function validScenarioJson(platform: PlatformId = "aks") {
 const SCENARIO_ROOT = join(__dirname, "../../../scenarios");
 const STEM_LENGTH = 4;
 
-/** Title words that start like, or contain, a word of the file name. */
+/** Title words whose stem occurs in a word of the file name, or the reverse. */
 function sharedStems(title: string, fileName: string): string[] {
   const words = (text: string) =>
     text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= STEM_LENGTH);
@@ -66,9 +66,8 @@ function sharedStems(title: string, fileName: string): string[] {
   return words(title).filter((word) =>
     fileWords.some(
       (fileWord) =>
-        word.slice(0, STEM_LENGTH) === fileWord.slice(0, STEM_LENGTH) ||
-        word.includes(fileWord) ||
-        fileWord.includes(word),
+        fileWord.includes(word.slice(0, STEM_LENGTH)) ||
+        word.includes(fileWord.slice(0, STEM_LENGTH)),
     ),
   );
 }
@@ -88,7 +87,7 @@ describe("easy scenario titles", () => {
   it.each([
     ["Master Node Deleted", "master-node-deleted.json", ["master", "node", "deleted"]],
     ["ImagePullBackOff in AKS", "image-pull-backoff.json", ["imagepullbackoff"]],
-    ["Network Policies Block Traffic", "networkpolicy.json", ["network"]],
+    ["Network Policies Block Traffic", "networkpolicy.json", ["network", "policies"]],
   ])("flags %s for %s", (title, file, expected) => {
     expect(sharedStems(title, file)).toEqual(expected);
   });
