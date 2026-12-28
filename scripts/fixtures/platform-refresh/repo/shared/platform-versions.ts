@@ -24,11 +24,3 @@ export const PLATFORM_VERSION_WINDOWS = {
     sources: ["https://example.com/aks"],
   }),
 };
-
-const OPENSHIFT_KUBERNETES_MINORS: Readonly<Record<string, string>> = {
-  "8.1": "1.61",
-  "8.2": "1.62",
-  "9.0": "1.63",
-};
-
-const OPENSHIFT_DOCS_VERSION = "9.0";

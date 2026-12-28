@@ -1,8 +1,7 @@
 ---
 name: Platform version refresh
 
-# Keeps the game's platform windows and the catalog versions inside upstream
-# support. Rules, report and what a person checks: docs/platform-versions.md.
+# Moves the game to the newest OpenShift patches: docs/platform-versions.md.
 "on":
   schedule:
     - cron: "23 5 * * 1"
@@ -13,96 +12,15 @@ permissions:
 
 concurrency:
   group: platform-version-refresh
-  cancel-in-progress: false
 
 jobs:
-  # Installs npm packages and runs the tests, so it only gets a read token.
   refresh:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      changed: ${{ steps.refresh.outputs.changed }}
-      review: ${{ steps.refresh.outputs.review }}
-      tests: ${{ steps.tests.outcome }}
-    steps:
-      - name: Harden runner
-        # v2.21.0
-        uses: >-
-          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
-        with:
-          egress-policy: audit
-
-      - name: Checkout
-        # v6.0.2
-        uses: >-
-          actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      - name: Setup Bun toolchain
-        uses: ./.github/actions/setup-bun-toolchain
-
-      - name: Refresh windows and scenarios
-        id: refresh
-        env:
-          OUT: ${{ runner.temp }}/platform-refresh
-        run: |
-          set -euo pipefail
-          node scripts/refresh-platform-versions.mjs \
-            --windows --scenarios scenarios --report "$OUT/report.md"
-          cat "$OUT/report.md" >> "$GITHUB_STEP_SUMMARY"
-          git diff --binary > "$OUT/changes.patch"
-          changed=false
-          review=false
-          if [ -s "$OUT/changes.patch" ]; then changed=true; fi
-          if grep -q '^## Needs a person$' "$OUT/report.md"; then
-            review=true
-          fi
-          echo "changed=${changed}" >> "$GITHUB_OUTPUT"
-          echo "review=${review}" >> "$GITHUB_OUTPUT"
-
-      # Before the install, so npm code cannot touch what publish applies.
-      - name: Upload the report and the patch
-        # v4.6.2
-        uses: >-
-          actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: platform-refresh
-          path: ${{ runner.temp }}/platform-refresh
-          retention-days: 7
-
-      - name: Install backend dependencies
-        if: steps.refresh.outputs.changed == 'true'
-        run: make install WORKSPACES=backend
-
-      # A failure still opens the pull request, which says so: a scenario that
-      # left its window needs a person, not a silent red run.
-      - name: Run the backend and version tests
-        id: tests
-        if: steps.refresh.outputs.changed == 'true'
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          bash scripts/game-platform-versions.test.sh
-          cd backend
-          npx vitest run
-
-  # Holds the write token, so it runs no repository code: it applies the patch
-  # and calls gh.
-  publish:
-    needs: refresh
-    if: >-
-      needs.refresh.outputs.changed == 'true' ||
-      needs.refresh.outputs.review == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
-      issues: write
       pull-requests: write
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Harden runner
         # v2.21.0
@@ -115,99 +33,39 @@ jobs:
         # v6.0.2
         uses: >-
           actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
 
-      - name: Download the report and the patch
-        # v4.3.0
-        uses: >-
-          actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: platform-refresh
-          path: ${{ runner.temp }}/platform-refresh
+      - name: Refresh the versions
+        run: |
+          node scripts/refresh-platform-versions.mjs \
+            --windows --scenarios scenarios \
+            --report "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Open or update the pull request
-        if: needs.refresh.outputs.changed == 'true'
+      - name: Open a pull request
         env:
           BRANCH: bot/platform-version-refresh
-          OUT: ${{ runner.temp }}/platform-refresh
-          BOT_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-          TESTS: ${{ needs.refresh.outputs.tests }}
-          TITLE: "chore(platform): refresh supported versions"
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "chore(platform): refresh OpenShift patch versions"
         run: |
-          set -euo pipefail
-          {
-            cat "$OUT/report.md"
-            echo
-            echo "Backend and version tests: **${TESTS}**."
-            echo
-            echo "CI waits for a person: select **Approve workflows to run**"
-            echo "in the merge box. If the button is missing, close and reopen"
-            echo "the pull request. Then review and merge."
-          } > "$OUT/body.md"
-
-          pr="$(gh pr list --head "$BRANCH" --base main --state open \
-            --json number --jq '.[0].number // empty')"
+          if git diff --quiet; then exit 0; fi
+          pr="$(gh pr list --head "$BRANCH" --state open \
+            --json url --jq '.[0].url // empty')"
           if [ -n "$pr" ]; then
-            # Never overwrite what a person pushed to the bot branch.
-            git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
-            authors="$(git log --no-merges --format=%ae \
-              "origin/main..origin/$BRANCH")"
-            if grep -qvxF "$BOT_EMAIL" <<< "${authors:-$BOT_EMAIL}"; then
-              msg="Pull request #${pr} has commits from a person; not updated."
-              echo "::warning::${msg}"
-              echo "$msg" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
+            echo "::notice::Merge or close ${pr} to get a fresh one."
+            exit 0
           fi
-
+          printf '\nCI needs a person: select **Approve workflows to run**.\n' \
+            >> "$RUNNER_TEMP/report.md"
           git config user.name "github-actions[bot]"
-          git config user.email "$BOT_EMAIL"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
-          git apply --index "$OUT/changes.patch"
-          git commit -m "$TITLE"
-          # The lease refuses a commit pushed since the check above.
-          old="$(git rev-parse -q --verify "refs/remotes/origin/$BRANCH" \
-            || true)"
-          git push --force-with-lease="refs/heads/$BRANCH:$old" \
-            origin "HEAD:refs/heads/$BRANCH"
-          if [ -n "$pr" ]; then
-            gh pr edit "$pr" --body-file "$OUT/body.md"
-          else
-            gh pr create --base main --head "$BRANCH" --title "$TITLE" \
-              --body-file "$OUT/body.md"
-          fi
+          git commit -am "$TITLE"
+          git push --force origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" --title "$TITLE" \
+            --body-file "$RUNNER_TEMP/report.md"
 
-      # Closing the issue means "read": it opens again only when the list
-      # changes.
-      - name: Open or update the review issue
-        if: needs.refresh.outputs.changed != 'true'
-        env:
-          OUT: ${{ runner.temp }}/platform-refresh
-          TITLE: "Platform versions: a person has to check"
+      # GitHub mails a failed run; the report says what to do.
+      - name: Fail when a minor reaches end of life within 30 days
         run: |
-          set -euo pipefail
-          issue="$(gh issue list --app github-actions --state all \
-            --limit 200 --json number,title,state,body \
-            | jq -c --arg title "$TITLE" \
-              'map(select(.title == $title)) | first // empty')"
-          if [ -z "$issue" ]; then
-            gh issue create --title "$TITLE" --body-file "$OUT/report.md"
-            exit 0
-          fi
-          number="$(jq -r .number <<< "$issue")"
-          body="$(jq -r .body <<< "$issue" | tr -d '\r')"
-          if [ "$body" = "$(cat "$OUT/report.md")" ]; then
-            echo "Issue #${number} is up to date."
-            exit 0
-          fi
-          gh issue edit "$number" --body-file "$OUT/report.md"
-          if [ "$(jq -r .state <<< "$issue")" = "CLOSED" ]; then
-            gh issue reopen "$number"
-          fi
-
-      - name: Fail when the tests failed
-        if: needs.refresh.outputs.tests == 'failure'
-        run: |
-          echo "::error::The refreshed versions fail the tests."
-          exit 1
+          if grep -F '**Urgent**' "$RUNNER_TEMP/report.md"; then exit 1; fi

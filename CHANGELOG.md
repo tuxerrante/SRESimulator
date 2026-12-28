@@ -9,10 +9,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added (Unreleased)
 
-- A weekly bot keeps the game's OpenShift, ARO HCP and AKS versions inside
-  their support windows. It drops minors near end of life, moves scenarios to
-  the newest patches and opens one pull request. New minors that need a check
-  by a person are listed in a report, never added to a scenario by the bot.
+- A weekly bot opens a pull request that moves OpenShift and ARO HCP scenarios
+  to the newest patches of the same minor, and reports support windows that a
+  person has to update.
 
 ## [0.10.0] - 2026-12-22
 
