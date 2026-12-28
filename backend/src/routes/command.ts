@@ -28,7 +28,7 @@ import {
   type RenderOptions,
   type StateMutation,
 } from "../lib/openshift-state-render";
-import { isScenario } from "../lib/scenario-validation";
+import { isClientScenario, type ClientScenario } from "../lib/scenario-validation";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
@@ -57,7 +57,7 @@ interface CommandRequestBody {
   sessionToken: string;
   command: string;
   type: CompatibleCommandType;
-  scenario: Scenario | null;
+  scenario: ClientScenario | null;
   commandHistory?: unknown;
   /** The client saw this session run a state-changing command. */
   stateMutated?: unknown;
@@ -225,7 +225,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     const body = req.body as unknown as CommandRequestBody;
     const { command, type, commandHistory, stateMutated } = body;
     const rawScenario = body.scenario;
-    if (rawScenario != null && !isScenario(rawScenario)) {
+    if (rawScenario != null && !isClientScenario(rawScenario)) {
       res.status(400).json({ error: "Invalid scenario payload" });
       return;
     }
@@ -449,12 +449,9 @@ commandRouter.post("/", async (req: Request, res: Response) => {
 
     const buildFallbackFromRequest = (degradedReason: string) => {
       const fallbackCommandRaw = typeof requestBody.command === "string" ? requestBody.command : "";
-      const fallbackScenario = requestScenario ?? (isScenario(requestBody.scenario)
-        ? requestBody.scenario
-        : null);
       const fallbackCommand = resolveAngleBracketPlaceholders(
         fallbackCommandRaw,
-        fallbackScenario,
+        requestScenario,
       );
       return buildMockCommandResponse(fallbackCommand, fallbackType, {
         degradedReason,

@@ -25,6 +25,7 @@ vi.mock("../lib/storage", () => ({
   getSessionStore: storageMocks.getSessionStore,
 }));
 
+import { toPlayerScenario } from "../lib/player-scenario";
 import { commandRouter, resolveCommandHistoryPlaceholders } from "./command";
 
 function createApp() {
@@ -223,6 +224,34 @@ describe("POST /api/command", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.output).toContain("Dashboard: Mock Geneva View");
+  });
+
+  it("answers the player view with the stored scenario in the prompt", async () => {
+    enableLiveAiRuntime();
+    generateAiTextMock.mockResolvedValue("model answer");
+    const scenario = toPlayerScenario(makeScenario());
+
+    const res = await postJson(createApp(), "/api/command", {
+      sessionToken: "session-123",
+      command: "oc describe node worker-eastus2-2",
+      type: "oc",
+      scenario,
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.output).toBe("model answer");
+    expect(generateAiTextMock.mock.calls[0]?.[0].system).toContain(makeScenario().description);
+  });
+
+  it("rejects the player view of a different scenario", async () => {
+    const res = await postJson(createApp(), "/api/command", {
+      sessionToken: "session-123",
+      command: "oc get nodes",
+      type: "oc",
+      scenario: toPlayerScenario({ ...makeScenario(), id: "scenario_other" }),
+    });
+
+    expect(res.status).toBe(409);
   });
 
   it("rejects invalid command type", async () => {

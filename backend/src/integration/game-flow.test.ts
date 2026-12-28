@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import type { Server } from "http";
 import type { Express } from "express";
-import type { Scenario } from "../../../shared/types/game";
+import type { PlayerScenario } from "../../../shared/types/game";
 import type { LeaderboardEntry } from "../../../shared/types/leaderboard";
 import { VIEWER_SESSION_COOKIE } from "../../../shared/auth/constants";
 import { createViewerSessionToken } from "../../../shared/auth/session";
@@ -15,7 +15,7 @@ import {
 } from "./helpers";
 
 interface ScenarioResponse {
-  scenario: Scenario;
+  scenario: PlayerScenario;
   sessionToken: string;
 }
 
@@ -152,7 +152,7 @@ describe("health endpoints", () => {
 });
 
 describe("full game flow: scenario -> chat -> command -> scores", () => {
-  let scenario: Scenario;
+  let scenario: PlayerScenario;
   let sessionToken: string;
 
   it("POST /api/scenario creates a scenario and session token", async () => {
@@ -175,7 +175,8 @@ describe("full game flow: scenario -> chat -> command -> scores", () => {
     scenario = body.scenario;
     sessionToken = body.sessionToken;
 
-    expect(scenario.id).toBeDefined();
+    expect(scenario.id).toMatch(/^scn-/);
+    expect(scenario).not.toHaveProperty("description");
     expect(scenario.title).toBeDefined();
     expect(scenario.difficulty).toBe("easy");
     expect(scenario.incidentTicket).toBeDefined();

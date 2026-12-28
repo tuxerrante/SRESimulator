@@ -3,7 +3,7 @@ import {
   isVersionInRange,
   type VersionRange,
 } from "../../../shared/platform-versions";
-import type { Scenario } from "../../../shared/types/game";
+import type { PlayerScenario, Scenario } from "../../../shared/types/game";
 import type {
   PlatformContext,
   PlatformId,
@@ -207,7 +207,17 @@ export function getVersionRangeViolation(
     : null;
 }
 
+/**
+ * A scenario as a client sends it back: the player view, or the full shape
+ * from a tab opened before the description stopped being sent.
+ */
+export type ClientScenario = PlayerScenario & Partial<Pick<Scenario, "description">>;
+
 export function isScenario(value: unknown): value is Scenario {
+  return isClientScenario(value) && typeof value.description === "string";
+}
+
+export function isClientScenario(value: unknown): value is ClientScenario {
   if (!isRecord(value)) {
     return false;
   }
@@ -223,7 +233,7 @@ export function isScenario(value: unknown): value is Scenario {
     typeof value.platform !== "string" ||
     !VALID_PLATFORMS.has(value.platform as Scenario["platform"]) ||
     typeof value.title !== "string" ||
-    typeof value.description !== "string" ||
+    (value.description !== undefined && typeof value.description !== "string") ||
     typeof value.difficulty !== "string" ||
     !VALID_DIFFICULTIES.has(value.difficulty as Scenario["difficulty"])
   ) {
