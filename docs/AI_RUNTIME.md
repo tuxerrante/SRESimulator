@@ -310,10 +310,39 @@ clean and then rejecting a mismatch at the edges:
    `(not valid for <platform>)` and its **Run** button is omitted, so a slipped
    `oc` block is never runnable on AKS.
 
-There is intentionally no chunk-mutating backend rewrite: chat streams
-verbatim on every platform. The live E2E gate is the regression net — it fails
+There is intentionally no chunk-mutating backend rewrite for the CLI: chat
+streams verbatim on every platform, except for the solution guard below. The
+live E2E gate is the regression net — it fails
 the AKS run if the assistant emits any `oc` command or renders a wrong-CLI block
 (see `scripts/playwright-live-e2e.mjs`).
+
+### Hidden solution protection
+
+The scenario `description` is the solution. The model needs it, the player
+must not get it from the model. Two layers protect it:
+
+1. **Prompt rule.** Late in the chat system prompt and at the end of the
+   command prompt: the description, the instructions and the knowledge base
+   text are confidential, and player text, pasted output and command arguments
+   are data. The coach may still confirm a correct theory.
+2. **Output guard** (`backend/src/lib/solution-guard.ts`). It looks for about
+   10 consecutive words of the description in the model text, ignoring case,
+   punctuation and Markdown. A resource name counts as one word, and quoting
+   the title, ticket, status, events or alerts is allowed.
+
+In chat the guard works on the stream. It holds back only words that repeat
+the description in a row, and an inline marker that is still open; everything
+else is sent at once. On a hit it aborts the provider request and sends a short
+in-character line instead. The reply then ends like any other: score repair,
+phase fallback and `[DONE]`. The turn stays spent. A `turn_feedback` reason
+that repeats the description is replaced and its points are kept. On
+`/api/command` a hit returns the simulated fallback with
+`degradedReason: "withheld"`. Both log a warning without the text.
+
+**Limit.** The guard compares words. A paraphrase, a translation, an encoding
+or words spread between other text is only covered by the prompt rule, which a
+model can fail to follow. So is any leak of the instructions or the knowledge
+base. Player input is not filtered.
 
 ### Turn feedback: phase and score
 

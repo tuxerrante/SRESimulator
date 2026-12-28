@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Security (Unreleased)
+
+- The hidden scenario description is better protected. The chat and command
+  prompts treat it, the prompt itself and the knowledge base as confidential
+  and player text as data. The backend also stops a chat reply that starts to
+  repeat the description word for word, and answers such a command with
+  simulated output. A paraphrase or a translation is covered by the prompt
+  only.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added (0.10.0)

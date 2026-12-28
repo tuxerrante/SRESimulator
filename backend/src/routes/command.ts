@@ -29,6 +29,7 @@ import {
   type StateMutation,
 } from "../lib/openshift-state-render";
 import { isScenario } from "../lib/scenario-validation";
+import { leaksSolution } from "../lib/solution-guard";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
@@ -141,6 +142,14 @@ class CommandMissingOutputError extends Error {
   constructor() {
     super("Command generation returned empty output");
     this.name = "CommandMissingOutputError";
+  }
+}
+
+/** The answer repeated the hidden scenario description; the text stays out of the message. */
+class CommandSolutionLeakError extends Error {
+  constructor() {
+    super("Command output repeated the hidden scenario description");
+    this.name = "CommandSolutionLeakError";
   }
 }
 
@@ -430,6 +439,11 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       throw new CommandMissingOutputError();
     }
     aiTurn.markAnswered();
+    // After markAnswered: the model did answer, so asking for the solution
+    // costs a turn like any other command.
+    if (leaksSolution(output, scenario)) {
+      throw new CommandSolutionLeakError();
+    }
 
     res.json({ output, exitCode: 0 });
   } catch (error) {
@@ -463,6 +477,12 @@ commandRouter.post("/", async (req: Request, res: Response) => {
         renderOptions: requestRenderOptions,
       });
     };
+
+    if (error instanceof CommandSolutionLeakError) {
+      console.warn(`[command] ${message}; returning simulated output`);
+      res.json(buildFallbackFromRequest("withheld"));
+      return;
+    }
 
     if (
       error instanceof CommandGenerationTimeoutError ||

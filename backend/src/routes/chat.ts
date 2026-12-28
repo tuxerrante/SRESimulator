@@ -19,6 +19,7 @@ import {
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
 import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
+import { buildLeakReplacement, createSolutionGuard, redactFeedback } from "../lib/solution-guard";
 import { needsScoreRepair, repairTurnScores } from "../lib/turn-feedback-repair";
 import { TURN_FEEDBACK_TOOL, toModelHistoryMessage } from "../lib/turn-feedback-tool";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
@@ -308,6 +309,9 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     };
     req.on("close", onClientClose);
 
+    // Separate from the stream's own controller: stopping a leaking reply must
+    // leave the score repair, which runs on that signal, alive.
+    const leakController = new AbortController();
     const stream = streamAiText({
       maxTokens: MAX_CHAT_TOKENS,
       system: systemPrompt,
@@ -315,7 +319,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       route: "chat",
       budgetViewerKey: viewerKey,
       cacheKey: scenario?.title ?? "no-scenario",
-      signal: streamController.signal,
+      signal: AbortSignal.any([streamController.signal, leakController.signal]),
       ...(withTool ? { tools: [TURN_FEEDBACK_TOOL] } : {}),
       compactionMeta: {
         compacted: compaction.compacted,
@@ -348,6 +352,17 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       const text = phaseFallback.fallbackChunk();
       if (text) res.write(`data: ${JSON.stringify({ text })}\n\n`);
     };
+    const guard = createSolutionGuard(scenario);
+    // Sends what the guard released, and the in-character line on a leak.
+    // Everything after the model (markers, score repair) sees the sent text.
+    const writeGuarded = ({ text, leaked }: ReturnType<typeof guard.push>): void => {
+      if (leaked) console.warn("[chat] reply repeated the hidden scenario description; stopped it");
+      const safe = leaked ? text + buildLeakReplacement(replyText + text) : text;
+      if (!safe) return;
+      phaseFallback.observe(safe);
+      replyText += safe;
+      res.write(sseFrame({ text: safe }));
+    };
     try {
       for await (const chunk of stream) {
         if (chunk instanceof AiReasoningRetryEvent) {
@@ -358,6 +373,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           if (feedback || chunk.name !== TURN_FEEDBACK_TOOL_NAME) continue;
           feedback = parseTurnFeedbackArguments(chunk.args);
           if (feedback) {
+            feedback = redactFeedback(feedback, scenario);
             res.write(sseFrame({ feedback }));
           } else {
             console.warn("[chat] turn_feedback call with invalid arguments; the turn is not scored from it");
@@ -366,11 +382,14 @@ chatRouter.post("/", async (req: Request, res: Response) => {
         }
         streamedText = true;
         aiTurn.markAnswered();
-        phaseFallback.observe(chunk);
-        replyText += chunk;
-        const data = JSON.stringify({ text: chunk });
-        res.write(`data: ${data}\n\n`);
+        const guarded = guard.push(chunk);
+        writeGuarded(guarded);
+        if (guarded.leaked) {
+          leakController.abort(new Error("Reply stopped by the solution guard"));
+          break;
+        }
       }
+      writeGuarded(guard.end());
       // Hybrid: a reply that came back without a valid score gets one forced
       // turn_feedback call, inside the same timeout and client-close signal.
       if (feedbackMode === "hybrid" && needsScoreRepair(replyText)) {
@@ -381,7 +400,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           viewerKey,
           signal: streamController.signal,
         });
-        if (feedback) res.write(sseFrame({ feedback }));
+        if (feedback) res.write(sseFrame({ feedback: redactFeedback(feedback, scenario) }));
       }
       writePhaseFallback();
       res.write("data: [DONE]\n\n");
@@ -391,6 +410,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       if (res.writableEnded || res.destroyed) {
         return;
       }
+      writeGuarded(guard.end());
       // The 200 and the SSE headers are already on the wire by this point, so a
       // 429 is no longer available: a spent budget has to be answered in
       // frames. Nothing is substituted if the model already said something —
