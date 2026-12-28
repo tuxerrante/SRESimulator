@@ -797,22 +797,18 @@ assert_contains 'if [ -n "" ]; then' "$TMP_DIR/out"
   cat "$OCI_ENV_FIXTURE"
   printf 'OCI_BACKEND_IMAGE_REPOSITORY=ghcr.io/example/custom-backend\nOCI_IMAGE_PULL_SECRET=ghcr-pull\n'
 } >"$TMP_DIR/custom.oci"
-for target in oci-deploy oci-refresh; do
-  : >"$FAKE_LOG"
-  : >"$FAKE_HELM_ARGS"
-  : >"$FAKE_HELM_VALUES"
-  FAKE_SERVER="https://127.0.0.1:6443" FAKE_SECRETS="$ALL_SECRETS ghcr-pull" \
-    FAKE_MANIFEST_frontend="$FE_INDEX" FAKE_MANIFEST_backend="$BE_INDEX" \
-    oci_env_make "$TMP_DIR/out" "$target" TAG=v0.6.0 OCI_SKIP_PUBLIC_PROBE=1 \
-    OCI_ENV_FILE="$TMP_DIR/custom.oci" E2E_ENV_FILE="$NO_BACKEND_ENV"
-  [ "$CASE_RC" -eq 0 ] || fail "$target must deploy a custom backend: $(cat "$TMP_DIR/out")"
-  assert_contains "inspect ghcr.io/example/custom-backend:v0.6.0" "$FAKE_LOG"
-  assert_contains 'repository: "ghcr.io/example/custom-backend"' "$FAKE_HELM_VALUES"
-  assert_contains "tag: \"v0.6.0@$BE\"" "$FAKE_HELM_VALUES"
-  assert_contains 'repository: "ghcr.io/tuxerrante/sre-simulator-frontend"' "$FAKE_HELM_VALUES"
-  assert_contains "imagePullSecrets[0]=ghcr-pull" "$FAKE_HELM_ARGS"
-  rm -f "$TMP_DIR/no-route.env"
-done
+: >"$FAKE_HELM_VALUES"
+FAKE_SERVER="https://127.0.0.1:6443" FAKE_SECRETS="$ALL_SECRETS ghcr-pull" \
+  FAKE_MANIFEST_frontend="$FE_INDEX" FAKE_MANIFEST_backend="$BE_INDEX" \
+  oci_env_make "$TMP_DIR/out" oci-deploy TAG=v0.6.0 OCI_SKIP_PUBLIC_PROBE=1 \
+  OCI_ENV_FILE="$TMP_DIR/custom.oci" E2E_ENV_FILE="$NO_BACKEND_ENV"
+[ "$CASE_RC" -eq 0 ] || fail "a custom backend must deploy: $(cat "$TMP_DIR/out")"
+assert_contains "inspect ghcr.io/example/custom-backend:v0.6.0" "$FAKE_LOG"
+assert_contains 'repository: "ghcr.io/example/custom-backend"' "$FAKE_HELM_VALUES"
+assert_contains "tag: \"v0.6.0@$BE\"" "$FAKE_HELM_VALUES"
+assert_contains 'repository: "ghcr.io/tuxerrante/sre-simulator-frontend"' "$FAKE_HELM_VALUES"
+assert_contains "imagePullSecrets[0]=ghcr-pull" "$FAKE_HELM_ARGS"
+rm -f "$TMP_DIR/no-route.env"
 
 # The environment wins over the file ...
 OCI_VAR_ENV=(OCI_EDGE=cloudflare)

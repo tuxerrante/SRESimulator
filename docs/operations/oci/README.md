@@ -964,16 +964,15 @@ OCI_IMAGE_PULL_SECRET=ghcr-pull
 `TAG` applies to both images, and yours needs a `linux/arm64` entry too. The
 pull Secret is only for a private image: run `docker login ghcr.io` on this
 machine, then create the Secret with a token that has only `read:packages`.
-These commands keep the token out of the shell history and the process list:
+Paste the token at the silent prompt; it stays out of the shell history and the
+process list:
 
 ```bash
-printf 'GitHub user: '; read -r GHCR_USER
-printf 'Token: '; read -rs GHCR_TOKEN; echo
-GHCR_USER="$GHCR_USER" GHCR_TOKEN="$GHCR_TOKEN" jq -n '{auths: {"ghcr.io":
-  {auth: ("\(env.GHCR_USER):\(env.GHCR_TOKEN)" | @base64)}}}' |
+read -rs GHCR_TOKEN && printf 'YOUR_GITHUB_USER:%s' "$GHCR_TOKEN" |
+  jq -Rs '{auths: {"ghcr.io": {auth: @base64}}}' |
   kubectl -n sre-simulator create secret generic ghcr-pull \
     --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=/dev/stdin
-unset GHCR_USER GHCR_TOKEN
+unset GHCR_TOKEN
 ```
 
 To rotate the token, delete the Secret and create it again.
