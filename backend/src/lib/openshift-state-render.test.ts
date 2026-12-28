@@ -197,7 +197,7 @@ describe("renderOpenShiftDiagnostic on the master-node-deleted scenario", () => 
 
   it("degrades only the etcd cluster operator", () => {
     const output = out("oc get co");
-    const version = easy.clusterContext.version.replace(/\./g, "\\.");
+    const version = easy.clusterContext.version.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
     expect(output.split("\n")[0]).toMatch(/^NAME\s+VERSION\s+AVAILABLE\s+PROGRESSING\s+DEGRADED\s+SINCE\s+MESSAGE$/);
     expect(output).toMatch(new RegExp(`^etcd\\s+${version}\\s+True\\s+False\\s+True\\s+6d\\s+EtcdMembersDegraded: 2 of 3 members are available, ${M2} is unhealthy$`, "m"));
     expect(output).toMatch(new RegExp(`^machine-api\\s+${version}\\s+True\\s+False\\s+False\\s+6d$`, "m"));

@@ -1,3 +1,4 @@
+# yamllint disable-file
 name: stable-8.1
 versions:
 - 8.1.9
