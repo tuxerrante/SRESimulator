@@ -13,10 +13,12 @@ const REDACTED_REASON = "Reason withheld to avoid a spoiler";
 
 // Parts the player does not see as text. A score reason is shown, so only its prefix is hidden.
 const HIDDEN = /\[(?:PHASE:\w+|RESOLVED)\]|\[SCORE:\w+:[+-]?\d+:|\]\([^\s)]*\)/g;
+// The coach may suggest any command, also one the description names as evidence.
+const COMMAND_LINE = /^[ \t]*(?:oc|kubectl|az) .*$/gm;
 const WORD = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu;
 
 function words(text: string): string[] {
-  const seen = text.normalize("NFKC").replace(HIDDEN, " ").replace(/[*~`\p{Cf}\p{M}]+/gu, "");
+  const seen = text.normalize("NFKC").replace(COMMAND_LINE, " ").replace(HIDDEN, " ").replace(/[*~`\p{Cf}\p{M}]+/gu, "");
   // A name with a number in it (`prod-eastus-01-worker-2`) is one word.
   return (seen.toLowerCase().match(WORD) ?? []).flatMap((word) => (/\p{N}/u.test(word) ? word : word.split("-")));
 }
@@ -25,8 +27,8 @@ function grams(list: string[], size: number): string[] {
   return list.slice(size - 1).map((_, i) => list.slice(i, i + size).join(" "));
 }
 
-/** The word runs only the hidden description has; the player may read the rest on screen. */
-function findSecret(scenario: Scenario | null) {
+/** The word runs only the hidden description has; the player has seen or written the rest. */
+function findSecret(scenario: Scenario | null, playerTexts: string[] = []) {
   const description = words(scenario?.description ?? "");
   const size = Math.min(LEAK_WORDS, description.length);
   if (!scenario || size < MIN_WORDS) return null;
@@ -35,6 +37,7 @@ function findSecret(scenario: Scenario | null) {
     title, ticket.title, ticket.description, ticket.customerImpact, cluster.status,
     ...cluster.recentEvents,
     ...cluster.alerts.map((alert) => `${alert.name} ${alert.message}`),
+    ...playerTexts,
   ].flatMap((text) => grams(words(text), size));
   const hidden = new Set(grams(description, size));
   visible.forEach((gram) => hidden.delete(gram));
@@ -42,17 +45,18 @@ function findSecret(scenario: Scenario | null) {
 }
 
 /** Whether a complete model text repeats the hidden scenario description. */
-export function leaksSolution(text: string, scenario: Scenario | null): boolean {
-  return findSecret(scenario)?.isIn(text) ?? false;
+export function leaksSolution(text: string, scenario: Scenario | null, playerTexts?: string[]): boolean {
+  return findSecret(scenario, playerTexts)?.isIn(text) ?? false;
 }
 
 /**
  * Finds the hidden description in a streamed reply. The last words are always
  * held back, so a leak is found before any of it is sent. `text` is safe to
- * send; on a leak it is a fixed line that replaces the held text.
+ * send; on a leak it is a fixed line that replaces the held text. The coach may
+ * repeat `playerTexts`, or it could not confirm a correct answer.
  */
-export function createSolutionGuard(scenario: Scenario | null) {
-  const secret = findSecret(scenario);
+export function createSolutionGuard(scenario: Scenario | null, playerTexts?: string[]) {
+  const secret = findSecret(scenario, playerTexts);
   let held = "";
 
   function release(final: boolean): { text: string; leaked: boolean } {
@@ -73,6 +77,9 @@ export function createSolutionGuard(scenario: Scenario | null) {
         count += words(part).length;
         cut -= part.length;
       }
+      // Keep a command line whole, or its rest would count as prose.
+      const line = held.lastIndexOf("\n", cut - 1) + 1;
+      if (held.slice(line).search(COMMAND_LINE) === 0) cut = line;
       cut = Math.max(cut, held.length - MAX_HELD);
     }
     const text = held.slice(0, cut);
@@ -91,7 +98,11 @@ export function createSolutionGuard(scenario: Scenario | null) {
 }
 
 /** Turn feedback with all score reasons replaced when together they repeat the description. */
-export function redactFeedback(feedback: TurnFeedback, scenario: Scenario | null): TurnFeedback {
-  if (!leaksSolution(feedback.scores.map((score) => score.reason).join(" "), scenario)) return feedback;
+export function redactFeedback(
+  feedback: TurnFeedback,
+  scenario: Scenario | null,
+  playerTexts?: string[],
+): TurnFeedback {
+  if (!leaksSolution(feedback.scores.map((score) => score.reason).join(" "), scenario, playerTexts)) return feedback;
   return { ...feedback, scores: feedback.scores.map((score) => ({ ...score, reason: REDACTED_REASON })) };
 }

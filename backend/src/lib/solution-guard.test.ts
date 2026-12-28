@@ -106,6 +106,20 @@ describe("createSolutionGuard", () => {
     expect(stream([scenario.description], scenario).leaked).toBe(true);
   });
 
+  it("lets the coach confirm the answer in the player's own words", () => {
+    const reply = `Correct! ${DESCRIPTION} [PHASE:action] [RESOLVED]`;
+    const guard = createSolutionGuard(makeScenario(), [`I think: ${DESCRIPTION}`]);
+    expect(guard.push(reply).text + guard.end().text).toBe(reply);
+  });
+
+  it.each([1, 7, 1000])("lets the coach suggest a command from the description, chunks of %i", (size) => {
+    const command = "oc -n payments patch deployment/payments-api --type=merge -p '{\"spec\":{\"paused\":false}}' --dry-run=server";
+    const scenario = makeScenario({ description: `Someone paused the rollout. Fix: ${command} and then wait.` });
+    const reply = `Try this:\n\n\`\`\`oc\n${command}\n\`\`\`\n\nIt only prints the result. What do you see?`;
+    const { text, leaked } = stream(reply.match(new RegExp(`[^]{1,${size}}`, "g")) ?? [], scenario);
+    expect({ text, leaked }).toEqual({ text: reply, leaked: false });
+  });
+
   it("waits for the end of a word before it counts", () => {
     const reply = "The CSI driver on ocp-prod-eastus-01-worker-2 keeps a stale mount an";
     expect(stream([reply, "yway, so look there"]).leaked).toBe(false);

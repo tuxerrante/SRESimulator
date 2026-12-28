@@ -349,7 +349,8 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       const text = phaseFallback.fallbackChunk();
       if (text) res.write(`data: ${JSON.stringify({ text })}\n\n`);
     };
-    const guard = createSolutionGuard(scenario);
+    const playerTexts = messages.filter((message) => message.role === "user").map((message) => message.content);
+    const guard = createSolutionGuard(scenario, playerTexts);
     // Markers and score repair work on the sent text, not the model's.
     const writeGuarded = ({ text, leaked }: { text: string; leaked: boolean }): void => {
       if (leaked) console.warn("[chat] reply repeated the hidden scenario description; stopped it");
@@ -368,7 +369,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           if (feedback || chunk.name !== TURN_FEEDBACK_TOOL_NAME) continue;
           feedback = parseTurnFeedbackArguments(chunk.args);
           if (feedback) {
-            feedback = redactFeedback(feedback, scenario);
+            feedback = redactFeedback(feedback, scenario, playerTexts);
             res.write(sseFrame({ feedback }));
           } else {
             console.warn("[chat] turn_feedback call with invalid arguments; the turn is not scored from it");
@@ -392,7 +393,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           viewerKey,
           signal: streamController.signal,
         });
-        if (feedback) res.write(sseFrame({ feedback: redactFeedback(feedback, scenario) }));
+        if (feedback) res.write(sseFrame({ feedback: redactFeedback(feedback, scenario, playerTexts) }));
       }
       writePhaseFallback();
       res.write("data: [DONE]\n\n");
