@@ -60,15 +60,10 @@ describe("validateSessionScenario", () => {
 
   it.each([
     ["the player view", toPlayerScenario(scenario)],
-    ["the full shape of a tab opened before a deploy", scenario],
+    ["a full shape with a forged description", { ...scenario, description: "forged" }],
     ["no scenario", null],
   ])("returns the stored scenario for %s", (_name, clientScenario) => {
     expect(validateSessionScenario(session, clientScenario)).toEqual({ ok: true, scenario });
-  });
-
-  it("ignores what a client writes into its copy when a payload is stored", () => {
-    const forged: Scenario = { ...scenario, description: "forged" };
-    expect(validateSessionScenario(session, forged)).toEqual({ ok: true, scenario });
   });
 
   it("rejects the player view of a different scenario", () => {

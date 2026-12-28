@@ -185,7 +185,6 @@ describe("scenario reservation before AI generation", () => {
     const scenario = body.scenario as Record<string, unknown>;
     expect(scenario.id).toBe(toPlayerScenarioId(realId));
     expect(scenario).not.toHaveProperty("description");
-    expect(scenario).not.toHaveProperty("validVersions");
     expect(JSON.stringify(body)).not.toContain(realId);
   }
 

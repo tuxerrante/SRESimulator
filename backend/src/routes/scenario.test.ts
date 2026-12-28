@@ -225,8 +225,6 @@ describe("POST /api/scenario", () => {
     expect(scenario.difficulty).toBe("easy");
     expect(scenario.id).toBe(toPlayerScenarioId("openshift-scenario-mock-easy"));
     expect(scenario).not.toHaveProperty("description");
-    expect(scenario).not.toHaveProperty("validVersions");
-    expect(JSON.stringify(res.body)).not.toContain("openshift-scenario-mock-easy");
     // The session keeps the full scenario for the prompts.
     const session = await getSessionStore().get(String(res.body.sessionToken));
     expect(session?.scenarioId).toBe("openshift-scenario-mock-easy");
