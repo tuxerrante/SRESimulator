@@ -859,7 +859,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       return;
     }
     if (budget === "exhausted") {
-      // The answer below is a catalog scenario, not a model one, on both
+      // The answer below is a fallback scenario, not a model one, on both
       // labels: the header stops describing the budget and starts describing
       // the response.
       markAiBudgetDegraded(res);

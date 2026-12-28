@@ -27,7 +27,10 @@ into a derived image:
 - Each variable replaces the whole directory; nothing is merged. Start an
   external directory from a copy of the public one.
 - If `SCENARIO_CATALOG_DIR` cannot be read, the backend uses the repository
-  catalog. A missing knowledge base file is skipped with a warning.
+  catalog. A `<platform>/<difficulty>` directory that exists but cannot be read
+  is an error.
+- A missing knowledge base file is left out of the AI context with a warning,
+  but the in-game guide needs `sre-investigation-techniques.md`.
 - The Helm chart sets `KNOWLEDGE_BASE_DIR` to `/app/knowledge_base` and does not
   set `SCENARIO_CATALOG_DIR`.
 - External scenarios pass the same validation as the public ones, including
@@ -41,7 +44,8 @@ The public simulator must run with only what is in this repository:
   playable. If generation fails, the player gets a catalog scenario, or a mock
   scenario when the catalog has none for that platform and difficulty. Both are
   marked `mode: "degraded"`.
-- With `AI_MOCK_MODE=true` every scenario is a mock.
+- With `AI_MOCK_MODE=true` every scenario is a mock, unless
+  `SCENARIO_SOURCE=catalog` is also set.
 - `SCENARIO_SOURCE=catalog` serves only catalog scenarios, so it needs at least
   one per platform and difficulty. The public catalog does not have that: set
   `SCENARIO_CATALOG_DIR` to a full catalog, or the backend refuses to start.

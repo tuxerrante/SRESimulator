@@ -124,6 +124,18 @@ describe("scenario catalog", () => {
     await expect(catalogModule.assertCatalogCoverage()).resolves.toBeUndefined();
   });
 
+  it("reports a slot directory that cannot be read as a broken catalog, not an empty slot", async () => {
+    // A file in place of the directory: chmod would not stop a root test run.
+    await mkdir(join(tmpDir, "aks"), { recursive: true });
+    await writeFile(join(tmpDir, "aks", "hard"), "");
+
+    const catalogModule = await import("./scenario-catalog");
+
+    await expect(
+      catalogModule.getCatalogScenario({ platform: "aks", difficulty: "hard" }),
+    ).rejects.toMatchObject({ status: 500, clientMessage: "Scenario catalog is invalid." });
+  });
+
   it("rejects catalog platformContext keys that are not part of the runtime schema", async () => {
     await mkdir(join(tmpDir, "aks", "easy"), { recursive: true });
     await writeFile(

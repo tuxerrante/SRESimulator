@@ -310,8 +310,17 @@ async function loadCatalogDirectory(
   let fileNames: string[];
   try {
     fileNames = await readdir(difficultyDir);
-  } catch {
-    return [];
+  } catch (error) {
+    // Only a missing directory is an empty slot. One that cannot be read is a
+    // broken catalog, which the scenario route must not answer with a mock.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return [];
+    }
+    throw invalidCatalog(
+      `Catalog directory ${difficultyDir} could not be read: ${
+        error instanceof Error ? error.message : "read failure"
+      }`,
+    );
   }
 
   const scenarioFiles = fileNames
