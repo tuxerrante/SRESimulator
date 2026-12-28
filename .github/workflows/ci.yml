@@ -1212,6 +1212,13 @@ jobs:
                 "${MANIFEST}")
           echo "Manifest matches ${SHARED_CONFIG} byte for byte."
 
+      # Nothing should be on 80 or 443 yet. If something is, it came with the
+      # runner and not with k3s.
+      - name: Record the listeners before k3s
+        run: |
+          sudo ss -tlnpe --cgroup || true
+          sudo ss -tnpe --cgroup --bound-inactive || true
+
       - name: Install k3s with cloud-init's own flags
         run: |
           set -euo pipefail
@@ -1665,6 +1672,18 @@ jobs:
             -l app.kubernetes.io/name=traefik || true
           echo "--- traefik logs ---"
           kubectl -n kube-system logs deploy/traefik --tail=200 || true
+          # Traefik binds these on the host. Now and then it crash-loops with
+          # "listen tcp :443: bind: address already in use", and this names
+          # the holder. Every TCP state, not only LISTEN: any bound socket
+          # can refuse the bind.
+          echo "--- who holds the Traefik host ports ---"
+          ports='sport = :80 or sport = :443 or sport = :8080 or sport = :9100'
+          sudo ss -tanpe --cgroup "( ${ports} )" || true
+          echo "--- bound but not listening ---"
+          sudo ss -tnpe --cgroup --bound-inactive "( ${ports} )" || true
+          echo "--- processes ---"
+          ps -eo pid,ppid,lstart,user,args --sort=start_time | cut -c1-200 \
+            || true
           echo "--- probe namespace ---"
           kubectl -n shape-probe get all -o wide || true
           echo "--- installed manifest ---"
