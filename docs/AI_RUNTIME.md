@@ -328,7 +328,7 @@ give it to the player. Two layers protect it:
    words in a row from the description (the whole description when it is
    shorter, none below 5 words). It ignores case, punctuation, emphasis,
    markers and link targets. The coach may quote what the player already sees
-   or wrote, and may suggest any `oc`, `kubectl` or `az` command line.
+   or wrote, and may suggest any `oc`, `kubectl` or `az` command.
 
 In chat the guard always holds back the last 10 words of the stream and sends
 them at the end. On a hit it stops the provider request, drops the held words
@@ -340,7 +340,7 @@ output with `degradedReason: "withheld"`. Both log a warning without the text.
 **Limit.** The guard compares words. Only the prompt rule covers a paraphrase, a
 translation, an encoding, other words mixed into the quote, or a leak of the
 instructions or the knowledge base. So does a quote
-written as a command line.
+written as a command.
 
 ### Turn feedback: phase and score
 

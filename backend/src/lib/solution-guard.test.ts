@@ -112,10 +112,12 @@ describe("createSolutionGuard", () => {
     expect(guard.push(reply).text + guard.end().text).toBe(reply);
   });
 
-  it.each([1, 7, 1000])("lets the coach suggest a command from the description, chunks of %i", (size) => {
+  it.each([
+    [1, "```oc\n", "\n```"], [7, "```oc\n", "\n```"], [1000, "```oc\n", "\n```"], [1, "`", "`"], [7, "`", "`"],
+  ])("lets the coach suggest a command from the description, chunks of %i after %j", (size, open, close) => {
     const command = "oc -n payments patch deployment/payments-api --type=merge -p '{\"spec\":{\"paused\":false}}' --dry-run=server";
     const scenario = makeScenario({ description: `Someone paused the rollout. Fix: ${command} and then wait.` });
-    const reply = `Try this:\n\n\`\`\`oc\n${command}\n\`\`\`\n\nIt only prints the result. What do you see?`;
+    const reply = `Try this:\n\n${open}${command}${close}\n\nIt only prints the result. What do you see?`;
     const { text, leaked } = stream(reply.match(new RegExp(`[^]{1,${size}}`, "g")) ?? [], scenario);
     expect({ text, leaked }).toEqual({ text: reply, leaked: false });
   });

@@ -14,11 +14,11 @@ const REDACTED_REASON = "Reason withheld to avoid a spoiler";
 // Parts the player does not see as text. A score reason is shown, so only its prefix is hidden.
 const HIDDEN = /\[(?:PHASE:\w+|RESOLVED)\]|\[SCORE:\w+:[+-]?\d+:|\]\([^\s)]*\)/g;
 // The coach may suggest any command, also one the description names as evidence.
-const COMMAND_LINE = /^[ \t]*(?:oc|kubectl|az) .*$/gm;
+const COMMAND = /(?:^[ \t]*|`)(?:oc|kubectl|az) [^`\n]*/gm;
 const WORD = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu;
 
 function words(text: string): string[] {
-  const seen = text.normalize("NFKC").replace(COMMAND_LINE, " ").replace(HIDDEN, " ").replace(/[*~`\p{Cf}\p{M}]+/gu, "");
+  const seen = text.normalize("NFKC").replace(COMMAND, " ").replace(HIDDEN, " ").replace(/[*~`\p{Cf}\p{M}]+/gu, "");
   // A name with a number in it (`prod-eastus-01-worker-2`) is one word.
   return (seen.toLowerCase().match(WORD) ?? []).flatMap((word) => (/\p{N}/u.test(word) ? word : word.split("-")));
 }
@@ -77,9 +77,10 @@ export function createSolutionGuard(scenario: Scenario | null, playerTexts?: str
         count += words(part).length;
         cut -= part.length;
       }
-      // Keep a command line whole, or its rest would count as prose.
-      const line = held.lastIndexOf("\n", cut - 1) + 1;
-      if (held.slice(line).search(COMMAND_LINE) === 0) cut = line;
+      // Keep a command whole, or its rest would count as prose.
+      for (const { index, 0: command } of held.matchAll(COMMAND)) {
+        if (index < cut && cut < index + command.length) cut = index;
+      }
       cut = Math.max(cut, held.length - MAX_HELD);
     }
     const text = held.slice(0, cut);
