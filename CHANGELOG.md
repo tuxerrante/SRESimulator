@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- Scenario titles no longer give away the cause. The three easy catalog
+  scenarios are now named after what the player sees, and generated scenarios
+  must title the visible symptom, never the cause, the component to fix or the
+  solution.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added (0.10.0)
