@@ -109,6 +109,7 @@ export function parseLifecycle(text, label) {
     if (!match) throw new Error(`${label}: unexpected line in releases: ${line}`);
     if (match[1] === "  - ") cycles.push({});
     if (cycles.length === 0) throw new Error(`${label}: releases does not start with a list item`);
+    if (match[2] in cycles.at(-1)) throw new Error(`${label}: repeated key in releases: ${line}`);
     cycles.at(-1)[match[2]] = match[3].replace(/\s+#.*$/, "").replace(/^(["'])(.*)\1$/, "$2");
   }
   if (cycles.length === 0) throw new Error(`${label}: the releases list is empty`);
@@ -296,7 +297,8 @@ async function refreshWindows(ctx) {
           report.review.push(
             `openshift: ${minor} is released but its stable channel does not have two patches yet; it will be added when it does.`,
           );
-          continue;
+          // Adding a later minor now would leave this one out for good.
+          break;
         }
         const [, entries] = capture(text, KUBERNETES_RE, "OpenShift to Kubernetes table");
         if (!entries.includes(`"${minor}":`)) {
@@ -306,7 +308,7 @@ async function refreshWindows(ctx) {
             report.review.push(
               `openshift: ${minor} was not added because its Kubernetes minor could not be read. Add both to ${MODULE_FILE} by hand.`,
             );
-            continue;
+            break;
           }
           text = text.replace(KUBERNETES_RE, `$1$2  "${minor}": "${kubernetes}",\n$3`);
         }
@@ -383,7 +385,7 @@ const RANGE_RE = /("validVersions"\s*:\s*\{)([^}]*)(\})/;
 const VERSION_TOKEN_RE = /(?<![\d.])\d+\.\d+(?:\.\d+)?(?!\d|\.\d)/g;
 
 async function refreshScenario({ platform, file, label }, window, ctx) {
-  const { cycles, patchesOf, report } = ctx;
+  const { cycles, patchesOf, kubernetesOf, report } = ctx;
   const original = await readFile(file, "utf8");
   let scenario;
   try {
@@ -454,17 +456,40 @@ async function refreshScenario({ platform, file, label }, window, ctx) {
     report.changes.push(`${label}: valid range is now ${min} to ${max}`);
   }
 
-  // Prose may name other versions of a dropped minor; only a person can tell
-  // whether that is the story's version or a fact about the past.
+  // Prose may name other versions of a minor the story left, or the Kubernetes
+  // minor that came with it; only a person can tell whether that is the
+  // story's version or a fact about the past.
   const dropped = order
     .slice(order.indexOf(range.min), order.indexOf(range.max) + 1)
     .filter((minor) => !allowed.includes(minor));
-  const leftovers = [...text.replace(RANGE_RE, "").matchAll(VERSION_TOKEN_RE)]
-    .map(([version]) => version)
-    .filter((version) => dropped.includes(minorOf(version)));
+  const left = storyMinors.filter((minor) => targets.get(minor) !== minor);
+  const stale = [...dropped, ...left, ...(platform === "aks" ? [] : left.map(kubernetesOf))];
+  const named = [
+    ...new Set([...original.replace(RANGE_RE, "").matchAll(VERSION_TOKEN_RE)].map(([v]) => v)),
+  ].filter((version) => !pins.has(version));
+  const leftovers = named.filter((version) => stale.includes(minorOf(version)));
   if (leftovers.length > 0) {
     report.review.push(
-      `${label}: the text still names ${[...new Set(leftovers)].join(", ")}, outside the valid range. Reword it by hand.`,
+      `${label}: the text still names ${leftovers.join(", ")}, which the story moved away from. Reword it by hand.`,
+    );
+  }
+  if (left.length > 0 && storyMinors.length > 1) {
+    report.review.push(
+      `${label}: its upgrade now goes through ${storyMinors.map((minor) => targets.get(minor)).join(" to ")}. Check that this path is supported.`,
+    );
+  }
+  // "Fixed in" a patch the story has now reached would undo the failure.
+  const passed = named.filter((version) =>
+    [...pins].some(
+      ([from, to]) =>
+        minorOf(from) === minorOf(version) &&
+        compareVersions(version, from) > 0 &&
+        compareVersions(version, to) <= 0,
+    ),
+  );
+  if (passed.length > 0) {
+    report.review.push(
+      `${label}: the text names ${passed.join(", ")} and the story moved past it. Check that the failure is not fixed there.`,
     );
   }
   return text === original ? null : text;
@@ -501,6 +526,10 @@ async function plan({ root, today, windows, scenarioDirs, dataDir }) {
   const moduleText = await readFile(modulePath, "utf8");
   const report = { changes: [], review: [] };
   const aksSample = parseModule(moduleText).aks.sample;
+  const [, kubernetesEntries] = capture(moduleText, KUBERNETES_RE, "OpenShift to Kubernetes table");
+  const kubernetes = new Map(
+    [...kubernetesEntries.matchAll(/"([\d.]+)": "([\d.]+)"/g)].map(([, from, to]) => [from, to]),
+  );
   const ctx = {
     today,
     reviewBy: addDays(today, REVIEW_DAYS),
@@ -508,6 +537,7 @@ async function plan({ root, today, windows, scenarioDirs, dataDir }) {
     read,
     report,
     moduleText,
+    kubernetesOf: (minor) => kubernetes.get(minor),
     // AKS publishes no patch list we can trust. A supported minor keeps its
     // patches (null); a story that must move can use only the sample pair,
     // which a person checked.
@@ -553,13 +583,16 @@ async function main(argv) {
     windows: values.windows,
     scenarioDirs: values.scenarios,
     dataDir: values.data,
+  }).catch((error) => {
+    throw new Error(`${error.message}; nothing was changed`);
   });
-  if (!values.check) {
-    for (const [file, text] of writes) await writeFile(file, text);
-  }
+  // The report goes first: a bad --report path must not leave changed files.
   if (values.report) {
     await mkdir(path.dirname(path.resolve(values.report)), { recursive: true });
     await writeFile(values.report, report);
+  }
+  if (!values.check) {
+    for (const [file, text] of writes) await writeFile(file, text);
   }
   process.stdout.write(report);
   return values.check && writes.length > 0 ? 1 : 0;
@@ -571,7 +604,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       process.exitCode = code;
     },
     (error) => {
-      console.error(`refresh-platform-versions: ${error.message}; nothing was changed`);
+      console.error(`refresh-platform-versions: ${error.message}`);
       process.exitCode = 2;
     },
   );

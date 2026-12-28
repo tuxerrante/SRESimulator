@@ -168,6 +168,22 @@ test('other versions of a dropped minor in the text are reported', () => {
   assert.match(run().out, /patch-bump\.json`: the text still names 8\.1\.2,/);
 });
 
+test('text the story moved away from, and its new upgrade path, are reported', () => {
+  edit(OPENSHIFT, 'eol: 2030-08-03', 'eol: 2030-03-01');
+  edit(CROSS, 'update to 8.2.6 is not progressing', 'update to 8.2 is stuck, node on v1.61.4');
+  const { out } = run();
+  // 8.2 is still supported, but the story now goes from 8.2 to 9.0.
+  assert.match(out, /cross-minor\.json`: the text still names 8\.2, 1\.61\.4,/);
+  assert.match(out, /cross-minor\.json`: its upgrade now goes through 8\.2 to 9\.0\./);
+  assert.doesNotMatch(run().out, /still names|now goes through/);
+});
+
+test('a patch named in the text that the story moves past is reported', () => {
+  edit(PATCH, 'tool 9.0.40', 'fixed in 9.0.7, not in 9.0.2; tool 9.0.40');
+  assert.match(run().out, /patch-bump\.json`: the text names 9\.0\.7 and the story moved past it/);
+  assert.doesNotMatch(run().out, /moved past/);
+});
+
 test('aks keeps its patches while supported, then moves to the sample pair or is reported', () => {
   const before = read(DNS);
   run();
@@ -195,6 +211,7 @@ test('a new minor joins the window, never a scenario, and aro-hcp only reports i
   write('upstream/stable-9.1.yaml', 'name: stable-9.1\nversions:\n- 9.0.10\n- 9.1.0\n');
   write('upstream/openshift-kubernetes-9.1.Dockerfile', 'LABEL versions="kubernetes=1.64.2"\n');
   assert.match(run().out, /9\.1 is released but its stable channel does not have two patches/);
+  assert.deepEqual(parseModule(read(MODULE)).openshift.minors, ['8.1', '8.2', '9.0']);
 
   write('upstream/stable-9.1.yaml', 'name: stable-9.1\nversions:\n- 9.1.0\n- 9.1.1\n');
   const { out } = run();
@@ -221,6 +238,20 @@ test('a new openshift minor without a readable Kubernetes minor is reported, not
   assert.deepEqual(parseModule(read(MODULE)).openshift.minors, ['8.1', '8.2', '9.0']);
 });
 
+test('a later minor waits for the one before it', () => {
+  edit(
+    OPENSHIFT,
+    '\nreleases:\n',
+    `\nreleases:\n${['9.2', '9.1']
+      .map((minor) => `  - releaseCycle: "${minor}"\n    releaseDate: 2029-12-20\n    eol: 2031-12-20\n`)
+      .join('')}`,
+  );
+  write('upstream/stable-9.2.yaml', 'name: stable-9.2\nversions:\n- 9.2.0\n- 9.2.1\n');
+  write('upstream/openshift-kubernetes-9.2.Dockerfile', 'LABEL versions="kubernetes=1.65.2"\n');
+  run();
+  assert.deepEqual(parseModule(read(MODULE)).openshift.minors, ['8.1', '8.2', '9.0']);
+});
+
 test('older supported minors stay out and a scenario capped by choice stays capped', () => {
   const { out } = run();
   assert.doesNotMatch(out, /8\.0/);
@@ -232,6 +263,7 @@ test('older supported minors stay out and a scenario capped by choice stays capp
 const malformed = {
   'a bad date': () => edit(OPENSHIFT, 'eol: 2030-08-03', 'eol: 2030-02-31'),
   'a missing date': () => edit(OPENSHIFT, '    eol: 2030-08-03\n', ''),
+  'a repeated date': () => edit(OPENSHIFT, 'eol: 2030-08-03', 'eol: 2030-08-03\n    eol: 2030-01-03'),
   'a boolean end of life': () => edit(AKS, 'eol: 2030-05-31', 'eol: false'),
   'an empty release list': () => write(OPENSHIFT, '---\nreleases:\n---\n'),
   'no release list': () => edit(OPENSHIFT, '\nreleases:\n', '\nversions:\n'),
@@ -257,6 +289,12 @@ for (const [name, breakIt] of Object.entries(malformed)) {
     assert.deepEqual(snapshot(), before);
   });
 }
+
+test('a report that cannot be written leaves the versions alone', () => {
+  const before = snapshot();
+  assert.equal(run('--report', path.join(dir, MODULE, 'report.md')).code, 2);
+  assert.deepEqual(snapshot(), before);
+});
 
 test('writes the report file and refuses to run without a job', () => {
   const file = path.join(dir, 'out/report.md');

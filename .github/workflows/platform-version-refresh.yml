@@ -62,6 +62,16 @@ jobs:
           echo "changed=${changed}" >> "$GITHUB_OUTPUT"
           echo "review=${review}" >> "$GITHUB_OUTPUT"
 
+      # Before the install, so npm code cannot touch what publish applies.
+      - name: Upload the report and the patch
+        # v4.6.2
+        uses: >-
+          actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: platform-refresh
+          path: ${{ runner.temp }}/platform-refresh
+          retention-days: 7
+
       - name: Install backend dependencies
         if: steps.refresh.outputs.changed == 'true'
         run: make install WORKSPACES=backend
@@ -77,15 +87,6 @@ jobs:
           bash scripts/game-platform-versions.test.sh
           cd backend
           npx vitest run
-
-      - name: Upload the report and the patch
-        # v4.6.2
-        uses: >-
-          actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: platform-refresh
-          path: ${{ runner.temp }}/platform-refresh
-          retention-days: 7
 
   # Holds the write token, so it runs no repository code: it applies the patch
   # and calls gh.
@@ -140,8 +141,9 @@ jobs:
             echo
             echo "Backend and version tests: **${TESTS}**."
             echo
-            echo "CI does not start by itself on this pull request. Close and"
-            echo "reopen it to start CI, then review and merge."
+            echo "CI waits for a person: select **Approve workflows to run**"
+            echo "in the merge box. If the button is missing, close and reopen"
+            echo "the pull request. Then review and merge."
           } > "$OUT/body.md"
 
           pr="$(gh pr list --head "$BRANCH" --base main --state open \
@@ -164,7 +166,11 @@ jobs:
           git switch -c "$BRANCH"
           git apply --index "$OUT/changes.patch"
           git commit -m "$TITLE"
-          git push --force origin "HEAD:refs/heads/$BRANCH"
+          # The lease refuses a commit pushed since the check above.
+          old="$(git rev-parse -q --verify "refs/remotes/origin/$BRANCH" \
+            || true)"
+          git push --force-with-lease="refs/heads/$BRANCH:$old" \
+            origin "HEAD:refs/heads/$BRANCH"
           if [ -n "$pr" ]; then
             gh pr edit "$pr" --body-file "$OUT/body.md"
           else

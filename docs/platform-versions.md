@@ -173,8 +173,11 @@ error.
 Everything else goes in the report under "Needs a person": new minors that a
 scenario does not cover yet (this includes ranges that stop early on purpose),
 scenarios with no supported minor left, new minors for ARO HCP, docs links to
-move, and the evidence tables above. The bot does not edit this file, so
-the versions quoted in the tables are the ones from the last review by hand.
+move, and the evidence tables above. For a scenario that moved, it also lists
+versions in the text that may no longer fit, a patch in the text that the story
+moved past (the failure may be fixed there), and a new path across minors. The
+bot does not edit this file, so the versions quoted in the tables are the ones
+from the last review by hand.
 
 ### Data sources and their limits
 
@@ -205,11 +208,13 @@ report goes to one issue; close the issue once read, and it opens again only
 if the list changes. If a person pushes a commit to the bot branch, the
 workflow stops updating it until that pull request is merged or closed.
 
-GitHub does not start CI on a pull request opened or updated with
-`GITHUB_TOKEN`, so `ci-gate` stays pending. Do one of these:
+CI does not run by itself on a pull request opened or updated with
+`GITHUB_TOKEN`: GitHub holds the runs until a person with write access
+[approves them](https://docs.github.com/en/actions/concepts/security/github_token),
+so `ci-gate` stays pending. Do one of these, again after each update by the bot:
 
-- close and reopen the pull request (simplest; do it again if the bot updates
-  it later);
+- select **Approve workflows to run** in the merge box (simplest);
+- close and reopen the pull request, if the button is missing;
 - push a commit to the branch, for example the docs edits the report asks for.
 
 The repository setting "Allow GitHub Actions to create and approve pull
