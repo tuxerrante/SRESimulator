@@ -36,7 +36,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   checking it before any command.
 - The simulated terminal contradicts itself less between commands. It rereads
   its earlier outputs up to 4,000 characters instead of 800, gets the age of
-  every scenario event, and keeps names from a fallback cluster out. When the
+  every scenario event, remembers the changes made with `az` and `helm`, and
+  keeps names from a fallback cluster out. When the
   model does not answer, the terminal asks to run the command again instead of
   printing another cluster, and that attempt costs nothing.
 - Two quick clicks on Next no longer close the tour.

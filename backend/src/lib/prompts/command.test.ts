@@ -344,9 +344,15 @@ describe("buildCommandSystemPrompt", () => {
       run("oc scale deploy/a --replicas=x", "The Deployment \"a\" is invalid: spec.replicas: Invalid value"),
       run("oc delete pod b --dry-run=server", 'pod "b" deleted (server dry run)'),
       run("oc delete pod c", "timed out", 1),
+      run("az aks nodepool update -g rg -n apps --max-count 8", '{"provisioningState": "Succeeded"}'),
+      run("az aks nodepool list -g rg --query \"[?name=='update']\"", "[]"),
+      run("helm -n web rollback storefront 3", "Rollback was a success! Happy Helming!"),
+      run("helm history storefront -n web", "REVISION STATUS"),
     ]);
     const applied = prompt.split("The player already made these changes and they worked:\n")[1];
-    expect(applied.split("\nPrint the state after them")[0]).toBe("$ oc delete route storefront -n webshop");
+    expect(applied.split("\nPrint the state after them")[0]).toBe(
+      "$ oc delete route storefront -n webshop\n$ az aks nodepool update -g rg -n apps --max-count 8\n$ helm -n web rollback storefront 3",
+    );
     expect(buildCommandSystemPrompt("oc", "ctx", "now")).not.toContain("already made these changes");
     // Player text stays bounded, and before the rule that calls it data.
     const long = buildCommandSystemPrompt("oc", "ctx", "now", [run(`oc label pod a x=${"y".repeat(50_000)}`, "pod/a labeled")]);

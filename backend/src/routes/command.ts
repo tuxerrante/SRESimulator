@@ -364,7 +364,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
           messages: [
             {
               role: "user",
-              content: `Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}`,
+              content: `Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\nStart with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`,
             },
           ],
           route: "command",
