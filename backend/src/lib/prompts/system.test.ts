@@ -79,6 +79,15 @@ describe("buildSystemPrompt", () => {
     });
   });
 
+  it("closes only on a fix that ran, with approvals the player asked for", () => {
+    const prompt = buildSystemPrompt("kb", makeScenario(), "action", openshiftProfile);
+    const closing = prompt.slice(prompt.indexOf("## Closing the Incident"));
+    expect(closing).toContain("has run in the Terminal without an error");
+    expect(closing).toContain("A stated plan is not enough");
+    expect(closing).toContain("only when the player asks them");
+    expect(prompt.indexOf("## Closing the Incident")).toBeGreaterThan(prompt.indexOf("## Knowledge Base Reference"));
+  });
+
   describe("simulator UI awareness", () => {
     it("describes the Dashboard tab", () => {
       const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);

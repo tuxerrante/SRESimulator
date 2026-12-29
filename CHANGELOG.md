@@ -40,6 +40,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   Node. A deleted worker is replaced at once, not after it is gone.
 - The backend no longer crashes when a chat reply is aborted between two
   chunks of the provider stream, for example when the player closes the page.
+- A game can be finished. The coach answers for people outside the chat when the
+  player asks them, and closes the incident once the cause is named and the fix
+  has run. The Terminal keeps showing the changes the player made.
 
 ### Security (Unreleased)
 

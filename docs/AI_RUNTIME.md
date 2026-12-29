@@ -361,6 +361,20 @@ output with `degradedReason: "withheld"`. Both log a warning without the text.
 translation, an encoding, other words mixed into the quote, a quote written as
 a command, or a leak of the instructions or the knowledge base.
 
+### Closing an incident
+
+Two prompt rules let a game end; no code checks them:
+
+- **Coach** (`CLOSING_RULE` in `system.ts`): it answers for people outside the
+  chat, only when the player asks and only for what the description supports. It
+  reports the scenario as resolved when the player has named the cause and the
+  fix has run in the Terminal without an error. A stated plan is not enough,
+  unless another team has to make the fix.
+- **Terminal** (`formatAppliedChanges` in `command.ts`): the player's `oc` and
+  `kubectl` changes that worked are repeated at the end of the prompt, so the
+  next outputs show the new state. Dry runs and failed commands are left out.
+  Changes made with `az` are only in the history.
+
 ### Turn feedback: phase and score
 
 Every chat reply reports the phase it leaves the player in, one or two scores
