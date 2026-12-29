@@ -14,7 +14,7 @@
     "title": "AKS workloads failing DNS lookups after egress change",
     "description": "Multiple namespaces report timeouts and service discovery failures after an egress policy adjustment in the cluster network path.",
     "customerImpact": "Applications cannot reliably resolve upstream dependencies and some pods fail readiness because DNS is timing out.",
-    "reportedTime": "{{daysAgo:2}}",
+    "reportedTime": "{{minutesAgo:6}}",
     "clusterName": "aks-stage-northeurope-02",
     "region": "northeurope"
   },
@@ -25,9 +25,9 @@
     "nodeCount": 9,
     "status": "Degraded",
     "recentEvents": [
-      "{{minutesAgo:150}} - coredns: upstream queries timing out toward the custom virtual network DNS server",
-      "{{minutesAgo:62}} - kubelet: readiness probes failing for services that depend on DNS resolution",
-      "{{minutesAgo:14}} - cluster network team notes a firewall rule change on the egress path before the error burst"
+      "{{minutesAgo:20}} - cluster network team applies a firewall rule change on the egress path",
+      "{{minutesAgo:17}} - coredns: upstream queries timing out toward the custom virtual network DNS server",
+      "{{minutesAgo:14}} - kubelet: readiness probes failing for services that depend on DNS resolution"
     ],
     "alerts": [
       {

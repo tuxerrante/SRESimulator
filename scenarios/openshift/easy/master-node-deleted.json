@@ -14,7 +14,7 @@
     "title": "Control plane degraded after a master VM disappeared",
     "description": "Monitoring reports that one master node disappeared after a maintenance window in the Azure subscription, and the etcd and machine alerts have not cleared on their own.",
     "customerImpact": "The control plane still answers but runs without its normal redundancy: losing one more master would lose etcd quorum.",
-    "reportedTime": "{{daysAgo:2}}",
+    "reportedTime": "{{minutesAgo:115}}",
     "clusterName": "ocp-prod-eastus2-04",
     "region": "eastus2"
   },

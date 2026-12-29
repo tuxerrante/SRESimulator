@@ -407,6 +407,63 @@ describe("scenario reservation before AI generation", () => {
     expect(request.system).toContain("Variation for this scenario");
   });
 
+  it("gives generation its whole default timeout inside the request budget", async () => {
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    generateAiTextMock.mockResolvedValueOnce(JSON.stringify(createValidAiScenario()));
+
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    const response = await postJson(
+      createApp(scenarioModule.scenarioRouter),
+      "/api/scenario",
+      { difficulty: "easy", turnstileToken: "pass" },
+      {
+        cookie: createAnonymousProofCookie("fp_generation_budget"),
+        "user-agent": anonymousUserAgent,
+        ...createSignedClientIpHeaders("203.0.113.45"),
+      },
+    );
+    const delays = setTimeoutSpy.mock.calls.map(([, delay]) => delay);
+    setTimeoutSpy.mockRestore();
+
+    expect(response.body.mode).toBeUndefined();
+    expect(delays).toContain(16_000);
+    expect(generateAiTextMock).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 1536 }));
+  });
+
+  it("names the alert, not the ticket, when an alert is too old", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const base = createValidAiScenario();
+    generateAiTextMock.mockResolvedValueOnce(
+      JSON.stringify({
+        ...base,
+        clusterContext: {
+          ...base.clusterContext,
+          alerts: [{ name: "Old", severity: "warning", message: "m", firingTime: "2025-01-01T00:00:00Z" }],
+        },
+      }),
+    );
+
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    const response = await postJson(
+      createApp(scenarioModule.scenarioRouter),
+      "/api/scenario",
+      { difficulty: "easy", turnstileToken: "pass" },
+      {
+        cookie: createAnonymousProofCookie("fp_old_alert"),
+        "user-agent": anonymousUserAgent,
+        ...createSignedClientIpHeaders("203.0.113.46"),
+      },
+    );
+
+    expectCatalogFallback(response);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("clusterContext.alerts[0].firingTime must be within"));
+    warn.mockRestore();
+  });
+
   it("falls back to the platform catalog when live generation times out", async () => {
     process.env.AI_SCENARIO_TIMEOUT_MS = "20";
     generateAiTextMock.mockImplementation(() => new Promise<string>(() => {}));
@@ -793,7 +850,50 @@ describe("scenario reservation before AI generation", () => {
     expectCatalogFallback(response);
   });
 
+  it.each([
+    { firedMinutesAgo: 60, reportedMinutesAgo: 50 },
+    { firedMinutesAgo: 4, reportedMinutesAgo: 0 },
+    { firedMinutesAgo: null, reportedMinutesAgo: 10 },
+  ])("dates the ticket after an alert $firedMinutesAgo minutes old, never in the future", async ({ firedMinutesAgo, reportedMinutesAgo }) => {
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const base = createValidAiScenario();
+    const scenario = {
+      ...base,
+      incidentTicket: { ...base.incidentTicket, reportedTime: minutesAgo(firedMinutesAgo === null ? 4320 : -30) },
+      clusterContext: {
+        ...base.clusterContext,
+        alerts: firedMinutesAgo === null ? [] : [
+          { name: "Later", severity: "warning", message: "m", firingTime: minutesAgo(2) },
+          { name: "First", severity: "warning", message: "m", firingTime: minutesAgo(firedMinutesAgo) },
+        ],
+      },
+    };
+    generateAiTextMock.mockResolvedValueOnce(JSON.stringify(scenario));
+
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    const response = await postJson(
+      createApp(scenarioModule.scenarioRouter),
+      "/api/scenario",
+      { difficulty: "easy", turnstileToken: "pass" },
+      {
+        cookie: createAnonymousProofCookie(`fp_recent_ticket_${firedMinutesAgo}`),
+        "user-agent": anonymousUserAgent,
+        ...createSignedClientIpHeaders("203.0.113.96"),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body.mode).toBeUndefined();
+    const ticket = (response.body.scenario as { incidentTicket: { reportedTime: string } }).incidentTicket;
+    const age = Date.now() - Date.parse(ticket.reportedTime);
+    expect(age).toBeGreaterThanOrEqual(reportedMinutesAgo * 60_000 - 1_000);
+    expect(age).toBeLessThan(reportedMinutesAgo * 60_000 + 30_000);
+  });
+
   it("falls back when timestamps are parseable but not strict ISO 8601", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const invalidScenario = createValidAiScenario();
     invalidScenario.incidentTicket.reportedTime = "03/07/2026 12:34:56";
     generateAiTextMock.mockResolvedValueOnce(JSON.stringify(invalidScenario));
@@ -816,6 +916,10 @@ describe("scenario reservation before AI generation", () => {
     );
 
     expectCatalogFallback(response);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('{"reason":"AI scenario field incidentTicket.reportedTime must be an ISO 8601 timestamp"}'),
+    );
+    warn.mockRestore();
   });
 
   it("falls back when AI scenarios contain impossible calendar dates", async () => {

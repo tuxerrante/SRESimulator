@@ -14,7 +14,7 @@
     "title": "Control plane unstable after regional power event",
     "description": "The cluster never recovered cleanly after a brief power interruption. Engineers report intermittent API failures and repeated control plane restarts.",
     "customerImpact": "Administrative actions are unreliable, operators cannot reconcile consistently, and customer workloads are at risk if recovery steps are not sequenced carefully.",
-    "reportedTime": "{{daysAgo:3}}",
+    "reportedTime": "{{minutesAgo:30}}",
     "clusterName": "ocp-prod-centralus-03",
     "region": "centralus"
   },

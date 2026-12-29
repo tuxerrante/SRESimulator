@@ -14,7 +14,7 @@
     "title": "Application route returns 503 in hosted cluster",
     "description": "Customers report that the route for a guest-cluster application returns 503 immediately after a namespace policy change.",
     "customerImpact": "Users cannot reach the affected application through the route, but cluster login and hosted control plane health remain normal.",
-    "reportedTime": "{{daysAgo:1}}",
+    "reportedTime": "{{minutesAgo:7}}",
     "clusterName": "hcp-prod-eastus2-01",
     "region": "eastus2"
   },
@@ -25,8 +25,8 @@
     "nodeCount": 6,
     "status": "Degraded",
     "recentEvents": [
-      "{{minutesAgo:140}} - router-default: upstream connection failures increased after namespace network policy update",
-      "{{minutesAgo:70}} - application namespace: deny-all policy applied without explicit ingress allow rules",
+      "{{minutesAgo:16}} - application namespace: deny-all policy applied without explicit ingress allow rules",
+      "{{minutesAgo:14}} - router-default: upstream connection failures increased after namespace network policy update",
       "{{minutesAgo:12}} - route canary checks return 503 while guest API remains healthy"
     ],
     "alerts": [

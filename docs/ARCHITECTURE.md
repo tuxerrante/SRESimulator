@@ -200,7 +200,7 @@ inside the cluster**.
   traffic to the frontend `ClusterIP` service.
 - The `/api/scenario` rule has an explicit 30-second edge timeout. This leaves
   headroom for anonymous verification and session persistence around the
-  backend's 12-second AI timeout and catalog fallback; other paths retain the
+  backend's 16-second AI timeout and catalog fallback; other paths retain the
   Envoy default.
 - The backend additionally enforces an end-to-end application deadline on
   `POST /api/scenario` (`SCENARIO_REQUEST_BUDGET_MS`, default and hard maximum

@@ -14,7 +14,7 @@
     "title": "Machine config rollout stuck after node-level permissions drift",
     "description": "Cluster operators report machine config degradation after a manual hardening attempt on one worker node.",
     "customerImpact": "New configuration cannot converge and some workloads are landing on nodes with inconsistent host state.",
-    "reportedTime": "{{daysAgo:1}}",
+    "reportedTime": "{{minutesAgo:15}}",
     "clusterName": "ocp-stage-westeurope-02",
     "region": "westeurope"
   },

@@ -14,6 +14,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - `make oci-deploy` and `oci-refresh` can use another backend image
   (`OCI_BACKEND_IMAGE_REPOSITORY`) and a pull secret for a private one
   (`OCI_IMAGE_PULL_SECRET`).
+- `AI_OPENROUTER_FALLBACK_MODEL` (`OCI_OPENROUTER_FALLBACK_MODEL` on OCI) names a
+  backup model that answers when a route's own OpenRouter model is down or rate
+  limited.
 - A weekly bot opens a pull request that moves OpenShift and ARO HCP scenarios
   to the newest patches of the same minor, and reports support windows that a
   person has to update.
@@ -22,6 +25,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed (0.11.0)
 
+- An incident ticket is dated minutes after an alert of its scenario,
+  not days before the failure it reports. In two catalog scenarios the recent
+  events no longer show the symptom before its cause.
+- Generated scenarios get 16 seconds and, on OCI, simulated commands 20 before
+  the simulator falls back, and the backend logs why it rejects a scenario.
+- The Dungeon Master no longer scores the Dashboard check a second time, and
+  explains a check that exits non-zero because it found a problem.
 - The OCI profile saves the scores of players signed in with GitHub to the
   leaderboard, and the score screen says when and why a score was not saved.
 - Chat messages are limited to 4,000 characters. The chat input shows a

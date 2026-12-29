@@ -42,15 +42,12 @@ describe("generateMockScenario", () => {
     expect(generateMockScenario("hard", "openshift").clusterContext.nodeCount).toBe(12);
   });
 
-  it("generates reportedTime within the past 1-7 days", () => {
-    const before = Date.now();
-    const scenario = generateMockScenario("easy", "openshift");
-    const after = Date.now();
-    const reported = new Date(scenario.incidentTicket.reportedTime).getTime();
-    const oneDayMs = 86_400_000;
+  it("reports the ticket after the first alert fired", () => {
+    const { incidentTicket, clusterContext } = generateMockScenario("easy", "openshift");
+    const reported = Date.parse(incidentTicket.reportedTime);
 
-    expect(reported).toBeLessThanOrEqual(after - oneDayMs);
-    expect(reported).toBeGreaterThanOrEqual(before - 7 * oneDayMs);
+    expect(reported).toBeGreaterThan(Date.parse(clusterContext.alerts[0].firingTime));
+    expect(reported).toBeLessThanOrEqual(Date.now());
   });
 
   it("uses critical severity alert for hard difficulty", () => {
