@@ -6,14 +6,13 @@
 //                      the support dates of the windows
 //   --scenarios <dir>  the catalog in <dir>/<platform>/<difficulty>/*.json
 //                      (repeatable)
-//   --report <file>    also write the Markdown report there
 //   --check            change no version; exit 1 if one is out of date
 //   --data <dir>       read the upstream files from <dir>, not the network
 //
 // Exit codes: 0 done, 1 changes needed (--check), 2 error, nothing changed.
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const MODULE_FILE = fileURLToPath(new URL("../shared/platform-versions.ts", import.meta.url));
@@ -97,15 +96,15 @@ export async function refresh({ windows, scenarios = [], data, today, moduleFile
 
   if (windows) {
     const original = await readFile(moduleFile, "utf8");
-    const reviewBy = assertDate(/^ {2}reviewBy: "(.*)",$/m.exec(original)?.[1], "reviewBy");
+    const { PLATFORM_VERSION_CHECK, PLATFORM_VERSION_WINDOWS } = await import(pathToFileURL(moduleFile).href);
+    const reviewBy = assertDate(PLATFORM_VERSION_CHECK.reviewBy, "reviewBy");
     const notice = new Date(Date.parse(today) + 30 * 86_400_000).toISOString().slice(0, 10);
     if (reviewBy <= notice) review.push(`The windows are due for review by ${reviewBy}.`);
     let text = original;
     for (const [platform, file] of Object.entries(LIFECYCLES)) {
-      const block = new RegExp(`^  "?${platform}"?: defineWindow\\([^}]*\\}`, "m").exec(original)?.[0] ?? "";
-      const minors = [...(/minors: \[(.*)\]/.exec(block)?.[1] ?? "").matchAll(/"(.*?)"/g)].map((m) => m[1]);
-      const sample = /sampleUpgrade: \{ from: "(\d+\.\d+\.\d+)", to: "(\d+\.\d+\.\d+)" \}/.exec(block);
-      if (minors.length === 0 || !sample) throw new Error(`cannot read the ${platform} window`);
+      const { minors, sampleUpgrade: { from, to } } = PLATFORM_VERSION_WINDOWS[platform];
+      const sample = `{ from: "${from}", to: "${to}" }`;
+      if (!original.includes(sample)) throw new Error(`cannot find the ${platform} sample upgrade`);
       const cycles = parseLifecycle(await fetchText(LIFECYCLE_URL + file, data), platform);
       for (const minor of minors) {
         const end = cycles.find((cycle) => cycle.minor === minor)?.end;
@@ -120,8 +119,7 @@ export async function refresh({ windows, scenarios = [], data, today, moduleFile
         }
       }
       if (platform === "aks") continue;
-      const bumped = await bump(`${platform} sample upgrade`, block, sample.slice(1));
-      text = text.replace(block, () => bumped);
+      text = text.replaceAll(sample, await bump(`${platform} sample upgrade`, sample, [from, to]));
     }
     if (text !== original) writes.push([moduleFile, text]);
   }
@@ -151,7 +149,6 @@ async function main() {
     options: {
       windows: { type: "boolean" },
       scenarios: { type: "string", multiple: true },
-      report: { type: "string" },
       check: { type: "boolean" },
       data: { type: "string" },
     },
@@ -159,8 +156,6 @@ async function main() {
   if (!values.windows && !values.scenarios) throw new Error("pass --windows, --scenarios <dir> or both");
   const today = new Date().toISOString().slice(0, 10);
   const { writes, report } = await refresh({ ...values, today });
-  // The report goes first: a bad --report path must not leave changed files.
-  if (values.report) await writeFile(values.report, report);
   if (!values.check) for (const [file, text] of writes) await writeFile(file, text);
   process.stdout.write(report);
   return values.check && writes.length > 0 ? 1 : 0;

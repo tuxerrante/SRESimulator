@@ -1,4 +1,6 @@
 // Same shape as the real shared/platform-versions.ts, invented versions.
+const defineWindow = <T>(window: T): T => window;
+
 export const PLATFORM_VERSION_CHECK = {
   verifiedOn: "2029-12-01",
   reviewBy: "2030-03-01",

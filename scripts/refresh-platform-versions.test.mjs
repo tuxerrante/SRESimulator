@@ -92,10 +92,7 @@ test('--check writes nothing, a run writes, a second run has nothing to do', () 
   const before = read(PATCH);
   assert.equal(cli('--check').status, 1);
   assert.equal(read(PATCH), before);
-  const report = path.join(dir, 'report.md');
-  const { status, stdout } = cli('--report', report);
-  assert.equal(status, 0);
-  assert.equal(readFileSync(report, 'utf8'), stdout);
+  assert.equal(cli().status, 0);
   assert.match(read(PATCH), /9\.0\.10/);
   const again = cli('--check');
   assert.equal(again.status, 0);
