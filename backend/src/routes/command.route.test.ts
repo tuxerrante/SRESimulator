@@ -25,6 +25,7 @@ vi.mock("../lib/storage", () => ({
   getSessionStore: storageMocks.getSessionStore,
 }));
 
+import { toPlayerScenario } from "../lib/player-scenario";
 import { commandRouter, resolveCommandHistoryPlaceholders } from "./command";
 
 function createApp() {
@@ -247,6 +248,23 @@ describe("POST /api/command", () => {
     // The model answered, so the turn is spent.
     expect(storageMocks.releaseAiTurn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it("answers the player view with the stored scenario in the prompt", async () => {
+    enableLiveAiRuntime();
+    generateAiTextMock.mockResolvedValue("model answer");
+    const scenario = toPlayerScenario(makeScenario());
+
+    const res = await postJson(createApp(), "/api/command", {
+      sessionToken: "session-123",
+      command: "oc describe node worker-eastus2-2",
+      type: "oc",
+      scenario,
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.output).toBe("model answer");
+    expect(generateAiTextMock.mock.calls[0]?.[0].system).toContain(makeScenario().description);
   });
 
   it("rejects invalid command type", async () => {

@@ -7,16 +7,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Security (Unreleased)
-
-- The AI must keep the hidden scenario description confidential, and the
-  backend stops a chat reply, score reason or command output that repeats it
-  word for word. Only the prompt covers a paraphrase or a translation.
-
 ### Fixed (Unreleased)
 
 - The backend no longer crashes when a chat reply is aborted between two
   chunks of the provider stream, for example when the player closes the page.
+
+### Security (Unreleased)
+
+- `POST /api/scenario` no longer sends the root cause and fix to the browser.
+  Placeholders such as `<worker>` no longer resolve to names that only the
+  solution mentions. Games already open keep working.
+- The AI must keep the hidden scenario description confidential, and the
+  backend stops a chat reply, score reason or command output that repeats it
+  word for word. Only the prompt covers a paraphrase or a translation.
 
 ## [0.10.0] - 2026-12-22
 

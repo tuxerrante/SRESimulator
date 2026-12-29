@@ -33,8 +33,8 @@ import {
   touchSession,
   type ReservedAiTurn,
 } from "../lib/session-turns";
-import { isScenario } from "../lib/scenario-validation";
-import type { Scenario } from "../../../shared/types/game";
+import { isPlayerScenario } from "../lib/scenario-validation";
+import type { PlayerScenario } from "../../../shared/types/game";
 import type { InvestigationPhase } from "../../../shared/types/chat";
 import {
   TURN_FEEDBACK_TOOL_NAME,
@@ -69,7 +69,7 @@ interface ChatRequestBody {
    * toModelHistoryMessage) and never read for scoring.
    */
   messages: { role: "user" | "assistant"; content: string; feedback?: unknown }[];
-  scenario: Scenario | null;
+  scenario: PlayerScenario | null;
   currentPhase: InvestigationPhase;
 }
 
@@ -132,7 +132,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     const body = req.body as unknown as ChatRequestBody;
     const { messages, currentPhase } = body;
     const rawScenario = body.scenario;
-    if (rawScenario != null && !isScenario(rawScenario)) {
+    if (rawScenario != null && !isPlayerScenario(rawScenario)) {
       res.status(400).json({ error: "Invalid scenario payload" });
       return;
     }
