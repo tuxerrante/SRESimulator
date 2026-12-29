@@ -88,6 +88,12 @@ function classifyOpenRouterFailure(status: number, body: string): Error | null {
   return null;
 }
 
+/** OpenRouter refused the request because of the fallback slug. */
+class InvalidFallbackModelError extends Error {}
+
+/** Fallback slugs OpenRouter does not know; left out until the process restarts. */
+const invalidFallbackModels = new Set<string>();
+
 /** Slugs whose upstream rejected `reasoning`; see buildOpenRouterTarget. */
 const modelsRejectingReasoning = new Set<string>();
 
@@ -103,7 +109,15 @@ export function buildOpenRouterTarget(request: AiTextRequest): OpenAiCompatibleT
   const appTitle = readOptionalHeaderValue("AI_OPENROUTER_APP_TITLE");
   if (appTitle) headers["x-title"] = appTitle;
 
-  return {
+  // One fallback for the gameplay routes. OpenRouter tries it on any error from
+  // the primary and bills the model that answered
+  // (https://openrouter.ai/docs/guides/routing/model-fallbacks). The probe goes
+  // without: it has to fail when the model it checks is dead.
+  const fallbackModel = request.route === "probe"
+    ? undefined
+    : process.env.AI_OPENROUTER_FALLBACK_MODEL?.trim();
+
+  const target: OpenAiCompatibleTarget = {
     providerLabel: "OpenRouter",
     url: `${getOpenRouterBaseUrl()}/chat/completions`,
     headers,
@@ -131,6 +145,26 @@ export function buildOpenRouterTarget(request: AiTextRequest): OpenAiCompatibleT
     supportsPromptCacheKey: false,
     classifyFailure: classifyOpenRouterFailure,
     inspectThrottleBody: true,
+  };
+  if (!fallbackModel || fallbackModel === model || invalidFallbackModels.has(fallbackModel)) {
+    return target;
+  }
+
+  // OpenRouter answers 400 to the whole request when it does not know a slug in
+  // `models`, even with a healthy primary, so that one is sent again without it.
+  return {
+    ...target,
+    providerFallbackModels: [fallbackModel],
+    classifyFailure: (status, body) => {
+      if (status === 400 && body.includes(`${fallbackModel} is not a valid model ID`)) {
+        invalidFallbackModels.add(fallbackModel);
+        return new InvalidFallbackModelError(`OpenRouter does not know ${fallbackModel}`);
+      }
+      return classifyOpenRouterFailure(status, body);
+    },
+    fallbackTarget: target,
+    isFallbackTrigger: (error) => error instanceof InvalidFallbackModelError,
+    fallbackNotice: `[ai-runtime] OpenRouter does not know AI_OPENROUTER_FALLBACK_MODEL=${fallbackModel}; continuing without a fallback until restart`,
   };
 }
 

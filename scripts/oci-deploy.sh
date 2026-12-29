@@ -338,6 +338,10 @@ helm_deploy_sre() {
     fi
   done
 
+  if [ -n "${OCI_OPENROUTER_FALLBACK_MODEL:-}" ]; then
+    ai_flags+=(--set-string "ai.openrouter.fallbackModel=$OCI_OPENROUTER_FALLBACK_MODEL")
+  fi
+
   # The chart gives the pull secret to both Deployments.
   local pull_flags=()
   if [ -n "${OCI_IMAGE_PULL_SECRET:-}" ]; then

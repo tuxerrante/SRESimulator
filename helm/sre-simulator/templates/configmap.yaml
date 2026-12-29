@@ -46,6 +46,9 @@ data:
   {{- if .model }}
   AI_OPENROUTER_MODEL: {{ .model | quote }}
   {{- end }}
+  {{- if .fallbackModel }}
+  AI_OPENROUTER_FALLBACK_MODEL: {{ .fallbackModel | quote }}
+  {{- end }}
   {{- with .routeModels }}
   {{- if .chat }}
   AI_OPENROUTER_MODEL_CHAT: {{ .chat | quote }}

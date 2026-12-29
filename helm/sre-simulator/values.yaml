@@ -252,6 +252,10 @@ ai:
     baseUrl: ""
     # Fallback model for any route that names none below.
     model: ""
+    # Tried by OpenRouter when the chat, command or scenario model fails; empty
+    # for no fallback.
+    # A paid slug is billed only for the requests it answers.
+    fallbackModel: ""
     # Free slugs churn, so the split lives in configuration rather than code.
     # scenario and probe fall back to command, then to model, in the backend.
     routeModels:
