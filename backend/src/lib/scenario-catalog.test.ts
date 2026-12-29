@@ -101,12 +101,14 @@ describe("catalog ticket times", () => {
     file.endsWith(".json"),
   );
 
-  it.each(files)("reports %s after its first alert", (file) => {
+  it.each(files)("reports %s within 30 minutes of an alert", (file) => {
     const { incidentTicket, clusterContext } = JSON.parse(
       readFileSync(join(SCENARIO_ROOT, file), "utf8"),
     ) as Scenario;
-    const firstAlert = Math.max(...clusterContext.alerts.map((alert) => minutesAgo(alert.firingTime)));
-    expect(minutesAgo(incidentTicket.reportedTime)).toBeLessThan(firstAlert);
+    const reported = minutesAgo(incidentTicket.reportedTime);
+    const delays = clusterContext.alerts.map((alert) => minutesAgo(alert.firingTime) - reported);
+    const lastBefore = Math.min(...delays.filter((delay) => delay > 0));
+    expect(lastBefore).toBeLessThanOrEqual(30);
   });
 });
 

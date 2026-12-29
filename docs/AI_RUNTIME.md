@@ -750,6 +750,8 @@ budget and falls back to the matching curated platform catalog on timeout,
 provider throttling, or an invalid generated payload; the backend log gives the
 reason a payload was rejected. The backend dates a generated ticket shortly
 after its first alert instead of trusting the model's `reportedTime`.
+In a catalog scenario the ticket follows an alert within 30 minutes, and a test
+checks it.
 
 ---
 

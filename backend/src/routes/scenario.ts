@@ -83,7 +83,7 @@ const MAX_UPGRADE_HISTORY = 20;
 const ISO_8601_UTC_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const TIMESTAMP_GRACE_MS = 5 * 60 * 1000;
-/** How long after the first alert a generated ticket is reported. */
+/** How long after the first alert, or before now without one, a generated ticket is reported. */
 const TICKET_DELAY_MS = 10 * 60 * 1000;
 const DEFAULT_SCENARIO_TIMEOUT_MS = 16000;
 // A scenario takes some 700-1000 tokens; a cut one is not valid JSON.
@@ -275,7 +275,7 @@ function validateScenarioPayload(
   assertNonEmptyString(incidentTicket.title, "incidentTicket.title");
   assertNonEmptyString(incidentTicket.description, "incidentTicket.description");
   assertNonEmptyString(incidentTicket.customerImpact, "incidentTicket.customerImpact");
-  const modelReportedTime = assertIsoTimestamp(incidentTicket.reportedTime, "incidentTicket.reportedTime");
+  assertIsoTimestamp(incidentTicket.reportedTime, "incidentTicket.reportedTime");
   assertNonEmptyString(incidentTicket.clusterName, "incidentTicket.clusterName");
   assertNonEmptyString(incidentTicket.region, "incidentTicket.region");
   const now = Date.now();
@@ -341,16 +341,10 @@ function validateScenarioPayload(
   }
 
   // Models misjudge the offset between the two times and often date the ticket
-  // in the future, so their value counts only when there is no alert.
-  const reportedMs = Math.min(
-    Number.isFinite(firstAlertMs) ? firstAlertMs + TICKET_DELAY_MS : modelReportedTime.getTime(),
-    now,
-  );
-  if (now - reportedMs > SEVEN_DAYS_MS + TIMESTAMP_GRACE_MS) {
-    throw new InvalidScenarioPayloadError(
-      "AI scenario field incidentTicket.reportedTime must be within the past 7 days",
-    );
-  }
+  // in the future or days away from the incident, so their value is not used.
+  const reportedMs = clusterContext.alerts.length > 0
+    ? Math.min(firstAlertMs + TICKET_DELAY_MS, now)
+    : now - TICKET_DELAY_MS;
   incidentTicket.reportedTime = new Date(reportedMs).toISOString();
 
   if (!Array.isArray(clusterContext.upgradeHistory)) {

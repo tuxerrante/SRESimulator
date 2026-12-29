@@ -853,15 +853,16 @@ describe("scenario reservation before AI generation", () => {
   it.each([
     { firedMinutesAgo: 60, reportedMinutesAgo: 50 },
     { firedMinutesAgo: 4, reportedMinutesAgo: 0 },
+    { firedMinutesAgo: null, reportedMinutesAgo: 10 },
   ])("dates the ticket after an alert $firedMinutesAgo minutes old, never in the future", async ({ firedMinutesAgo, reportedMinutesAgo }) => {
     const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
     const base = createValidAiScenario();
     const scenario = {
       ...base,
-      incidentTicket: { ...base.incidentTicket, reportedTime: minutesAgo(-30) },
+      incidentTicket: { ...base.incidentTicket, reportedTime: minutesAgo(firedMinutesAgo === null ? 4320 : -30) },
       clusterContext: {
         ...base.clusterContext,
-        alerts: [
+        alerts: firedMinutesAgo === null ? [] : [
           { name: "Later", severity: "warning", message: "m", firingTime: minutesAgo(2) },
           { name: "First", severity: "warning", message: "m", firingTime: minutesAgo(firedMinutesAgo) },
         ],
