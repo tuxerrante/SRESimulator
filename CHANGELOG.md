@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added (Unreleased)
+
+- `make oci-deploy` and `oci-refresh` can use another backend image
+  (`OCI_BACKEND_IMAGE_REPOSITORY`) and a pull secret for a private one
+  (`OCI_IMAGE_PULL_SECRET`).
+
 ### Fixed (Unreleased)
 
 - Chat messages are limited to 4,000 characters. The chat input shows a

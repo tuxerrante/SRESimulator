@@ -52,6 +52,10 @@ require_oci_edge() {
 # Usage: oci_image_repository <component>
 oci_image_repository() {
   local component=$1
+  if [ "$component" = backend ] && [ -n "${OCI_BACKEND_IMAGE_REPOSITORY:-}" ]; then
+    printf '%s\n' "$OCI_BACKEND_IMAGE_REPOSITORY"
+    return 0
+  fi
   printf '%s/%s/sre-simulator-%s\n' \
     "$OCI_IMAGE_REGISTRY" "$OCI_IMAGE_OWNER" "$component"
 }
@@ -128,7 +132,7 @@ inspect_release_image() {
   if ! manifest=$(docker buildx imagetools inspect "${repo}:${tag}" --format '{{json .Manifest}}' 2>/dev/null) \
       || [ -z "$manifest" ]; then
     echo "Cannot read the image manifest for ${repo}:${tag}." >&2
-    echo "Check the tag exists and that you are logged in to ${OCI_IMAGE_REGISTRY}." >&2
+    echo "Check the tag exists and that you are logged in to ${repo%%/*}." >&2
     return 1
   fi
 
@@ -334,6 +338,16 @@ helm_deploy_sre() {
     fi
   done
 
+  # The chart gives the pull secret to both Deployments.
+  local pull_flags=()
+  if [ -n "${OCI_IMAGE_PULL_SECRET:-}" ]; then
+    if ! secret_exists_in_namespace "$ns" "$OCI_IMAGE_PULL_SECRET"; then
+      echo "Image pull secret '${OCI_IMAGE_PULL_SECRET}' was not found in namespace '${ns}'." >&2
+      return 1
+    fi
+    pull_flags=(--set-string "imagePullSecrets[0]=$OCI_IMAGE_PULL_SECRET")
+  fi
+
   echo "Edge: ${OCI_EDGE}"
   values_file="$(write_oci_exposure_values)" || return 1
 
@@ -353,6 +367,7 @@ helm_deploy_sre() {
       --set-string "database.secretConnectionStringKey=$OCI_DB_SECRET_KEY" \
       "${ai_flags[@]}" \
       "${auth_flags[@]}" \
+      ${pull_flags[@]+"${pull_flags[@]}"} \
       --wait --timeout 15m >/dev/null; then
     rc=0
   else
