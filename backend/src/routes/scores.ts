@@ -13,9 +13,19 @@ import type { LeaderboardEntry } from "../../../shared/types/leaderboard";
 import { computeScore, scoreToGrade } from "../../../shared/types/scoring";
 
 export const scoresRouter = Router();
-const PERSISTENT_LEADERBOARD_ENABLED = process.env.PERSISTENT_LEADERBOARD_ENABLED === "true";
 
 const VALID_DIFFICULTIES: Difficulty[] = ["easy", "medium", "hard"];
+
+/** An entry as the public list shows it: the nickname is the only identity. */
+function toPublicEntry(entry: LeaderboardEntry): LeaderboardEntry {
+  const publicEntry = { ...entry };
+  delete publicEntry.githubUserId;
+  delete publicEntry.githubLogin;
+  delete publicEntry.identityKind;
+  delete publicEntry.trafficSource;
+  return publicEntry;
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -53,7 +63,7 @@ scoresRouter.get("/", async (req: Request, res: Response) => {
     });
     const hallOfFame = await leaderboard.getHallOfFame(platform);
 
-    res.json({ entries, hallOfFame });
+    res.json({ entries: entries.map(toPublicEntry), hallOfFame });
   } catch (error) {
     captureBackendRouteError(req, error);
     res.status(500).json({ error: "Failed to fetch leaderboard" });
@@ -164,15 +174,11 @@ scoresRouter.post("/", async (req: Request, res: Response) => {
 
     const durationMs = Math.max(0, Date.now() - session.startTime);
 
-    if (
-      !PERSISTENT_LEADERBOARD_ENABLED ||
-      !session.persistentScoreEligible ||
-      session.identityKind !== "github" ||
-      !session.githubUserId
-    ) {
+    const answerNotSaved = (notSavedReason: "anonymous" | "leaderboard_off" | "not_ranked") =>
       res.status(200).json({
         saved: false,
         mode: "ephemeral",
+        notSavedReason,
         nickname: normalizedNickname,
         platform: session.platform,
         difficulty: session.difficulty,
@@ -183,6 +189,17 @@ scoresRouter.post("/", async (req: Request, res: Response) => {
         scenarioTitle: session.scenarioTitle,
         timestamp: Date.now(),
       });
+
+    if (process.env.PERSISTENT_LEADERBOARD_ENABLED !== "true") {
+      answerNotSaved("leaderboard_off");
+      return;
+    }
+    if (
+      !session.persistentScoreEligible ||
+      session.identityKind !== "github" ||
+      !session.githubUserId
+    ) {
+      answerNotSaved("anonymous");
       return;
     }
 
@@ -203,12 +220,21 @@ scoresRouter.post("/", async (req: Request, res: Response) => {
       timestamp: Date.now(),
     };
 
-    const saved = await getLeaderboardStore().addEntry(entry);
-    res.status(201).json({
-      ...saved,
-      saved: true,
-      mode: "persistent",
-    });
+    const leaderboard = getLeaderboardStore();
+    await leaderboard.addEntry(entry);
+    // The store keeps a player's best score and the top 10, so an accepted
+    // entry may be gone already. Automated runs are never listed.
+    if (session.trafficSource !== "automated") {
+      const kept = await leaderboard.getLeaderboard({
+        platform: session.platform,
+        difficulty: session.difficulty,
+      });
+      if (!kept.some(({ id }) => id === entry.id)) {
+        answerNotSaved("not_ranked");
+        return;
+      }
+    }
+    res.status(201).json({ ...entry, saved: true, mode: "persistent" });
   } catch (error) {
     captureBackendRouteError(req, error);
     res.status(500).json({ error: "Failed to save score" });

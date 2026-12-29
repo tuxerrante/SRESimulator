@@ -30,7 +30,8 @@ interface LeaderboardRow {
 
 function rowToEntry(row: LeaderboardRow): LeaderboardEntry {
   return {
-    id: row.id,
+    // SQL Server returns a UNIQUEIDENTIFIER in upper case.
+    id: row.id.toLowerCase(),
     nickname: row.nickname,
     platform: row.platform,
     difficulty: row.difficulty,

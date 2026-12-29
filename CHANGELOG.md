@@ -20,6 +20,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed (0.11.0)
 
+- The OCI profile saves the scores of players signed in with GitHub to the
+  leaderboard, and the score screen says when and why a score was not saved.
 - Chat messages are limited to 4,000 characters. The chat input shows a
   counter near the limit and will not send a longer message, and the backend
   answers one, or an empty one, with a 400. History is bounded instead of
