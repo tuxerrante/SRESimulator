@@ -1142,10 +1142,6 @@ jobs:
   oci-shape-e2e:
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        run: [1, 2, 3, 4, 5, 6]
     permissions:
       contents: read
     env:
@@ -1225,16 +1221,6 @@ jobs:
       # :443 on every address, as on the box. So k3s gets a network of its own,
       # where only the box's programs listen. Traefik's hostNetwork is that
       # network; the runner's service and the shared config stay as they are.
-      - name: TEMPORARY - hold port 443 as the runner service does
-        run: |
-          sudo ss -tlnp 'sport = :443'
-          if ! sudo ss -tln 'sport = :443' | grep -q LISTEN; then
-            sudo systemd-run --unit=hold443 python3 -m http.server \
-              --bind 127.0.0.2 443
-            sleep 2
-          fi
-          sudo ss -tln 'sport = :443' | grep LISTEN
-
       - name: Give k3s its own network
         run: |
           set -euo pipefail
