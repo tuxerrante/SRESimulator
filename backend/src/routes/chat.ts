@@ -19,7 +19,7 @@ import {
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
 import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
-import { createSolutionGuard, redactFeedback } from "../lib/solution-guard";
+import { createSolutionGuard } from "../lib/solution-guard";
 import { needsScoreRepair, repairTurnScores } from "../lib/turn-feedback-repair";
 import { TURN_FEEDBACK_TOOL, toModelHistoryMessage } from "../lib/turn-feedback-tool";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
@@ -459,7 +459,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           if (feedback || chunk.name !== TURN_FEEDBACK_TOOL_NAME) continue;
           feedback = parseTurnFeedbackArguments(chunk.args);
           if (feedback) {
-            feedback = redactFeedback(feedback, scenario, playerTexts);
+            feedback = guard.redact(feedback);
             res.write(sseFrame({ feedback }));
           } else {
             console.warn("[chat] turn_feedback call with invalid arguments; the turn is not scored from it");
@@ -483,7 +483,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           viewerKey,
           signal: streamController.signal,
         });
-        if (feedback) res.write(sseFrame({ feedback: redactFeedback(feedback, scenario, playerTexts) }));
+        if (feedback) res.write(sseFrame({ feedback: guard.redact(feedback) }));
       }
       writePhaseFallback();
       res.write("data: [DONE]\n\n");

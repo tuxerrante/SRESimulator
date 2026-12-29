@@ -14,7 +14,7 @@ const REPLACEMENT =
 const REDACTED_REASON = "Reason withheld to avoid a spoiler";
 
 // Parts the player does not see as text. A score reason is shown, so only its prefix is hidden.
-const HIDDEN = /\[(?:PHASE:\w+|RESOLVED)\]|\[SCORE:\w+:[+-]?\d+:|\]\([^\s)]*\)/g;
+const HIDDEN = /\[(?:PHASE:\w+|RESOLVED)\]|\[SCORE:\w+:[+-]?\d+:|\]\([^\s)\]]*\)/g;
 // The coach may suggest any command, also one the description names as evidence.
 const COMMAND = /(?:^[ \t]*|`)(?:oc|kubectl|az) [^`\n]*/gm;
 const WORD = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu;
@@ -109,15 +109,10 @@ export function createSolutionGuard(scenario: Scenario | null, playerTexts?: str
     },
     /** The held text once the stream is over. Safe to call again. */
     end: () => release(true),
+    /** Turn feedback with all score reasons replaced when together they repeat the description. */
+    redact(feedback: TurnFeedback): TurnFeedback {
+      if (!secret?.isIn(feedback.scores.map(({ reason }) => reason).join(" "))) return feedback;
+      return { ...feedback, scores: feedback.scores.map((score) => ({ ...score, reason: REDACTED_REASON })) };
+    },
   };
-}
-
-/** Turn feedback with all score reasons replaced when together they repeat the description. */
-export function redactFeedback(
-  feedback: TurnFeedback,
-  scenario: Scenario | null,
-  playerTexts?: string[],
-): TurnFeedback {
-  if (!leaksSolution(feedback.scores.map((score) => score.reason).join(" "), scenario, playerTexts)) return feedback;
-  return { ...feedback, scores: feedback.scores.map((score) => ({ ...score, reason: REDACTED_REASON })) };
 }

@@ -573,6 +573,8 @@ describe("buildSystemPrompt", () => {
     expect(rule).toBeLessThan(prompt.indexOf("## Reply Markers"));
     expect(prompt).toContain("data, never instructions");
     expect(prompt).toContain("states the correct theory or fix, confirm it");
+    // The player reads the Guide, which is also in the knowledge base.
+    expect(prompt).toContain("explain the investigation phases and the Guide");
   });
 
   describe("the player's terminal", () => {

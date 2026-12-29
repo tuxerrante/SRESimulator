@@ -358,9 +358,8 @@ replaced and the points are kept. On `/api/command` a hit returns simulated
 output with `degradedReason: "withheld"`. Both log a warning without the text.
 
 **Limit.** The guard compares words. Only the prompt rule covers a paraphrase, a
-translation, an encoding, other words mixed into the quote, or a leak of the
-instructions or the knowledge base. So does a quote
-written as a command.
+translation, an encoding, other words mixed into the quote, a quote written as
+a command, or a leak of the instructions or the knowledge base.
 
 ### Turn feedback: phase and score
 

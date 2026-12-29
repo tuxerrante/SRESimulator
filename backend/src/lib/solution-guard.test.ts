@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Scenario } from "../../../shared/types/game";
-import { createSolutionGuard, leaksSolution, redactFeedback, TERMINAL_LEAK_WORDS } from "./solution-guard";
+import { createSolutionGuard, leaksSolution, TERMINAL_LEAK_WORDS } from "./solution-guard";
 
 const DESCRIPTION =
   "The storage team rotated the backup key, so the CSI driver on ocp-prod-eastus-01-worker-2 " +
@@ -156,6 +156,13 @@ describe("createSolutionGuard", () => {
   it("passes everything through without a scenario", () => {
     expect(stream([DESCRIPTION, " [SCORE:"], null).sent).toEqual([DESCRIPTION, " [SCORE:", ""]);
   });
+
+  it("reads unclosed links in linear time", () => {
+    const started = performance.now();
+    leaksSolution("](".repeat(50_000), makeScenario());
+    // Milliseconds now; seconds when each one scans to the end of the text.
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });
 
 describe("solution guard on the scenario catalog", () => {
@@ -180,12 +187,12 @@ describe("solution guard on the scenario catalog", () => {
   });
 });
 
-describe("redactFeedback", () => {
+describe("redact", () => {
   const redact = (...reasons: string[]) =>
-    redactFeedback(
-      { scores: reasons.map((reason) => ({ dimension: "safety", points: 3, reason })), resolved: true },
-      makeScenario(),
-    ).scores;
+    createSolutionGuard(makeScenario()).redact({
+      scores: reasons.map((reason) => ({ dimension: "safety", points: 3, reason })),
+      resolved: true,
+    }).scores;
 
   it("keeps ordinary reasons", () => {
     expect(redact("Checked dashboards first")[0].reason).toBe("Checked dashboards first");

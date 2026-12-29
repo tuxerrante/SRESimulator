@@ -112,9 +112,6 @@ describe("openrouter provider", () => {
   it("survives an abort between two chunks, when the fetch has already errored the body", async () => {
     // A timeout or a closed page can abort while the route holds a chunk: no
     // read is pending and nothing else observes the failure of `reader.cancel()`.
-    process.env.AI_PROVIDER = "openrouter";
-    process.env.AI_OPENROUTER_API_KEY = "test-key";
-    process.env.AI_OPENROUTER_MODEL = "vendor/model:free";
     const event = `data: ${JSON.stringify({ choices: [{ delta: { content: "hi" } }] })}\n\n`;
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) =>
       new Response(
@@ -139,14 +136,10 @@ describe("openrouter provider", () => {
       expect(unhandled).not.toHaveBeenCalled();
     } finally {
       process.off("unhandledRejection", unhandled);
-      vi.unstubAllGlobals();
     }
   });
 
   it("closes the provider request when the consumer stops early", async () => {
-    process.env.AI_PROVIDER = "openrouter";
-    process.env.AI_OPENROUTER_API_KEY = "test-key";
-    process.env.AI_OPENROUTER_MODEL = "vendor/model:free";
     const cancel = vi.fn();
     const event = `data: ${JSON.stringify({ choices: [{ delta: { content: "hi" } }] })}\n\n`;
     const body = new ReadableStream<Uint8Array>({
@@ -154,15 +147,11 @@ describe("openrouter provider", () => {
       cancel,
     });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status: 200 })));
-    try {
-      for await (const chunk of streamAiText(BASIC_REQUEST)) {
-        expect(chunk).toBe("hi");
-        break;
-      }
-      expect(cancel).toHaveBeenCalledOnce();
-    } finally {
-      vi.unstubAllGlobals();
+    for await (const chunk of streamAiText(BASIC_REQUEST)) {
+      expect(chunk).toBe("hi");
+      break;
     }
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it("sends an OpenAI-compatible body with the legacy max_tokens spelling", async () => {
