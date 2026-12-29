@@ -1,6 +1,7 @@
+import { toPlayerScenarioId } from "./player-scenario";
 import { isScenario } from "./scenario-validation";
 import type { GameSession } from "./storage/types";
-import type { Scenario } from "../../../shared/types/game";
+import type { PlayerScenario, Scenario } from "../../../shared/types/game";
 
 interface ParsedSessionScenario {
   scenario: Scenario | null;
@@ -23,9 +24,10 @@ function parseSessionScenario(sessionPayload: string | null): ParsedSessionScena
   }
 }
 
+/** The stored scenario always wins; only old sessions without one use the client's copy. */
 export function validateSessionScenario(
   session: Pick<GameSession, "platform" | "scenarioPayload" | "scenarioTitle" | "difficulty" | "scenarioId">,
-  rawScenario: Scenario | null,
+  rawScenario: PlayerScenario | null,
 ): SessionScenarioValidationResult {
   const parsedSessionScenario = parseSessionScenario(session.scenarioPayload);
   const storedScenario = parsedSessionScenario.scenario;
@@ -46,7 +48,8 @@ export function validateSessionScenario(
     if (
       rawScenario &&
       (rawScenario.platform !== storedScenario.platform ||
-        rawScenario.id !== storedScenario.id ||
+        // Tabs opened before a deploy still send the real id.
+        ![storedScenario.id, toPlayerScenarioId(storedScenario.id)].includes(rawScenario.id) ||
         rawScenario.title !== storedScenario.title ||
         rawScenario.difficulty !== storedScenario.difficulty)
     ) {
@@ -65,5 +68,5 @@ export function validateSessionScenario(
     return { ok: false, error: "Scenario does not match the active session" };
   }
 
-  return { ok: true, scenario: rawScenario ?? null };
+  return { ok: true, scenario: isScenario(rawScenario) ? rawScenario : null };
 }

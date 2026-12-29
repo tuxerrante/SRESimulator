@@ -22,6 +22,7 @@ import {
   ScenarioCatalogError,
 } from "../lib/scenario-catalog";
 import { getRuntimePlatformProfile } from "../lib/platform-profiles";
+import { toPlayerScenario } from "../lib/player-scenario";
 import {
   buildScenarioGenerationPrompt,
   parseRecentTitles,
@@ -713,7 +714,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
         `scenario-catalog-${degradedReason}`,
       );
       res.json({
-        scenario: fallbackScenario,
+        scenario: toPlayerScenario(fallbackScenario),
         sessionToken: fallbackSession.sessionToken,
         identityKind: fallbackSession.identityKind,
         mode: "degraded",
@@ -736,7 +737,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       );
       const session = await createSessionForScenario(catalogScenario, "scenario-catalog");
       res.json({
-        scenario: catalogScenario,
+        scenario: toPlayerScenario(catalogScenario),
         sessionToken: session.sessionToken,
         identityKind: session.identityKind,
       });
@@ -748,7 +749,11 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       reservedClaimKeys = await reserveAnonymousClaimKeys();
       const scenario = generateMockScenario(difficulty, platform);
       const session = await createSessionForScenario(scenario);
-      res.json({ scenario, sessionToken: session.sessionToken, identityKind: session.identityKind });
+      res.json({
+        scenario: toPlayerScenario(scenario),
+        sessionToken: session.sessionToken,
+        identityKind: session.identityKind,
+      });
       return;
     }
     if (!readiness.ready) {
@@ -939,7 +944,11 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
 
     const session = await createSessionForScenario(scenario);
 
-    res.json({ scenario, sessionToken: session.sessionToken, identityKind: session.identityKind });
+    res.json({
+      scenario: toPlayerScenario(scenario),
+      sessionToken: session.sessionToken,
+      identityKind: session.identityKind,
+    });
   } catch (error) {
     if (reservedClaimKeys.length > 0 && !claimReservationCommitted) {
       await releaseClaimKeysSafely(reservedClaimKeys, "request-failure", cleanupReserveMs);

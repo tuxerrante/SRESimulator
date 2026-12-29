@@ -94,6 +94,7 @@ import {
 } from "../lib/ai-runtime";
 import { TURN_FEEDBACK_TOOL } from "../lib/turn-feedback-tool";
 import { aiRateLimit } from "../lib/rate-limit";
+import { toPlayerScenario } from "../lib/player-scenario";
 import { chatRouter } from "./chat";
 import { CHAT_MESSAGE_TOO_LONG_ERROR, MAX_CHAT_MESSAGE_CHARS } from "../../../shared/types/chat";
 
@@ -1076,6 +1077,28 @@ describe("chatRouter", () => {
 
       expect(secondEvent).toBe(`data: ${JSON.stringify({ text: " second" })}\n\n`);
       expect(doneEvent).toBe("data: [DONE]\n\n");
+    });
+  });
+
+  it("answers the player view with the stored description in the prompt", async () => {
+    const actual = await vi.importActual<typeof import("../lib/prompts/system")>(
+      "../lib/prompts/system",
+    );
+    mocks.buildSystemPrompt.mockImplementation(actual.buildSystemPrompt);
+    mocks.streamAiText.mockImplementation(async function* () {
+      yield "Hello";
+    });
+    const scenario = toPlayerScenario(JSON.parse((await mocks.sessionGet()).scenarioPayload));
+
+    await withChatServer(async (url) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...defaultChatBody(), scenario }),
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+      expect(mocks.streamAiText.mock.calls[0]?.[0].system).toContain("Test scenario description");
     });
   });
 

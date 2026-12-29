@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { ChatMessage, InvestigationPhase } from "@shared/types/chat";
-import type { Scenario, GameStatus } from "@shared/types/game";
+import type { PlayerScenario, GameStatus } from "@shared/types/game";
 import {
   DEFAULT_PLATFORM_ID,
   isPlatformId,
@@ -53,7 +53,7 @@ interface GameState {
   // Session
   status: GameStatus;
   selectedPlatform: PlatformId;
-  scenario: Scenario | null;
+  scenario: PlayerScenario | null;
   sessionToken: string | null;
   startTime: number | null;
   endTime: number | null;
@@ -81,8 +81,8 @@ interface GameState {
 
   // Actions
   setStatus: (status: GameStatus) => void;
-  setScenario: (scenario: Scenario) => void;
-  startGame: (scenario: Scenario, sessionToken: string) => void;
+  setScenario: (scenario: PlayerScenario) => void;
+  startGame: (scenario: PlayerScenario, sessionToken: string) => void;
   endGame: () => void;
   resetGame: () => void;
 
