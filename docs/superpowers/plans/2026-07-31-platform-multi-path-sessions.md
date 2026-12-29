@@ -1401,4 +1401,4 @@ Expected: PASS against the deployed temporary route, with `concurrent-sessions.t
 
 Run: `git status --short`
 
-Expected: only task-related files are modified, the branch remains inside `C:\Users\b-aaffinito\DEV\SRESimulator\.worktrees\platform-multi-path-sessions`, and the implementation is ready for commit and PR work after the user approves execution.
+Expected: only task-related files are modified, the branch remains inside `.worktrees/platform-multi-path-sessions`, and the implementation is ready for commit and PR work after the user approves execution.

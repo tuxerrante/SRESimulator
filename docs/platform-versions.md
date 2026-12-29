@@ -14,14 +14,16 @@ comes from one module, [`shared/platform-versions.ts`](../shared/platform-versio
 - `PLATFORM_VERSION_CHECK` records when the windows were read from upstream
   and when they are next due for review;
 - `OPENSHIFT_DOCS_URL` is the OpenShift documentation version the in-game links
-  and the knowledge base point at.
+  and the knowledge base are written against. `pinOpenShiftDocsLinks` moves
+  them to the session cluster's minor in the chat prompt.
 
 Readers: the scenario generator prompt and the AI scenario validator
 (`backend/src/lib/prompts/scenario-generator.ts`, `backend/src/routes/scenario.ts`),
 the catalog loader (`backend/src/lib/scenario-catalog.ts`), the mock AI
 (`backend/src/lib/mock-ai.ts`), the README demo page
-(`frontend/src/app/readme-demo/[state]/page.tsx`) and the platform docs links
-(`shared/types/platform.ts`).
+(`frontend/src/app/readme-demo/[state]/page.tsx`), the platform docs links
+(`shared/types/platform.ts`) and the chat prompt's docs links
+(`backend/src/lib/prompts/system.ts`).
 
 These are game content, not infrastructure pins. The k3s and Traefik versions
 that run the game live in [`versions.env`](../versions.env); keeping the two
@@ -47,8 +49,8 @@ platform refresh never touches the deploy.
   rejected and the request falls back to the catalog.
 - `scripts/game-platform-versions.test.sh` (part of `make test-shell`) fails on
   a platform version literal in app source outside the module and the unit
-  tests, and on an OpenShift docs link that is not on `OPENSHIFT_DOCS_URL`'s
-  version. Knowledge base prose may still name historical versions
+  tests, and on an OpenShift docs link in source or the knowledge base that is
+  not on `OPENSHIFT_DOCS_VERSION`. Knowledge base prose may still name historical versions
   ("fixed in 4.14.39"): those are facts about the past, not the version the
   game presents.
 
@@ -75,13 +77,12 @@ uses 1.33, [4.21](https://docs.redhat.com/en/documentation/red_hat_openshift/4.2
 1.35 and [5.0](https://docs.redhat.com/en/documentation/red_hat_openshift/5.0/whats_new-rn_ocp_about_this_release)
 1.36.
 
-OpenShift docs links use version 5.0, the latest stable release, which both
-the OpenShift and the ARO HCP windows include. From 4.20 Red Hat publishes the docs under
-`docs.redhat.com/en/documentation/red_hat_openshift/<version>/<topic>`;
-`docs.openshift.com` and the `openshift_container_platform/<version>/html/...`
-paths now redirect, and the old deep links no longer resolve to the same topic.
-Every knowledge base link was checked on 2026-12-13 and returned HTTP 200 with
-the expected page title (a made-up topic under the same prefix returns 404).
+OpenShift docs links are written against version 5.0, the latest stable
+release, and the chat prompt moves them to the session cluster's minor, so a
+4.22 cluster gets 4.22 links. `red_hat_openshift/<version>/<topic>` redirects
+to `openshift_container_platform/<version>/<topic>`, so the chat accepts both.
+The old `docs.openshift.com` and `<version>/html/...` links land on the docs
+front page with HTTP 200, not on their topic.
 
 ## Scenario ranges
 
@@ -138,6 +139,42 @@ record.
 
 ## Refreshing
 
+### Weekly bot
+
+`.github/workflows/platform-version-refresh.yml` runs every Monday. It moves
+the OpenShift and ARO HCP sample upgrades and scenarios to the newest patches
+of the **same minor**, never back, and opens a pull request from
+`bot/platform-version-refresh`. Merge or close that one to get a fresh one.
+Select **Approve workflows to run** on it: GitHub does not start CI by itself
+for a bot. The repository setting "Allow GitHub Actions to create and approve
+pull requests" must be on.
+
+Everything else is only listed under "Needs a person" in the run summary: a
+minor that ends before the review, a new minor, a review that is due. The run
+fails when a minor in a window ends within 30 days, so GitHub sends a mail.
+Then follow the steps under "By hand".
+
+Run it locally (drop `--check` to write; `--scenarios` takes any catalog
+folder and can be repeated):
+
+```bash
+node scripts/refresh-platform-versions.mjs --windows --scenarios scenarios --check
+```
+
+Limits:
+
+- Patches come from the stable channels in
+  [cincinnati-graph-data](https://github.com/openshift/cincinnati-graph-data/tree/master/channels),
+  which list no upgrade edges: a new pair is not proven to be a direct upgrade.
+  The tables above keep the versions of the last review by hand.
+- If the text says that a failure is fixed in some patch, check that the story
+  has not moved past it.
+- Support dates come from endoflife.date, a community copy. Check them on the
+  vendor page.
+- AKS has no patch list we can trust, so its patches never move.
+
+### By hand
+
 Review the windows every quarter, by `PLATFORM_VERSION_CHECK.reviewBy`. After
 that date `scripts/game-platform-versions.test.sh` prints a warning in
 `make test-shell` (and CI) but does not fail the build.
@@ -152,10 +189,11 @@ that date `scripts/game-platform-versions.test.sh` prints a warning in
    window fails to load: re-check its failure mode on the new minors and
    update its `validVersions`, versions and this table, or mark it for
    retirement.
-4. Re-point the knowledge base docs links if the docs version changed and
-   check that each one still opens the same topic.
+4. Re-point the knowledge base docs links if the docs version changed, and
+   check that each knowledge base topic still opens on every window minor
+   (`make check-kb-docs-links`).
 
 A Renovate custom datasource does not fit: the windows depend on ARO install
 availability and end-of-life dates that lag upstream OpenShift by months, and
 moving a bound is only correct after the scenarios are re-checked on the new
-minor. A bot that bumps a number would skip exactly the part that matters.
+minor. That is why the weekly bot moves patches only.

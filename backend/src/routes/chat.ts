@@ -19,13 +19,14 @@ import {
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
 import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
+import { createSolutionGuard } from "../lib/solution-guard";
 import { needsScoreRepair, repairTurnScores } from "../lib/turn-feedback-repair";
 import { TURN_FEEDBACK_TOOL, toModelHistoryMessage } from "../lib/turn-feedback-tool";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
 import { validateSessionScenario } from "../lib/session-scenario";
-import { buildSessionLimitMessage } from "../lib/session-limits";
+import { buildSessionLimitMessage, getSessionAiTurnCap } from "../lib/session-limits";
 import {
   markSessionLimitReached,
   reserveSessionAiTurn,
@@ -33,8 +34,18 @@ import {
   type ReservedAiTurn,
 } from "../lib/session-turns";
 import { isPlayerScenario } from "../lib/scenario-validation";
+import { describeOpenShiftState } from "../lib/openshift-state-render";
+import {
+  parseTerminalHistory,
+  reportedRenderOptions,
+  type ReportedTerminal,
+} from "../lib/reported-terminal";
 import type { PlayerScenario } from "../../../shared/types/game";
-import type { InvestigationPhase } from "../../../shared/types/chat";
+import {
+  CHAT_MESSAGE_TOO_LONG_ERROR,
+  MAX_CHAT_MESSAGE_CHARS,
+  type InvestigationPhase,
+} from "../../../shared/types/chat";
 import {
   TURN_FEEDBACK_TOOL_NAME,
   parseTurnFeedbackArguments,
@@ -60,7 +71,7 @@ const VALID_PHASES: InvestigationPhase[] = [
   "action",
 ];
 
-interface ChatRequestBody {
+interface ChatRequestBody extends ReportedTerminal {
   sessionToken: string;
   /**
    * `feedback` is the turn feedback the client recorded for an assistant
@@ -70,6 +81,52 @@ interface ChatRequestBody {
   messages: { role: "user" | "assistant"; content: string; feedback?: unknown }[];
   scenario: PlayerScenario | null;
   currentPhase: InvestigationPhase;
+  /** The player's last terminal entries; see parseTerminalHistory. */
+  commandHistory?: unknown;
+}
+
+type ChatHistoryMessage = ChatRequestBody["messages"][number];
+
+/**
+ * The longest assistant reply kept verbatim in history: well above the replies
+ * the prompt asks for, and a bound on what a client can put in the compactor's
+ * verbatim tail.
+ */
+const MAX_HISTORY_ASSISTANT_CHARS = 16_000;
+const TRUNCATED_SUFFIX = "\n[truncated]";
+
+/**
+ * The newest user message is the turn being sent, so it is refused when it is
+ * empty or too long: the player can still change it. Missing counts as empty.
+ */
+function newestUserMessageError(messages: ChatHistoryMessage[]): string | null {
+  const newest = [...messages].reverse().find((message) => message.role === "user");
+  if (!newest || newest.content.trim() === "") return "Chat message is empty";
+  if (newest.content.length > MAX_CHAT_MESSAGE_CHARS) return CHAT_MESSAGE_TOO_LONG_ERROR;
+  return null;
+}
+
+/** Cuts at `max` UTF-16 units, one less when that would split a surrogate pair. */
+function truncate(content: string, max: number): string {
+  const code = content.charCodeAt(max - 1);
+  const end = code >= 0xd800 && code <= 0xdbff ? max - 1 : max;
+  return content.slice(0, end) + TRUNCATED_SUFFIX;
+}
+
+/**
+ * History is bounded, never refused: the player can no longer change it, so
+ * refusing it would refuse every turn after it. Only the newest `maxMessages`
+ * are kept, starting on a user message, and each kept entry is truncated to
+ * its role's cap.
+ */
+function boundHistory(messages: ChatHistoryMessage[], maxMessages: number): ChatHistoryMessage[] {
+  let start = Math.max(0, messages.length - maxMessages);
+  while (start < messages.length - 1 && messages[start].role !== "user") start += 1;
+  return messages.slice(start).map((message) => {
+    const max = message.role === "user" ? MAX_CHAT_MESSAGE_CHARS : MAX_HISTORY_ASSISTANT_CHARS;
+    if (message.content.length <= max) return message;
+    return { ...message, content: truncate(message.content, max) };
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -151,6 +208,11 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       res.status(400).json({ error: "Invalid chat messages payload" });
       return;
     }
+    const newestUserError = newestUserMessageError(messages);
+    if (newestUserError) {
+      res.status(400).json({ error: newestUserError });
+      return;
+    }
     if (!VALID_PHASES.includes(currentPhase)) {
       res.status(400).json({ error: "Invalid investigation phase" });
       return;
@@ -167,6 +229,10 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       return;
     }
     const scenario = scenarioResult.scenario;
+    // Twice the AI turn cap: a session whose every turn was chat holds that
+    // many messages at its cap. Turns that spend none (mock mode, simulated
+    // replies) can grow it further; only the oldest are dropped then.
+    const history = boundHistory(messages, 2 * getSessionAiTurnCap(session.difficulty));
     const profile = getRuntimePlatformProfile(session.platform);
 
     const readiness = getAiReadiness();
@@ -272,21 +338,42 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       scenario?.title,
       scenario?.description,
       ...(scenario?.clusterContext.alerts.map((a) => a.name) ?? []),
-      messages[messages.length - 1]?.content,
     ].filter(Boolean) as string[];
-    const knowledgeBase = queryKnowledgeSections(sections, queryTerms, 8000);
+    const knowledgeBase = queryKnowledgeSections(
+      sections,
+      queryTerms,
+      8000,
+      history[history.length - 1]?.content,
+    );
     const feedbackMode = getTurnFeedbackMode(readiness.provider);
     const withTool = feedbackMode === "tool";
+    // The coach sees what the player ran and, for a modelled OpenShift
+    // session, the cluster state the command route renders after it. Before
+    // the first command that state would hand over findings.
+    const terminalHistory = parseTerminalHistory(body.commandHistory, scenario);
+    let clusterState: string | null = null;
+    if (session.platform === "openshift" && terminalHistory.length > 0) {
+      // A renderer failure costs the coach the state, never the player's message.
+      try {
+        clusterState = describeOpenShiftState(
+          scenario,
+          reportedRenderOptions(body, terminalHistory, scenario, Date.now()),
+        );
+      } catch (error) {
+        captureBackendRouteError(req, error, "Chat cluster state replay failed");
+      }
+    }
     const systemPrompt = buildSystemPrompt(
       knowledgeBase,
       scenario,
       currentPhase,
       profile,
       feedbackMode,
+      { history: terminalHistory, clusterState },
     );
     const systemPromptTokens = estimateTokens(systemPrompt);
 
-    const rawMessages = messages.map((m) => toModelHistoryMessage(m, feedbackMode));
+    const rawMessages = history.map((m) => toModelHistoryMessage(m, feedbackMode));
     const compaction = compactHistory(rawMessages, systemPromptTokens);
 
     if (compaction.compacted) {
@@ -348,6 +435,20 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       const text = phaseFallback.fallbackChunk();
       if (text) res.write(`data: ${JSON.stringify({ text })}\n\n`);
     };
+    // What the player wrote or already has on screen is no secret for the coach to keep.
+    const playerTexts = [
+      ...history.filter((message) => message.role === "user").map((message) => message.content),
+      ...terminalHistory.flatMap(({ output, watchRows = [] }) => [output, ...watchRows]),
+    ];
+    const guard = createSolutionGuard(scenario, playerTexts);
+    // Markers and score repair work on the sent text, not the model's.
+    const writeGuarded = ({ text, leaked }: { text: string; leaked: boolean }): void => {
+      if (leaked) console.warn("[chat] reply repeated the hidden scenario description; stopped it");
+      if (!text) return;
+      phaseFallback.observe(text);
+      replyText += text;
+      res.write(sseFrame({ text }));
+    };
     try {
       for await (const chunk of stream) {
         if (chunk instanceof AiReasoningRetryEvent) {
@@ -358,6 +459,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           if (feedback || chunk.name !== TURN_FEEDBACK_TOOL_NAME) continue;
           feedback = parseTurnFeedbackArguments(chunk.args);
           if (feedback) {
+            feedback = guard.redact(feedback);
             res.write(sseFrame({ feedback }));
           } else {
             console.warn("[chat] turn_feedback call with invalid arguments; the turn is not scored from it");
@@ -366,11 +468,11 @@ chatRouter.post("/", async (req: Request, res: Response) => {
         }
         streamedText = true;
         aiTurn.markAnswered();
-        phaseFallback.observe(chunk);
-        replyText += chunk;
-        const data = JSON.stringify({ text: chunk });
-        res.write(`data: ${data}\n\n`);
+        const guarded = guard.push(chunk);
+        writeGuarded(guarded);
+        if (guarded.leaked) break;
       }
+      writeGuarded(guard.end());
       // Hybrid: a reply that came back without a valid score gets one forced
       // turn_feedback call, inside the same timeout and client-close signal.
       if (feedbackMode === "hybrid" && needsScoreRepair(replyText)) {
@@ -381,7 +483,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           viewerKey,
           signal: streamController.signal,
         });
-        if (feedback) res.write(sseFrame({ feedback }));
+        if (feedback) res.write(sseFrame({ feedback: guard.redact(feedback) }));
       }
       writePhaseFallback();
       res.write("data: [DONE]\n\n");
@@ -391,6 +493,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       if (res.writableEnded || res.destroyed) {
         return;
       }
+      writeGuarded(guard.end());
       // The 200 and the SSE headers are already on the wire by this point, so a
       // 429 is no longer available: a spent budget has to be answered in
       // frames. Nothing is substituted if the model already said something —

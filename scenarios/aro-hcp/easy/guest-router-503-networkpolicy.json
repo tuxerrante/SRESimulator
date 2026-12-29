@@ -1,7 +1,7 @@
 {
   "id": "aro-hcp-easy-guest-router-503-networkpolicy",
   "platform": "aro-hcp",
-  "title": "Guest Route 503",
+  "title": "Payments App Unavailable to Users",
   "difficulty": "easy",
   "validVersions": {
     "min": "4.20",

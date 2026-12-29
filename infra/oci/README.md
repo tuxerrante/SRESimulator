@@ -46,7 +46,7 @@ From the repository root:
 
 ```sh
 cp infra/oci/terraform.tfvars.example infra/oci/terraform.tfvars   # then edit
-make test-infra                         # init without a backend, validate, test (both roots)
+make test-infra                         # init without a backend, validate, test
 # for remote state, pass the same OWNER_ALIAS to every target from init on:
 make oci-infra-init  OWNER_ALIAS=jdoe
 make oci-infra-plan  OWNER_ALIAS=jdoe
@@ -997,6 +997,11 @@ Ubuntu release as `ubuntu_version`. It runs the k3s install block, not the
 whole bootstrap: apt, the firewall flush and the swap file run only on the box. The runner
 *is* a Linux VM, so k3s is installed directly on it rather than nested inside
 another one.
+
+k3s runs there in a network namespace of its own. Some runners already have a
+service on `127.0.0.2:443`, and Traefik, which binds `:443` on every address,
+crash-looped on them. In the namespace only the box's programs listen, so
+`hostNetwork`, the shared config and the install command stay the real ones.
 
 | Step | What only a running cluster can show |
 | --- | --- |

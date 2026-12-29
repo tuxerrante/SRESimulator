@@ -95,7 +95,10 @@ const OPENSHIFT_KUBERNETES_MINORS: Readonly<Record<string, string>> = {
   "5.0": "1.36",
 };
 
-/** OpenShift docs version the knowledge base and the in-game links point at. */
+/**
+ * OpenShift docs version the knowledge base and the in-game links are written
+ * against. The chat prompt moves them to the cluster's minor.
+ */
 const OPENSHIFT_DOCS_VERSION = "5.0";
 export const OPENSHIFT_DOCS_URL = `https://docs.redhat.com/en/documentation/red_hat_openshift/${OPENSHIFT_DOCS_VERSION}/`;
 
@@ -183,4 +186,24 @@ export function formatVersionRange(range: VersionRange | PlatformVersionWindow):
     return `${range.minors.slice(0, -1).join(", ")} or ${range.minors[range.minors.length - 1]}`;
   }
   return range.min === range.max ? range.min : `${range.min} to ${range.max}`;
+}
+
+/**
+ * Moves the OpenShift docs links in `text`, and the labels that name their
+ * version, to the minor of a cluster on `clusterVersion`. They stay as written
+ * when that minor is not in the platform's window.
+ */
+export function pinOpenShiftDocsLinks(
+  text: string,
+  platform: PlatformId,
+  clusterVersion = "",
+): string {
+  const minor = PLATFORM_VERSION_WINDOWS[platform].minors.find((candidate) =>
+    `${clusterVersion}.`.startsWith(`${candidate}.`),
+  );
+  if (!minor) return text;
+  const pinned = OPENSHIFT_DOCS_URL.replace(OPENSHIFT_DOCS_VERSION, minor);
+  return text
+    .split(OPENSHIFT_DOCS_URL).join(pinned)
+    .split(`OpenShift ${OPENSHIFT_DOCS_VERSION} Docs`).join(`OpenShift ${minor} Docs`);
 }

@@ -2,7 +2,7 @@
 apiVersion: v2
 name: sre-simulator
 description: >-
-  ARO SRE Simulator - Break-Fix training game for Azure Red Hat OpenShift
+  SRE Simulator - Break-Fix training game for Kubernetes and OpenShift
 type: application
-version: 0.10.0
-appVersion: "0.10.0"
+version: 0.11.0
+appVersion: "0.11.0"

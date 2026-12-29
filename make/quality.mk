@@ -19,7 +19,8 @@ LIVE_E2E_VIEWER_PREFIX ?= live-e2e
 
 .PHONY: fmt lint lint-unused-exports lint-hooks security test test-shell test-integration test-infra \
         test-e2e-install test-e2e-live test-e2e-local test-postgres test-mssql test-smoke-mssql \
-        test-smoke-postgres test-dm-eval test-oci-observability test-oci-usage-exporter check
+        test-smoke-postgres test-dm-eval test-oci-observability test-oci-usage-exporter check \
+        check-kb-docs-links
 
 # terraform fmt -recursive from infra/ covers the nested infra/oci/ root too.
 fmt: ## Auto-fix formatting: eslint, markdownlint, terraform fmt (both roots)
@@ -103,8 +104,6 @@ test: ## Run backend and frontend unit tests with coverage
 	cd $(FRONTEND_DIR) && npm run test:coverage
 
 test-shell: ## Run shell regression tests
-	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/aro-login.test.sh
-	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/aks-deploy.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/oci-deploy.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/oci-secrets.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/oci-observability.test.sh
@@ -113,7 +112,6 @@ test-shell: ## Run shell regression tests
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" node --test scripts/usage-exporter.test.mjs
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/oci-aiops-reader.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/cleanup-old-worktrees.test.sh
-	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash infra/scripts/cluster-capacity-report.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/docker-image-slimming.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/e2e-env-file.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/bun-lockfile-check.test.sh
@@ -121,27 +119,28 @@ test-shell: ## Run shell regression tests
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/game-platform-versions.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/helm-integration-trigger.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/helm-platform.test.sh
+	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/image-build.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/install-worktree-cleanup-launchd.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/local-mssql-secrets.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/platform-versions.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/live-e2e-gate.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/prod-db-guard.test.sh
+	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" node --test scripts/refresh-platform-versions.test.mjs
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/release-version-sync.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/security-parallel.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/select-deploy.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/terraform-gate.test.sh
-	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash infra/scripts/tf-preflight.test.sh
+
+check-kb-docs-links: ## Check the KB OpenShift docs topics open on every window minor (needs docs.redhat.com; not in CI)
+	bash scripts/check-kb-docs-links.sh
 
 test-integration: test-shell ## Run backend integration tests (full API game flow, mock mode)
 	cd $(BACKEND_DIR) && npm run test:integration
 
-# Both Terraform roots with no cloud credentials: no backend, mock providers.
+# No cloud credentials: no backend, mock providers.
 # One goal per line: as one sub-make's goal list, `make -j` would run init,
 # validate and test of a root at the same time.
-test-infra: ## Terraform init without a backend, validate and test, for the Azure and OCI roots
-	$(MAKE) -C infra init-local
-	$(MAKE) -C infra validate
-	$(MAKE) -C infra test
+test-infra: ## Terraform init without a backend, validate and test, for the OCI root
 	$(MAKE) -C infra/oci init-local
 	$(MAKE) -C infra/oci validate
 	$(MAKE) -C infra/oci test

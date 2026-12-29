@@ -618,13 +618,6 @@ jobs:
             --values ./helm/sre-simulator/values.yaml \
             --values ./helm/sre-simulator/values-generic.yaml
 
-      - name: Helm lint (ARO AI profile)
-        run: |
-          set -euo pipefail
-          helm lint ./helm/sre-simulator \
-            --values ./helm/sre-simulator/values.yaml \
-            --values ./helm/sre-simulator/values-aro-ai-live.example.yaml
-
       - name: Helm lint (OCI free-tier profile)
         run: |
           set -euo pipefail
@@ -966,27 +959,6 @@ jobs:
             --set ingress.enabled=true \
             --set exposure.host=ingress.example.test
 
-      - name: Helm template (AKS Gateway mode)
-        run: bash scripts/helm-render-gateway.sh
-
-      - name: Helm template (AKS publicService mode)
-        run: |
-          set -euo pipefail
-          helm template sre-simulator ./helm/sre-simulator \
-            --values ./helm/sre-simulator/values.yaml \
-            --set exposure.mode=publicService \
-            --set exposure.host=aks.example.test \
-            --set exposure.scheme=http \
-            --set frontend.service.public.loadBalancerIP=203.0.113.10 \
-            --set frontend.autoscaling.enabled=true \
-            --set frontend.autoscaling.minReplicas=1 \
-            --set frontend.autoscaling.maxReplicas=3 \
-            --set backend.autoscaling.enabled=true \
-            --set backend.autoscaling.minReplicas=1 \
-            --set backend.autoscaling.maxReplicas=4 \
-            --set database.enabled=true \
-            --set database.existingSecretName=sre-sql-creds
-
   terraform-validate:
     runs-on: ubuntu-latest
     steps:
@@ -1007,7 +979,7 @@ jobs:
           # PR-controlled Terraform on the runner -- `terraform init` resolves
           # module sources this configuration names, and `terraform test`
           # evaluates its expressions. Neither needs git credentials, and this
-          # job's whole contract is that it validates both roots with no cloud
+          # job's whole contract is that it validates Terraform with no cloud
           # credentials and is therefore safe on fork PRs. A token sitting in
           # the workspace is exactly the thing that contract is claiming is
           # absent.
@@ -1043,18 +1015,10 @@ jobs:
       - name: Verify the age release digest pinned in versions.env
         run: bash scripts/check-age-release-digest.sh
 
-      # Both roots are validated and unit-tested with no cloud credentials:
-      # -backend=false skips remote state entirely and every tftest.hcl uses
-      # mock_provider. Applying either root stays a manual, operator-run
-      # step (see infra/oci/README.md for why).
-      - name: Terraform validate and test (Azure root)
-        working-directory: infra
-        run: |
-          set -euo pipefail
-          terraform init -backend=false -input=false
-          terraform validate
-          terraform test
-
+      # Validated and unit-tested with no cloud credentials: -backend=false
+      # skips remote state entirely and every tftest.hcl uses mock_provider.
+      # Applying stays a manual, operator-run step (see infra/oci/README.md
+      # for why). Only `make azure-test` tests the unmaintained Azure root.
       - name: Terraform validate and test (OCI free-tier root)
         working-directory: infra/oci
         run: |
@@ -1122,9 +1086,10 @@ jobs:
   # preserves the client IP, and nothing else in CI exercises it.
   #
   # A GitHub-hosted Linux runner is already a VM, so k3s is installed
-  # directly on it rather than nested inside another one. ubuntu-26.04-arm
-  # is free for public repositories, matches the A1.Flex architecture and
-  # runs the same Ubuntu release as the box (variables.tf ubuntu_version).
+  # directly on it, in its own network, rather than inside another one.
+  # ubuntu-26.04-arm is free for public repositories, matches the A1.Flex
+  # architecture and runs the same Ubuntu release as the box (variables.tf
+  # ubuntu_version).
   #
   # Three bugs found on a local aarch64 dry-run VM are the reason this job
   # exists. Two of them are only visible here:
@@ -1152,6 +1117,10 @@ jobs:
       # certificate. Everything below therefore uses curl -k.
       CI_ACME_EMAIL: ci@example.invalid
       PROBE_HOST: shape-probe.example.test
+      # The network namespace k3s runs in, and its two ends.
+      BOX: box
+      BOX_IP: 192.168.127.2
+      BOX_GATEWAY: 192.168.127.1
     steps:
       - name: Harden runner
         # v2.21.0
@@ -1212,12 +1181,38 @@ jobs:
                 "${MANIFEST}")
           echo "Manifest matches ${SHARED_CONFIG} byte for byte."
 
-      # Nothing should be on 80 or 443 yet. If something is, it came with the
-      # runner and not with k3s.
-      - name: Record the listeners before k3s
+      # Some runners come with a service on 127.0.0.2:443, and Traefik binds
+      # :443 on every address, as on the box. So k3s gets a network of its own,
+      # where only the box's programs listen. Traefik's hostNetwork is that
+      # network; the runner's service and the shared config stay as they are.
+      - name: Give k3s its own network
         run: |
-          sudo ss -tlnpe --cgroup || true
-          sudo ss -tnpe --cgroup --bound-inactive || true
+          set -euo pipefail
+          sudo ip netns add "${BOX}"
+          sudo ip link add "${BOX}" type veth peer name eth0 netns "${BOX}"
+          sudo ip addr add "${BOX_GATEWAY}/24" dev "${BOX}"
+          sudo ip link set "${BOX}" up
+          sudo ip -n "${BOX}" addr add "${BOX_IP}/24" dev eth0
+          sudo ip -n "${BOX}" link set lo up
+          sudo ip -n "${BOX}" link set eth0 up
+          sudo ip -n "${BOX}" route add default via "${BOX_GATEWAY}"
+
+          # The way out, through the runner. Docker drops what it does not know.
+          sudo sysctl -qw net.ipv4.ip_forward=1
+          sudo iptables -I FORWARD -i "${BOX}" -j ACCEPT
+          sudo iptables -I FORWARD -o "${BOX}" -j ACCEPT
+          sudo iptables -t nat -A POSTROUTING -s "${BOX_IP}" ! -o "${BOX}" \
+            -j MASQUERADE
+
+          # The runner's resolver listens on its own loopback only.
+          sudo mkdir -p "/etc/netns/${BOX}" /etc/systemd/system/k3s.service.d
+          sudo cp /run/systemd/resolve/resolv.conf "/etc/netns/${BOX}/"
+
+          # A drop-in, so the install command below stays cloud-init's own.
+          printf '%s\n' '[Service]' \
+            "NetworkNamespacePath=/run/netns/${BOX}" \
+            "BindReadOnlyPaths=/etc/netns/${BOX}/resolv.conf:/etc/resolv.conf" \
+            | sudo tee /etc/systemd/system/k3s.service.d/network.conf
 
       - name: Install k3s with cloud-init's own flags
         run: |
@@ -1306,6 +1301,7 @@ jobs:
           mkdir -p "${HOME}/.kube"
           sudo cp /etc/rancher/k3s/k3s.yaml "${HOME}/.kube/config"
           sudo chown "$(id -u):$(id -g)" "${HOME}/.kube/config"
+          sed -i "s/127\.0\.0\.1/${BOX_IP}/" "${HOME}/.kube/config"
           chmod 600 "${HOME}/.kube/config"
           echo "KUBECONFIG=${HOME}/.kube/config" >> "$GITHUB_ENV"
 
@@ -1339,7 +1335,7 @@ jobs:
           set -euo pipefail
           # The flag is only cheap at first start, so prove the box's install
           # line actually turns it on rather than trusting its presence.
-          status="$(sudo k3s secrets-encrypt status)"
+          status="$(sudo ip netns exec "${BOX}" k3s secrets-encrypt status)"
           echo "${status}"
           if ! grep -qx 'Encryption Status: Enabled' <<<"${status}"; then
             echo "::error::k3s secrets encryption is not enabled; the" \
@@ -1520,7 +1516,7 @@ jobs:
           for attempt in $(seq 1 60); do
             code="$(
               curl -sk -o /dev/null -w '%{http_code}' --max-time 5 \
-                -H "Host: ${PROBE_HOST}" https://127.0.0.1/ || true
+                -H "Host: ${PROBE_HOST}" "https://${BOX_IP}/" || true
             )"
             if [[ "${code}" == "200" ]]; then
               echo "whoami route observed after ${attempt} attempt(s)"
@@ -1633,11 +1629,16 @@ jobs:
               >/dev/null 2>&1
             kubectl -n shape-probe run recheck \
               --image=curlimages/curl:8.13.0 \
-              --restart=Never --quiet --attach --rm \
-              --command -- curl -s -o /dev/null -w '%{http_code}' \
-                -H "Host: ${PROBE_HOST}" "http://${node_ip}/" \
-              > "${RUNNER_TEMP}/code" 2>/dev/null || true
-            observed="$(tr -dc '0-9' < "${RUNNER_TEMP}/code")"
+              --restart=Never \
+              --command -- sh -c "curl -s -o /dev/null -w '%{http_code}' \
+                --max-time 5 -H 'Host: ${PROBE_HOST}' http://${node_ip}/ \
+                || true" >/dev/null || true
+            # Not `run --attach`: if the attach stream drops, kubectl can also
+            # print the pod's log, and one 302 reads as 302302.
+            kubectl -n shape-probe wait pod/recheck \
+              --for=jsonpath='{.status.phase}'=Succeeded --timeout=30s \
+              >/dev/null || true
+            observed="$(kubectl -n shape-probe logs pod/recheck || true)"
             if [[ "${observed}" == "302" ]]; then
               break
             fi
@@ -1672,16 +1673,16 @@ jobs:
             -l app.kubernetes.io/name=traefik || true
           echo "--- traefik logs ---"
           kubectl -n kube-system logs deploy/traefik --tail=200 || true
-          # Traefik binds these on the host. Now and then it crash-loops with
-          # "listen tcp :443: bind: address already in use", and this names
-          # the holder. Every TCP state, not only LISTEN: any bound socket
+          # If Traefik crash-loops with "bind: address already in use", this
+          # names the holder. Every TCP state, not only LISTEN: any bound socket
           # can refuse the bind. The log is public: names, PIDs and cgroups
           # only, never command lines or environments.
           echo "--- who holds the Traefik host ports ---"
           ports='sport = :80 or sport = :443 or sport = :8080 or sport = :9100'
-          sudo ss -tanpe --cgroup "( ${ports} )" || true
+          sudo ip netns exec "${BOX}" ss -tanpe --cgroup "( ${ports} )" || true
           echo "--- bound but not listening ---"
-          sudo ss -tnpe --cgroup --bound-inactive "( ${ports} )" || true
+          sudo ip netns exec "${BOX}" \
+            ss -tnpe --cgroup --bound-inactive "( ${ports} )" || true
           echo "--- probe namespace ---"
           kubectl -n shape-probe get all -o wide || true
           echo "--- installed manifest ---"

@@ -82,9 +82,10 @@ esac
 EOF
 
 # docker: only `buildx imagetools inspect --format {{json .Manifest}}`, which
-# prints FAKE_MANIFEST_<component>.
+# prints FAKE_MANIFEST_<component>, and logs the image it was asked for.
 cat >"$BIN/docker" <<'EOF'
 #!/usr/bin/env bash
+printf 'docker %s\n' "$*" >>"${FAKE_LOG:?}"
 [ "${FAKE_INSPECT_OK:-true}" = true ] || exit 1
 case "$*" in
   *frontend*) printf '%s\n' "${FAKE_MANIFEST_frontend:-}" ;;
@@ -357,6 +358,13 @@ for line in \
   "tag: \"v0.6.0@$BE\""; do
   assert_contains "$line" "$FAKE_HELM_VALUES"
 done
+
+assert_not_contains "imagePullSecrets" "$FAKE_HELM_ARGS"
+
+OCI_IMAGE_PULL_SECRET=ghcr-pull FAKE_SECRETS="$ALL_SECRETS" run_case "$TMP_DIR/out" "$DEPLOY"
+[ "$CASE_RC" -ne 0 ] || fail "a missing pull secret must stop the deploy"
+assert_contains "Image pull secret 'ghcr-pull' was not found" "$TMP_DIR/out"
+[ ! -s "$FAKE_HELM_ARGS" ] || fail "helm must not run without the pull secret"
 
 # --- OCI_EDGE ---------------------------------------------------------------
 
@@ -749,6 +757,7 @@ oci_env_make() { # <output-file> <make args...>
   set +e
   env -u OCI_EDGE -u OCI_INGRESS_HOST -u OCI_PUBLIC_IP -u DB_SECRET_NAME \
     -u OCI_OPENROUTER_SECRET_NAME -u OCI_OPENROUTER_MODEL -u OCI_NAMESPACE \
+    -u OCI_BACKEND_IMAGE_REPOSITORY -u OCI_IMAGE_PULL_SECRET \
     ${OCI_VAR_ENV[@]+"${OCI_VAR_ENV[@]}"} \
     make -s -C "$ROOT_DIR" --no-print-directory "$@" \
     OCI_METADATA_FILE="$TMP_DIR/no-route.env" >"$out" 2>&1
@@ -781,6 +790,25 @@ assert_contains "$DNS_OK" "$TMP_DIR/out"
 oci_env_make "$TMP_DIR/out" -n oci-deploy \
   OCI_ENV_FILE="$OCI_ENV_FIXTURE" E2E_ENV_FILE="$NO_BACKEND_ENV"
 assert_contains 'if [ -n "" ]; then' "$TMP_DIR/out"
+
+# The backend image and its pull secret go from the file to Helm. The image is
+# checked and pinned like the released one; the frontend does not change.
+{
+  cat "$OCI_ENV_FIXTURE"
+  printf 'OCI_BACKEND_IMAGE_REPOSITORY=ghcr.io/example/custom-backend\nOCI_IMAGE_PULL_SECRET=ghcr-pull\n'
+} >"$TMP_DIR/custom.oci"
+: >"$FAKE_HELM_VALUES"
+FAKE_SERVER="https://127.0.0.1:6443" FAKE_SECRETS="$ALL_SECRETS ghcr-pull" \
+  FAKE_MANIFEST_frontend="$FE_INDEX" FAKE_MANIFEST_backend="$BE_INDEX" \
+  oci_env_make "$TMP_DIR/out" oci-deploy TAG=v0.6.0 OCI_SKIP_PUBLIC_PROBE=1 \
+  OCI_ENV_FILE="$TMP_DIR/custom.oci" E2E_ENV_FILE="$NO_BACKEND_ENV"
+[ "$CASE_RC" -eq 0 ] || fail "a custom backend must deploy: $(cat "$TMP_DIR/out")"
+assert_contains "inspect ghcr.io/example/custom-backend:v0.6.0" "$FAKE_LOG"
+assert_contains 'repository: "ghcr.io/example/custom-backend"' "$FAKE_HELM_VALUES"
+assert_contains "tag: \"v0.6.0@$BE\"" "$FAKE_HELM_VALUES"
+assert_contains 'repository: "ghcr.io/tuxerrante/sre-simulator-frontend"' "$FAKE_HELM_VALUES"
+assert_contains "imagePullSecrets[0]=ghcr-pull" "$FAKE_HELM_ARGS"
+rm -f "$TMP_DIR/no-route.env"
 
 # The environment wins over the file ...
 OCI_VAR_ENV=(OCI_EDGE=cloudflare)

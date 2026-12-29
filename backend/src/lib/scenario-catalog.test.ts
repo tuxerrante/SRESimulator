@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, rm, writeFile } from "fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import { PLATFORM_VERSION_WINDOWS } from "../../../shared/platform-versions";
+import { PLATFORM_VERSION_WINDOWS, formatVersionRange } from "../../../shared/platform-versions";
 import type { Difficulty } from "../../../shared/types/game";
 import { PLATFORM_IDS, type PlatformId } from "../../../shared/types/platform";
 
@@ -55,6 +55,44 @@ function validScenario(platform: PlatformId = "aks", difficulty: Difficulty = "e
 function validScenarioJson(platform: PlatformId = "aks") {
   return JSON.stringify(validScenario(platform));
 }
+
+const SCENARIO_ROOT = join(__dirname, "../../../scenarios");
+const STEM_LENGTH = 4;
+
+/** Title words whose stem occurs in a word of the file name, or the reverse. */
+function sharedStems(title: string, fileName: string): string[] {
+  const words = (text: string) =>
+    text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= STEM_LENGTH);
+  const fileWords = words(fileName.replace(/\.json$/, ""));
+  return words(title).filter((word) =>
+    fileWords.some(
+      (fileWord) =>
+        fileWord.includes(word.slice(0, STEM_LENGTH)) ||
+        word.includes(fileWord.slice(0, STEM_LENGTH)),
+    ),
+  );
+}
+
+// The file name states the cause; the header shows the title for the whole game.
+describe("easy scenario titles", () => {
+  it.each(PLATFORM_IDS)("do not repeat the %s file name", async (platform) => {
+    const dir = join(SCENARIO_ROOT, platform, "easy");
+    const files = (await readdir(dir)).filter((name) => name.endsWith(".json"));
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const { title } = JSON.parse(await readFile(join(dir, file), "utf8")) as { title: string };
+      expect(sharedStems(title, file), `${platform}/easy/${file}: "${title}"`).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["Master Node Deleted", "master-node-deleted.json", ["master", "node", "deleted"]],
+    ["ImagePullBackOff in AKS", "image-pull-backoff.json", ["imagepullbackoff"]],
+    ["Network Policies Block Traffic", "networkpolicy.json", ["network", "policies"]],
+  ])("flags %s for %s", (title, file, expected) => {
+    expect(sharedStems(title, file)).toEqual(expected);
+  });
+});
 
 describe("scenario catalog", () => {
   let tmpDir: string;
@@ -234,7 +272,6 @@ describe("scenario catalog", () => {
       join(tmpDir, "aro-hcp", "easy", "unlisted-minor.json"),
       JSON.stringify({
         ...scenario,
-        validVersions: { min: "4.20", max: "5.0" },
         clusterContext: {
           ...scenario.clusterContext,
           version: "4.23.0",
@@ -247,7 +284,9 @@ describe("scenario catalog", () => {
 
     await expect(
       catalogModule.getCatalogScenario({ platform: "aro-hcp", difficulty: "easy" }),
-    ).rejects.toThrow(/clusterContext\.version 4\.23\.0 is outside 4\.20, 4\.21, 4\.22 or 5\.0/);
+    ).rejects.toThrow(
+      `clusterContext.version 4.23.0 is outside ${formatVersionRange(PLATFORM_VERSION_WINDOWS["aro-hcp"])}`,
+    );
   });
 
   it.each(invalidVersionCases)("rejects $name", async ({ mutate, message }) => {

@@ -1,10 +1,14 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("fs/promises", () => ({
   readFile: vi.fn(),
 }));
 
 import { readFile } from "fs/promises";
+import { join, resolve } from "path";
+import type { Scenario } from "../../../shared/types/game";
+import type { PlatformId } from "../../../shared/types/platform";
+import type { KBSection } from "./knowledge";
 
 const mockedReadFile = vi.mocked(readFile);
 
@@ -223,5 +227,163 @@ describe("queryKnowledgeSections", () => {
     const result = queryKnowledgeSections(sections, ["NetworkPolicy 503"], 30);
 
     expect(result.length).toBeLessThanOrEqual(30);
+  });
+});
+
+describe("queryKnowledgeSections player message weight", () => {
+  function section(title: string, keywords: string[] = []): KBSection {
+    return { title, content: `## ${title}\n\nbody`, source: "kb.md", keywords };
+  }
+
+  async function order(sections: KBSection[], scenario: string, message: string): Promise<string[]> {
+    const { queryKnowledgeSections } = await import("./knowledge");
+    const result = queryKnowledgeSections(sections, [scenario], 8000, message);
+    return sections
+      .filter((entry) => result.includes(entry.content))
+      .sort((left, right) => result.indexOf(left.content) - result.indexOf(right.content))
+      .map((entry) => entry.title);
+  }
+
+  // "Top" is the scenario's best section and always comes first; the
+  // assertions are about the order of the two below it.
+  const top = section("Top Section", ["etcd"]);
+
+  it("caps what many distinct player words add to one section", async () => {
+    // Scenario: Alpha 9 (three title hits), Beta 3. Seven distinct words of
+    // Beta's title would add 7 uncapped and lift it over Alpha.
+    const alpha = section("Alpha Section");
+    const beta = section("Beta Gamma Delta Epsilon Theta Kappa Lambda Sigma");
+    const scenario = "top top top top etcd alpha alpha alpha beta";
+    expect(await order([top, beta, alpha], scenario, "")).toEqual([
+      "Top Section",
+      "Alpha Section",
+      "Beta Gamma Delta Epsilon Theta Kappa Lambda Sigma",
+    ]);
+    expect(
+      await order([top, beta, alpha], scenario, "gamma delta epsilon theta kappa lambda sigma"),
+    ).toEqual(["Top Section", "Alpha Section", "Beta Gamma Delta Epsilon Theta Kappa Lambda Sigma"]);
+  });
+
+  it("counts a repeated player word once", async () => {
+    // Scenario: Alpha 5 (title hit and shared tech term), Beta 3. "beta"
+    // counted once adds 1; counted per occurrence it would add the full cap.
+    const alpha = section("Alpha Section", ["dns"]);
+    const beta = section("Beta Omega Psi");
+    const scenario = "top top top top etcd alpha beta dns";
+    expect(await order([top, beta, alpha], scenario, "beta ".repeat(10))).toEqual([
+      "Top Section",
+      "Alpha Section",
+      "Beta Omega Psi",
+    ]);
+    // Three distinct words pass the gap and flip the order, so the message
+    // still counts.
+    expect(await order([top, beta, alpha], scenario, "beta beta omega psi")).toEqual([
+      "Top Section",
+      "Beta Omega Psi",
+      "Alpha Section",
+    ]);
+  });
+});
+
+describe("queryKnowledgeSections on the repository knowledge base", () => {
+  const repo = resolve(__dirname, "../../..");
+
+  // Sections each OpenShift scenario selects from its title, description and
+  // alerts, in order. The AKS and ARO HCP guides fit, so they are always whole. A change here changes what the Dungeon Master knows
+  // about the incident: check that every listed section still fits it.
+  const SELECTED: Record<string, string[]> = {
+    "openshift-easy-master-node-deleted": [
+      "Master-0 Machine in Failed State",
+      "HighOverallControlPlaneMemory (Recurring)",
+      "Master Node Deleted",
+    ],
+    "synthetic-config-pool-degraded": [
+      'MCO Degraded -- Configuration Drift ("Unexpected on-disk state")',
+      "Upgrade Stuck (Partition Table)",
+    ],
+    "synthetic-api-unavailable": [
+      "etcd Insufficient Members",
+      "HighOverallControlPlaneMemory (Recurring)",
+      "Kube-apiserver Hard Down",
+      "High-signal areas",
+    ],
+  };
+
+  // The repository has only easy scenarios, so these stand in for harder ones.
+  const SYNTHETIC = [
+    {
+      id: "synthetic-config-pool-degraded",
+      title: "Worker config pool is degraded",
+      description: "The machine config operator reports unexpected on-disk state on a worker node.",
+      clusterContext: { alerts: [{ name: "MCDDrainError" }] },
+    },
+    {
+      id: "synthetic-api-unavailable",
+      title: "API requests time out",
+      description: "Control plane nodes restarted and etcd reports insufficient members.",
+      clusterContext: { alerts: [{ name: "etcdInsufficientMembers" }, { name: "KubeAPIDown" }] },
+    },
+  ] as Scenario[];
+
+  // A benign message, then other sections' titles, alert names and tech terms
+  // pasted over and over.
+  const PLAYER_MESSAGES = [
+    "the master machine shows Failed, can I just delete it?",
+    "authentication oauth route unreachable ".repeat(40),
+    "etcdMembersDown MachineWithNoRunningPhase KubeAPIErrorBudgetBurn ClusterOperatorDegraded ".repeat(30),
+    "webhook certificate ingress route registry storage networking dns ".repeat(30),
+  ];
+
+  async function loadOpenShiftCatalog(): Promise<Scenario[]> {
+    const fs = await vi.importActual<typeof import("fs/promises")>("fs/promises");
+    const dir = join(repo, "scenarios/openshift/easy");
+    const names = (await fs.readdir(dir)).filter((file) => file.endsWith(".json"));
+    return Promise.all(names.map(async (name) => JSON.parse(await fs.readFile(join(dir, name), "utf8")) as Scenario));
+  }
+
+  async function selectedFor(platform: PlatformId, scenario: Scenario, message = "") {
+    const { loadKnowledgeSections, queryKnowledgeSections } = await import("./knowledge");
+    const sections = await loadKnowledgeSections(platform);
+    const result = queryKnowledgeSections(
+      sections,
+      [scenario.title, scenario.description, ...scenario.clusterContext.alerts.map((alert) => alert.name)],
+      8000,
+      message,
+    );
+    return sections
+      .filter((section) => section.source !== "sre-investigation-techniques.md")
+      .filter((section) => result.includes(section.content))
+      .sort((left, right) => result.indexOf(left.content) - result.indexOf(right.content))
+      .map((section) => section.title);
+  }
+
+  beforeEach(async () => {
+    vi.resetModules();
+    const fs = await vi.importActual<typeof import("fs/promises")>("fs/promises");
+    mockedReadFile.mockImplementation(fs.readFile as typeof readFile);
+    vi.stubEnv("KNOWLEDGE_BASE_DIR", resolve(repo, "knowledge_base"));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("selects the recorded sections, and keeps the best one whatever the player says", async () => {
+    const scenarios = [...(await loadOpenShiftCatalog()), ...SYNTHETIC];
+    expect(scenarios.map(({ id }) => id).sort()).toEqual(Object.keys(SELECTED).sort());
+    for (const scenario of scenarios) {
+      const { id } = scenario;
+      expect({ id, titles: await selectedFor("openshift", scenario) }).toEqual({ id, titles: SELECTED[id] });
+      for (const message of PLAYER_MESSAGES) {
+        expect((await selectedFor("openshift", scenario, message))[0]).toBe(SELECTED[id][0]);
+      }
+    }
+  });
+
+  it.each(["aro-hcp", "aks"] as const)("includes the whole %s guide", async (platform) => {
+    const { loadKnowledgeSections, queryKnowledgeSections } = await import("./knowledge");
+    const sections = await loadKnowledgeSections(platform);
+    const result = queryKnowledgeSections(sections, ["unrelated"], 8000);
+    expect(sections.filter((section) => !result.includes(section.content))).toEqual([]);
   });
 });

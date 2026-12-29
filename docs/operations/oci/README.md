@@ -915,6 +915,8 @@ answer 403 `github_required`.
 | `OCI_OPENROUTER_MODEL_{CHAT,COMMAND,SCENARIO,PROBE}` | no | Per-route overrides |
 | `OCI_NAMESPACE` | no | Default `sre-simulator` |
 | `TAG` / `OCI_IMAGE_TAG` | no | Released image tag; default `latest` |
+| `OCI_BACKEND_IMAGE_REPOSITORY` | no | Another backend image, full repository without a tag; see [Backend image from another registry](#backend-image-from-another-registry) |
+| `OCI_IMAGE_PULL_SECRET` | for a private image | Name of the pull Secret in `OCI_NAMESPACE` |
 | `OCI_KUBE_API_SERVER` | no | Expected API server, default `https://127.0.0.1:6443` |
 | `OCI_EDGE` | no | `cloudflare` (default) or `direct`; see [Direct edge](#direct-edge-no-cloudflare) |
 | `OCI_PUBLIC_IP` | no | Box address for `oci-dns-check`; default `public_ip` from the `infra/oci` Terraform state |
@@ -948,6 +950,32 @@ hands Azure its own `DB_SECRET_NAME`. Precedence, highest first: the command
 line, the environment, `.env.oci` (`OCI_ENV_FILE=` points elsewhere), then
 `backend/.env.local` (`E2E_ENV_FILE`). An empty value in `.env.oci` is
 ignored.
+
+## Backend image from another registry
+
+Set both values in `.env.oci` and keep them there, because a deploy without
+them uses the public image:
+
+```bash
+OCI_BACKEND_IMAGE_REPOSITORY=ghcr.io/example/custom-backend
+OCI_IMAGE_PULL_SECRET=ghcr-pull
+```
+
+`TAG` applies to both images, and yours needs a `linux/arm64` entry too. The
+pull Secret is only for a private image: run `docker login ghcr.io` on this
+machine, then create the Secret with a token that has only `read:packages`.
+Paste the token at the silent prompt; it stays out of the shell history and the
+process list:
+
+```bash
+read -rs GHCR_TOKEN && printf 'YOUR_GITHUB_USER:%s' "$GHCR_TOKEN" |
+  jq -Rs '{auths: {"ghcr.io": {auth: @base64}}}' |
+  kubectl -n sre-simulator create secret generic ghcr-pull \
+    --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=/dev/stdin
+unset GHCR_TOKEN
+```
+
+To rotate the token, delete the Secret and create it again.
 
 ## Direct edge (no Cloudflare)
 

@@ -9,6 +9,9 @@ runbook is [docs/OPERATIONS.md](../../OPERATIONS.md).
 Use the root `Makefile` instead of ad-hoc shell commands. Every Azure target is
 `azure-*` and lives in `make/azure.mk`.
 
+- `make azure-test`
+  Runs the tests of this tooling. CI does not run them, so run them before you
+  change or revive it.
 - `make azure-env-check`
   Verifies the required local env/bootstrap values are present before any live deploy target runs.
 - `make azure-aks-login`

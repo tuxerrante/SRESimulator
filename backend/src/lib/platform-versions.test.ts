@@ -2,11 +2,14 @@ import { readdir, readFile } from "fs/promises";
 import { join, relative, resolve, sep } from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  OPENSHIFT_DOCS_URL,
   PLATFORM_VERSION_CHECK,
   PLATFORM_VERSION_WINDOWS,
+  formatVersionRange,
   isRangeWithin,
   isVersionInRange,
   kubernetesMinorOf,
+  pinOpenShiftDocsLinks,
   type VersionRange,
 } from "../../../shared/platform-versions";
 import type { Scenario } from "../../../shared/types/game";
@@ -67,7 +70,7 @@ describe("platform version windows", () => {
     expect(isRangeWithin({ min: "4.23", max: "5.0" }, hcp)).toBe(false);
     expect(
       getVersionRangeViolation({ version: "4.23.0", upgradeHistory: [] }, hcp),
-    ).toBe("clusterContext.version 4.23.0 is outside 4.20, 4.21, 4.22 or 5.0");
+    ).toBe(`clusterContext.version 4.23.0 is outside ${formatVersionRange(hcp)}`);
   });
 
   it.each(PLATFORM_IDS)("%s window maps every minor to a Kubernetes minor", (platform) => {
@@ -114,6 +117,23 @@ describe("platform version windows", () => {
         { min: "4.20", max: "4.21" },
       ),
     ).toBe("clusterContext.upgradeHistory[0].from 4.19.9 is outside 4.20 to 4.21");
+  });
+});
+
+describe("pinOpenShiftDocsLinks", () => {
+  const kb = `[OpenShift 5.0 Docs: DNS](${OPENSHIFT_DOCS_URL}dns) [AKS](https://learn.microsoft.com/en-us/azure/aks/)`;
+
+  it("moves docs links and their labels to the cluster's minor", () => {
+    expect(pinOpenShiftDocsLinks(kb, "aro-hcp", "4.22.25")).toBe(
+      `[OpenShift 4.22 Docs: DNS](${OPENSHIFT_DOCS_URL.replace("5.0", "4.22")}dns) [AKS](https://learn.microsoft.com/en-us/azure/aks/)`,
+    );
+  });
+
+  it("leaves the text as written outside the platform's own window", () => {
+    // 4.20 is in the ARO HCP window, not the OpenShift one.
+    for (const version of ["4.20.49", "4.2", "latest", undefined]) {
+      expect(pinOpenShiftDocsLinks(kb, "openshift", version)).toBe(kb);
+    }
   });
 });
 
