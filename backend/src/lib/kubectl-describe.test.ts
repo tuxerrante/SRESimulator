@@ -40,7 +40,7 @@ describe("describeObject", () => {
           name: "a",
           namespace: "ns",
           labels: { b: "2", a: "1" },
-          annotations: { "example.io/state": "on", "kubectl.kubernetes.io/last-applied-configuration": "{}" },
+          annotations: { "example.io/state": "on" },
           uid: "u-1",
         },
         spec: { list: [{ name: "x", owner: "y" }], empty: {}, flag: false, nothing: null },

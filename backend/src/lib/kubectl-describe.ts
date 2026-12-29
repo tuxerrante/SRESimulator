@@ -18,89 +18,28 @@ export interface DescribedEvent {
   message: string;
 }
 
-/** fatih/camelcase.Split: runs of one character class, an upper run giving its last letter to a lower run after it. */
-function camelSplit(field: string): string[] {
-  const kind = (char: string) =>
-    /[a-z]/.test(char) ? 1 : /[A-Z]/.test(char) ? 2 : /[0-9]/.test(char) ? 3 : 4;
-  const runs: string[][] = [];
-  let last = 0;
-  for (const char of field) {
-    const current = kind(char);
-    if (current === last) runs[runs.length - 1].push(char);
-    else runs.push([char]);
-    last = current;
-  }
-  for (let i = 0; i < runs.length - 1; i++) {
-    if (kind(runs[i][0]) === 2 && kind(runs[i + 1][0]) === 1) {
-      runs[i + 1].unshift(runs[i].pop()!);
-    }
-  }
-  return runs.filter((run) => run.length > 0).map((run) => run.join(""));
-}
-
 const ACRONYMS = new Set(["API", "URL", "UID", "GUID"]);
 
 /** kubectl's `smartLabelFor`: `providerID` is "Provider ID", `apiVersion` is "API Version". */
 export function smartLabel(field: string): string {
-  if (/[^A-Za-z-]/.test(field)) return field;
-  const parts = camelSplit(field);
-  const merged: string[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    const next = parts[i + 1];
-    if (next !== undefined && part.length >= 2 && part === part.toUpperCase() && /^[A-Z]/.test(next)) {
-      merged.push(part + next);
-      i++;
-      continue;
-    }
-    merged.push(part);
-  }
-  return merged
-    .filter((part) => part !== "_")
-    .map((part) =>
-      ACRONYMS.has(part.toUpperCase())
-        ? part.toUpperCase()
-        : part === part.toLowerCase()
-          ? part.charAt(0).toUpperCase() + part.slice(1)
-          : part,
-    )
+  if (/[^A-Za-z]/.test(field)) return field;
+  return (field.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g) ?? [])
+    .map((word) => (ACRONYMS.has(word.toUpperCase()) ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1)))
     .join(" ");
 }
 
-/**
- * Go's text/tabwriter with minwidth 0, padding 2 and no flags: a column block
- * is a run of consecutive lines that have a cell in that column, and each of
- * its cells is padded to the widest one plus two.
- */
-export function tabwrite(text: string): string {
+/** kubectl's tabwriter: each run of lines with the same cells is padded to its widest ones. */
+export function tabwrite(text: string, padding = 2): string {
   const lines = text.split("\n").map((line) => line.split("\t"));
-  const widths: number[][] = lines.map(() => []);
-  const layout = (from: number, to: number, column: number) => {
-    let line = from;
-    while (line < to) {
-      if (lines[line].length - 1 <= column) {
-        line++;
-        continue;
-      }
-      const start = line;
-      let width = 0;
-      while (line < to && lines[line].length - 1 > column) {
-        width = Math.max(width, lines[line][column].length + 2);
-        line++;
-      }
-      for (let i = start; i < line; i++) widths[i][column] = width;
-      layout(start, line, column + 1);
+  for (let start = 0, end = 0; start < lines.length; start = end) {
+    while (end < lines.length && lines[end].length === lines[start].length) end++;
+    const run = lines.slice(start, end);
+    for (let column = 0; column < run[0].length - 1; column++) {
+      const width = Math.max(...run.map((cells) => cells[column].length)) + padding;
+      for (const cells of run) cells[column] = cells[column].padEnd(width);
     }
-  };
-  layout(0, lines.length, 0);
-  return lines
-    .map((cells, line) =>
-      cells
-        .map((cell, column) => (column < cells.length - 1 ? cell.padEnd(widths[line][column]) : cell))
-        .join("")
-        .trimEnd(),
-    )
-    .join("\n");
+  }
+  return lines.map((cells) => cells.join("").trimEnd()).join("\n");
 }
 
 function scalar(value: UnstructuredValue): string {
@@ -127,13 +66,9 @@ function printContent(out: string[], level: number, content: Unstructured): void
   }
 }
 
-const LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration";
-
 /** `printLabelsMultiline` (`key=value`) and `printAnnotationsMultiline` (`key: value`, short values). */
 function printMultiline(out: string[], title: string, entries: Record<string, string>, separator: "=" | ": "): void {
-  const keys = Object.keys(entries)
-    .filter((key) => key !== LAST_APPLIED)
-    .sort();
+  const keys = Object.keys(entries).sort();
   if (keys.length === 0) {
     out.push(`${title}:\t<none>`);
     return;
@@ -148,8 +83,8 @@ function printMultiline(out: string[], title: string, entries: Record<string, st
 export function describeObject(object: Unstructured, events: readonly DescribedEvent[] | null): string {
   const metadata = (object.metadata ?? {}) as Unstructured;
   const { name, namespace, labels, annotations } = metadata;
-  // Printed above, or (managedFields) never.
-  const shown = new Set(["name", "namespace", "labels", "annotations", "managedFields"]);
+  // Printed above.
+  const shown = new Set(["name", "namespace", "labels", "annotations"]);
   const restMetadata = Object.fromEntries(Object.entries(metadata).filter(([key]) => !shown.has(key)));
   const out: string[] = [
     `Name:\t${scalar(name ?? "")}`,

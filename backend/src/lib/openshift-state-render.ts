@@ -24,13 +24,12 @@ import {
   applyMachineDeletions,
   hasNodeRef,
   machineSetOf,
-  machineTimeline,
   PROVISIONING_MS,
   type FleetTimeline,
   type MachineEvent,
   type MachineState,
 } from "./openshift-machine-lifecycle";
-import { describeObject, type DescribedEvent, type Unstructured } from "./kubectl-describe";
+import { describeObject, tabwrite, type DescribedEvent, type Unstructured } from "./kubectl-describe";
 import { controllerLog, type ControllerLogKind } from "./openshift-controller-logs";
 import { fnv1a, hex16, nameSuffix, uuidOf } from "./stable-hash";
 
@@ -88,7 +87,7 @@ interface ClusterState {
   /** The scenario's Failed Machines: their VMs and Nodes are gone, their nodeRef stays. */
   failed: ReadonlySet<string>;
   /** The fleet over the session, replayed once, for the controllers' logs. */
-  timeline: () => FleetTimeline | null;
+  timeline: FleetTimeline;
 }
 
 /** A row a watch prints `afterMs` after the command ran. */
@@ -126,8 +125,7 @@ export function kubeAge(fromMs: number, nowMs: number): string {
   if (hours < 48) return `${hours}h`;
   if (hours < 24 * 8) return hours % 24 ? `${days}d${hours % 24}h` : `${days}d`;
   if (hours < 24 * 365 * 2) return `${days}d`;
-  if (hours < 24 * 365 * 8) return days % 365 ? `${Math.floor(days / 365)}y${days % 365}d` : `${Math.floor(days / 365)}y`;
-  return `${Math.floor(days / 365)}y`;
+  return `${Math.floor(days / 365)}y${days % 365}d`;
 }
 
 function modeledClusterState(
@@ -172,7 +170,12 @@ function modeledClusterState(
     };
   });
   const naming = { infraId, suffix: (seed: string) => fnv1a(seed).toString(36).padStart(5, "0").slice(-5) };
-  const { machines, unmodelled, etcdLeader, raftTerm, applied, machineSets } = applyMachineDeletions(fleet, deletions, nowMs, naming);
+  const { machines, unmodelled, etcdLeader, raftTerm, applied, machineSets, timeline } = applyMachineDeletions(
+    fleet,
+    deletions,
+    nowMs,
+    naming,
+  );
   if (unmodelled) return null;
 
   const upgradedAt = [...upgradeHistory]
@@ -194,22 +197,14 @@ function modeledClusterState(
     failedAt: Number.isFinite(firing) && firing <= nowMs ? firing : Math.floor(nowMs / HOUR_MS) * HOUR_MS - 2 * HOUR_MS,
     kubeMinor: Number(kubeMinor.split(".")[1]),
     failed,
-    timeline: () => machineTimeline(fleet, deletions, naming),
+    timeline,
   };
 }
 
 /** kubectl's tabwriter: columns padded to the widest cell plus three spaces. */
 function table(headers: string[], rows: string[][], noHeaders = false): string {
   const all = noHeaders ? rows : [headers, ...rows];
-  const widths = headers.map((_, col) => Math.max(...all.map((row) => (row[col] ?? "").length)));
-  return all
-    .map((row) =>
-      row
-        .map((cell, col) => (col === row.length - 1 ? cell : cell.padEnd(widths[col] + 3)))
-        .join("")
-        .trimEnd(),
-    )
-    .join("\n");
+  return tabwrite(all.map((row) => row.join("\t")).join("\n"), 3);
 }
 
 /** etcdctl's `-w table` box. */
@@ -493,13 +488,10 @@ function matchDescribe(args: string[]): DiagnosticCommand | null {
   if (output || selector || container || replicas || tail) return null;
   if ([...parsed.booleans].some((flag) => flag !== "-A" && flag !== "--all-namespaces")) return null;
   if (!allNamespaces && namespace !== "openshift-machine-api") return null;
-  const [first, ...rest] = parsed.positional;
-  if (!first) return null;
-  const slash = first.indexOf("/");
-  const resource = slash > 0 ? first.slice(0, slash) : first;
-  const names = slash > 0 ? parsed.positional.map((operand) => qualifiedName(operand, resource)) : rest;
-  if (!MACHINE_RESOURCES.has(resource) || names.some((name) => !name || name.includes("/"))) return null;
-  return { kind: "describe-machines", names, noHeaders: false, allNamespaces, describePrefix: slash < 0 && names.length === 1 };
+  const names = machineOperands(parsed.positional);
+  if (!names) return null;
+  const describePrefix = names.length === 1 && !parsed.positional[0].includes("/");
+  return { kind: "describe-machines", names, noHeaders: false, allNamespaces, describePrefix };
 }
 
 /** `oc logs deployment/NAME [-c CONTAINER] [--tail=N] -n openshift-machine-api`. */
@@ -581,9 +573,6 @@ function ageOf(ageMs: number | undefined): string {
   return ageMs === undefined ? DEFAULT_AGE : kubeAge(0, ageMs);
 }
 
-/** A Kubernetes-style UID, stable per object name. */
-const uidOf = uuidOf;
-
 /** The object that owns a Machine: its MachineSet, or the ControlPlaneMachineSet for a master. */
 function machineOwner(state: ClusterState, machine: MachineState): Record<string, unknown> {
   const [apiVersion, kind, name] = machine.controlPlane
@@ -594,7 +583,7 @@ function machineOwner(state: ClusterState, machine: MachineState): Record<string
         machineSetOf(machine) ?? `${state.infraId}-worker-${state.region}${machine.zone}`,
       ];
   // Keys sorted, as kubectl prints an unstructured object.
-  return { apiVersion, blockOwnerDeletion: true, controller: true, kind, name, uid: uidOf(name) };
+  return { apiVersion, blockOwnerDeletion: true, controller: true, kind, name, uid: uuidOf(name) };
 }
 
 /**
@@ -606,7 +595,7 @@ function machineJsonpath(state: ClusterState, machine: MachineState, template: s
   const fields: Record<string, string> = {
     "{.metadata.name}": machine.name,
     "{.metadata.namespace}": "openshift-machine-api",
-    "{.metadata.uid}": uidOf(machine.name),
+    "{.metadata.uid}": uuidOf(machine.name),
     "{.status.phase}": machine.phase,
     "{.status.nodeRef.name}": hasNodeRef(machine) ? machine.name : "",
     "{.metadata.ownerReferences}": JSON.stringify([owner]),
@@ -776,7 +765,7 @@ function machineObject(state: ClusterState, machine: MachineState): Unstructured
       generation: deletedAt === undefined ? 1 : 2,
       ownerReferences: [machineOwner(state, machine) as Unstructured],
       resourceVersion: String(40_000_000 + (fnv1a(`${machine.name}/${machine.phase}/${machine.node}/${hooked}`) % 9_000_000)),
-      uid: uidOf(machine.name),
+      uid: uuidOf(machine.name),
     },
     spec: {
       lifecycleHooks: hooked ? { preDrain: [{ ...ETCD_HOOK }] } : {},
@@ -818,7 +807,7 @@ function machineObject(state: ClusterState, machine: MachineState): Unstructured
       ...(machine.phase === "Failed" && { errorMessage: "can't find created instance" }),
       lastUpdated: rfc3339(lastUpdated),
       // nodelink sets it once the Node joins and never clears it, so it outlives a Node deleted under the Machine.
-      ...(nodeRef && { nodeRef: { kind: "Node", name: machine.name, uid: uidOf(`node-${machine.name}`) } }),
+      ...(nodeRef && { nodeRef: { kind: "Node", name: machine.name, uid: uuidOf(`node-${machine.name}`) } }),
       phase: machine.phase,
       providerStatus: {
         conditions: [
@@ -954,13 +943,11 @@ function renderControllerLogs(state: ClusterState, cmd: DiagnosticCommand): Rend
     return { output: `error: container ${container} is not valid for pod ${pod}${among}`, exitCode: 1 };
   }
   if (!RENDERED_LOGS.has(container)) return null;
-  const timeline = state.timeline();
-  if (!timeline) return null;
   const log = controllerLog(
     container as ControllerLogKind,
     {
       nowMs: state.nowMs,
-      timeline,
+      timeline: state.timeline,
       failedAt: state.failedAt,
       nodeLost: state.failed,
       // klog v2.140 (OpenShift 5.0) prints a repeated key once; the release-4.x controllers vendor an older klog.
@@ -1240,16 +1227,8 @@ export function parseMachineDeletion(command: string): string[] | null {
   if (output !== undefined || container !== undefined || selector !== undefined || parsed.booleans.size) {
     return null;
   }
-  const [first, ...rest] = parsed.positional;
-  if (!first) return null;
-  // `machine NAME...` or `machine/NAME...`, never a mix.
-  const slash = first.indexOf("/");
-  const names = slash > 0 ? parsed.positional.map((operand) => qualifiedName(operand, first.slice(0, slash))) : rest;
-  const resource = slash > 0 ? first.slice(0, slash) : first;
-  if (!MACHINE_RESOURCES.has(resource) || names.length === 0 || names.some((name) => !name || name.includes("/"))) {
-    return null;
-  }
-  return names;
+  const names = machineOperands(parsed.positional);
+  return names?.length ? names : null;
 }
 
 /** `oc scale machineset NAME --replicas=N -n openshift-machine-api`, or null for any other line. */
@@ -1271,6 +1250,14 @@ export function parseMachineSetScale(command: string): { machineSet: string; rep
   const machineSet = slash > 0 ? first.slice(slash + 1) : second;
   if (!MACHINESET_RESOURCES.has(resource) || !machineSet || (slash > 0 && second !== undefined)) return null;
   return { machineSet, replicas: Number(replicas) };
+}
+
+/** The names in `machine NAME...` or `machine/NAME...`, or null for a mix or another resource. */
+function machineOperands([first = "", ...rest]: string[]): string[] | null {
+  const slash = first.indexOf("/");
+  const resource = slash > 0 ? first.slice(0, slash) : first;
+  const names = slash > 0 ? [first, ...rest].map((operand) => qualifiedName(operand, resource)) : rest;
+  return MACHINE_RESOURCES.has(resource) && names.every((name) => name && !name.includes("/")) ? names : null;
 }
 
 /** NAME of `resource/NAME`, or "" when the operand names another resource. */
@@ -1315,12 +1302,6 @@ export function renderOpenShiftDiagnostic(
   const cmd = matchDiagnosticCommand(command);
   if (!cmd) return null;
   const nowMs = options.nowMs ?? Date.now();
-  if (cmd.kind === "controller-logs") {
-    const events = priorDeletions(options);
-    const state = events && modeledClusterState(scenario, nowMs, events);
-    if (!events || !state) return null;
-    return renderControllerLogs(state, cmd);
-  }
   const at = (atMs: number, asked: DiagnosticCommand = cmd) => {
     const state = replayedState(scenario, { ...options, nowMs: atMs });
     return state && renderDiagnostic(state, asked);
@@ -1342,8 +1323,7 @@ function renderDiagnostic(state: ClusterState, cmd: DiagnosticCommand): Rendered
     case "describe-machines":
       return renderMachineDescribe(state, cmd);
     case "controller-logs":
-      // Rendered with the session's timeline in renderOpenShiftDiagnostic.
-      return null;
+      return renderControllerLogs(state, cmd);
     case "nodes":
       return renderNodes(state, cmd);
     case "etcd-pods":
@@ -1479,7 +1459,7 @@ export function describeOpenShiftState(
   const machineSets = renderMachineSets(state, { kind: "machinesets", ...cmd }).output;
   // The model would otherwise invent the deletion timestamp `describe` shows.
   const deleted = state.deletions.map(
-    ({ name, at }) => `machine ${name} deleted at ${new Date(at).toISOString().slice(0, 19)}Z`,
+    ({ name, at }) => `machine ${name} deleted at ${rfc3339(at)}`,
   );
   // What the player changed comes first: a reader that caps the text loses only
   // repetitive rows.

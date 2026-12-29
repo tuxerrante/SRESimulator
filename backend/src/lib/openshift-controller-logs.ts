@@ -18,8 +18,6 @@
 import { fnv1a, uuidOf } from "./stable-hash";
 import { hasNodeRef, machineSetOf, type FleetTimeline, type MachineState } from "./openshift-machine-lifecycle";
 
-type FleetSnapshot = ReturnType<FleetTimeline["at"]>;
-
 export type ControllerLogKind = "control-plane-machine-set-operator" | "machine-controller" | "machineset-controller";
 
 export interface ControllerLogInput {
@@ -52,13 +50,9 @@ export const MAX_LOG_LINES = 500;
 
 /** klog's header: `I1223 10:04:05.123456       1 controller.go:173] `. */
 function header(severity: "I" | "W" | "E", atUs: number, source: string): string {
-  const date = new Date(Math.floor(atUs / 1000));
-  const pad = (value: number, width = 2) => String(value).padStart(width, "0");
-  return (
-    `${severity}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())} ` +
-    `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}.${pad(atUs % 1_000_000, 6)}` +
-    ` ${"1".padStart(7)} ${source}] `
-  );
+  const iso = new Date(Math.floor(atUs / 1000)).toISOString();
+  const micros = String(atUs % 1_000_000).padStart(6, "0");
+  return `${severity}${iso.slice(5, 7)}${iso.slice(8, 10)} ${iso.slice(11, 19)}.${micros}       1 ${source}] `;
 }
 
 /** A burst of lines from one reconcile, a few microseconds apart, starting just after `atMs`. */
@@ -82,8 +76,6 @@ interface Transition {
   at: number;
   before: MachineState | undefined;
   after: MachineState | undefined;
-  prev: FleetSnapshot;
-  next: FleetSnapshot;
 }
 
 /**
@@ -91,17 +83,15 @@ interface Transition {
  * at the lifecycle's breakpoints: between two of them nothing changes. Later
  * ones are included, so a line scheduled from one is known before it is due.
  */
-function transitions(snapshot: (at: number) => FleetSnapshot, timeline: FleetTimeline): Transition[] {
+function transitions(timeline: FleetTimeline): Transition[] {
   const out: Transition[] = [];
   for (const at of timeline.breakpoints) {
-    const prev = snapshot(at - 1);
-    const next = snapshot(at);
-    const before = new Map(prev.machines.map((machine) => [machine.name, machine]));
-    const after = new Map(next.machines.map((machine) => [machine.name, machine]));
+    const before = new Map(timeline.at(at - 1).machines.map((machine) => [machine.name, machine]));
+    const after = new Map(timeline.at(at).machines.map((machine) => [machine.name, machine]));
     for (const name of new Set([...before.keys(), ...after.keys()])) {
       const [was, is] = [before.get(name), after.get(name)];
       if (was && is && was.phase === is.phase && was.node === is.node && was.member === is.member) continue;
-      out.push({ at, before: was, after: is, prev, next });
+      out.push({ at, before: was, after: is });
     }
   }
   return out;
@@ -109,50 +99,48 @@ function transitions(snapshot: (at: number) => FleetSnapshot, timeline: FleetTim
 
 // --- machine-controller -----------------------------------------------------
 
-const MACHINE = "controller.go";
+function reconciling(burst: Burst, name: string): Burst {
+  return burst.line("controller.go:173", `${name}: reconciling Machine`);
+}
+
+function checking(burst: Burst, name: string): Burst {
+  return reconciling(burst, name).line("actuator.go:247", `${name}: actuator checking if machine exists`);
+}
 
 function healthyResync(burst: Burst, name: string): void {
-  burst
-    .line(`${MACHINE}:173`, `${name}: reconciling Machine`)
-    .line("actuator.go:247", `${name}: actuator checking if machine exists`)
+  checking(burst, name)
     .line("reconciler.go:500", `Provisioning state is 'Succeeded' for machine ${name}`)
-    .line(`${MACHINE}:357`, `${name}: reconciling machine triggers idempotent update`)
+    .line("controller.go:357", `${name}: reconciling machine triggers idempotent update`)
     .line("actuator.go:178", `Updating machine ${name}`);
 }
 
 function machineControllerLog(
   input: ControllerLogInput,
   all: readonly Transition[],
-  snapshot: (at: number) => FleetSnapshot,
 ): LogLine[] {
   const out: LogLine[] = [];
   for (const { at, before, after } of all) {
     const name = (after ?? before)!.name;
     if (!before && after?.phase === "Provisioning") {
       // The first reconcile adds the finalizer and returns.
-      new Burst(out, at, name).line(`${MACHINE}:173`, `${name}: reconciling Machine`);
-      new Burst(out, at + 50, name)
-        .line(`${MACHINE}:173`, `${name}: reconciling Machine`)
-        .line("actuator.go:247", `${name}: actuator checking if machine exists`)
-        .line(`${MACHINE}:417`, `${name}: setting phase to Provisioning and requeuing`)
-        .line(`${MACHINE}:496`, `${name}: going into phase "Provisioning"`);
-      new Burst(out, at + 150, name)
-        .line(`${MACHINE}:173`, `${name}: reconciling Machine`)
-        .line("actuator.go:247", `${name}: actuator checking if machine exists`)
-        .line(`${MACHINE}:424`, `${name}: reconciling machine triggers idempotent create`)
+      reconciling(new Burst(out, at, name), name);
+      checking(new Burst(out, at + 50, name), name)
+        .line("controller.go:417", `${name}: setting phase to Provisioning and requeuing`)
+        .line("controller.go:496", `${name}: going into phase "Provisioning"`);
+      checking(new Burst(out, at + 150, name), name)
+        .line("controller.go:424", `${name}: reconciling machine triggers idempotent create`)
         .line("actuator.go:90", `Creating machine ${name}`)
-        .line(`${MACHINE}:436`, `${name}: created instance, requeuing`);
+        .line("controller.go:436", `${name}: created instance, requeuing`);
     } else if (after && (after.phase === "Provisioned" || after.phase === "Running") && before?.phase !== after.phase) {
       const burst = new Burst(out, at, name);
       healthyResync(burst, name);
-      burst.line(`${MACHINE}:496`, `${name}: going into phase "${after.phase}"`);
-      if (after.phase === "Provisioned") burst.line(`${MACHINE}:385`, `${name}: has no node yet, requeuing`);
+      burst.line("controller.go:496", `${name}: going into phase "${after.phase}"`);
+      if (after.phase === "Provisioned") burst.line("controller.go:385", `${name}: has no node yet, requeuing`);
     } else if (after?.phase === "Deleting" && before?.phase !== "Deleting") {
-      const burst = new Burst(out, at, name)
-        .line(`${MACHINE}:173`, `${name}: reconciling Machine`)
-        .line(`${MACHINE}:496`, `${name}: going into phase "Deleting"`)
-        .line(`${MACHINE}:275`, `${name}: reconciling machine triggers delete`)
-        .line(`${MACHINE}:279`, `${name}: waiting for node to be drained before deleting instance`);
+      const burst = reconciling(new Burst(out, at, name), name)
+        .line("controller.go:496", `${name}: going into phase "Deleting"`)
+        .line("controller.go:275", `${name}: reconciling machine triggers delete`)
+        .line("controller.go:279", `${name}: waiting for node to be drained before deleting instance`);
       // Without a nodeRef the drain controller skips the drain, and logs nothing.
       if (hasNodeRef(after) && after.drainedAt !== undefined) {
         // The etcd operator's EtcdQuorumOperator pre-drain hook holds a master until its member is gone.
@@ -171,37 +159,35 @@ function machineControllerLog(
       // removed it; a Failed Machine's VM is already gone.
       const drainedAt = before.drainedAt ?? at;
       const deleteRequest = (atMs: number) =>
-        new Burst(out, atMs, name)
-          .line(`${MACHINE}:173`, `${name}: reconciling Machine`)
-          .line(`${MACHINE}:275`, `${name}: reconciling machine triggers delete`)
+        reconciling(new Burst(out, atMs, name), name)
+          .line("controller.go:275", `${name}: reconciling machine triggers delete`)
           .line("actuator.go:142", `Deleting machine ${name}`)
           .line("actuator.go:247", `${name}: actuator checking if machine exists`);
       if (!input.nodeLost.has(name) && drainedAt + 100 < at - 400) {
         deleteRequest(drainedAt + 100).line(
-          `${MACHINE}:311`,
+          "controller.go:311",
           `${name}: can't proceed deleting machine while cloud instance is being terminated, requeuing`,
         );
       }
       const burst = deleteRequest(at - 400);
       if (hasNodeRef(before)) {
-        burst.line(`${MACHINE}:316`, `${name}: deleting node "${name}" for machine`);
-        if (input.nodeLost.has(name)) burst.line(`${MACHINE}:444`, `Node "${name}" not found`);
+        burst.line("controller.go:316", `${name}: deleting node "${name}" for machine`);
+        if (input.nodeLost.has(name)) burst.line("controller.go:444", `Node "${name}" not found`);
       }
-      burst.line(`${MACHINE}:330`, `${name}: machine deletion successful`);
+      burst.line("controller.go:330", `${name}: machine deletion successful`);
     }
   }
   // The informer resyncs every 10 minutes and requeues every Machine at once; a
-  // Failed one stops there. Shown since the incident.
+  // Failed one stops there. Newest first, back to the incident or a full log.
   const offset = fnv1a("machine-controller-resync") % RESYNC_MS;
-  const first = input.failedAt + ((((offset - input.failedAt) % RESYNC_MS) + RESYNC_MS) % RESYNC_MS);
-  for (let at = first; at <= input.nowMs; at += RESYNC_MS) {
+  const newest = Math.floor((input.nowMs - offset) / RESYNC_MS) * RESYNC_MS + offset;
+  const enough = out.length + MAX_LOG_LINES;
+  for (let at = newest; at >= input.failedAt && out.length < enough; at -= RESYNC_MS) {
     const burst = new Burst(out, at, "resync");
-    for (const machine of [...snapshot(at).machines].sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const machine of [...input.timeline.at(at).machines].sort((a, b) => a.name.localeCompare(b.name))) {
       if (machine.phase === "Running") healthyResync(burst, machine.name);
       else if (machine.phase === "Failed") {
-        burst
-          .line(`${MACHINE}:173`, `${machine.name}: reconciling Machine`)
-          .line(`${MACHINE}:335`, `${machine.name}: machine has gone "Failed" phase. It won't reconcile`, "W");
+        reconciling(burst, machine.name).line("controller.go:335", `${machine.name}: machine has gone "Failed" phase. It won't reconcile`, "W");
       }
     }
   }
@@ -212,48 +198,37 @@ function machineControllerLog(
 
 const MACHINESET_KIND = "machine.openshift.io/v1beta1, Kind=MachineSet";
 
-function machineSetControllerLog(all: readonly Transition[]): LogLine[] {
+function machineSetControllerLog(timeline: FleetTimeline): LogLine[] {
   const out: LogLine[] = [];
-  const created = new Map<string, Transition[]>();
-  const scaledDown = new Map<string, Transition[]>();
-  for (const transition of all) {
-    const { at, before, after, prev, next } = transition;
-    const set = machineSetOf((after ?? before)!);
-    if (!set) continue;
-    const key = `${set}@${at}`;
-    if (!before && after) created.set(key, [...(created.get(key) ?? []), transition]);
-    const desiredBefore = prev.machineSets.find((entry) => entry.name === set)?.desired;
-    const desiredAfter = next.machineSets.find((entry) => entry.name === set)?.desired;
-    if (after?.phase === "Deleting" && before?.phase !== "Deleting" && desiredBefore !== undefined && desiredAfter! < desiredBefore) {
-      scaledDown.set(key, [...(scaledDown.get(key) ?? []), transition]);
+  for (const at of timeline.breakpoints) {
+    const [prev, next] = [timeline.at(at - 1), timeline.at(at)];
+    for (const [i, { name: set, desired }] of next.machineSets.entries()) {
+      // The controller does not count a Machine being deleted.
+      const [had, has] = [prev, next].map(
+        ({ machines }) =>
+          new Set(machines.filter((machine) => machineSetOf(machine) === set && machine.phase !== "Deleting").map(({ name }) => name)),
+      );
+      const creating = [...has].filter((name) => !had.has(name)).length;
+      const deleting = [...had].filter((name) => !has.has(name)).length;
+      if (creating > 0) {
+        const burst = new Burst(out, at - 1, set).line(
+          "controller.go:361",
+          `Too few replicas for ${MACHINESET_KIND} ${NAMESPACE}/${set}, need ${desired}, creating ${creating}`,
+        );
+        for (let n = 1; n <= creating; n++) {
+          burst.line(
+            "controller.go:367",
+            `Creating machine ${n} of ${creating}, ( spec.replicas(${desired}) > currentMachineCount(${has.size - creating}) )`,
+          );
+        }
+      }
+      if (deleting > 0 && desired < prev.machineSets[i].desired) {
+        new Burst(out, at - 1, set)
+          .line("controller.go:386", `Too many replicas for ${MACHINESET_KIND} ${NAMESPACE}/${set}, need ${desired}, deleting ${deleting}`)
+          // An installer MachineSet leaves spec.deletePolicy empty.
+          .line("controller.go:393", "Found  delete policy");
+      }
     }
-  }
-  const owned = (snapshot: FleetSnapshot, set: string) =>
-    snapshot.machines.filter((machine) => machineSetOf(machine) === set && machine.phase !== "Deleting").length;
-  for (const [key, group] of created) {
-    const set = key.slice(0, key.lastIndexOf("@"));
-    const { at, prev, next } = group[0];
-    const desired = next.machineSets.find((entry) => entry.name === set)?.desired ?? 0;
-    const current = owned(prev, set);
-    const burst = new Burst(out, at - 1, set).line(
-      "controller.go:361",
-      `Too few replicas for ${MACHINESET_KIND} ${NAMESPACE}/${set}, need ${desired}, creating ${group.length}`,
-    );
-    group.forEach((_, i) =>
-      burst.line(
-        "controller.go:367",
-        `Creating machine ${i + 1} of ${group.length}, ( spec.replicas(${desired}) > currentMachineCount(${current}) )`,
-      ),
-    );
-  }
-  for (const [key, group] of scaledDown) {
-    const set = key.slice(0, key.lastIndexOf("@"));
-    const { at, next } = group[0];
-    const desired = next.machineSets.find((entry) => entry.name === set)?.desired ?? 0;
-    new Burst(out, at - 1, set)
-      .line("controller.go:386", `Too many replicas for ${MACHINESET_KIND} ${NAMESPACE}/${set}, need ${desired}, deleting ${group.length}`)
-      // An installer MachineSet leaves spec.deletePolicy empty.
-      .line("controller.go:393", "Found  delete policy");
   }
   return out;
 }
@@ -280,11 +255,11 @@ function kv(values: readonly KeyValue[], dedup: boolean): string {
   return kept.map(format).join(" ");
 }
 
-function cpmsLog(input: ControllerLogInput, all: readonly Transition[], snapshot: (at: number) => FleetSnapshot): LogLine[] {
+function cpmsLog(input: ControllerLogInput, all: readonly Transition[]): LogLine[] {
   const out: LogLine[] = [];
-  const { dedupKeys, nodeLost, nowMs } = input;
+  const { dedupKeys, nodeLost, nowMs, timeline } = input;
   // The control plane indexes, as the original masters fill them before any change.
-  const indexes = [...new Set(snapshot(-Infinity).machines.filter((machine) => machine.controlPlane).map((machine) => machine.slot))];
+  const indexes = [...new Set(timeline.at(-Infinity).machines.filter((machine) => machine.controlPlane).map((machine) => machine.slot))];
   indexes.sort((a, b) => a - b);
   const masterChanges = all.filter((transition) => (transition.after ?? transition.before)!.controlPlane);
   // The reconcile that creates a master does not see it yet.
@@ -299,7 +274,7 @@ function cpmsLog(input: ControllerLogInput, all: readonly Transition[], snapshot
   /** One reconcile's lines; true when it waits for a Machine, and so requeues. */
   const reconcile = (at: number): boolean => {
     const created = new Set((creates.get(at) ?? []).map((machine) => machine.name));
-    const masters = snapshot(at).machines.filter((machine) => machine.controlPlane && !created.has(machine.name));
+    const masters = timeline.at(at).machines.filter((machine) => machine.controlPlane && !created.has(machine.name));
     const logger: KeyValue[] = [
       ["controller", "controlplanemachineset"],
       ["reconcileID", uuidOf(`cpms-reconcile@${at}`)],
@@ -381,7 +356,7 @@ function cpmsLog(input: ControllerLogInput, all: readonly Transition[], snapshot
   for (const { at } of masterChanges) triggers.add(at);
   for (const at of creates.keys()) triggers.add(at + 20);
   for (let at = input.failedAt; at <= nowMs; at += ERROR_BACKOFF_MS) {
-    if (snapshot(at).machines.some((machine) => machine.controlPlane && nodeLost.has(machine.name))) triggers.add(at);
+    if (timeline.at(at).machines.some((machine) => machine.controlPlane && nodeLost.has(machine.name))) triggers.add(at);
   }
   const times = [...triggers].filter((at) => at <= nowMs).sort((a, b) => a - b);
   // A reconcile that waits requeues 5 seconds later. The queue keeps the
@@ -401,19 +376,10 @@ function cpmsLog(input: ControllerLogInput, all: readonly Transition[], snapshot
 
 /** The container's log lines, oldest first: the last `tail`, and at most MAX_LOG_LINES. */
 export function controllerLog(kind: ControllerLogKind, input: ControllerLogInput, tail?: number): string {
-  const cache = new Map<number, FleetSnapshot>();
-  const snapshot = (at: number) => {
-    let found = cache.get(at);
-    if (!found) cache.set(at, (found = input.timeline.at(at)));
-    return found;
-  };
-  const all = transitions(snapshot, input.timeline);
   const lines =
-    kind === "machine-controller"
-      ? machineControllerLog(input, all, snapshot)
-      : kind === "machineset-controller"
-        ? machineSetControllerLog(all)
-        : cpmsLog(input, all, snapshot);
+    kind === "machineset-controller"
+      ? machineSetControllerLog(input.timeline)
+      : (kind === "machine-controller" ? machineControllerLog : cpmsLog)(input, transitions(input.timeline));
   const keep = Math.min(tail ?? MAX_LOG_LINES, MAX_LOG_LINES);
   if (keep === 0) return "";
   return lines

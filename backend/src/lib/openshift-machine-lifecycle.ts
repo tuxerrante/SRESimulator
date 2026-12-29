@@ -177,6 +177,8 @@ interface MachineFleet {
   machineSets: { name: string; desired: number }[];
   /** The deletions that took effect, oldest first: a repeat or an unknown name is not one. */
   applied: { name: string; at: number }[];
+  /** The fleet over the whole session; a read at an earlier time sees only the events made by then. */
+  timeline: FleetTimeline;
 }
 
 /** A reachable etcd voter. */
@@ -205,39 +207,28 @@ export function applyMachineDeletions(
   nowMs: number,
   naming: Naming,
 ): MachineFleet {
-  const { tracked, unmodelled, applied, desiredAt } = replay(fleet, deletions, naming);
+  const { unmodelled, applied, timeline } = replay(fleet, deletions, naming);
 
-  // Replay elections at every moment a member can join, leave or go dark, so
-  // the term only grows and a leader keeps its seat while it stays reachable.
-  const changes = [
-    ...new Set(
-      tracked.flatMap((entry) => [
-        entry.deletion?.at ?? null,
-        entry.deletion?.memberUntil ?? null,
-        entry.deletion?.goneAt ?? null,
-        entry.createdAt === null ? null : entry.createdAt + PROVISIONED_MS,
-      ]),
-    ),
-  ]
-    .filter((at): at is number => at !== null && at <= nowMs)
-    .sort((a, b) => a - b);
+  // Replay elections at every change, so the term only grows and a leader
+  // keeps its seat while it stays reachable.
   const initial = electLeader(fleet);
   let leader = initial?.name ?? null;
   let elections = 0;
-  for (const at of changes) {
-    const machines = tracked.flatMap((entry) => materialise(entry, at));
+  for (const at of timeline.breakpoints) {
+    if (at > nowMs) break;
+    const { machines } = timeline.at(at);
     if (machines.some((machine) => machine.name === leader && isVoter(machine))) continue;
     leader = electLeader(machines)?.name ?? null;
     elections++;
   }
   const controlPlane = fleet.filter((machine) => machine.controlPlane).length;
   return {
-    machines: tracked.flatMap((entry) => materialise(entry, nowMs)),
+    ...timeline.at(nowMs),
+    timeline,
     unmodelled,
     etcdLeader: leader,
     raftTerm: 4 + controlPlane + (initial?.slot ?? 0) + elections,
     applied,
-    machineSets: desiredAt(Infinity),
   };
 }
 
@@ -248,18 +239,7 @@ export interface FleetTimeline {
   breakpoints: number[];
 }
 
-/**
- * The fleet over the whole session from one replay of its events, or null
- * when they are not modelled. A read at an earlier time sees only the events
- * made by then, as `applyMachineDeletions` would with those events alone.
- */
-export function machineTimeline(
-  fleet: readonly MachineState[],
-  deletions: readonly MachineEvent[],
-  naming: Naming,
-): FleetTimeline | null {
-  const { tracked, unmodelled, desiredAt } = replay(fleet, deletions, naming);
-  if (unmodelled) return null;
+function timelineOf(tracked: readonly Tracked[], desiredAt: (atMs: number) => { name: string; desired: number }[]): FleetTimeline {
   const breakpoints = new Set<number>();
   for (const { createdAt, deletion } of tracked) {
     if (createdAt !== null) [0, PROVISIONING_MS, PROVISIONED_MS].forEach((offset) => breakpoints.add(createdAt + offset));
@@ -381,5 +361,5 @@ function replay(fleet: readonly MachineState[], deletions: readonly MachineEvent
     for (const scale of scales) if (scale.at <= atMs) counts.set(scale.machineSet, scale.replicas);
     return [...counts].map(([name, count]) => ({ name, desired: count }));
   };
-  return { tracked, unmodelled, applied, desiredAt };
+  return { tracked, unmodelled, applied, timeline: timelineOf(tracked, desiredAt) };
 }
