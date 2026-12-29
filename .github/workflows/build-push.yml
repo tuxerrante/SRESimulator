@@ -208,7 +208,7 @@ jobs:
       # only thing that ever writes a tag, and it writes a manifest list
       # naming both digests at once.
       #
-      # Deliberately no cache-from/cache-to. scripts/aks-deploy.test.sh
+      # Deliberately no cache-from/cache-to. scripts/image-build.test.sh
       # asserts their absence in this workflow: GHCR permissions are not
       # scoped per tag, so no cache ref that a less-trusted run could write is
       # safe to import into a release publish. Per-architecture cache scopes

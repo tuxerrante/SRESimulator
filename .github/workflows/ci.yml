@@ -618,13 +618,6 @@ jobs:
             --values ./helm/sre-simulator/values.yaml \
             --values ./helm/sre-simulator/values-generic.yaml
 
-      - name: Helm lint (ARO AI profile)
-        run: |
-          set -euo pipefail
-          helm lint ./helm/sre-simulator \
-            --values ./helm/sre-simulator/values.yaml \
-            --values ./helm/sre-simulator/values-aro-ai-live.example.yaml
-
       - name: Helm lint (OCI free-tier profile)
         run: |
           set -euo pipefail
@@ -966,27 +959,6 @@ jobs:
             --set ingress.enabled=true \
             --set exposure.host=ingress.example.test
 
-      - name: Helm template (AKS Gateway mode)
-        run: bash scripts/helm-render-gateway.sh
-
-      - name: Helm template (AKS publicService mode)
-        run: |
-          set -euo pipefail
-          helm template sre-simulator ./helm/sre-simulator \
-            --values ./helm/sre-simulator/values.yaml \
-            --set exposure.mode=publicService \
-            --set exposure.host=aks.example.test \
-            --set exposure.scheme=http \
-            --set frontend.service.public.loadBalancerIP=203.0.113.10 \
-            --set frontend.autoscaling.enabled=true \
-            --set frontend.autoscaling.minReplicas=1 \
-            --set frontend.autoscaling.maxReplicas=3 \
-            --set backend.autoscaling.enabled=true \
-            --set backend.autoscaling.minReplicas=1 \
-            --set backend.autoscaling.maxReplicas=4 \
-            --set database.enabled=true \
-            --set database.existingSecretName=sre-sql-creds
-
   terraform-validate:
     runs-on: ubuntu-latest
     steps:
@@ -1007,7 +979,7 @@ jobs:
           # PR-controlled Terraform on the runner -- `terraform init` resolves
           # module sources this configuration names, and `terraform test`
           # evaluates its expressions. Neither needs git credentials, and this
-          # job's whole contract is that it validates both roots with no cloud
+          # job's whole contract is that it validates Terraform with no cloud
           # credentials and is therefore safe on fork PRs. A token sitting in
           # the workspace is exactly the thing that contract is claiming is
           # absent.
@@ -1043,18 +1015,10 @@ jobs:
       - name: Verify the age release digest pinned in versions.env
         run: bash scripts/check-age-release-digest.sh
 
-      # Both roots are validated and unit-tested with no cloud credentials:
-      # -backend=false skips remote state entirely and every tftest.hcl uses
-      # mock_provider. Applying either root stays a manual, operator-run
-      # step (see infra/oci/README.md for why).
-      - name: Terraform validate and test (Azure root)
-        working-directory: infra
-        run: |
-          set -euo pipefail
-          terraform init -backend=false -input=false
-          terraform validate
-          terraform test
-
+      # Validated and unit-tested with no cloud credentials: -backend=false
+      # skips remote state entirely and every tftest.hcl uses mock_provider.
+      # Applying stays a manual, operator-run step (see infra/oci/README.md
+      # for why). Only `make azure-test` tests the unmaintained Azure root.
       - name: Terraform validate and test (OCI free-tier root)
         working-directory: infra/oci
         run: |

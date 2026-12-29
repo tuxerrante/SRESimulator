@@ -46,7 +46,7 @@ From the repository root:
 
 ```sh
 cp infra/oci/terraform.tfvars.example infra/oci/terraform.tfvars   # then edit
-make test-infra                         # init without a backend, validate, test (both roots)
+make test-infra                         # init without a backend, validate, test
 # for remote state, pass the same OWNER_ALIAS to every target from init on:
 make oci-infra-init  OWNER_ALIAS=jdoe
 make oci-infra-plan  OWNER_ALIAS=jdoe

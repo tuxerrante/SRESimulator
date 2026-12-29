@@ -37,9 +37,6 @@ jobs:
         uses: >-
           azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
 
-      - name: Helm template (AKS Gateway mode)
-        run: bash scripts/helm-render-gateway.sh
-
       - name: Set up Docker Buildx
         # v4.3.0
         uses: >-

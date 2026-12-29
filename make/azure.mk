@@ -99,7 +99,7 @@ AKS_LOGIN_MISSING_VARS := $(strip \
         azure-geneva-check azure-prod-check _azure-exposure-audit _azure-db-mode-check \
         _azure-db-port-forward-check azure-db-inspect azure-infra-bootstrap azure-infra-pull-secret \
         azure-infra-preflight azure-infra-init azure-infra-init-isolated azure-infra-plan \
-        azure-infra-apply azure-infra-destroy azure-infra-output azure-kubeconfig
+        azure-infra-apply azure-infra-destroy azure-infra-output azure-kubeconfig azure-test
 
 azure-env-check: ## Show source of required e2e vars (values hidden)
 	@echo "E2E variable source check (values hidden):"
@@ -686,3 +686,15 @@ $(addprefix azure-infra-,bootstrap pull-secret preflight init init-isolated plan
 
 azure-kubeconfig: ## Write a kubeconfig for the AKS or ARO cluster from Terraform outputs
 	$(MAKE) -C infra kubeconfig
+
+# The Azure deployment is not maintained, so CI and `make check` do not run
+# these. Run them before you change or revive it.
+azure-test: ## Test the unmaintained Azure deployment (scripts, chart render, Terraform); not in CI
+	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/aro-login.test.sh
+	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/aks-deploy.test.sh
+	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash infra/scripts/cluster-capacity-report.test.sh
+	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash infra/scripts/tf-preflight.test.sh
+	bash scripts/helm-render-gateway.sh >/dev/null
+	$(MAKE) -C infra init-local
+	$(MAKE) -C infra validate
+	$(MAKE) -C infra test
