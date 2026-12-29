@@ -534,54 +534,22 @@ controllers from the scenario instead of the model
 and members agree with each other and with the alerts. The response carries
 `mode: "scenario-state"` and spends no AI turn.
 
-`oc describe machine [NAME...] -n openshift-machine-api` prints the Machine as
-machine-api and the etcd operator leave it, in kubectl's generic describer
-layout (`backend/src/lib/kubectl-describe.ts`, labels `key=value`, annotations
-`key: value`): its owner, the `EtcdQuorumOperator` pre-drain hook on a master,
-the providerID, addresses, the Drainable, InstanceExists and Terminable
-conditions and its nodeRef. A Failed Machine shows `instance-state: Unknown`,
-`InstanceExists=False` (`InstanceMissing`, since the alert started firing),
-`can't find created instance` and a nodeRef to the Node the cloud deleted,
-since nodelink never clears it; `-o wide` prints that Node in its NODE column
-and `{.status.nodeRef.name}` returns it. A Machine the player deleted shows
-its deletion timestamp, keeps a master's hook while its etcd member is listed,
-then a Drained condition, with the drain controller's events (DrainBlocked,
-DrainProceeds, DrainSucceeded, or DrainSkipped without a nodeRef). A
-replacement lists the Azure actuator's Created and Updated events; an
-original Machine has none other within the three-hour event TTL. As kubectl
-does, `describe machine NAME` with no such Machine describes the ones whose
-name starts with NAME, and a missing name among several prints the others
-and then its NotFound error. On OpenShift 5.0 (kubectl 1.36) the events are
-left out when more than one object is described, a name is missing or a
-prefix matched; OpenShift 4.21 and 4.22 print them. Field labels follow
-kubectl 1.36's `smartLabelFor` on every version (kubectl 1.35 spells a few,
-such as `Provider Id`, differently).
+`oc describe machine [NAME...] -n openshift-machine-api` uses kubectl's generic
+describer layout (`backend/src/lib/kubectl-describe.ts`), prefix match and
+partial results included. A Failed Machine keeps its nodeRef to the Node the
+cloud deleted, since nodelink never clears it, and it failed an hour before
+`MachineWithNoRunningPhase` fired (the alert's `for: 60m`).
 
 `oc logs deployment/NAME [-c CONTAINER] [--tail=N] -n openshift-machine-api`
 answers for `control-plane-machine-set-operator` and for the
 `machine-controller` and `machineset-controller` containers of
-`machine-api-controllers` (the first is the default, with kubectl's
-"Defaulted container" line). The lines
-(`backend/src/lib/openshift-controller-logs.ts`) use the messages, verbosity
-and release-5.0 source lines of the upstream controllers, replayed once over
-the Machine lifecycle: every lifecycle change, the requeues chained to one,
-and the 10-minute resyncs and backed-off retries since the incident, so a
-later read prints the same lines for the past. The log keeps its newest 500
-lines, as a rotated container log would. With the Failed master's nodeRef
-naming a deleted Node, every control plane machine set reconcile ends in
-`"Reconciler error" ... failed to get Node` until that Machine is gone; it
-then logs "Created replacement machine" with `name="<Unknown>"` for the empty
-index, and "Waiting for machine to become ready" every 5 seconds for the
-replacement. A healthy master that hands over counts as ready while its Node
-is there. On OpenShift 5.0 the key/values print each key once, as klog
-v2.140 does; release 4 prints the repeated `namespace` and `name`. The
-machine-controller shows the pre-drain hook blocking the drain, `Could not
-find node from noderef` once the etcd operator has removed the member and the
-hook, then `deleting node` and `Node ... not found`. A Deployment that
-openshift-machine-api does not have, a `--tail` below -1 and an unknown
-container get kubectl's client-side `error: ...` lines (kubectl 1.36 lists
-the pod's containers), and the other operators' and containers' logs, `-f`,
-`--since` and pod names go to the model.
+`machine-api-controllers` (`backend/src/lib/openshift-controller-logs.ts`).
+Messages and source lines are those of the release-5.0 controllers on every
+version, without the Azure provider's line for each VM, disk and NIC or the
+drain's line for each pod. A later read prints the same lines for the past, and
+the log keeps its newest 500. A Deployment that does not exist, a `--tail`
+below -1 and an unknown container get kubectl's own errors. The other
+operators' and containers' logs, `-f`, `--since` and pod names go to the model.
 
 A Machine asked for by name in another output format (`-o yaml`, `-o json`,
 `-o jsonpath=...`) is `NotFound` when scenario state has no such Machine. For
@@ -618,7 +586,8 @@ replacement Machine named by Machine API (`<infraID>-<rand>-<index>` for a
 master, the worker name with a new suffix for a worker) is `Provisioning` for 6
 seconds, `Provisioned` for another 6, and then `Running` with a Node and, for
 a master, an etcd member. The phases are a tenth of Azure's so a player sees a
-fix take effect within about 15 seconds.
+fix take effect within about 15 seconds. A worker's replacement starts at the
+deletion, since a MachineSet does not count a Machine being deleted.
 
 `oc scale machineset NAME --replicas=N -n openshift-machine-api` sets DESIRED.
 Scaling up adds Machines named after the set that go through the same

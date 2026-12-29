@@ -9,6 +9,8 @@
  * - control-plane-machine-set-operator (pkg/controllers/controlplanemachineset),
  *   klog textlogger at -v=2, RollingUpdate strategy, requeue every 5 seconds
  *   while it waits for a Machine.
+ * Left out: the Azure provider's lines for each VM, disk and NIC, and the
+ * drain's lines for each pod.
  *
  * Every line comes from a fixed time: a lifecycle change, a requeue chained to
  * one, or a 10-minute resync or a retry since the incident. So two reads print
@@ -28,8 +30,6 @@ export interface ControllerLogInput {
   failedAt: number;
   /** Machines whose Node was deleted under them: their nodeRef names a Node that is gone. */
   nodeLost: ReadonlySet<string>;
-  /** Whether klog prints a repeated key once (klog v2.140 and later). */
-  dedupKeys: boolean;
 }
 
 /** A line before its klog header is formatted: only the kept ones are. */
@@ -238,13 +238,12 @@ function machineSetControllerLog(timeline: FleetTimeline): LogLine[] {
 type KeyValue = [string, string | number];
 
 /**
- * controller-runtime's logr values, as klog's textlogger prints them. With
- * `dedup`, as klog v2.140 does: a repeated identical pair is dropped, and a key
- * given a new value moves to its new place.
+ * controller-runtime's logr values, as klog's textlogger prints them from
+ * v2.140 (OpenShift 5.0): a repeated identical pair is dropped, and a key given
+ * a new value moves to its new place.
  */
-function kv(values: readonly KeyValue[], dedup: boolean): string {
+function kv(values: readonly KeyValue[]): string {
   const format = ([key, value]: KeyValue) => `${key}=${typeof value === "number" ? value : JSON.stringify(value)}`;
-  if (!dedup) return values.map(format).join(" ");
   const kept: KeyValue[] = [];
   for (const pair of values) {
     const index = kept.findIndex(([key]) => key === pair[0]);
@@ -257,7 +256,7 @@ function kv(values: readonly KeyValue[], dedup: boolean): string {
 
 function cpmsLog(input: ControllerLogInput, all: readonly Transition[]): LogLine[] {
   const out: LogLine[] = [];
-  const { dedupKeys, nodeLost, nowMs, timeline } = input;
+  const { nodeLost, nowMs, timeline } = input;
   // The control plane indexes, as the original masters fill them before any change.
   const indexes = [...new Set(timeline.at(-Infinity).machines.filter((machine) => machine.controlPlane).map((machine) => machine.slot))];
   indexes.sort((a, b) => a - b);
@@ -280,7 +279,7 @@ function cpmsLog(input: ControllerLogInput, all: readonly Transition[]): LogLine
       ["reconcileID", uuidOf(`cpms-reconcile@${at}`)],
     ];
     const request: KeyValue[] = [...logger, ["namespace", NAMESPACE], ["name", "cluster"]];
-    const message = (text: string, values: readonly KeyValue[]) => `"${text}" ${kv(values, dedupKeys)}`;
+    const message = (text: string, values: readonly KeyValue[]) => `"${text}" ${kv(values)}`;
     const burst = new Burst(out, at, "cpms").line("controller.go:174", message("Reconciling control plane machine set", request));
     // isMachineReady Gets the Node a nodeRef names, and fails the whole reconcile when it is gone.
     const lost = masters.find((machine) => nodeLost.has(machine.name));
@@ -334,7 +333,7 @@ function cpmsLog(input: ControllerLogInput, all: readonly Transition[]): LogLine
         const replaced = about(inIndex.length === 0 ? "<Unknown>" : deleting[0].name);
         burst
           .line(
-            "provider.go:621",
+            "provider.go:620",
             message("Created machine", [
               ...replaced,
               ["index", index],

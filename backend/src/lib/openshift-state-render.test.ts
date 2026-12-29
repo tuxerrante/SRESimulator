@@ -432,7 +432,7 @@ describe("state after oc delete machine", () => {
     expect(during).toMatch(new RegExp(`${worker}\\s+Ready,SchedulingDisabled\\s+worker`));
     const after = renderAfter("oc get nodes", [mutation(command, 200)])!;
     expect(after).not.toContain(worker);
-    expect(after).toMatch(new RegExp(`${INFRA}-worker-eastus21-\\w{5}\\s+Ready\\s+worker\\s+5s`));
+    expect(after).toMatch(new RegExp(`${INFRA}-worker-eastus21-\\w{5}\\s+Ready\\s+worker\\s+8s`));
     expect(rows(after)).toHaveLength(7);
   });
 
@@ -868,6 +868,7 @@ describe("oc describe machine", () => {
     "oc describe machines -n openshift-machine-api -l machine.openshift.io/cluster-api-machine-role=master",
     `oc describe node ${M0}`,
     `oc describe machine/${M2} node/${M0} -n openshift-machine-api`,
+    `oc describe machine ${M2} -A`,
   ])("leaves %s to the model", (command) => {
     expect(matchDiagnosticCommand(command)).toBeNull();
   });
@@ -892,8 +893,9 @@ describe("oc describe machine", () => {
     // Each condition type once.
     const types = field(output, "Type").filter((type) => !["Hostname", "InternalDNS", "InternalIP"].includes(type));
     expect(types).toEqual(["Drainable", "InstanceExists", "Terminable", "MachineCreated"]);
-    // The InstanceExists transition is when the alert started firing.
-    expect(output).toContain(`Last Transition Time:  ${easy.clusterContext.alerts[1].firingTime.slice(0, 19)}Z`);
+    // The Machine failed an hour before the alert fired (its `for: 60m`), as the scenario's events say.
+    expect(output).toContain("Last Transition Time:  2026-12-18T09:00:00Z");
+    expect(field(output, "Generation")).toEqual(["2"]);
     expect(output.split("\n").slice(-1)[0]).toMatch(/^Events:\s+<none>$/);
   });
 
@@ -918,7 +920,7 @@ describe("oc describe machine", () => {
     const blocked = describeAt(DESCRIBE, mutations).output;
     expect(field(blocked, "Phase")).toEqual(["Deleting"]);
     expect(field(blocked, "Deletion Timestamp")).toEqual(["2026-12-18T11:59:59Z"]);
-    expect(field(blocked, "Generation")).toEqual(["2"]);
+    expect(field(blocked, "Generation")).toEqual(["3"]);
     expect(blocked).toMatch(/^ {6}Name:\s+EtcdQuorumOperator$/m);
     expect(blocked).toContain("Reason:                InstanceMissing");
     expect(blocked).not.toContain("Type:                  Drained");
@@ -991,6 +993,37 @@ describe("oc describe machine", () => {
     });
   });
 
+  it("gives no VM to a Machine scaled away while it was Provisioning", () => {
+    const set = `${INFRA}-worker-eastus21`;
+    const scale = (replicas: number, at: number) => ({ command: `oc scale machineset ${set} --replicas=${replicas} -n openshift-machine-api`, at, rendered: true });
+    const mutations = [scale(3, NOW - 6_500), scale(2, NOW - 2_500)];
+    const doomed = describeAt("oc get machines -n openshift-machine-api", mutations).output.split("\n").find((line) => line.includes("Deleting"))!.split(/\s+/)[0];
+    const output = describeAt(`oc describe machine ${doomed} -n openshift-machine-api`, mutations).output;
+    expect(output).toMatch(/Reason:\s+InstanceNotCreated/);
+    expect(output).toMatch(/Message:\s+Node drain skipped\n\s+Status:\s+True\n\s+Type:\s+Drained/);
+    expect(output).not.toContain("Provider ID:");
+    expect(output.split("\nEvents:\n")[1].split("\n").slice(2).map((line) => line.trim().split(/\s+/)[1])).toEqual(["Created", "DrainSkipped"]);
+    for (const time of output.match(/\d{4}-\d\d-\d\dT[\d:]+Z/g)!) expect(Date.parse(time)).toBeLessThanOrEqual(NOW);
+  });
+
+  it("drops a replacement's events after three hours", () => {
+    const mutations = [{ command: DELETE, at: NOW - 3 * 3_600_000 - 60_000, rendered: true }];
+    const name = describeAt("oc get machines -n openshift-machine-api", mutations).output.match(new RegExp(`${INFRA}-master-[a-z0-9]{5}-2`))![0];
+    expect(describeAt(`oc describe machine ${name} -n openshift-machine-api`, mutations).output).toMatch(/^Events:\s+<none>$/m);
+  });
+
+  it("keeps the same past when the alert has no usable time", () => {
+    const alerts = easy.clusterContext.alerts.map((alert) => ({ ...alert, firingTime: "soon" }));
+    const scenario = {
+      ...easy,
+      clusterContext: { ...easy.clusterContext, alerts },
+      incidentTicket: { ...easy.incidentTicket, reportedTime: "2026-12-18T09:30:00Z" },
+    };
+    expect(field(describeAt(DESCRIBE, [], NOW - 1_000, scenario).output, "Creation Timestamp")).toEqual(
+      field(describeAt(DESCRIBE, [], NOW + 1_000, scenario).output, "Creation Timestamp"),
+    );
+  });
+
   it("names a worker's MachineSet as its owner", () => {
     const worker = out("oc get machines -n openshift-machine-api").split("\n").find((line) => line.includes("-worker-"))!.split(/\s+/)[0];
     const set = worker.replace(/-[a-z0-9]{5}$/, "");
@@ -1057,9 +1090,9 @@ describe("oc logs of the Machine API controllers", () => {
     ]);
     // It never reads the Failed master's readiness, so it never waits for it.
     expect(output.some((line) => line.includes("Waiting for machine"))).toBe(false);
-    // Backed-off retries since the alert fired, none after now.
+    // Backed-off retries since the Machine failed, none after now.
     const errors = output.filter((line) => line.includes('"Reconciler error"'));
-    expect(errors).toHaveLength(8);
+    expect(errors).toHaveLength(11);
     for (const line of output) expect(microsOf(line)).toBeLessThanOrEqual(NOW * 1000);
     expect(lines(`${CPMS} --tail=3`)).toEqual(output.slice(-3));
   });
@@ -1103,19 +1136,16 @@ describe("oc logs of the Machine API controllers", () => {
     expect(output).toMatch(/replicas=2 readyReplicas=2 updatedReplicas=2 unavailableReplicas=1\n.*"Created machine"/);
     expect(messages.slice(createdAt + 1)).toContain("Waiting for machine to become ready");
     expect(output).toMatch(new RegExp(`"Waiting for machine to become ready" .*index=2 name="${replacement}"$`, "m"));
+    // It asks again every 5 seconds, give or take the lines before this one.
+    const waits = output.split("\n").filter((line) => line.includes("Waiting for machine to become ready")).map(microsOf);
+    expect(waits.length).toBeGreaterThan(1);
+    expect(Math.abs(waits[1] - waits[0] - 5_000_000)).toBeLessThan(5_000);
     // Once the Failed master is gone, no reconcile fails on its lost Node.
     const firstCreate = output.split("\n").findIndex((line) => line.includes('"Created machine"'));
     expect(output.split("\n").slice(firstCreate).some((line) => line.includes("Reconciler error"))).toBe(false);
     expect(output.split("\n").slice(-2)[0]).toMatch(/readyReplicas=3 updatedReplicas=3 unavailableReplicas=0$/);
     // Same request, same lines.
     expect(logs(CPMS, deleted(NOW - 20_000))!.output).toBe(output);
-  });
-
-  it("prints each key the release-4 klog repeats", () => {
-    const created = logs(CPMS, deleted(NOW - 20_000), NOW, easy422)!.output.split("\n").find((line) => line.includes('"Created machine"'))!;
-    expect(created).toMatch(
-      /"Created machine" controller="controlplanemachineset" reconcileID="[0-9a-f-]{36}" namespace="openshift-machine-api" name="cluster" updateStrategy="RollingUpdate" index=2 namespace="openshift-machine-api" name="<Unknown>" index=2 machineName=/,
-    );
   });
 
   it("counts a healthy master that hands over as ready", () => {
@@ -1172,6 +1202,8 @@ describe("oc logs of the Machine API controllers", () => {
       output: 'error: error from server (NotFound): deployments.apps "control-plane-machine-set-controller" not found in namespace "openshift-machine-api"',
       exitCode: 1,
     });
+    // Not a key every object inherits.
+    expect(logs("oc logs -n openshift-machine-api deployment/constructor")!.output).toContain('deployments.apps "constructor" not found');
     const pod = /control-plane-machine-set-operator-[a-z0-9]{10}-[a-z0-9]{5}/.source;
     const bad = logs(`${CPMS} -c controller`)!;
     expect(bad.exitCode).toBe(1);
@@ -1191,6 +1223,22 @@ describe("oc logs of the Machine API controllers", () => {
       expect.stringMatching(/controller\.go:367\] Creating machine 1 of 2, \( spec\.replicas\(4\) > currentMachineCount\(2\) \)$/),
       expect.stringMatching(/controller\.go:367\] Creating machine 2 of 2, \( spec\.replicas\(4\) > currentMachineCount\(2\) \)$/),
     ]);
+  });
+
+  it("replaces a deleted worker while it drains", () => {
+    const worker = out("oc get machines -n openshift-machine-api").split("\n").find((line) => line.includes("-worker-"))!.split(/\s+/)[0];
+    const mutations = [{ command: `oc delete machine ${worker} -n openshift-machine-api`, at: NOW - 1_000, rendered: true }];
+    expect(lines(MACHINESETS, mutations)[1]).toMatch(/Creating machine 1 of 1, \( spec\.replicas\(2\) > currentMachineCount\(1\) \)$/);
+    expect(logs("oc get machines -n openshift-machine-api", mutations)!.output).toMatch(/Provisioning/);
+  });
+
+  it("answers a month-old incident on a large fleet quickly", () => {
+    const sets = out("oc get machinesets -n openshift-machine-api").split("\n").slice(1).map((line) => line.split(/\s+/)[0]);
+    const mutations = sets.map((set) => ({ command: `oc scale machineset ${set} --replicas=99 -n openshift-machine-api`, at: NOW, rendered: true }));
+    const started = performance.now();
+    expect(lines(MACHINES, mutations, NOW + 30 * 86_400_000)).toHaveLength(500);
+    // Milliseconds now; seconds when it builds every resync since the incident.
+    expect(performance.now() - started).toBeLessThan(1500);
   });
 
   it("answers fifty scale changes quickly and keeps the log's newest lines", () => {

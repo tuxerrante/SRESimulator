@@ -5,9 +5,9 @@
  * history.
  *
  * A deleted Machine sits in phase Deleting until its finalizers run, then is
- * gone, and its MachineSet (workers) or the ControlPlaneMachineSet (masters)
- * creates a replacement that moves through Provisioning and Provisioned before
- * the Node joins and the Machine is Running.
+ * gone. Its MachineSet (workers, at the deletion) or the ControlPlaneMachineSet
+ * (masters) creates a replacement that moves through Provisioning and
+ * Provisioned before the Node joins and the Machine is Running.
  *
  * A healthy master is replaced first: the ControlPlaneMachineSet creates its
  * replacement at deletion time, and the etcd operator's deletion hook keeps the
@@ -15,6 +15,7 @@
  * A Failed master's member is unreachable: the etcd operator removes it, and
  * then the hook, shortly after the deletion.
  */
+import { nameSuffix } from "./stable-hash";
 
 type MachinePhase = "Running" | "Failed" | "Deleting" | "Provisioning" | "Provisioned";
 
@@ -196,18 +197,15 @@ function electLeader(machines: readonly MachineState[]): MachineState | null {
 }
 
 /**
- * The fleet at `nowMs` after the deletions. `naming.suffix` turns the deleted
- * Machine's name into the five random characters Machine API appends to its
- * replacement; it must not depend on the clock, so every read names the
- * replacement the same.
+ * The fleet at `nowMs` after the deletions.
  */
 export function applyMachineDeletions(
   fleet: readonly MachineState[],
   deletions: readonly MachineEvent[],
   nowMs: number,
-  naming: Naming,
+  infraId: string,
 ): MachineFleet {
-  const { unmodelled, applied, timeline } = replay(fleet, deletions, naming);
+  const { unmodelled, applied, timeline } = replay(fleet, deletions, infraId);
 
   // Replay elections at every change, so the term only grows and a leader
   // keeps its seat while it stays reachable.
@@ -253,10 +251,8 @@ function timelineOf(tracked: readonly Tracked[], desiredAt: (atMs: number) => { 
   };
 }
 
-type Naming = { infraId: string; suffix: (seed: string) => string };
-
 /** Every event applied to the fleet, in time order. */
-function replay(fleet: readonly MachineState[], deletions: readonly MachineEvent[], naming: Naming) {
+function replay(fleet: readonly MachineState[], deletions: readonly MachineEvent[], infraId: string) {
   let unmodelled = false;
   const applied: { name: string; at: number }[] = [];
   const scales: MachineSetScale[] = [];
@@ -296,7 +292,7 @@ function replay(fleet: readonly MachineState[], deletions: readonly MachineEvent
         applied.push({ name: entry.machine.name, at });
       }
       for (let i = owned.length; i < replicas; i++) {
-        const name = `${machineSet}-${naming.suffix(`${machineSet}@${at}#${i}`)}`;
+        const name = `${machineSet}-${nameSuffix(`${machineSet}@${at}#${i}`, 5)}`;
         tracked.push({
           machine: {
             ...template,
@@ -333,7 +329,9 @@ function replay(fleet: readonly MachineState[], deletions: readonly MachineEvent
       // A healthy master hands over: its replacement starts now, and it keeps
       // its member until the replacement's has joined.
       const handover = target !== undefined && isVoter(target);
-      const createdAt = handover ? deletion.at : deletion.at + DELETING_MS;
+      // A MachineSet does not count a Machine being deleted, so it replaces a
+      // worker at once; a lost master is replaced once it is gone.
+      const createdAt = handover || !deleted.machine.controlPlane ? deletion.at : deletion.at + DELETING_MS;
       const joinedAt = createdAt + PROVISIONED_MS;
       const goneAt = (handover ? joinedAt : deletion.at) + DELETING_MS;
       // A Failed master's unreachable member goes first, then the hook that holds its drain.
@@ -348,7 +346,7 @@ function replay(fleet: readonly MachineState[], deletions: readonly MachineEvent
       }
       deleted.replaces = null;
       tracked.splice(index + 1, 0, {
-        machine: replacementFor(deleted.machine, naming.suffix(name), naming.infraId),
+        machine: replacementFor(deleted.machine, nameSuffix(name, 5), infraId),
         createdAt,
         deletion: null,
         replaces: handover ? deleted : pending,

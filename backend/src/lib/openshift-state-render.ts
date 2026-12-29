@@ -80,7 +80,7 @@ interface ClusterState {
   podAge: string;
   /** Server-clock time the state is for. */
   nowMs: number;
-  /** When the scenario's Machines went Failed: the MachineWithNoRunningPhase alert's start. */
+  /** When the scenario's Machines went Failed: an hour before MachineWithNoRunningPhase fires (its `for: 60m`). */
   failedAt: number;
   /** The Kubernetes minor `oc` and the cluster run, e.g. 36 for OpenShift 5.0. */
   kubeMinor: number;
@@ -169,12 +169,11 @@ function modeledClusterState(
       slot: controlPlane ? masterSlot++ : workerSlot++,
     };
   });
-  const naming = { infraId, suffix: (seed: string) => fnv1a(seed).toString(36).padStart(5, "0").slice(-5) };
   const { machines, unmodelled, etcdLeader, raftTerm, applied, machineSets, timeline } = applyMachineDeletions(
     fleet,
     deletions,
     nowMs,
-    naming,
+    infraId,
   );
   if (unmodelled) return null;
 
@@ -194,7 +193,10 @@ function modeledClusterState(
     machineSets,
     podAge: upgradedAt ? kubeAge(Date.parse(upgradedAt.timestamp), nowMs) : DEFAULT_AGE,
     nowMs,
-    failedAt: Number.isFinite(firing) && firing <= nowMs ? firing : Math.floor(nowMs / HOUR_MS) * HOUR_MS - 2 * HOUR_MS,
+    failedAt:
+      // The ticket's time stands in for an alert without a usable one: it does not move between reads.
+      [firing - HOUR_MS, Date.parse(scenario.incidentTicket.reportedTime)].find((at) => at <= nowMs) ??
+      Math.floor(nowMs / HOUR_MS) * HOUR_MS - 3 * HOUR_MS,
     kubeMinor: Number(kubeMinor.split(".")[1]),
     failed,
     timeline,
@@ -489,7 +491,8 @@ function matchDescribe(args: string[]): DiagnosticCommand | null {
   if ([...parsed.booleans].some((flag) => flag !== "-A" && flag !== "--all-namespaces")) return null;
   if (!allNamespaces && namespace !== "openshift-machine-api") return null;
   const names = machineOperands(parsed.positional);
-  if (!names) return null;
+  // kubectl refuses a name across all namespaces.
+  if (!names || (allNamespaces && names.length > 0)) return null;
   const describePrefix = names.length === 1 && !parsed.positional[0].includes("/");
   return { kind: "describe-machines", names, noHeaders: false, allNamespaces, describePrefix };
 }
@@ -610,10 +613,7 @@ function machineJsonpath(state: ClusterState, machine: MachineState, template: s
 
 /** The Azure VM behind a Machine, as its providerID and vmId name it. */
 function vmPathOf(state: ClusterState, machine: MachineState): string {
-  const subscription = (hex16(state.infraId) + hex16(state.region)).replace(
-    /^(.{8})(.{4})(.{4})(.{4})/,
-    "$1-$2-$3-$4-",
-  );
+  const subscription = uuidOf(`subscription-${state.infraId}`);
   return `/subscriptions/${subscription}/resourceGroups/${state.infraId}-rg/providers/Microsoft.Compute/virtualMachines/${machine.name}`;
 }
 
@@ -703,6 +703,19 @@ function condition(
     : { lastTransitionTime: rfc3339(atMs), status: "True", type };
 }
 
+/** When the player deleted a Machine that is still listed. */
+function deletedAtOf(state: ClusterState, machine: MachineState): number | undefined {
+  return state.deletions.find((deletion) => deletion.name === machine.name)?.at;
+}
+
+/** Whether the Machine got its VM: not one deleted while it was Provisioning. */
+function instanceCreated(state: ClusterState, machine: MachineState): boolean {
+  return (
+    machine.ageMs === undefined ||
+    createdAtOf(state, machine) + PROVISIONING_MS <= (deletedAtOf(state, machine) ?? state.nowMs)
+  );
+}
+
 /**
  * The Machine as the API server stores it, with the fields machine-api's
  * controllers and the etcd operator set: what `oc describe machine` prints.
@@ -711,8 +724,8 @@ function machineObject(state: ClusterState, machine: MachineState): Unstructured
   const role = machine.controlPlane ? "master" : "worker";
   const createdAt = createdAtOf(state, machine);
   const runningAt = createdAt + (machine.ageMs === undefined ? 12 * 60_000 : 2 * PROVISIONING_MS);
-  const deletedAt = state.deletions.find((deletion) => deletion.name === machine.name)?.at;
-  const provisioned = machine.phase !== "Provisioning";
+  const deletedAt = deletedAtOf(state, machine);
+  const provisioned = instanceCreated(state, machine);
   const vmState = VM_STATE[machine.phase];
   const nodeRef = hasNodeRef(machine);
   // The etcd operator hooks every master, and removes the hook of a deleted one once its member is gone.
@@ -762,7 +775,8 @@ function machineObject(state: ClusterState, machine: MachineState): Unstructured
       creationTimestamp: rfc3339(createdAt),
       ...(deletedAt !== undefined && { deletionGracePeriodSeconds: 0, deletionTimestamp: rfc3339(deletedAt) }),
       finalizers: ["machine.machine.openshift.io"],
-      generation: deletedAt === undefined ? 1 : 2,
+      // Its controllers write the spec once (providerID, the etcd hook), and a deletion counts as one.
+      generation: deletedAt === undefined ? 2 : 3,
       ownerReferences: [machineOwner(state, machine) as Unstructured],
       resourceVersion: String(40_000_000 + (fnv1a(`${machine.name}/${machine.phase}/${machine.node}/${hooked}`) % 9_000_000)),
       uid: uuidOf(machine.name),
@@ -842,9 +856,9 @@ function machineEvents(state: ClusterState, machine: MachineState): DescribedEve
   if (machine.ageMs !== undefined) {
     const createdAt = state.nowMs - machine.ageMs;
     azure(createdAt + 150, "Created", `Created machine "${machine.name}"`);
-    if (machine.ageMs >= PROVISIONING_MS) azure(createdAt + PROVISIONING_MS, "Updated", `Updated machine "${machine.name}". State: Running`);
+    if (instanceCreated(state, machine)) azure(createdAt + PROVISIONING_MS, "Updated", `Updated machine "${machine.name}". State: Running`);
   }
-  const deletedAt = state.deletions.find((deletion) => deletion.name === machine.name)?.at;
+  const deletedAt = deletedAtOf(state, machine);
   const { drainedAt } = machine;
   if (deletedAt !== undefined && drainedAt !== undefined) {
     if (!hasNodeRef(machine)) {
@@ -924,7 +938,7 @@ const RENDERED_LOGS = new Set<string>(["control-plane-machine-set-operator", "ma
  */
 function renderControllerLogs(state: ClusterState, cmd: DiagnosticCommand): RenderedCommand | null {
   const deployment = cmd.deployment ?? "";
-  if (!(deployment in MACHINE_API_DEPLOYMENTS)) {
+  if (!Object.keys(MACHINE_API_DEPLOYMENTS).includes(deployment)) {
     return {
       output: `error: error from server (NotFound): deployments.apps "${deployment}" not found in namespace "openshift-machine-api"`,
       exitCode: 1,
@@ -950,8 +964,6 @@ function renderControllerLogs(state: ClusterState, cmd: DiagnosticCommand): Rend
       timeline: state.timeline,
       failedAt: state.failedAt,
       nodeLost: state.failed,
-      // klog v2.140 (OpenShift 5.0) prints a repeated key once; the release-4.x controllers vendor an older klog.
-      dedupKeys: state.kubeMinor >= 36,
     },
     cmd.tail === -1 ? undefined : cmd.tail,
   );

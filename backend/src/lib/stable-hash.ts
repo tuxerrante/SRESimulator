@@ -26,11 +26,11 @@ export function hex16(text: string): string {
   );
 }
 
-/** A Kubernetes-style UID, stable per seed. */
+/** A Kubernetes-style UID (a version 4 UUID), stable per seed. */
 export function uuidOf(seed: string): string {
   return (hex16(`uid-${seed}`) + hex16(`uid2-${seed}`)).replace(
-    /^(.{8})(.{4})(.{4})(.{4})(.{12})$/,
-    "$1-$2-$3-$4-$5",
+    /^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/,
+    "$1-$2-4$3-a$4-$5",
   );
 }
 
