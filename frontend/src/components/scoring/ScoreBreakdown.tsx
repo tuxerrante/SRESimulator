@@ -85,7 +85,7 @@ export function ScoreBreakdown() {
         },
         sessionToken,
       );
-      startGame(next.scenario, next.sessionToken);
+      startGame(next.scenario, next.sessionToken, next.mode === "degraded");
       router.push("/game");
     } catch (error) {
       setNextError(error instanceof Error ? error.message : "Something went wrong");

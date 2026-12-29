@@ -60,6 +60,9 @@ interface GameState {
   setSelectedPlatform: (platform: PlatformId) => void;
   hydrateSelectedPlatform: () => void;
 
+  /** The scenario comes from the catalog because generating a new one failed. */
+  isFallbackScenario: boolean;
+
   // Chat
   messages: ChatMessage[];
   isStreaming: boolean;
@@ -82,7 +85,7 @@ interface GameState {
   // Actions
   setStatus: (status: GameStatus) => void;
   setScenario: (scenario: PlayerScenario) => void;
-  startGame: (scenario: PlayerScenario, sessionToken: string) => void;
+  startGame: (scenario: PlayerScenario, sessionToken: string, isFallbackScenario?: boolean) => void;
   endGame: () => void;
   resetGame: () => void;
 
@@ -192,6 +195,7 @@ export const useGameStore = create<GameState>((set) => ({
 
   currentPhase: "reading",
   phaseHistory: [],
+  isFallbackScenario: false,
   checkedDashboard: false,
 
   terminalEntries: [],
@@ -205,12 +209,13 @@ export const useGameStore = create<GameState>((set) => ({
   setStatus: (status) => set({ status }),
   setScenario: (scenario) => set({ scenario }),
 
-  startGame: (scenario, sessionToken) => {
+  startGame: (scenario, sessionToken, isFallbackScenario = false) => {
     rememberScenarioTitle(scenario.title);
     set({
       status: "playing",
       selectedPlatform: scenario.platform,
       scenario,
+      isFallbackScenario,
       sessionToken,
       startTime: Date.now(),
       endTime: null,
@@ -238,6 +243,7 @@ export const useGameStore = create<GameState>((set) => ({
     set({
       status: "idle",
       scenario: null,
+      isFallbackScenario: false,
       sessionToken: null,
       startTime: null,
       endTime: null,

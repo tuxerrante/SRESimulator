@@ -24,10 +24,12 @@ const chargeAiBudgetMock = vi.fn<(res: Response) => Promise<string>>(
   async () => "ok",
 );
 const markAiBudgetDegradedMock = vi.fn();
+const reserveOptionalAiRequestMock = vi.fn<() => Promise<boolean>>();
 
 vi.mock("../lib/ai-budget", () => ({
   chargeAiBudget: chargeAiBudgetMock,
   markAiBudgetDegraded: markAiBudgetDegradedMock,
+  reserveOptionalAiRequest: reserveOptionalAiRequestMock,
 }));
 
 vi.mock("../lib/ai-config", () => ({
@@ -243,6 +245,8 @@ describe("scenario reservation before AI generation", () => {
     );
     captureBackendRouteErrorMock.mockReset();
     chargeAiBudgetMock.mockReset().mockResolvedValue("ok");
+    // Off by default: most cases look at a single generation.
+    reserveOptionalAiRequestMock.mockReset().mockResolvedValue(false);
     markAiBudgetDegradedMock.mockReset();
     vi.resetModules();
   });
@@ -430,6 +434,58 @@ describe("scenario reservation before AI generation", () => {
     expect(response.body.mode).toBeUndefined();
     expect(delays).toContain(16_000);
     expect(generateAiTextMock).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 1536 }));
+  });
+
+  async function startEasyGame(suffix: number) {
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    return postJson(
+      createApp(scenarioModule.scenarioRouter),
+      "/api/scenario",
+      { difficulty: "easy", turnstileToken: "pass" },
+      {
+        cookie: createAnonymousProofCookie(`fp_retry_${suffix}`),
+        "user-agent": anonymousUserAgent,
+        ...createSignedClientIpHeaders(`203.0.113.${suffix}`),
+      },
+    );
+  }
+
+  it("generates again when the first scenario is rejected", async () => {
+    reserveOptionalAiRequestMock.mockResolvedValue(true);
+    const scenario = createValidAiScenario();
+    generateAiTextMock.mockResolvedValueOnce("not json").mockResolvedValueOnce(JSON.stringify(scenario));
+
+    const response = await startEasyGame(150);
+
+    expect(response.status).toBe(200);
+    expect(response.body.mode).toBeUndefined();
+    expectPlayerView(response.body, scenario.id);
+    expect(generateAiTextMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["is rejected too", () => Promise.resolve("still not json")],
+    ["fails at the provider", () => Promise.reject(new Error("provider down"))],
+  ])("serves the catalog when the second scenario %s, without a third try", async (name, second) => {
+    reserveOptionalAiRequestMock.mockResolvedValue(true);
+    generateAiTextMock.mockResolvedValueOnce("not json").mockImplementationOnce(second);
+
+    expectCatalogFallback(await startEasyGame(name.startsWith("is") ? 151 : 152));
+    expect(generateAiTextMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not generate again without the budget or the time for it", async () => {
+    generateAiTextMock.mockResolvedValue("not json");
+    expectCatalogFallback(await startEasyGame(153));
+    expect(reserveOptionalAiRequestMock).toHaveBeenCalledTimes(1);
+
+    process.env.AI_SCENARIO_TIMEOUT_MS = "7000";
+    reserveOptionalAiRequestMock.mockClear().mockResolvedValue(true);
+    expectCatalogFallback(await startEasyGame(154));
+    expect(reserveOptionalAiRequestMock).not.toHaveBeenCalled();
+    expect(generateAiTextMock).toHaveBeenCalledTimes(2);
   });
 
   it("names the alert, not the ticket, when an alert is too old", async () => {

@@ -25,6 +25,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed (0.11.0)
 
+- When a generated scenario is rejected, the backend generates another one if
+  there is time, and the game says when it falls back to a catalog scenario the
+  player may have played before.
 - An incident ticket is dated minutes after an alert of its scenario,
   not days before the failure it reports. In two catalog scenarios the recent
   events no longer show the symptom before its cause.

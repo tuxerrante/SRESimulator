@@ -8,7 +8,7 @@ import {
   getSessionStore,
 } from "../lib/storage";
 import { getAiReadiness, shouldDegradeOnQuotaExhausted } from "../lib/ai-config";
-import { chargeAiBudget, markAiBudgetDegraded } from "../lib/ai-budget";
+import { chargeAiBudget, markAiBudgetDegraded, reserveOptionalAiRequest } from "../lib/ai-budget";
 import { generateMockScenario } from "../lib/mock-ai";
 import {
   generateAiText,
@@ -88,6 +88,8 @@ const TICKET_DELAY_MS = 10 * 60 * 1000;
 const DEFAULT_SCENARIO_TIMEOUT_MS = 16000;
 // A scenario takes some 700-1000 tokens; a cut one is not valid JSON.
 const MAX_SCENARIO_TOKENS = 1536;
+// Generation rarely takes less, so a second attempt with less time is wasted.
+const MIN_SCENARIO_RETRY_MS = 8000;
 // Chat and command answers stay at temperature 0; a generated scenario needs
 // sampling, or the same prompt returns the same incident every time.
 const SCENARIO_GENERATION_TEMPERATURE = 0.9;
@@ -408,6 +410,31 @@ function validateScenarioPayload(
   return payload as unknown as Scenario;
 }
 
+function parseGeneratedScenario(
+  responseText: string,
+  platform: PlatformId,
+  difficulty: Difficulty,
+): Scenario {
+  // Strip markdown code fences if present
+  const text = responseText.replace(/^```(?:json)?\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text);
+  } catch (error) {
+    const invalid: Error & { cause?: unknown } = new InvalidScenarioPayloadError(
+      "AI scenario response was not valid JSON",
+    );
+    invalid.cause = error;
+    throw invalid;
+  }
+  return validateScenarioPayload(payload, platform, difficulty);
+}
+
+/** Log fields for a rejected payload: the field and the rule it broke, not the scenario text. */
+function rejectionReason(error: unknown): { reason: string } | undefined {
+  return error instanceof InvalidScenarioPayloadError ? { reason: singleLine(error.message) } : undefined;
+}
+
 function getTrafficSource(req: Request): TrafficSource {
   const requestedSource = req.get("x-traffic-source")?.trim().toLowerCase();
   if (requestedSource !== "automated") {
@@ -700,8 +727,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       logLine(
         "warn",
         `[scenario] ${degradedReason}; returning catalog fallback for ${platform}/${difficulty}`,
-        // Names the field and the rule it broke, not the scenario text.
-        error instanceof InvalidScenarioPayloadError ? { reason: singleLine(error.message) } : undefined,
+        rejectionReason(error),
       );
       const fallbackScenario = await deadline.waitWithin(
         "catalog-fallback-read",
@@ -873,8 +899,8 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       );
       return;
     }
-    try {
-      responseText = await withAbortTimeout(
+    const requestScenarioText = (budgetMs: number): Promise<string> =>
+      withAbortTimeout(
         (signal) =>
           generateAiText({
             maxTokens: MAX_SCENARIO_TOKENS,
@@ -897,10 +923,12 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
               },
             ],
           }),
-        generationBudgetMs,
+        budgetMs,
         (timeoutMs) => new ScenarioGenerationTimeoutError(timeoutMs),
         { abortSignal: disconnect.signal },
       );
+    try {
+      responseText = await requestScenarioText(generationBudgetMs);
     } catch (error) {
       if (
         error instanceof ScenarioGenerationTimeoutError ||
@@ -923,32 +951,35 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       throw error;
     }
 
-    let text = responseText;
-
-    // Strip markdown code fences if present
-    text = text.replace(/^```(?:json)?\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
-
     let scenario: Scenario;
     try {
-      const rawScenario = JSON.parse(text) as unknown;
-      scenario = validateScenarioPayload(rawScenario, platform, difficulty);
+      scenario = parseGeneratedScenario(responseText, platform, difficulty);
     } catch (error) {
-      const invalidPayloadError =
-        error instanceof InvalidScenarioPayloadError
-          ? error
-          : new InvalidScenarioPayloadError(
-              "AI scenario response was not valid JSON",
-            );
-      if (!(error instanceof InvalidScenarioPayloadError)) {
-        (
-          invalidPayloadError as Error & { cause?: unknown }
-        ).cause = error;
+      // The model answered in time with something unusable, so another sample
+      // is likely to pass. It is optional: without the time or the budget for
+      // it, or when it fails too, the player gets the catalog scenario.
+      let retried: Scenario | null = null;
+      const retryBudgetMs = () => deadline.budgetFor(getScenarioTimeoutMs(), sessionCompletionReserveMs);
+      if (
+        retryBudgetMs() >= MIN_SCENARIO_RETRY_MS &&
+        (await reserveOptionalAiRequest({ viewerKey }))
+      ) {
+        logLine("warn", `[scenario] invalid_payload; generating again for ${platform}/${difficulty}`, rejectionReason(error));
+        try {
+          retried = parseGeneratedScenario(await requestScenarioText(retryBudgetMs()), platform, difficulty);
+        } catch (retryError) {
+          if (disconnect.signal.aborted) throw retryError;
+          logLine("warn", "[scenario] second generation failed", {
+            ...errorIdentity(retryError),
+            ...rejectionReason(retryError),
+          });
+        }
       }
-      await respondWithCatalogFallback(
-        "invalid_payload",
-        invalidPayloadError,
-      );
-      return;
+      if (!retried) {
+        await respondWithCatalogFallback("invalid_payload", error);
+        return;
+      }
+      scenario = retried;
     }
 
     const session = await createSessionForScenario(scenario);

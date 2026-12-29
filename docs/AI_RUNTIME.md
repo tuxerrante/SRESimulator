@@ -750,7 +750,9 @@ mock response is returned before the public edge request budget can emit a 504.
 timeout. Scenario generation has up to 16 seconds inside its own 24-second request
 budget and falls back to the matching curated platform catalog on timeout,
 provider throttling, or an invalid generated payload; the backend log gives the
-reason a payload was rejected. The backend dates a generated ticket shortly
+reason a payload was rejected. A rejected payload is generated once more when at
+least 8 seconds and a slot of the AI budget are left. When a player gets the
+catalog scenario instead, the game says so. The backend dates a generated ticket shortly
 after its first alert instead of trusting the model's `reportedTime`.
 In a catalog scenario the ticket follows an alert within 30 minutes, and a test
 checks it.

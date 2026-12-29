@@ -7,6 +7,7 @@ import { GameLayout } from "@/components/layout/GameLayout";
 import { ChatPanel } from "@/components/chat/ChatPanel";
 import { RightPanel, type RightPanelTab } from "@/components/layout/RightPanel";
 import { ScoreBreakdown } from "@/components/scoring/ScoreBreakdown";
+import { FallbackScenarioNotice } from "@/components/shared/FallbackScenarioNotice";
 import { IncidentTicket } from "@/components/shared/IncidentTicket";
 import { OnboardingTour, resetOnboardingTour, hasSeenOnboardingTour } from "@/components/onboarding/OnboardingTour";
 import { useCommand } from "@/hooks/useCommand";
@@ -89,6 +90,7 @@ function GameView() {
         onTourRestart={handleTourRestart}
         chatPanel={
           <div className="flex flex-col h-full bg-zinc-900 border-r border-zinc-700">
+            <FallbackScenarioNotice />
             <IncidentTicket ticket={scenario.incidentTicket} forceOpen={showTour} />
             <div className="flex-1 min-h-0">
               <ChatPanel onRunCommand={handleRunCommand} />

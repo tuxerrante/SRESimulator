@@ -105,6 +105,16 @@ describe("ScoreBreakdown", () => {
     expect(useGameStore.getState().sessionToken).toBe("next-token");
   });
 
+  it("remembers that the next scenario is a catalog fallback", async () => {
+    requestScenario.mockResolvedValue({ scenario: finishedScenario, sessionToken: "next-token", mode: "degraded" });
+    useGameStore.setState({ scenario: finishedScenario, status: "completed" });
+
+    render(<ScoreBreakdown />);
+    fireEvent.click(screen.getByRole("button", { name: "Next scenario" }));
+
+    await waitFor(() => expect(useGameStore.getState().isFallbackScenario).toBe(true));
+  });
+
   it("shows the error in the modal when the next scenario cannot start", async () => {
     requestScenario.mockRejectedValue(new Error("Daily limit reached"));
     useGameStore.setState({ scenario: finishedScenario, status: "completed" });
