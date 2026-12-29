@@ -1,6 +1,6 @@
 # SRE Simulator
 
-## The Break-Fix Game for Azure Kubernetes Platforms
+## The Break-Fix Game for Kubernetes and OpenShift
 
 ![Coverage](badges/coverage.svg)
 
@@ -86,6 +86,16 @@ you would like to support my work on it, you can do that here:
 
 ## Deployment targets
 
+The simulator runs on Azure (AKS or ARO) or on a single k3s box in the Oracle
+Cloud (OCI) Always Free tier.
+
+### Oracle Cloud
+
+`make oci-deploy` installs a release on the k3s box, with Neon Postgres and
+OpenRouter. The [OCI runbook](docs/operations/oci/README.md) covers the setup.
+
+### Azure
+
 Production-style semver deployments now target **AKS by default**. That path
 uses GHCR images, Envoy Gateway on the existing static public IP, and the
 custom hostname `https://play.sresimulator.osadev.cloud`. The frontend stays on
@@ -103,6 +113,8 @@ Actions.
 Most customer-managed Azure resources remain in the main resource group. The
 only expected exception is the AKS-managed node resource group, which Azure
 creates automatically.
+
+### Sentry
 
 Production Sentry rollout is wired through Helm values rather than image
 rebuilds. `frontend.sentry.*` populates deployed `NEXT_PUBLIC_SENTRY_*`
@@ -135,6 +147,8 @@ deployed same-origin proxy path.
 - Setup and operations: [docs/OPERATIONS.md](docs/OPERATIONS.md)
 - Azure (AKS/ARO) operations:
   [docs/operations/azure/README.md](docs/operations/azure/README.md)
+- Oracle Cloud (k3s) operations:
+  [docs/operations/oci/README.md](docs/operations/oci/README.md)
 - Infra post-apply checklist:
   [infra/POST_APPLY_CHECKLIST.md](infra/POST_APPLY_CHECKLIST.md)
 - Release and versioning policy:
