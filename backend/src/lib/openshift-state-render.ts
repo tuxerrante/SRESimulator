@@ -1127,15 +1127,17 @@ export function describeOpenShiftState(
   const deleted = state.deletions.map(
     ({ name, at }) => `machine ${name} deleted at ${new Date(at).toISOString().slice(0, 19)}Z`,
   );
+  // What the player changed comes first: a reader that caps the text loses only
+  // repetitive rows.
   return [
-    `oc get machines -n openshift-machine-api\n${machines}`,
-    `oc get nodes\n${nodes}`,
-    `oc get machinesets -n openshift-machine-api\n${machineSets}`,
     ...(deleted.length
       ? [
-          "Machine deletions the player ran (a machine missing from the tables above is gone; describe returns NotFound):\n" +
+          "Machine deletions the player ran (a machine missing from the tables below is gone; describe returns NotFound):\n" +
             deleted.join("\n"),
         ]
       : []),
+    `oc get machinesets -n openshift-machine-api\n${machineSets}`,
+    `oc get machines -n openshift-machine-api\n${machines}`,
+    `oc get nodes\n${nodes}`,
   ].join("\n\n");
 }

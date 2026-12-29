@@ -149,7 +149,7 @@ What the Terminal would show for the Machines, Nodes and MachineSets if the play
 ${fenced(asData(state))}`
     : "";
   return `## Player's Terminal
-The commands the player ran in the Terminal tab, oldest to newest, as it printed them. An output over ${MAX_ENTRY_OUTPUT_CHARS} characters is cut where "${TRUNCATED}" appears (a watch's rows follow it); older outputs that did not fit read "(output not shown)".
+The commands the player ran in the Terminal tab, oldest to newest, as it printed them. An output over ${MAX_ENTRY_OUTPUT_CHARS} characters keeps its start and end and is cut where "${TRUNCATED}" appears (a watch's rows follow the output); older outputs that did not fit read "(output not shown)".
 
 ${fenced(lines.join("\n\n"))}${stateBlock}`;
 }

@@ -1036,7 +1036,7 @@ describe("chatRouter", () => {
       // The last 24 entries, of which the three malformed ones are dropped.
       expect(terminal.history).toHaveLength(21);
       expect(terminal.history[0].command).toBe("oc get pods -n ns-6");
-      expect(terminal.history[0].output).toBe(`${"x".repeat(800)}\n...(truncated)`);
+      expect(terminal.history[0].output).toBe(`${"x".repeat(392)}\n...(truncated)\n${"x".repeat(392)}`);
       expect(terminal.history.at(-1)).toEqual({
         command: "oc get machines -n openshift-machine-api -w",
         output: "NAME PHASE",

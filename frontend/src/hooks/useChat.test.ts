@@ -141,7 +141,7 @@ describe("useChat", () => {
     add({
       id: "1",
       command: "oc get nodes",
-      output: "z".repeat(1_000),
+      output: `${"z".repeat(1_000)}Events: DiskPressure`,
       timestamp: now - 60_000,
       exitCode: 0,
       type: "oc",
@@ -183,7 +183,7 @@ describe("useChat", () => {
     expect(body.commandHistory).toEqual([
       {
         command: "oc get nodes",
-        output: `${"z".repeat(800)}\n...(truncated)`,
+        output: `${"z".repeat(392)}\n...(truncated)\n${"z".repeat(372)}Events: DiskPressure`,
         type: "oc",
         exitCode: 0,
       },

@@ -605,7 +605,7 @@ describe("buildSystemPrompt", () => {
       expect(block).toMatch(/\$ oc get events -n ns-\d+ {3}\[exit 0\]\n\(output not shown\)/);
       // The oldest commands drop out once even their command line does not fit.
       expect(block).not.toContain("ns-0   [");
-      expect(block).toContain(`$ oc get events -n ns-23   [exit 0]\n${"y".repeat(800)}\n...(truncated)`);
+      expect(block).toContain(`$ oc get events -n ns-23   [exit 0]\n${"y".repeat(392)}\n...(truncated)\n${"y".repeat(392)}`);
     });
 
     it("fences player-sent text so it cannot open a prompt section or close the fence", () => {
@@ -668,6 +668,7 @@ describe("buildSystemPrompt", () => {
       const base = describeOpenShiftState(machineLossScenario(), { nowMs: Date.now() })!;
       const machineSet = /oc get machinesets[^\n]*\nNAME[^\n]*\n(\S+)/.exec(base)![1];
       const { clusterState, prompt, added } = await budgetPrompt([
+        { command: deleteCommand, at: Date.now() - 90_000, rendered: true },
         {
           command: `oc scale machineset ${machineSet} --replicas=99 -n openshift-machine-api`,
           at: Date.now() - 60_000,
@@ -676,6 +677,9 @@ describe("buildSystemPrompt", () => {
       ]);
       expect(clusterState!.length).toBeGreaterThan(10_000);
       expect(prompt).toContain("...(truncated)\n```\n");
+      // The cut drops rows, never what the player changed.
+      expect(prompt).toContain("master-2 deleted at");
+      expect(prompt).toMatch(new RegExp(`${machineSet}\\s+99`));
       expect(added).toBeLessThan(3_000);
       expect(estimateTokens(prompt)).toBeLessThan(12_000 - 4_000);
     });

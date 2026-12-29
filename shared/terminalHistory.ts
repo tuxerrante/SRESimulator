@@ -5,8 +5,13 @@ export const MAX_ENTRY_OUTPUT_CHARS = 800;
 export const MAX_WATCH_ROWS = 5;
 export const TRUNCATED = "...(truncated)";
 
+/**
+ * Keeps the start and the end, because `describe` prints its conditions and
+ * events last. The result fits the limit, so cutting it again changes nothing.
+ */
 export function truncateOutput(output: string): string {
-  return output.length > MAX_ENTRY_OUTPUT_CHARS
-    ? `${output.slice(0, MAX_ENTRY_OUTPUT_CHARS)}\n${TRUNCATED}`
-    : output;
+  if (output.length <= MAX_ENTRY_OUTPUT_CHARS) return output;
+  const cut = `\n${TRUNCATED}\n`;
+  const kept = Math.floor((MAX_ENTRY_OUTPUT_CHARS - cut.length) / 2);
+  return output.slice(0, kept) + cut + output.slice(-kept);
 }

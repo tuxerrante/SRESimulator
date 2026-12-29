@@ -13,7 +13,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   message carries the last commands with their exit code and output, and for
   an OpenShift machine-loss scenario the backend adds the cluster state after
   the player's deletions and scaling, so a command run with Run, such as
-  `oc delete machine`, no longer has to be pasted into the chat.
+  `oc delete machine`, no longer has to be pasted into the chat. A long output keeps its
+  start and end, so the events of `oc describe` are not lost.
 
 ## [0.10.0] - 2026-12-22
 

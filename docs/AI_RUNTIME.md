@@ -394,7 +394,8 @@ after a command, one sentence on what it will show.
 Every chat request carries the terminal the player sees, built by the same
 helper as the command request (`frontend/src/lib/terminalContext.ts`), so a
 command run with Run need not be pasted into the chat. The bounds are in
-`shared/terminalHistory.ts`; the backend enforces them again
+`shared/terminalHistory.ts`: a long output keeps its start and end, where
+`describe` prints conditions and events. The backend enforces them again
 (`backend/src/lib/reported-terminal.ts`). A malformed history or a renderer
 failure costs the coach that context, never the player's message.
 
