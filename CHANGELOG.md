@@ -20,6 +20,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed (0.11.0)
 
+- An incident ticket is dated after the first alert of its scenario,
+  not days before the failure it reports.
+- Generated scenarios get 16 seconds and, on OCI, simulated commands 20 before
+  the simulator falls back, and the backend logs why it rejects a scenario.
+- The Dungeon Master no longer scores the Dashboard check a second time, and
+  explains a check that exits non-zero because it found a problem.
 - Chat messages are limited to 4,000 characters. The chat input shows a
   counter near the limit and will not send a longer message, and the backend
   answers one, or an empty one, with a 400. History is bounded instead of
