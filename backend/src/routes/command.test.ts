@@ -526,6 +526,8 @@ describe("commandRouter", () => {
     ["an empty string", ""],
     ["whitespace only", "  \n\t "],
     ["an empty code fence", "```\n```"],
+    ["a refusal", "I'm not going to simulate that output. The command is a live fix."],
+    ["a refusal after a comment", "This is an Azure command.\n\nI can’t reproduce its output here."],
   ])(
     "treats a provider answer of %s as missing output and hands the turn back",
     async (_label, responseText) => {
@@ -545,6 +547,16 @@ describe("commandRouter", () => {
       await expectTurnReleased();
     },
   );
+
+  it.each([
+    ["(no output)", "(no output)"],
+    ["The redirect sends the YAML to a file.\n\n(no output)", "(no output)"],
+    ["log: worker can't continue: I/O error", "log: worker can't continue: I/O error"],
+  ])("answers %j with %j", async (responseText, output) => {
+    mocks.generateAiText.mockResolvedValue(responseText);
+
+    await expect((await postCommand()).json()).resolves.toEqual({ output, exitCode: 0 });
+  });
 
   it("keeps the turn when the provider answered, and charges its retries to the same viewer", async () => {
     mocks.generateAiText.mockResolvedValue("NAME STATUS");

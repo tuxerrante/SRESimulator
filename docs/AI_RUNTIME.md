@@ -748,9 +748,10 @@ If Azure OpenAI returns empty text (e.g. reasoning tokens consumed the
 entire completion budget), the backend:
 
 1. Retries once with `reasoning_effort=low`.
-2. If still empty, the command route says that the command did not run and asks
-   the player to run it again. It is a `refused` entry, so it costs nothing. The
-   mock cluster is not used here: its names contradict every earlier output.
+2. If still empty, or if the model declines to play the terminal, the command
+   route says that the command did not run and asks the player to run it again.
+   It is a `refused` entry, so it costs nothing. The mock cluster is not used
+   here: its names contradict every earlier output.
 
 Command generation has a 12-second default application timeout, with the same
 answer, so the public edge request budget cannot emit a 504 first.
