@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import { PLATFORM_VERSION_WINDOWS } from "../../../shared/platform-versions";
+import { PLATFORM_VERSION_WINDOWS, formatVersionRange } from "../../../shared/platform-versions";
 import { PLATFORM_IDS, type PlatformId } from "../../../shared/types/platform";
 
 function validScenario(platform: PlatformId = "aks") {
@@ -255,7 +255,6 @@ describe("scenario catalog", () => {
       join(tmpDir, "aro-hcp", "easy", "unlisted-minor.json"),
       JSON.stringify({
         ...scenario,
-        validVersions: { min: "4.20", max: "5.0" },
         clusterContext: {
           ...scenario.clusterContext,
           version: "4.23.0",
@@ -268,7 +267,9 @@ describe("scenario catalog", () => {
 
     await expect(
       catalogModule.getCatalogScenario({ platform: "aro-hcp", difficulty: "easy" }),
-    ).rejects.toThrow(/clusterContext\.version 4\.23\.0 is outside 4\.20, 4\.21, 4\.22 or 5\.0/);
+    ).rejects.toThrow(
+      `clusterContext.version 4.23.0 is outside ${formatVersionRange(PLATFORM_VERSION_WINDOWS["aro-hcp"])}`,
+    );
   });
 
   it.each(invalidVersionCases)("rejects $name", async ({ mutate, message }) => {

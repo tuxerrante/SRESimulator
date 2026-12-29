@@ -1,0 +1,14 @@
+{
+  "id": "patch-bump",
+  "validVersions": { "min": "8.1", "max": "9.0" },
+  "clusterContext": {
+    "version": "9.0.4",
+    "recentEvents": [
+      "node runs v9.0.4, upgraded from 9.0.3.",
+      "dial tcp 10.9.0.4: refused after 9.0s; tool 9.0.40 is not a cluster version"
+    ],
+    "upgradeHistory": [
+      { "from": "9.0.3", "to": "9.0.4", "status": "completed" }
+    ]
+  }
+}

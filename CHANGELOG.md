@@ -12,6 +12,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - `make oci-deploy` and `oci-refresh` can use another backend image
   (`OCI_BACKEND_IMAGE_REPOSITORY`) and a pull secret for a private one
   (`OCI_IMAGE_PULL_SECRET`).
+- A weekly bot opens a pull request that moves OpenShift and ARO HCP scenarios
+  to the newest patches of the same minor, and reports support windows that a
+  person has to update.
 
 ### Fixed (Unreleased)
 

@@ -1,0 +1,78 @@
+---
+name: Platform version refresh
+
+# Moves the game to the newest OpenShift patches: docs/platform-versions.md.
+"on":
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-version-refresh
+
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Harden runner
+        # v2.21.0
+        uses: >-
+          step-security/harden-runner@05e31511f85b41b11d1cf0ef85d0992719546e2c
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        # v6.0.2
+        uses: >-
+          actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Setup Node.js
+        # v6.3.0
+        uses: >-
+          actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+
+      - name: Refresh the versions
+        run: |
+          node scripts/refresh-platform-versions.mjs \
+            --windows --scenarios scenarios > "$RUNNER_TEMP/report.md"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/report.md"
+
+      - name: Open a pull request
+        env:
+          BRANCH: bot/platform-version-refresh
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "chore(platform): refresh OpenShift patch versions"
+        run: |
+          if git diff --quiet; then exit 0; fi
+          # A fork can use the same branch name: it must not stop the bot.
+          pr="$(gh pr list --head "$BRANCH" --json url,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not))[0].url // empty')"
+          if [ -n "$pr" ]; then
+            echo "::notice::Merge or close ${pr} to get a fresh one."
+            exit 0
+          fi
+          printf '\nCI needs a person: select **Approve workflows to run**.\n' \
+            >> "$RUNNER_TEMP/report.md"
+          git config user.name "github-actions[bot]"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -am "$TITLE"
+          git push --force origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" --title "$TITLE" \
+            --body-file "$RUNNER_TEMP/report.md"
+
+      # GitHub mails a failed run; the report says what to do.
+      - name: Fail when a minor reaches end of life within 30 days
+        run: |
+          if grep -F '**Urgent**' "$RUNNER_TEMP/report.md"; then exit 1; fi

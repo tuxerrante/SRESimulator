@@ -143,6 +143,42 @@ front page with HTTP 200, not on their topic.
 
 ## Refreshing
 
+### Weekly bot
+
+`.github/workflows/platform-version-refresh.yml` runs every Monday. It moves
+the OpenShift and ARO HCP sample upgrades and scenarios to the newest patches
+of the **same minor**, never back, and opens a pull request from
+`bot/platform-version-refresh`. Merge or close that one to get a fresh one.
+Select **Approve workflows to run** on it: GitHub does not start CI by itself
+for a bot. The repository setting "Allow GitHub Actions to create and approve
+pull requests" must be on.
+
+Everything else is only listed under "Needs a person" in the run summary: a
+minor that ends before the review, a new minor, a review that is due. The run
+fails when a minor in a window ends within 30 days, so GitHub sends a mail.
+Then follow the steps under "By hand".
+
+Run it locally (drop `--check` to write; `--scenarios` takes any catalog
+folder and can be repeated):
+
+```bash
+node scripts/refresh-platform-versions.mjs --windows --scenarios scenarios --check
+```
+
+Limits:
+
+- Patches come from the stable channels in
+  [cincinnati-graph-data](https://github.com/openshift/cincinnati-graph-data/tree/master/channels),
+  which list no upgrade edges: a new pair is not proven to be a direct upgrade.
+  The tables above keep the versions of the last review by hand.
+- If the text says that a failure is fixed in some patch, check that the story
+  has not moved past it.
+- Support dates come from endoflife.date, a community copy. Check them on the
+  vendor page.
+- AKS has no patch list we can trust, so its patches never move.
+
+### By hand
+
 Review the windows every quarter, by `PLATFORM_VERSION_CHECK.reviewBy`. After
 that date `scripts/game-platform-versions.test.sh` prints a warning in
 `make test-shell` (and CI) but does not fail the build.
@@ -164,4 +200,4 @@ that date `scripts/game-platform-versions.test.sh` prints a warning in
 A Renovate custom datasource does not fit: the windows depend on ARO install
 availability and end-of-life dates that lag upstream OpenShift by months, and
 moving a bound is only correct after the scenarios are re-checked on the new
-minor. A bot that bumps a number would skip exactly the part that matters.
+minor. That is why the weekly bot moves patches only.
