@@ -1665,11 +1665,16 @@ jobs:
               >/dev/null 2>&1
             kubectl -n shape-probe run recheck \
               --image=curlimages/curl:8.13.0 \
-              --restart=Never --quiet --attach --rm \
-              --command -- curl -s -o /dev/null -w '%{http_code}' \
-                -H "Host: ${PROBE_HOST}" "http://${node_ip}/" \
-              > "${RUNNER_TEMP}/code" 2>/dev/null || true
-            observed="$(tr -dc '0-9' < "${RUNNER_TEMP}/code")"
+              --restart=Never \
+              --command -- sh -c "curl -s -o /dev/null -w '%{http_code}' \
+                --max-time 5 -H 'Host: ${PROBE_HOST}' http://${node_ip}/ \
+                || true" >/dev/null || true
+            # Not `run --attach`: if the attach stream drops, kubectl can also
+            # print the pod's log, and one 302 reads as 302302.
+            kubectl -n shape-probe wait pod/recheck \
+              --for=jsonpath='{.status.phase}'=Succeeded --timeout=30s \
+              >/dev/null || true
+            observed="$(kubectl -n shape-probe logs pod/recheck || true)"
             if [[ "${observed}" == "302" ]]; then
               break
             fi
