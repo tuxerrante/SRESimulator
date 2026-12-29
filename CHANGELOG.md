@@ -32,6 +32,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Knowledge base retrieval matches whole words and always keeps the section
   that fits the scenario best. AKS and ARO HCP sessions get their whole platform
   guide, and the AKS one links to the page for each kind of incident.
+- On a machine-loss scenario, `oc describe machine` and the logs of the control
+  plane machine set operator, machine-controller and machineset-controller come
+  from scenario state instead of a model answer, so they name the Failed Machine
+  and its replacement with the phases `oc get machines` shows. A Failed
+  Machine's `-o wide` STATE is `Unknown`, and it keeps the name of its deleted
+  Node. A deleted worker is replaced at once, not after it is gone.
 
 ### Security (Unreleased)
 

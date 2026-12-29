@@ -527,11 +527,29 @@ sessions to emit `kubectl` output while ARO sessions continue to emit `oc`.
 ### Deterministic OpenShift diagnostics
 
 For an OpenShift session the command route answers `oc get machines|machinesets|nodes|co`,
-`oc get pods -n openshift-etcd` and `etcdctl member list|endpoint status|endpoint health`
-(through `oc rsh|exec`) from the scenario instead of the model
+`oc get pods -n openshift-etcd`, `etcdctl member list|endpoint status|endpoint health`
+(through `oc rsh|exec`), `oc describe machine` and `oc logs` of the Machine API
+controllers from the scenario instead of the model
 (`backend/src/lib/openshift-state-render.ts`), so the Machines, Nodes, etcd pods
 and members agree with each other and with the alerts. The response carries
 `mode: "scenario-state"` and spends no AI turn.
+
+`oc describe machine [NAME...] -n openshift-machine-api` uses kubectl's generic
+describer layout (`backend/src/lib/kubectl-describe.ts`), prefix match and
+partial results included. A Failed Machine keeps its nodeRef to the Node the
+cloud deleted, since nodelink never clears it, and it failed an hour before
+`MachineWithNoRunningPhase` fired (the alert's `for: 60m`).
+
+`oc logs deployment/NAME [-c CONTAINER] [--tail=N] -n openshift-machine-api`
+answers for `control-plane-machine-set-operator` and for the
+`machine-controller` and `machineset-controller` containers of
+`machine-api-controllers` (`backend/src/lib/openshift-controller-logs.ts`).
+Messages and source lines are those of the release-5.0 controllers on every
+version, without the Azure provider's line for each VM, disk and NIC or the
+drain's line for each pod. A later read prints the same lines for the past, and
+the log keeps its newest 500. A Deployment that does not exist, a `--tail`
+below -1 and an unknown container get kubectl's own errors. The other
+operators' and containers' logs, `-f`, `--since` and pod names go to the model.
 
 A Machine asked for by name in another output format (`-o yaml`, `-o json`,
 `-o jsonpath=...`) is `NotFound` when scenario state has no such Machine. For
@@ -568,7 +586,8 @@ replacement Machine named by Machine API (`<infraID>-<rand>-<index>` for a
 master, the worker name with a new suffix for a worker) is `Provisioning` for 6
 seconds, `Provisioned` for another 6, and then `Running` with a Node and, for
 a master, an etcd member. The phases are a tenth of Azure's so a player sees a
-fix take effect within about 15 seconds.
+fix take effect within about 15 seconds. A worker's replacement starts at the
+deletion, since a MachineSet does not count a Machine being deleted.
 
 `oc scale machineset NAME --replicas=N -n openshift-machine-api` sets DESIRED.
 Scaling up adds Machines named after the set that go through the same
@@ -592,7 +611,11 @@ is not modelled (the replacement would need quorum recovery), and when the
 model answers a command the renderer does not, its prompt carries the
 Machines and Nodes after the player's deletions and the server-clock time of
 each deletion that took effect (the first one for a machine deleted twice), so
-a `describe` shows the deletion timestamp the player caused. Only the
+`-o yaml` shows the deletion timestamp the player caused. The same context names
+the ControlPlaneMachineSet `cluster` and the Machine API Deployments and
+containers, and the command prompt asks for this command's output alone and
+for a controller's logs to name the objects it reconciles, as the state gives
+them. Only the
 deletions before the first state change the model answered are listed; a
 later rendered deletion reaches the model through the command history alone,
 without its time. Mock and degraded answers use the same replayed Machines,
