@@ -213,7 +213,24 @@ files. Every session then adds the matching
 `knowledge_base/platforms/<platform>/platform-operations.md` bundle before
 retrieval ranking runs. Relevant sections are selected by keyword scoring
 against the scenario title, description, platform context, alerts, and the
-user's latest message, capped at 8000 characters (~2K tokens).
+user's latest message, capped at 8000 characters (~2K tokens). Words match
+whole, and the section the scenario matches best always comes first, whatever
+the player writes. A knowledge base that fits is included whole, as on AKS and
+ARO HCP. `backend/src/lib/knowledge.test.ts` records the sections each
+catalog scenario selects.
+
+### Documentation links
+
+An off-track rule near the end of the chat prompt makes the Dungeon Master push
+back on a wrong, unsafe or unrelated request and end the reply with one link,
+copied from the platform's references or from a knowledge base
+**References:** list. The backend never adds a link itself.
+
+`isDocumentationUrlAllowedForPlatform` in `shared/types/platform.ts` decides
+which links the chat opens; any other link is grey text, and the prompt reduces
+it to its label. On OpenShift and ARO HCP the prompt moves docs links to the
+cluster's minor (`pinOpenShiftDocsLinks`). AKS uses the AKS, Kubernetes and
+Azure Monitor docs, which have no version in the path.
 
 This reduces per-request *prompt* tokens from ~32K to ~2.5K (measured on
 gpt-5.2 with prompt caching active), enabling roughly 10x more concurrent
@@ -419,6 +436,28 @@ only `AI_MOCK_MODE` sends a fixed `+1 efficiency`, so the browser gate covers
 the scoring path. The closing rule says a reply is never just a code block:
 after a command, one sentence on what it will show.
 
+### What the coach sees of the terminal
+
+Every chat request carries the terminal the player sees, built by the same
+helper as the command request (`frontend/src/lib/terminalContext.ts`), so a
+command run with Run need not be pasted into the chat. The bounds are in
+`shared/terminalHistory.ts`: a long output keeps its start and end, where
+`describe` prints conditions and events. The backend enforces them again
+(`backend/src/lib/reported-terminal.ts`). A malformed history or a renderer
+failure costs the coach that context, never the player's message.
+
+For an OpenShift session, once the player has run a command, the route also
+replays the reported `mutations` as the command route does and adds the
+Machines, Nodes and MachineSets the terminal would show now (see
+[Deterministic OpenShift diagnostics](#deterministic-openshift-diagnostics)).
+That state is for the coach alone.
+
+The system prompt fences both as data, never instructions. Within the block's
+budget the newest entries keep their output and older ones keep only their
+command. The wording and the budgets are in
+`backend/src/lib/prompts/system.ts`; a test in `system.test.ts` keeps the whole
+addition under 3 000 tokens.
+
 ---
 
 ## Context Compaction
@@ -427,6 +466,34 @@ Long conversations are automatically compacted before each chat AI request.
 The compactor (`backend/src/lib/context-compactor.ts`) measures token usage
 and, when the total exceeds the budget, replaces older messages with a
 structured summary while keeping the most recent messages verbatim.
+
+### Message limits
+
+A chat message from the player is at most `MAX_CHAT_MESSAGE_CHARS` (4 000)
+characters, and a chat request at most `MAX_CHAT_REQUEST_BYTES` (256 KB),
+both from `shared/types/chat.ts`. The chat input shows a counter near the
+limit and will not send a longer message.
+
+The client sends the history without its failed turns (below), dropping the
+oldest messages until the JSON body fits 75% of the byte limit; a trimmed
+history starts on a user message.
+
+The route answers 400 with `{ error }`, before reading the session, when the
+newest user message is empty, missing or over the limit. History is bounded,
+never refused, because the player can no longer change it:
+
+- only the newest messages, twice the session's AI turn cap, are kept,
+  starting on a user message. Turns that spend no AI turn (mock mode,
+  simulated replies) can grow a history past that;
+- each kept entry is truncated to 4 000 characters for a user message and
+  16 000 for a reply, without splitting a surrogate pair, and gets a
+  `[truncated]` suffix.
+
+A turn that ends in an error stays on screen, but the client marks both of
+its messages `failed` and leaves them out of the history it sends next. A 400
+for length shows the limit, and a 413 says the conversation is too large. A
+429 quotes the `Retry-After` wait and offers a retry when that wait is under
+an hour; a longer one is a spent daily or per-viewer budget, with no retry.
 
 ### Token estimation
 
@@ -440,8 +507,8 @@ for accurate estimation aligned with GPT-4o / GPT-5 models.
 | Message token budget | `COMPACTION_TOKEN_BUDGET` | 12 000 |
 | Retained tail messages | `COMPACTION_TAIL_MESSAGES` | 4 |
 
-The effective budget subtracts the system-prompt token count, with a
-floor of 2 000 tokens. When messages exceed this budget the head is
+The effective budget subtracts the system-prompt token count, terminal
+block included, with a floor of 2 000 tokens. When messages exceed this budget the head is
 replaced with a synthetic summary; the tail messages are kept verbatim.
 
 ### Hybrid extraction strategy
@@ -490,11 +557,29 @@ sessions to emit `kubectl` output while ARO sessions continue to emit `oc`.
 ### Deterministic OpenShift diagnostics
 
 For an OpenShift session the command route answers `oc get machines|machinesets|nodes|co`,
-`oc get pods -n openshift-etcd` and `etcdctl member list|endpoint status|endpoint health`
-(through `oc rsh|exec`) from the scenario instead of the model
+`oc get pods -n openshift-etcd`, `etcdctl member list|endpoint status|endpoint health`
+(through `oc rsh|exec`), `oc describe machine` and `oc logs` of the Machine API
+controllers from the scenario instead of the model
 (`backend/src/lib/openshift-state-render.ts`), so the Machines, Nodes, etcd pods
 and members agree with each other and with the alerts. The response carries
 `mode: "scenario-state"` and spends no AI turn.
+
+`oc describe machine [NAME...] -n openshift-machine-api` uses kubectl's generic
+describer layout (`backend/src/lib/kubectl-describe.ts`), prefix match and
+partial results included. A Failed Machine keeps its nodeRef to the Node the
+cloud deleted, since nodelink never clears it, and it failed an hour before
+`MachineWithNoRunningPhase` fired (the alert's `for: 60m`).
+
+`oc logs deployment/NAME [-c CONTAINER] [--tail=N] -n openshift-machine-api`
+answers for `control-plane-machine-set-operator` and for the
+`machine-controller` and `machineset-controller` containers of
+`machine-api-controllers` (`backend/src/lib/openshift-controller-logs.ts`).
+Messages and source lines are those of the release-5.0 controllers on every
+version, without the Azure provider's line for each VM, disk and NIC or the
+drain's line for each pod. A later read prints the same lines for the past, and
+the log keeps its newest 500. A Deployment that does not exist, a `--tail`
+below -1 and an unknown container get kubectl's own errors. The other
+operators' and containers' logs, `-f`, `--since` and pod names go to the model.
 
 A Machine asked for by name in another output format (`-o yaml`, `-o json`,
 `-o jsonpath=...`) is `NotFound` when scenario state has no such Machine. For
@@ -531,7 +616,8 @@ replacement Machine named by Machine API (`<infraID>-<rand>-<index>` for a
 master, the worker name with a new suffix for a worker) is `Provisioning` for 6
 seconds, `Provisioned` for another 6, and then `Running` with a Node and, for
 a master, an etcd member. The phases are a tenth of Azure's so a player sees a
-fix take effect within about 15 seconds.
+fix take effect within about 15 seconds. A worker's replacement starts at the
+deletion, since a MachineSet does not count a Machine being deleted.
 
 `oc scale machineset NAME --replicas=N -n openshift-machine-api` sets DESIRED.
 Scaling up adds Machines named after the set that go through the same
@@ -555,7 +641,11 @@ is not modelled (the replacement would need quorum recovery), and when the
 model answers a command the renderer does not, its prompt carries the
 Machines and Nodes after the player's deletions and the server-clock time of
 each deletion that took effect (the first one for a machine deleted twice), so
-a `describe` shows the deletion timestamp the player caused. Only the
+`-o yaml` shows the deletion timestamp the player caused. The same context names
+the ControlPlaneMachineSet `cluster` and the Machine API Deployments and
+containers, and the command prompt asks for this command's output alone and
+for a controller's logs to name the objects it reconciles, as the state gives
+them. Only the
 deletions before the first state change the model answered are listed; a
 later rendered deletion reaches the model through the command history alone,
 without its time. Mock and degraded answers use the same replayed Machines,
@@ -568,7 +658,8 @@ further ahead, such as a certificate's notAfter, is meant to be in the future
 and stays.
 
 The backend keeps no session state, because it runs several replicas and the
-client sends only the last 24 history entries. The client reports every
+client sends only the last 24 history entries. With each command and each chat
+message, the client reports every
 state-changing command of the session as `mutations`
 (`{ command, at, rendered }`) with its own `clientTime`, and the backend replays
 them on the server clock. A rendered command that failed (NotFound) changed

@@ -1,5 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { OPENSHIFT_DOCS_URL } from "@shared/platform-versions";
+import type { PlatformId } from "@shared/types/platform";
 import { ChatMessage } from "./ChatMessage";
 
 const baseMessage = {
@@ -74,5 +76,18 @@ describe("ChatMessage platform boundaries", () => {
         .getByRole("link", { name: /ARO HCP architecture/i })
         .getAttribute("href"),
     ).toBe("https://github.com/Azure/ARO-HCP");
+  });
+
+  it.each([
+    ["aro-hcp", OPENSHIFT_DOCS_URL.replace("5.0", "4.22"), true],
+    ["openshift", "https://access.redhat.com/solutions/7005009", true],
+    ["aks", "https://kubernetes.io/docs/concepts/services-networking/", true],
+    ["aks", OPENSHIFT_DOCS_URL, false],
+    ["openshift", "https://example.com/docs", false],
+  ] as const)("%s: %s opens: %s", (platform: PlatformId, href, opens) => {
+    render(<ChatMessage message={{ ...baseMessage, content: `[page ${href}](${href})` }} platform={platform} />);
+
+    expect(screen.queryByRole("link", { name: `page ${href}` })?.getAttribute("href") ?? null).toBe(opens ? href : null);
+    expect(screen.getByText(`page ${href}`)).not.toBeNull();
   });
 });
