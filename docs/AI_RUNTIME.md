@@ -213,7 +213,24 @@ files. Every session then adds the matching
 `knowledge_base/platforms/<platform>/platform-operations.md` bundle before
 retrieval ranking runs. Relevant sections are selected by keyword scoring
 against the scenario title, description, platform context, alerts, and the
-user's latest message, capped at 8000 characters (~2K tokens).
+user's latest message, capped at 8000 characters (~2K tokens). Words match
+whole, and the section the scenario matches best always comes first, whatever
+the player writes. A knowledge base that fits is included whole, as on AKS and
+ARO HCP. `backend/src/lib/knowledge.test.ts` records the sections each
+catalog scenario selects.
+
+### Documentation links
+
+An off-track rule near the end of the chat prompt makes the Dungeon Master push
+back on a wrong, unsafe or unrelated request and end the reply with one link,
+copied from the platform's references or from a knowledge base
+**References:** list. The backend never adds a link itself.
+
+`isDocumentationUrlAllowedForPlatform` in `shared/types/platform.ts` decides
+which links the chat opens; any other link is grey text, and the prompt reduces
+it to its label. On OpenShift and ARO HCP the prompt moves docs links to the
+cluster's minor (`pinOpenShiftDocsLinks`). AKS uses the AKS, Kubernetes and
+Azure Monitor docs, which have no version in the path.
 
 This reduces per-request *prompt* tokens from ~32K to ~2.5K (measured on
 gpt-5.2 with prompt caching active), enabling roughly 10x more concurrent

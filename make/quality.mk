@@ -19,7 +19,8 @@ LIVE_E2E_VIEWER_PREFIX ?= live-e2e
 
 .PHONY: fmt lint lint-unused-exports lint-hooks security test test-shell test-integration test-infra \
         test-e2e-install test-e2e-live test-e2e-local test-postgres test-mssql test-smoke-mssql \
-        test-smoke-postgres test-dm-eval test-oci-observability test-oci-usage-exporter check
+        test-smoke-postgres test-dm-eval test-oci-observability test-oci-usage-exporter check \
+        check-kb-docs-links
 
 # terraform fmt -recursive from infra/ covers the nested infra/oci/ root too.
 fmt: ## Auto-fix formatting: eslint, markdownlint, terraform fmt (both roots)
@@ -131,6 +132,9 @@ test-shell: ## Run shell regression tests
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/select-deploy.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/terraform-gate.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash infra/scripts/tf-preflight.test.sh
+
+check-kb-docs-links: ## Check the KB OpenShift docs topics open on every window minor (needs docs.redhat.com; not in CI)
+	bash scripts/check-kb-docs-links.sh
 
 test-integration: test-shell ## Run backend integration tests (full API game flow, mock mode)
 	cd $(BACKEND_DIR) && npm run test:integration

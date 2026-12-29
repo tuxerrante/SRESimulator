@@ -25,6 +25,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   `oc delete machine`, no longer has to be pasted into the chat.
   A long output keeps its start and end, so the events of `oc describe` are
   not lost.
+- When a player asks for something wrong, unsafe or out of place, the Dungeon
+  Master pushes back and ends the reply with one official documentation link.
+  OpenShift docs links follow the cluster's version, and the chat opens links
+  to Red Hat solutions and OpenShift runbooks.
+- Knowledge base retrieval matches whole words and always keeps the section
+  that fits the scenario best. AKS and ARO HCP sessions get their whole platform
+  guide, and the AKS one links to the page for each kind of incident.
 
 ### Security (Unreleased)
 

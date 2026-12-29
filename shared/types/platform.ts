@@ -145,6 +145,19 @@ export const PLATFORM_DOCUMENTATION_REFERENCES: Record<
   ],
 };
 
+/**
+ * Links a reply may carry beyond the references: the pages the OpenShift
+ * knowledge base cites, and the OpenShift docs on any version, under both path
+ * names (the first redirects to the second).
+ */
+const OPENSHIFT_LINK_PREFIXES = [
+  "https://docs.redhat.com/en/documentation/red_hat_openshift/",
+  "https://docs.redhat.com/en/documentation/openshift_container_platform/",
+  "https://access.redhat.com/solutions/",
+  "https://access.redhat.com/articles/",
+  "https://github.com/openshift/runbooks/blob/master/alerts/",
+];
+
 /** Stored ids, current first; the legacy id last, for read-only views. */
 export const STORED_PLATFORM_IDS = [
   ...PLATFORM_IDS,
@@ -188,8 +201,11 @@ export function isDocumentationUrlAllowedForPlatform(
     return false;
   }
 
-  return PLATFORM_DOCUMENTATION_REFERENCES[platform].some((reference) => {
-    const allowed = new URL(reference.url);
+  return [
+    ...PLATFORM_DOCUMENTATION_REFERENCES[platform].map((reference) => reference.url),
+    ...(platform === "aks" ? [] : OPENSHIFT_LINK_PREFIXES),
+  ].some((url) => {
+    const allowed = new URL(url);
     const allowedPath = allowed.pathname.endsWith("/")
       ? allowed.pathname
       : `${allowed.pathname}/`;
