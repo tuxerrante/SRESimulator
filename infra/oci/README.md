@@ -998,6 +998,11 @@ whole bootstrap: apt, the firewall flush and the swap file run only on the box. 
 *is* a Linux VM, so k3s is installed directly on it rather than nested inside
 another one.
 
+k3s runs there in a network namespace of its own. Some runners already have a
+service on `127.0.0.2:443`, and Traefik, which binds `:443` on every address,
+crash-looped on them. In the namespace only the box's programs listen, so
+`hostNetwork`, the shared config and the install command stay the real ones.
+
 | Step | What only a running cluster can show |
 | --- | --- |
 | install `traefik-config.yaml` into `manifests/`, then `diff` it back | the file CI runs is the repository's, differing only in the ACME address |
