@@ -2125,9 +2125,11 @@ run_workflow_buildx_cache_order_check() {
   # bumps do not break this check; ensure-sha-pinned-actions enforces pinning.
   # Join a folded `uses: >-` value onto its key line so only a real `uses:`
   # entry matches, not text inside a run block.
-  awk '/^[[:space:]]+(- )?uses:[[:space:]]+>-[[:space:]]*$/ { getline v; sub(/^[[:space:]]+/, "", v); sub(/>-[[:space:]]*$/, v) } { print }' \
-    "$ROOT_DIR/.github/workflows/helm-integration.yml" |
-    grep -Eq '^[[:space:]]+(- )?uses:[[:space:]]+docker/setup-buildx-action@[0-9a-f]{40}([[:space:]]+#.*)?$' ||
+  # Not a pipe: grep -q leaves at the first match, and with pipefail an awk
+  # still writing then fails the check.
+  grep -Eq '^[[:space:]]+(- )?uses:[[:space:]]+docker/setup-buildx-action@[0-9a-f]{40}([[:space:]]+#.*)?$' \
+    <(awk '/^[[:space:]]+(- )?uses:[[:space:]]+>-[[:space:]]*$/ { getline v; sub(/^[[:space:]]+/, "", v); sub(/>-[[:space:]]*$/, v) } { print }' \
+      "$ROOT_DIR/.github/workflows/helm-integration.yml") ||
     fail "helm-integration.yml must set up buildx with a SHA-pinned action"
 
   # The trusted release publish must not consume any mutable cache that a

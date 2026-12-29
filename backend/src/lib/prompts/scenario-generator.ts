@@ -219,6 +219,7 @@ Platform guidance:
 - ${fragments.commandGuidance}
 - ${versionGuidance}
 - Keep the scenario self-contained and repo-owned. Do not reference external authoring systems or internal-only tooling.
+- The player sees title and incidentTicket.title during the whole game. Both MUST name the visible symptom, never the cause, the component to fix or the solution. Put the cause in the top-level description instead, not in incidentTicket.description.
 - The scenario MUST declare platform="${platform}" and difficulty="${difficulty}".${getMachineLossGuidance(platform, difficulty)}${getVariationGuidance(input.variation)}${getRecentTitlesGuidance(input.recentTitles)}
 
 IMPORTANT — timestamps: The current date/time is ${currentDate}. Generate realistic ISO 8601 timestamps — incident reportedTime should be within the past 1-7 days, while recentEvents and alert firingTimes should be more recent (minutes to hours ago) to feel like a live incident. Upgrade history timestamps can be older. Do NOT use placeholders or obviously fake dates.
@@ -227,13 +228,13 @@ IMPORTANT: Respond with ONLY valid JSON matching this exact structure (no markdo
 {
   "id": "scenario_xxx",
   "platform": "${platform}",
-  "title": "Short descriptive title",
+  "title": "3-6 word visible symptom, never the cause, the component to fix or the solution",
   "difficulty": "${difficulty}",
   "description": "Brief description of what's wrong (for AI context, not shown to user directly)",
   "incidentTicket": {
     "id": "IcM-XXXXXX",
     "severity": "Sev1|Sev2|Sev3|Sev4",
-    "title": "Customer-facing incident title",
+    "title": "Customer-facing symptom, never the cause, the component to fix or the solution",
     "description": "What the customer or monitoring reported",
     "customerImpact": "Description of impact",
     "reportedTime": "ISO 8601 timestamp within the past 1-7 days",

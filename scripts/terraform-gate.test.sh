@@ -1250,6 +1250,10 @@ assert_contains '--disable=servicelb' "$SHAPE_FILE"
 assert_contains '--secrets-encryption' "$SHAPE_FILE"
 assert_contains 'k3s secrets-encrypt status' "$SHAPE_FILE"
 
+# k3s needs a network of its own: some runners have a service on 443. It gets
+# it from a systemd drop-in, never from a change to the config or the command.
+assert_contains 'NetworkNamespacePath=/run/netns/${BOX}' "$SHAPE_FILE"
+
 # The four things only a running cluster can show.
 assert_contains 'hostNetwork' "$SHAPE_FILE"
 assert_contains 'X-Real-Ip' "$SHAPE_FILE"

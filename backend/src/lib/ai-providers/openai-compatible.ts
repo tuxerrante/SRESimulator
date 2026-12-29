@@ -478,7 +478,9 @@ async function* parseOpenAiCompatibleStream(
   const decoder = new TextDecoder();
   let buffer = "";
   const onAbort = () => {
-    void reader.cancel(toAbortError(signal?.reason));
+    // The same signal aborts the fetch, which errors the body first; cancel()
+    // then rejects, and an unhandled rejection would end the process.
+    reader.cancel(toAbortError(signal?.reason)).catch(() => undefined);
   };
   signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -545,6 +547,8 @@ async function* parseOpenAiCompatibleStream(
     throw new Error(`${providerLabel} stream ended before the completion marker`);
   } finally {
     signal?.removeEventListener("abort", onAbort);
+    // Closes the request when the consumer stops early.
+    reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }
