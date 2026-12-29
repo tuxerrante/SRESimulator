@@ -263,7 +263,7 @@ azure-e2e-up: azure-env-check ## Deploy frontend/backend to the selected cluster
 	ensure_db_secret_for_e2e_namespace "$$NS"; \
 	prepare_release_images "$$NS" "$$TAG"; \
 	helm_deploy_sre "$$NS" "$$TAG" "$$PROBE_TOKEN"; \
-	wait_for_rollout "$$NS"; \
+	wait_for_azure_rollout "$$NS"; \
 	PORT_FORWARD_PID=""; \
 	PORT_FORWARD_LOG=""; \
 	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ "$${AKS_EXPOSURE_MODE:-}" = "none" ]; then \
@@ -336,7 +336,7 @@ azure-e2e-refresh: azure-env-check ## Refresh the selected e2e namespace (NS=...
 	ensure_db_secret_for_e2e_namespace "$$TARGET_NS"; \
 	prepare_release_images "$$TARGET_NS" "$$TAG"; \
 	helm_deploy_sre "$$TARGET_NS" "$$TAG" "$$PROBE_TOKEN"; \
-	wait_for_rollout "$$TARGET_NS"; \
+	wait_for_azure_rollout "$$TARGET_NS"; \
 	PORT_FORWARD_PID=""; \
 	PORT_FORWARD_LOG=""; \
 	if [ "$(CLUSTER_FLAVOR)" = "aks" ] && [ "$$AKS_EXPOSURE_MODE" = "none" ]; then \
@@ -413,7 +413,7 @@ azure-prod-deploy: azure-env-check ## Deploy to the production namespace; TAG=vX
 	create_or_update_aoai_secret "$$NS"; \
 	prepare_release_images "$$NS" "$$TAG"; \
 	helm_deploy_sre "$$NS" "$$TAG" "$$PROBE_TOKEN"; \
-	wait_for_rollout "$$NS"; \
+	wait_for_azure_rollout "$$NS"; \
 	probe_readiness "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
 	$(MAKE) azure-prod-check NS="$$NS"; \
 	mkdir -p "$$(dirname "$(PROD_METADATA_FILE)")"; \

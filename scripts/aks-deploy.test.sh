@@ -979,7 +979,7 @@ run_callback_only_auth_config_is_ignored_check() {
   local resolved_secret
 
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   copy_secret_across_namespaces() {
     fail "callback-only config should not copy an auth secret"
@@ -1010,7 +1010,7 @@ run_callback_only_config_does_not_rebind_default_credentials_check() {
   local resolved_secret
 
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   copy_secret_across_namespaces() {
     printf '%s|%s|%s\n' "$1" "$2" "$3" >"$TMP_DIR/callback-only-default-copy.txt"
@@ -1042,7 +1042,7 @@ run_complete_runtime_auth_values_skip_default_secret_copy_check() {
   local resolved_secret
 
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   copy_secret_across_namespaces() {
     fail "runtime auth values should not copy the default source secret"
@@ -1078,7 +1078,7 @@ run_read_secret_literal_key_decode_modes_check() {
   local callback decode_mode decoded_value
 
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   decoded_value="https://e2e.example.test/api/auth/github/callback"
   KUBE_CLI="fake_kubectl"
@@ -1121,7 +1121,7 @@ run_read_secret_literal_key_decode_modes_check() {
 
 run_read_secret_literal_key_missing_value_check() {
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   KUBE_CLI="fake_kubectl"
   fake_kubectl() {
@@ -1233,7 +1233,7 @@ run_cert_manager_gateway_api_enable_check() {
 
 run_gateway_ready_missing_gateway_check() {
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   WAIT_FOR_GATEWAY_READY_MAX_POLLS=2
   : >"$TMP_DIR/gateway-missing.calls"
@@ -1256,7 +1256,7 @@ run_gateway_ready_missing_gateway_check() {
 
 run_gateway_ready_stale_status_check() {
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   WAIT_FOR_GATEWAY_READY_MAX_POLLS=2
   KUBE_CLI="fake_kubectl"
@@ -1293,7 +1293,7 @@ run_gateway_ready_stale_status_check() {
 
 run_gateway_ready_listener_conditions_check() {
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   WAIT_FOR_GATEWAY_READY_MAX_POLLS=2
   KUBE_CLI="fake_kubectl"
@@ -1490,7 +1490,7 @@ run_tempfile_collision_check() {
 
 run_wait_for_rollout_gateway_tls_check() {
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   KUBE_CLI="fake_kubectl"
   E2E_RELEASE="sre-simulator"
@@ -1509,8 +1509,9 @@ run_wait_for_rollout_gateway_tls_check() {
     printf 'certificate %s %s\n' "$1" "$2" >>"$TMP_DIR/wait-for-rollout.calls"
   }
 
-  wait_for_rollout "sre-simulator"
+  wait_for_azure_rollout "sre-simulator"
 
+  assert_contains "rollout status deployment/sre-simulator-backend" "$TMP_DIR/wait-for-rollout.calls"
   assert_contains "gateway sre-simulator sre-simulator" "$TMP_DIR/wait-for-rollout.calls"
   assert_contains "certificate sre-simulator sre-simulator-gateway-tls" "$TMP_DIR/wait-for-rollout.calls"
 }

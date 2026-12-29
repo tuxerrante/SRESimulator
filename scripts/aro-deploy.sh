@@ -4,7 +4,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KUBE_CLI=oc
 # shellcheck disable=SC1091
-source "${SCRIPT_DIR}/kube-deploy-common.sh"
+source "${SCRIPT_DIR}/azure-common.sh"
 
 aro_login() {
   require_cli az
