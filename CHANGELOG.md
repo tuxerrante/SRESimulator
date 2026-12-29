@@ -43,6 +43,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - A game can be finished. The coach answers for people outside the chat when the
   player asks them, and closes the incident once the cause is named and the fix
   has run. The Terminal keeps showing the changes the player made.
+- Scenario titles no longer give away the cause. The three easy catalog
+  scenarios are now named after what the player sees, and generated scenarios
+  must title the visible symptom, never the cause, the component to fix or the
+  solution.
 
 ### Security (Unreleased)
 

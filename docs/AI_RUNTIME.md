@@ -279,6 +279,11 @@ Two inputs make each generated scenario differ from the last:
   otherwise. The titles go into the prompt JSON-quoted, as data under a "do not
   repeat these recent incidents" line. A catalog-served scenario ignores them.
 
+The header shows the title for the whole game, so the prompt requires `title`
+and `incidentTicket.title` to name the visible symptom, never the cause, the
+component to fix or the solution. Easy catalog titles are tested not to repeat
+a word of their file name, which states the cause.
+
 The scenario request carries `temperature: 0.9`; chat and command requests
 carry none, so the OpenAI-compatible transport sends `temperature: 0` for them
 and Vertex uses its default. Reasoning models on Azure still go without a
@@ -1297,7 +1302,7 @@ prevention, rate-limit enforcement, and token-metrics recording.
 
 `make test-dm-eval` (`scripts/dm-eval.mjs`) is an opt-in check of the Dungeon
 Master's pacing and scoring against a live model. It builds the real chat
-system prompt for the OpenShift "Master Node Deleted" catalog scenario
+system prompt for the OpenShift "Control Plane Redundancy Lost" catalog scenario
 (`openshift-easy-master-node-deleted`) and
 replays a scripted six-turn player transcript of partial answers through the
 backend's OpenRouter runtime the way the chat route runs it in the mode

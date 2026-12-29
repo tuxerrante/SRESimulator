@@ -294,8 +294,8 @@ describe("queryKnowledgeSections on the repository knowledge base", () => {
   const SELECTED: Record<string, string[]> = {
     "openshift-easy-master-node-deleted": [
       "Master-0 Machine in Failed State",
-      "Master Node Deleted",
       "HighOverallControlPlaneMemory (Recurring)",
+      "Master Node Deleted",
     ],
     "openshift-medium-mco-permissions-drift": [
       'MCO Degraded -- Configuration Drift ("Unexpected on-disk state")',

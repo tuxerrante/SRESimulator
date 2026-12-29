@@ -137,6 +137,24 @@ describe("buildScenarioGenerationPrompt", () => {
     expect(prompt).not.toContain("The failed machine is");
   });
 
+  it.each(PLATFORM_IDS)("tells %s scenarios to title the symptom, not the cause", (platform) => {
+    const prompt = buildScenarioGenerationPrompt({
+      platform,
+      difficulty: "easy",
+      currentDate: "2026-12-13T10:00:00.000Z",
+      scenarioContext: "references",
+    });
+
+    expect(prompt).toContain(
+      "Both MUST name the visible symptom, never the cause, the component to fix or the solution.",
+    );
+    expect(prompt).toContain(
+      "Put the cause in the top-level description instead, not in incidentTicket.description.",
+    );
+    expect(prompt).toContain('"title": "3-6 word visible symptom, never the cause');
+    expect(prompt).toContain('"title": "Customer-facing symptom, never the cause');
+  });
+
   it("quotes recent titles as data", () => {
     const prompt = buildScenarioGenerationPrompt({
       platform: "aks",

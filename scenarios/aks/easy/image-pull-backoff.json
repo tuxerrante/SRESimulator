@@ -1,7 +1,7 @@
 {
   "id": "aks-easy-image-pull-backoff",
   "platform": "aks",
-  "title": "ImagePullBackOff in AKS",
+  "title": "New Release Never Becomes Ready",
   "difficulty": "easy",
   "validVersions": {
     "min": "1.35",
