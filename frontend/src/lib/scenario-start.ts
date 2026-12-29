@@ -1,4 +1,4 @@
-import type { Scenario } from "@shared/types/game";
+import type { PlayerScenario } from "@shared/types/game";
 import {
   ACTOR_REF_HEADER,
   GAME_SESSION_REF_HEADER,
@@ -14,7 +14,7 @@ import { buildTelemetryHeaders } from "@/lib/telemetry/request-context";
 import { captureFrontendError } from "@/lib/telemetry/capture";
 
 export interface StartedScenario {
-  scenario: Scenario;
+  scenario: PlayerScenario;
   sessionToken: string;
 }
 

@@ -3,7 +3,7 @@ import {
   isVersionInRange,
   type VersionRange,
 } from "../../../shared/platform-versions";
-import type { Scenario } from "../../../shared/types/game";
+import type { PlayerScenario, Scenario } from "../../../shared/types/game";
 import type {
   PlatformContext,
   PlatformId,
@@ -208,6 +208,11 @@ export function getVersionRangeViolation(
 }
 
 export function isScenario(value: unknown): value is Scenario {
+  return isPlayerScenario(value) && "description" in value && typeof value.description === "string";
+}
+
+/** Also true for the full shape, which tabs opened before a deploy still send. */
+export function isPlayerScenario(value: unknown): value is PlayerScenario {
   if (!isRecord(value)) {
     return false;
   }
@@ -223,7 +228,6 @@ export function isScenario(value: unknown): value is Scenario {
     typeof value.platform !== "string" ||
     !VALID_PLATFORMS.has(value.platform as Scenario["platform"]) ||
     typeof value.title !== "string" ||
-    typeof value.description !== "string" ||
     typeof value.difficulty !== "string" ||
     !VALID_DIFFICULTIES.has(value.difficulty as Scenario["difficulty"])
   ) {
