@@ -2,10 +2,10 @@ import type { Scenario } from "../../../../shared/types/game";
 
 const MAX_IDENTIFIERS = 28;
 
+/** Only text the player sees: resolved names are shown to them, so no `description`. */
 function scenarioTextBlob(scenario: Scenario): string {
   return [
     scenario.title,
-    scenario.description,
     scenario.incidentTicket.title,
     scenario.incidentTicket.description,
     scenario.incidentTicket.customerImpact,

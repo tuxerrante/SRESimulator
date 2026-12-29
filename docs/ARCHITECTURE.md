@@ -431,6 +431,11 @@ platform windows in `shared/platform-versions.ts`: catalog scenarios declare a
 `validVersions` range inside their window and a generated scenario outside the
 window falls back to the catalog (see [platform-versions.md](platform-versions.md)).
 
+The full scenario stays in the session. The browser gets `PlayerScenario`
+(`backend/src/lib/player-scenario.ts`), which has no `description` (root cause
+and fix) and a hashed id. `/api/chat` and `/api/command` check the scenario the
+client sends back, then use the stored one.
+
 ### `POST /api/chat`
 
 Streaming chat endpoint. Builds a system prompt with Dungeon Master persona, methodology enforcement, active scenario, knowledge base, and the player's terminal: its last commands with their output and, for a modelled OpenShift session, the replayed cluster state (see [AI_RUNTIME.md — What the coach sees of the terminal](AI_RUNTIME.md#what-the-coach-sees-of-the-terminal)). Chat history is automatically compacted when token estimates exceed the budget. Returns SSE stream from the configured provider (or a mock stream in mock mode).
