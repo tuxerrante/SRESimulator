@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed (unreleased)
+
+- A game can be finished. The coach answers for people outside the chat when the
+  player asks them, and closes the incident once the cause is named and the fix
+  has run. The Terminal keeps showing the changes the player made.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added (0.10.0)

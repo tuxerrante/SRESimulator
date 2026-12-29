@@ -1,3 +1,4 @@
+import { commandMutatesState } from "../../../../shared/clusterStateMutation";
 import { utcNow } from "../sim-clock";
 import type { Scenario } from "../../../../shared/types/game";
 import type { CompatibleCommandType } from "../../../../shared/types/platform";
@@ -9,6 +10,7 @@ export interface CommandHistoryEntry {
   command: string;
   output: string;
   type: CompatibleCommandType;
+  exitCode?: number;
 }
 
 const MAX_HISTORY_ENTRIES = 24;
@@ -50,6 +52,27 @@ function formatCommandHistory(history: CommandHistoryEntry[] | undefined): strin
 
   return `\n\nPreviously Executed Commands (oldest to newest):
 ${lines.join("\n\n")}`;
+}
+
+/** A dry run, or an output that starts like an error: the route reports exit code 0 for those too. */
+const NOT_APPLIED = /--dry-run(?!=none)|^(?:error\b|the \S+ .* is invalid)/im;
+
+/**
+ * The player's successful changes, repeated at the end of the prompt: listed
+ * only in the history, models kept printing the broken state after the fix.
+ */
+function formatAppliedChanges(history: CommandHistoryEntry[] | undefined): string {
+  if (!Array.isArray(history)) return "";
+  const applied = history.filter(
+    (entry) =>
+      typeof entry?.command === "string" && commandMutatesState(entry.command) &&
+      !entry.exitCode && !NOT_APPLIED.test(`${entry.command}\n${entry.output}`),
+  );
+  if (applied.length === 0) return "";
+  return `
+The player already made these changes and they worked:
+${applied.map((entry) => `$ ${entry.command}`).join("\n")}
+Print the state after them: every changed field has its new value, a deleted object is gone or replaced by its controller, and once the change is the fix the Description names, the symptoms are gone and new objects are healthy.`;
 }
 
 export function buildSimNow(reportedTime: string | undefined): string {
@@ -101,7 +124,9 @@ Rules:
 - PLATFORM GUIDANCE: ${platformGuidance}
 
 Scenario Context:
-${scenarioContext}${historyBlock}`;
+${scenarioContext}${historyBlock}
+
+Consistency comes first. A name, value, address, ID, count or timestamp already printed above stays the same in this output, unless a change below replaced it.${formatAppliedChanges(commandHistory)}`;
 }
 
 export function buildScenarioContext(scenario: Scenario | null): string {

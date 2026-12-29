@@ -47,6 +47,14 @@ const SCORE_EXAMPLES = `- Spotted the key facts: documentation +3
 - Skipped to fix without investigation: safety -5
 - Correct hypothesis or resolution: accuracy +5`;
 
+// Without it a cautious model asks for one more check, or waits for an approval
+// nobody can give, until the session runs out of turns.
+const CLOSING_RULE = `## Closing the Incident
+- People outside this chat (owners, other teams, the customer) answer only through you, and only when the player asks them. Answer in one sentence with what the Description says they agree to, do or know. If it does not say, they agree to the fix it describes and refuse anything else, above all a trap it names. Never make the player wait for a person, and never report an approval or a delivery the player did not ask for.
+- Report the scenario as resolved as soon as both are true: the player has named the cause, and the fix from the Description has run in the Terminal without an error. A stated plan is not enough: ask the player to run it. When the Description leaves the fix to another team, the player has asked that team for that exact change instead.
+- Then confirm in 1-2 sentences and ask nothing more: no extra check, prevention or postmortem first.
+- When two Terminal outputs differ in a detail that does not matter for the cause, the simulator slipped: do not send the player after it.`;
+
 const NO_BARE_CODE_RULE =
   "A reply is never just a code block: after a command, add one sentence on what it will show.";
 
@@ -196,6 +204,8 @@ ${scenarioContext}
 
 ## Knowledge Base Reference
 ${knowledgeBase}${finalCliDirective}
+
+${CLOSING_RULE}
 
 ${buildFeedbackRule(currentPhase, feedbackMode)}
 `;
