@@ -21,6 +21,18 @@ export interface Scenario {
   validVersions?: VersionRange;
 }
 
+/** What the browser gets: no `description` (root cause and fix), hashed `id`. */
+export type PlayerScenario = Pick<
+  Scenario,
+  | "id"
+  | "platform"
+  | "title"
+  | "difficulty"
+  | "incidentTicket"
+  | "clusterContext"
+  | "platformContext"
+>;
+
 export interface IncidentTicket {
   id: string;
   severity: "Sev1" | "Sev2" | "Sev3" | "Sev4";

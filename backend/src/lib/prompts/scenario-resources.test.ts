@@ -59,6 +59,14 @@ describe("extractResourceIdentifiers", () => {
     expect(ids).toContain("aro-prod-payments-eus2-01");
   });
 
+  it("ignores names that only the hidden description mentions", () => {
+    const scenario = makeScenario({ description: "Fix: replace node worker-hidden-1" });
+    expect(extractResourceIdentifiers(scenario)).not.toContain("worker-hidden-1");
+    expect(resolveAngleBracketPlaceholders("oc describe node <worker>", scenario)).toBe(
+      "oc describe node worker-eastus2-2",
+    );
+  });
+
   it("keeps full machine names and drops their suffix-only matches", () => {
     const base = makeScenario();
     const ids = extractResourceIdentifiers(

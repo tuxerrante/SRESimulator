@@ -7,18 +7,24 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Changed (unreleased)
+### Changed (Unreleased)
 
 - When a medium or hard game cannot be generated and the catalog has no scenario
   for it, the player is asked to try again or to play an easy one.
 - `SCENARIO_SOURCE=catalog` now needs a full catalog in `SCENARIO_CATALOG_DIR`.
   Without it the backend refuses to start and says why.
 
-### Removed (unreleased)
+### Removed (Unreleased)
 
 - The medium and hard scenario files. This repository ships only easy
   scenarios; `docs/CONTENT_BOUNDARY.md` says what is public and how to use an
   external catalog.
+
+### Security (Unreleased)
+
+- `POST /api/scenario` no longer sends the root cause and fix to the browser.
+  Placeholders such as `<worker>` no longer resolve to names that only the
+  solution mentions. Games already open keep working.
 
 ## [0.10.0] - 2026-12-22
 

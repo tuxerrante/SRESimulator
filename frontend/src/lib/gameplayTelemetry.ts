@@ -1,5 +1,5 @@
 import type { InvestigationPhase } from "@shared/types/chat";
-import type { GameStatus, Scenario } from "@shared/types/game";
+import type { GameStatus, PlayerScenario } from "@shared/types/game";
 import {
   boundTelemetryCommands,
   validateTelemetryCommands,
@@ -18,7 +18,7 @@ export interface GameplayTelemetryStateSnapshot {
   status: GameStatus;
   nickname: string | null;
   sessionToken: string | null;
-  scenario: Scenario | null;
+  scenario: PlayerScenario | null;
   startTime: number | null;
   currentPhase: InvestigationPhase;
   phaseHistory: InvestigationPhase[];
