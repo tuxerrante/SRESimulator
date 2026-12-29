@@ -398,6 +398,34 @@ The compactor (`backend/src/lib/context-compactor.ts`) measures token usage
 and, when the total exceeds the budget, replaces older messages with a
 structured summary while keeping the most recent messages verbatim.
 
+### Message limits
+
+A chat message from the player is at most `MAX_CHAT_MESSAGE_CHARS` (4 000)
+characters, and a chat request at most `MAX_CHAT_REQUEST_BYTES` (256 KB),
+both from `shared/types/chat.ts`. The chat input shows a counter near the
+limit and will not send a longer message.
+
+The client sends the history without its failed turns (below), dropping the
+oldest messages until the JSON body fits 75% of the byte limit; a trimmed
+history starts on a user message.
+
+The route answers 400 with `{ error }`, before reading the session, when the
+newest user message is empty, missing or over the limit. History is bounded,
+never refused, because the player can no longer change it:
+
+- only the newest messages, twice the session's AI turn cap, are kept,
+  starting on a user message. Turns that spend no AI turn (mock mode,
+  simulated replies) can grow a history past that;
+- each kept entry is truncated to 4 000 characters for a user message and
+  16 000 for a reply, without splitting a surrogate pair, and gets a
+  `[truncated]` suffix.
+
+A turn that ends in an error stays on screen, but the client marks both of
+its messages `failed` and leaves them out of the history it sends next. A 400
+for length shows the limit, and a 413 says the conversation is too large. A
+429 quotes the `Retry-After` wait and offers a retry when that wait is under
+an hour; a longer one is a spent daily or per-viewer budget, with no retry.
+
 ### Token estimation
 
 Token counts use the **o200k_base BPE tokenizer** (`gpt-tokenizer`)

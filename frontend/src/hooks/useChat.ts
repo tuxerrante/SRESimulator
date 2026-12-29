@@ -10,7 +10,7 @@ import {
   GAME_SESSION_REF_HEADER,
   REQUEST_ID_HEADER,
 } from "@shared/telemetry/constants";
-import type { ChatMessage } from "@shared/types/chat";
+import { MAX_CHAT_REQUEST_BYTES, type ChatMessage } from "@shared/types/chat";
 import { sanitizeTurnFeedback, type TurnFeedback } from "@shared/types/turn-feedback";
 import { resolutionEfficiencyBonus } from "@/lib/resolutionBonus";
 
@@ -18,6 +18,43 @@ const TIMEOUT_ERROR_MESSAGE =
   "The request timed out before the Dungeon Master could reply. Please try again.";
 const INCOMPLETE_STREAM_MESSAGE =
   "The Dungeon Master's reply was cut off before it finished. Please try again.";
+const RATE_LIMITED_MESSAGE = "Too many requests right now. Please try again in a moment.";
+const CONVERSATION_TOO_LARGE_MESSAGE =
+  "This conversation has grown too large to send. Please start a new incident.";
+// A quarter under the chat route's body limit, so a turn near it still fits.
+const CHAT_REQUEST_BYTE_BUDGET = Math.floor(MAX_CHAT_REQUEST_BYTES * 0.75);
+// A wait this long is a spent daily or per-viewer budget: no retry is offered.
+const MAX_RETRYABLE_WAIT_SECONDS = 3600;
+
+type ChatHistoryEntry = {
+  role: "user" | "assistant";
+  content: string;
+  feedback?: TurnFeedback;
+};
+
+function jsonByteLength(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length;
+}
+
+/**
+ * Drops the oldest history until the request fits the byte budget, so a long
+ * game cannot outgrow the body limit. The newest message is always kept, and
+ * a trimmed history starts on a user message.
+ */
+function fitToByteBudget(messages: ChatHistoryEntry[], baseBytes: number): ChatHistoryEntry[] {
+  // One byte per entry for the comma between array elements.
+  const sizes = messages.map((message) => jsonByteLength(message) + 1);
+  let total = baseBytes + sizes.reduce((sum, size) => sum + size, 0);
+  let start = 0;
+  while (start < messages.length - 1 && total > CHAT_REQUEST_BYTE_BUDGET) {
+    total -= sizes[start];
+    start += 1;
+  }
+  while (start > 0 && start < messages.length - 1 && messages[start].role !== "user") {
+    start += 1;
+  }
+  return messages.slice(start);
+}
 
 class ChatRequestError extends Error {
   readonly retryable: boolean;
@@ -31,6 +68,26 @@ class ChatRequestError extends Error {
 
 function isGatewayTimeout(status: number | null, message: string): boolean {
   return status === 504 || /\b504\b|gateway timeout/i.test(message);
+}
+
+/**
+ * A 429 shows the server's own text. A wait under an hour is quoted and
+ * offered as a retry; a longer one is a spent daily or per-viewer budget,
+ * whose text already says "tomorrow", so no retry is offered.
+ */
+function rateLimitedError(serverMessage: string | null, retryAfter: string | null): ChatRequestError {
+  const base = serverMessage?.trim() || RATE_LIMITED_MESSAGE;
+  const raw = retryAfter?.trim() ?? "";
+  const seconds = /^\d+$/.test(raw)
+    ? Number(raw)
+    : Math.ceil((Date.parse(raw) - Date.now()) / 1000);
+  if (!Number.isFinite(seconds) || seconds <= 0) return new ChatRequestError(base, true);
+  if (seconds >= MAX_RETRYABLE_WAIT_SECONDS) return new ChatRequestError(base);
+  const minutes = Math.ceil(seconds / 60);
+  const wait = seconds < 60
+    ? `${seconds} second${seconds === 1 ? "" : "s"}`
+    : `about ${minutes} minute${minutes === 1 ? "" : "s"}`;
+  return new ChatRequestError(`${base} You can retry in ${wait}.`, true);
 }
 
 function formatGenericChatError(message: string): string {
@@ -80,6 +137,7 @@ export function useChat() {
     addMessage,
     updateLastAssistantMessage,
     setLastAssistantFeedback,
+    setLastTurnFailed,
     setStreaming,
     setPhase,
     addScoringEvent,
@@ -101,22 +159,27 @@ export function useChat() {
         messages[messages.length - 2]?.role === "user" &&
         messages[messages.length - 2]?.content === trimmedContent;
 
-      let chatMessages: Array<{
-        role: "user" | "assistant";
-        content: string;
-        feedback?: TurnFeedback;
-      }>;
+      let chatMessages: ChatHistoryEntry[];
       // An earlier reply goes back with the turn_feedback call it made, so
       // the model's history shows it calling the tool on every reply.
-      const toHistory = (message: ChatMessage) => ({
+      const toHistory = (message: ChatMessage): ChatHistoryEntry => ({
         role: message.role,
         content: message.content,
         ...(message.feedback ? { feedback: message.feedback } : {}),
       });
+      // A turn that ended in an error is left out: the model never answered
+      // it, and resending it (an oversized paste, say) would fail every turn
+      // after it the same way.
+      const history = (list: ChatMessage[]) =>
+        list.filter((message) => !message.failed).map(toHistory);
 
       if (shouldReuseFailedTurn) {
         updateLastAssistantMessage("");
-        chatMessages = messages.slice(0, -1).map(toHistory);
+        setLastTurnFailed(false);
+        chatMessages = [
+          ...history(messages.slice(0, -2)),
+          { role: "user", content: trimmedContent },
+        ];
       } else {
         const userMessage: ChatMessage = {
           id: crypto.randomUUID(),
@@ -135,7 +198,7 @@ export function useChat() {
         addMessage(assistantMessage);
 
         chatMessages = [
-          ...messages.map(toHistory),
+          ...history(messages),
           { role: userMessage.role, content: userMessage.content },
         ];
       }
@@ -145,6 +208,7 @@ export function useChat() {
 
       try {
         telemetryHeaders = await buildTelemetryHeaders(activeSessionToken);
+        const requestBase = { sessionToken: activeSessionToken, scenario, currentPhase };
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: {
@@ -152,24 +216,30 @@ export function useChat() {
             ...telemetryHeaders,
           },
           body: JSON.stringify({
-            sessionToken: activeSessionToken,
-            messages: chatMessages,
-            scenario,
-            currentPhase,
+            ...requestBase,
+            messages: fitToByteBudget(chatMessages, jsonByteLength({ ...requestBase, messages: [] })),
           }),
         });
 
         if (!response.ok) {
           const raw = await response.text();
           let errorMessage = `Chat request failed (${response.status})`;
+          let serverError: string | null = null;
           try {
             const err = JSON.parse(raw);
+            serverError = typeof err.error === "string" ? err.error : null;
             errorMessage = err.error || errorMessage;
           } catch {
             errorMessage = `Server error (${response.status})`;
           }
           if (isGatewayTimeout(response.status, errorMessage)) {
             throw new ChatRequestError(TIMEOUT_ERROR_MESSAGE, true);
+          }
+          if (response.status === 413) {
+            throw new ChatRequestError(CONVERSATION_TOO_LARGE_MESSAGE);
+          }
+          if (response.status === 429) {
+            throw rateLimitedError(serverError, response.headers.get("Retry-After"));
           }
           throw new ChatRequestError(errorMessage);
         }
@@ -276,6 +346,7 @@ export function useChat() {
         });
         const chatError = toUserFacingChatError(error);
         updateLastAssistantMessage(chatError.message);
+        setLastTurnFailed(true);
         if (chatError.retryable) {
           setRetryMessage(trimmedContent);
         }
@@ -292,6 +363,7 @@ export function useChat() {
       addMessage,
       updateLastAssistantMessage,
       setLastAssistantFeedback,
+      setLastTurnFailed,
       setStreaming,
       setPhase,
       addScoringEvent,
