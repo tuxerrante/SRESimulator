@@ -89,7 +89,7 @@ function GameView() {
         onTourRestart={handleTourRestart}
         chatPanel={
           <div className="flex flex-col h-full bg-zinc-900 border-r border-zinc-700">
-            <IncidentTicket ticket={scenario.incidentTicket} />
+            <IncidentTicket ticket={scenario.incidentTicket} forceOpen={showTour} />
             <div className="flex-1 min-h-0">
               <ChatPanel onRunCommand={handleRunCommand} />
             </div>

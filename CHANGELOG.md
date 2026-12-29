@@ -17,6 +17,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - A weekly bot opens a pull request that moves OpenShift and ARO HCP scenarios
   to the newest patches of the same minor, and reports support windows that a
   person has to update.
+- The incident ticket collapses to its header, like the suggested commands, to
+  leave more room for the chat.
 
 ### Fixed (0.11.0)
 
