@@ -153,7 +153,9 @@ export function OnboardingTour({ onComplete }: OnboardingTourProps) {
 
   return (
     <div className="fixed inset-0 z-50">
-      {/* Backdrop with spotlight cutout via CSS clip-path */}
+      {/* Backdrop with spotlight cutout via CSS clip-path. A click here does not
+          close the tour: the card moves at each step, so the second of two quick
+          clicks on Next lands here. */}
       <div
         className="absolute inset-0 bg-black/70 transition-all duration-300"
         style={{
@@ -168,7 +170,6 @@ export function OnboardingTour({ onComplete }: OnboardingTourProps) {
               )`
             : undefined,
         }}
-        onClick={() => finish()}
       />
 
       {/* Spotlight border ring */}

@@ -150,6 +150,26 @@ describe("scenario catalog", () => {
     });
   });
 
+  it("repeats a recent scenario only when nothing else is left, the oldest first", async () => {
+    await mkdir(join(tmpDir, "aks", "easy"), { recursive: true });
+    for (const title of ["One", "Two", "Three"]) {
+      await writeFile(
+        join(tmpDir, "aks", "easy", `${title}.json`),
+        JSON.stringify({ ...validScenario("aks"), id: `scenario_${title}`, title }),
+      );
+    }
+    const { getCatalogScenario } = await import("./scenario-catalog");
+    const pick = async (...recentTitles: string[]) =>
+      (await getCatalogScenario({ platform: "aks", difficulty: "easy", recentTitles })).title;
+
+    for (const random of [0, 0.999]) {
+      vi.spyOn(Math, "random").mockReturnValue(random);
+      expect(await pick("Two", "Three")).toBe("One");
+      expect(await pick("Two", "One", "Three")).toBe("Three");
+    }
+    vi.mocked(Math.random).mockRestore();
+  });
+
   it("fails startup validation when any supported platform/difficulty pair has zero scenarios", async () => {
     await mkdir(join(tmpDir, "openshift", "easy"), { recursive: true });
     await writeFile(

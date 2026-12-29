@@ -26,6 +26,7 @@ export function ChatPanel({ onRunCommand }: ChatPanelProps) {
   // Subscribe to the raw messages array to detect content updates during streaming
   const storeMessages = useGameStore((s) => s.messages);
   const platform = useGameStore((s) => s.scenario?.platform);
+  const readyMade = useGameStore((s) => s.readyMade);
   const lastContent = storeMessages[storeMessages.length - 1]?.content;
 
   useEffect(() => {
@@ -48,8 +49,13 @@ export function ChatPanel({ onRunCommand }: ChatPanelProps) {
         className="flex-1 overflow-y-auto min-h-0"
       >
         {messages.length === 0 && (
-          <div className="flex items-center justify-center h-full text-zinc-600 text-sm px-8 text-center">
-            Start your investigation by describing what you observe in the incident ticket.
+          <div className="flex flex-col items-center justify-center gap-3 h-full text-zinc-600 text-sm px-8 text-center">
+            {readyMade && (
+              <p className="text-amber-400/90">
+                A new incident could not be generated, so this is a ready-made one. You may have played it before.
+              </p>
+            )}
+            <p>Start your investigation by describing what you observe in the incident ticket.</p>
           </div>
         )}
         {messages.map((message) => (

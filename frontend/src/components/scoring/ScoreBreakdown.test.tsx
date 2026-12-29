@@ -90,7 +90,7 @@ describe("ScoreBreakdown", () => {
 
   it("starts the next scenario with the finished game's platform and difficulty", async () => {
     const nextScenario = { ...finishedScenario, id: "next", title: "Next one" } as Scenario;
-    requestScenario.mockResolvedValue({ scenario: nextScenario, sessionToken: "next-token" });
+    requestScenario.mockResolvedValue({ scenario: nextScenario, sessionToken: "next-token", mode: "degraded" });
     useGameStore.setState({ scenario: finishedScenario, status: "completed" });
 
     render(<ScoreBreakdown />);
@@ -103,6 +103,7 @@ describe("ScoreBreakdown", () => {
     );
     expect(useGameStore.getState().scenario?.id).toBe("next");
     expect(useGameStore.getState().sessionToken).toBe("next-token");
+    expect(useGameStore.getState().readyMade).toBe(true);
   });
 
   it("shows the error in the modal when the next scenario cannot start", async () => {

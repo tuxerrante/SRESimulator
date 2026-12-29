@@ -190,7 +190,7 @@ export default function HomePage() {
     setError(null);
 
     try {
-      const { scenario, sessionToken } = await requestScenario(
+      const { scenario, sessionToken, mode } = await requestScenario(
         {
           platform: selectedPlatform,
           difficulty,
@@ -200,7 +200,7 @@ export default function HomePage() {
         },
         useGameStore.getState().sessionToken,
       );
-      startGame(scenario, sessionToken);
+      startGame(scenario, sessionToken, mode === "degraded");
       router.push("/game");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");

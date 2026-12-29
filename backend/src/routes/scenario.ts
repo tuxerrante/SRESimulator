@@ -501,6 +501,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
   });
   try {
     const body: ScenarioRequestBody = req.body;
+    const recentTitles = parseRecentTitles(body?.recentTitles);
     const { difficulty, turnstileToken } = body;
     const platform =
       body.platform === undefined
@@ -705,10 +706,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       );
       const fallbackScenario = await deadline.waitWithin(
         "catalog-fallback-read",
-        getCatalogScenario({
-          platform,
-          difficulty,
-        }),
+        getCatalogScenario({ platform, difficulty, recentTitles }),
         // Leave persistence and cleanup budget so the fallback can still
         // return a session.
         {
@@ -741,7 +739,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
 
       const catalogScenario = await deadline.waitWithin(
         "catalog-scenario-read",
-        getCatalogScenario({ platform, difficulty }),
+        getCatalogScenario({ platform, difficulty, recentTitles }),
         { reserveMs: sessionCompletionReserveMs, abortSignal: disconnect.signal },
       );
       const session = await createSessionForScenario(catalogScenario, "scenario-catalog");
@@ -888,7 +886,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
               currentDate,
               scenarioContext,
               variation: pickScenarioVariation(platform, difficulty),
-              recentTitles: parseRecentTitles(body.recentTitles),
+              recentTitles,
             }),
             messages: [
               {

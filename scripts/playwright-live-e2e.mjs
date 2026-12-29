@@ -338,6 +338,8 @@ async function runPlatform(browser, platform) {
       .getByText(new RegExp(`live incident on ${platform.label}`))
       .waitFor({ timeout: 30_000 });
     await page.getByRole("button", { name: /^Next/ }).click();
+    // The card slides to the next target: click again only at that step.
+    await page.getByText(/^This is your incident ticket/).waitFor();
     await page.getByRole("button", { name: /^Next/ }).click();
     await page
       .getByText(new RegExp(`${platform.cli}/KQL commands`))

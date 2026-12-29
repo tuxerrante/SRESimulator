@@ -23,6 +23,16 @@ function createSseResponse(payloads: Array<Record<string, unknown>>): Response {
   });
 }
 
+describe("ChatPanel before the first message", () => {
+  afterEach(cleanup);
+
+  it.each([true, false])("says that the incident is ready-made only when it is (%s)", (readyMade) => {
+    useGameStore.setState({ readyMade });
+    render(<ChatPanel />);
+    expect(Boolean(screen.queryByText(/this is a ready-made one/))).toBe(readyMade);
+  });
+});
+
 describe("ChatPanel timeout handling", () => {
   const fetchMock = vi.fn<typeof fetch>();
 

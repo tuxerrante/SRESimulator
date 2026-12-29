@@ -122,6 +122,14 @@ describe("createSolutionGuard", () => {
     expect({ text, leaked }).toEqual({ text: reply, leaked: false });
   });
 
+  it.each([1, 7, 1000])("knows a command whose tool is only the language of its block, chunks of %i", (size) => {
+    const command = "get deployment payments -n payments-prod -o yaml --show-managed-fields";
+    const scenario = makeScenario({ description: `Someone paused the rollout. Evidence: oc ${command} shows it.` });
+    const reply = `Try this:\n\n\`\`\`oc\n${command}\n\`\`\`\n\nWhat do you see?`;
+    const { text, leaked } = stream(reply.match(new RegExp(`[^]{1,${size}}`, "g")) ?? [], scenario);
+    expect({ text, leaked }).toEqual({ text: reply, leaked: false });
+  });
+
   it("lets the terminal print a manifest with names from the description", () => {
     const image = "registry.example.com/edge/cache-proxy:1.8.3";
     const scenario = makeScenario({ description: `${DESCRIPTION} Values: container cache-proxy, image ${image}, which runs with any user.` });
