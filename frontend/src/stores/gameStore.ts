@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { ChatMessage, InvestigationPhase } from "@shared/types/chat";
-import type { Scenario, GameStatus } from "@shared/types/game";
+import type { PlayerScenario, GameStatus } from "@shared/types/game";
 import {
   DEFAULT_PLATFORM_ID,
   isPlatformId,
@@ -53,7 +53,7 @@ interface GameState {
   // Session
   status: GameStatus;
   selectedPlatform: PlatformId;
-  scenario: Scenario | null;
+  scenario: PlayerScenario | null;
   sessionToken: string | null;
   startTime: number | null;
   endTime: number | null;
@@ -81,14 +81,16 @@ interface GameState {
 
   // Actions
   setStatus: (status: GameStatus) => void;
-  setScenario: (scenario: Scenario) => void;
-  startGame: (scenario: Scenario, sessionToken: string) => void;
+  setScenario: (scenario: PlayerScenario) => void;
+  startGame: (scenario: PlayerScenario, sessionToken: string) => void;
   endGame: () => void;
   resetGame: () => void;
 
   addMessage: (message: ChatMessage) => void;
   updateLastAssistantMessage: (content: string) => void;
   setLastAssistantFeedback: (feedback: TurnFeedback) => void;
+  /** Flags (or clears) the last assistant reply and the user turn before it. */
+  setLastTurnFailed: (failed: boolean) => void;
   setStreaming: (streaming: boolean) => void;
 
   setPhase: (phase: InvestigationPhase) => void;
@@ -271,6 +273,18 @@ export const useGameStore = create<GameState>((set) => ({
       const lastIdx = messages.length - 1;
       if (lastIdx >= 0 && messages[lastIdx].role === "assistant") {
         messages[lastIdx] = { ...messages[lastIdx], feedback };
+      }
+      return { messages };
+    }),
+
+  setLastTurnFailed: (failed) =>
+    set((state) => {
+      const messages = [...state.messages];
+      const lastIdx = messages.length - 1;
+      if (lastIdx < 0 || messages[lastIdx].role !== "assistant") return { messages };
+      messages[lastIdx] = { ...messages[lastIdx], failed };
+      if (messages[lastIdx - 1]?.role === "user") {
+        messages[lastIdx - 1] = { ...messages[lastIdx - 1], failed };
       }
       return { messages };
     }),

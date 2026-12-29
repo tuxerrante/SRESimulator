@@ -7,8 +7,31 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Fixed
+### Fixed (Unreleased)
 
+- Chat messages are limited to 4,000 characters. The chat input shows a
+  counter near the limit and will not send a longer message, and the backend
+  answers one, or an empty one, with a 400. History is bounded instead of
+  refused: the client drops its oldest messages to stay under the 256 KB
+  body limit, and the backend keeps the newest and truncates long entries.
+  A turn that fails is no longer sent back as history, so one oversized
+  paste no longer makes every later turn fail with "JSON payload too large".
+  A 429 offers a retry with the wait the server asks for, unless that wait
+  is an hour or more.
+- The Dungeon Master knows what the player ran in the terminal. Each chat
+  message carries the last commands with their exit code and output, and for
+  an OpenShift machine-loss scenario the backend adds the cluster state after
+  the player's deletions and scaling, so a command run with Run, such as
+  `oc delete machine`, no longer has to be pasted into the chat.
+  A long output keeps its start and end, so the events of `oc describe` are
+  not lost.
+- When a player asks for something wrong, unsafe or out of place, the Dungeon
+  Master pushes back and ends the reply with one official documentation link.
+  OpenShift docs links follow the cluster's version, and the chat opens links
+  to Red Hat solutions and OpenShift runbooks.
+- Knowledge base retrieval matches whole words and always keeps the section
+  that fits the scenario best. AKS and ARO HCP sessions get their whole platform
+  guide, and the AKS one links to the page for each kind of incident.
 - `oc describe machine` and `oc logs` of the control plane machine set
   operator, machine-controller and machineset-controller are answered from
   scenario state on a machine-loss scenario. They name the Failed Machine and
@@ -21,6 +44,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   past, and the log keeps its newest 500 lines. The model is told the
   ControlPlaneMachineSet and Deployment names for the commands it still
   answers.
+
+### Security (Unreleased)
+
+- `POST /api/scenario` no longer sends the root cause and fix to the browser.
+  Placeholders such as `<worker>` no longer resolve to names that only the
+  solution mentions. Games already open keep working.
 
 ## [0.10.0] - 2026-12-22
 
