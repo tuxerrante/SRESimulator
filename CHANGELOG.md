@@ -7,11 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Fixed (unreleased)
+### Fixed (Unreleased)
 
 - A game can be finished. The coach answers for people outside the chat when the
   player asks them, and closes the incident once the cause is named and the fix
   has run. The Terminal keeps showing the changes the player made.
+
+### Security (Unreleased)
+
+- `POST /api/scenario` no longer sends the root cause and fix to the browser.
+  Placeholders such as `<worker>` no longer resolve to names that only the
+  solution mentions. Games already open keep working.
 
 ## [0.10.0] - 2026-12-22
 
