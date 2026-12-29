@@ -109,6 +109,51 @@ describe("openrouter provider", () => {
     restoreTestEnv();
   });
 
+  it("survives an abort between two chunks, when the fetch has already errored the body", async () => {
+    // A timeout or a closed page can abort while the route holds a chunk: no
+    // read is pending and nothing else observes the failure of `reader.cancel()`.
+    const event = `data: ${JSON.stringify({ choices: [{ delta: { content: "hi" } }] })}\n\n`;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            init.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+            controller.enqueue(new TextEncoder().encode(event));
+          },
+        }),
+        { status: 200 },
+      )));
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const abort = new AbortController();
+      for await (const chunk of streamAiText({ ...BASIC_REQUEST, signal: abort.signal })) {
+        expect(chunk).toBe("hi");
+        abort.abort(new Error("stopped"));
+        break;
+      }
+      await new Promise((settled) => setTimeout(settled, 10));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
+  it("closes the provider request when the consumer stops early", async () => {
+    const cancel = vi.fn();
+    const event = `data: ${JSON.stringify({ choices: [{ delta: { content: "hi" } }] })}\n\n`;
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(new TextEncoder().encode(event)),
+      cancel,
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status: 200 })));
+    for await (const chunk of streamAiText(BASIC_REQUEST)) {
+      expect(chunk).toBe("hi");
+      break;
+    }
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("sends an OpenAI-compatible body with the legacy max_tokens spelling", async () => {
     const fetchMock = vi.fn().mockResolvedValue(okResponse("ok"));
     vi.stubGlobal("fetch", fetchMock);

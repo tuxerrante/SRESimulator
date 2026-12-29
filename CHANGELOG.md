@@ -9,6 +9,37 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed (Unreleased)
 
+- Chat messages are limited to 4,000 characters. The chat input shows a
+  counter near the limit and will not send a longer message, and the backend
+  answers one, or an empty one, with a 400. History is bounded instead of
+  refused: the client drops its oldest messages to stay under the 256 KB
+  body limit, and the backend keeps the newest and truncates long entries.
+  A turn that fails is no longer sent back as history, so one oversized
+  paste no longer makes every later turn fail with "JSON payload too large".
+  A 429 offers a retry with the wait the server asks for, unless that wait
+  is an hour or more.
+- The Dungeon Master knows what the player ran in the terminal. Each chat
+  message carries the last commands with their exit code and output, and for
+  an OpenShift machine-loss scenario the backend adds the cluster state after
+  the player's deletions and scaling, so a command run with Run, such as
+  `oc delete machine`, no longer has to be pasted into the chat.
+  A long output keeps its start and end, so the events of `oc describe` are
+  not lost.
+- When a player asks for something wrong, unsafe or out of place, the Dungeon
+  Master pushes back and ends the reply with one official documentation link.
+  OpenShift docs links follow the cluster's version, and the chat opens links
+  to Red Hat solutions and OpenShift runbooks.
+- Knowledge base retrieval matches whole words and always keeps the section
+  that fits the scenario best. AKS and ARO HCP sessions get their whole platform
+  guide, and the AKS one links to the page for each kind of incident.
+- On a machine-loss scenario, `oc describe machine` and the logs of the control
+  plane machine set operator, machine-controller and machineset-controller come
+  from scenario state instead of a model answer, so they name the Failed Machine
+  and its replacement with the phases `oc get machines` shows. A Failed
+  Machine's `-o wide` STATE is `Unknown`, and it keeps the name of its deleted
+  Node. A deleted worker is replaced at once, not after it is gone.
+- The backend no longer crashes when a chat reply is aborted between two
+  chunks of the provider stream, for example when the player closes the page.
 - A game can be finished. The coach answers for people outside the chat when the
   player asks them, and closes the incident once the cause is named and the fix
   has run. The Terminal keeps showing the changes the player made.
@@ -18,6 +49,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - `POST /api/scenario` no longer sends the root cause and fix to the browser.
   Placeholders such as `<worker>` no longer resolve to names that only the
   solution mentions. Games already open keep working.
+- The AI must keep the hidden scenario description confidential, and the
+  backend stops a chat reply, score reason or command output that repeats it
+  word for word. Only the prompt covers a paraphrase or a translation.
 
 ## [0.10.0] - 2026-12-22
 
