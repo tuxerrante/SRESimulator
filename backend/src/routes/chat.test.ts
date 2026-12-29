@@ -770,6 +770,110 @@ describe("chatRouter", () => {
     });
   });
 
+  describe("solution guard", () => {
+    const SECRET =
+      "Someone rotated the backup key so the driver keeps a stale mount and no volume can attach";
+    const LINE = "Hold on, I was about to give the answer away.";
+    const REPAIR_ARGS = JSON.stringify({
+      scores: [{ dimension: "safety", points: 3, reason: SECRET }],
+    });
+
+    beforeEach(async () => {
+      const session = await mocks.sessionGet();
+      const payload = { ...JSON.parse(session.scenarioPayload), description: SECRET };
+      mocks.sessionGet.mockResolvedValue({ ...session, scenarioPayload: JSON.stringify(payload) });
+      mocks.generateMockChatResponse.mockReturnValue("simulated mentor reply");
+    });
+
+    async function post(chunks: string[], failure?: Error, extra: object = {}) {
+      const seen = { pulled: 0, returned: false };
+      mocks.streamAiText.mockImplementation(async function* () {
+        try {
+          for (const chunk of chunks) {
+            seen.pulled += 1;
+            yield chunk;
+          }
+          if (failure) throw failure;
+        } finally {
+          seen.returned = true;
+        }
+      });
+      let raw = "";
+      await withChatServer(async (url) => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...defaultChatBody(), ...extra }),
+        });
+        expect(response.status).toBe(200);
+        raw = await response.text();
+      });
+      const frames = raw.split("\n\n").filter(Boolean).map((frame) => frame.slice("data: ".length));
+      const text = frames
+        .filter((frame) => frame.startsWith('{"text"'))
+        .map((frame) => (JSON.parse(frame) as { text: string }).text)
+        .join("");
+      return { raw, frames, text, seen };
+    }
+
+    it("replaces a leak split across chunks, stops the provider and ends the reply cleanly", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const chunks = [...`Sure: ${SECRET}. `.match(/.{1,4}/g)!, "More ", "text"];
+
+      const { frames, text, seen } = await post(chunks);
+
+      expect(text.startsWith("\n\nHold on")).toBe(true);
+      expect(text).toContain(LINE);
+      expect(text).not.toMatch(/Someone|rotated|More/);
+      expect(text.endsWith("\n[PHASE:reading]")).toBe(true);
+      expect(frames[frames.length - 1]).toBe("[DONE]");
+      expect(frames.filter((frame) => frame === "[DONE]")).toHaveLength(1);
+      expect(frames.some((frame) => frame.includes('"error"'))).toBe(false);
+      expect(seen.returned).toBe(true);
+      expect(seen.pulled).toBeLessThan(chunks.length);
+      expect(mocks.releaseAiTurn).not.toHaveBeenCalled();
+      expect(mocks.captureBackendRouteError).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("hidden scenario description"));
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("rotated");
+    });
+
+    it("still repairs the score after a leak, from the text that was sent, with a clean reason", async () => {
+      mocks.getAiReadiness.mockReturnValue({ ready: true, mockMode: false, provider: "openrouter" });
+      mocks.reserveOptionalAiRequest.mockResolvedValue(true);
+      mocks.generateAiToolCall.mockResolvedValue(new AiToolCallEvent("turn_feedback", REPAIR_ARGS));
+
+      const { raw, frames } = await post([`Sure: ${SECRET} `]);
+
+      const request = mocks.generateAiToolCall.mock.calls[0][0];
+      expect(request.signal.aborted).toBe(false);
+      expect(request.messages.at(-2).content).toContain(LINE);
+      expect(JSON.stringify(request.messages)).not.toContain("rotated");
+      expect(frames.some((frame) => frame.startsWith('{"feedback"') && frame.includes('"points":3'))).toBe(true);
+      expect(raw).not.toContain("rotated");
+    });
+
+    it("lets the coach quote what the player's terminal already shows", async () => {
+      const entry = { command: "oc get events", type: "oc", exitCode: 0 };
+      for (const shown of [{ output: SECRET }, { output: "NAME", watchRows: [SECRET] }]) {
+        const { text } = await post([`You saw: ${SECRET}.`], undefined, { commandHistory: [{ ...entry, ...shown }] });
+        expect(text).toContain(SECRET);
+        expect(text).not.toContain(LINE);
+      }
+    });
+
+    it("sends held words when the reply ends or the stream fails", async () => {
+      expect((await post(["Ask ", "someone"])).text).toBe("Ask someone\n[PHASE:reading]");
+
+      const failed = await post(["Ask ", "someone"], new Error("upstream broke"));
+      expect(failed.text).toBe("Ask someone");
+      expect(failed.frames[failed.frames.length - 1]).toContain("Chat stream failed");
+
+      const spent = await post(["Someone"], new AiQuotaExhaustedError("daily", "spent"));
+      expect(spent.text).toBe("Someone\n[PHASE:reading]");
+      expect(spent.frames[spent.frames.length - 1]).toBe("[DONE]");
+    });
+  });
+
   describe("message limits", () => {
     async function post(messages: unknown[]): Promise<Response> {
       let response!: Response;

@@ -19,6 +19,7 @@ import {
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
 import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
+import { createSolutionGuard } from "../lib/solution-guard";
 import { needsScoreRepair, repairTurnScores } from "../lib/turn-feedback-repair";
 import { TURN_FEEDBACK_TOOL, toModelHistoryMessage } from "../lib/turn-feedback-tool";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
@@ -434,6 +435,20 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       const text = phaseFallback.fallbackChunk();
       if (text) res.write(`data: ${JSON.stringify({ text })}\n\n`);
     };
+    // What the player wrote or already has on screen is no secret for the coach to keep.
+    const playerTexts = [
+      ...history.filter((message) => message.role === "user").map((message) => message.content),
+      ...terminalHistory.flatMap(({ output, watchRows = [] }) => [output, ...watchRows]),
+    ];
+    const guard = createSolutionGuard(scenario, playerTexts);
+    // Markers and score repair work on the sent text, not the model's.
+    const writeGuarded = ({ text, leaked }: { text: string; leaked: boolean }): void => {
+      if (leaked) console.warn("[chat] reply repeated the hidden scenario description; stopped it");
+      if (!text) return;
+      phaseFallback.observe(text);
+      replyText += text;
+      res.write(sseFrame({ text }));
+    };
     try {
       for await (const chunk of stream) {
         if (chunk instanceof AiReasoningRetryEvent) {
@@ -444,6 +459,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           if (feedback || chunk.name !== TURN_FEEDBACK_TOOL_NAME) continue;
           feedback = parseTurnFeedbackArguments(chunk.args);
           if (feedback) {
+            feedback = guard.redact(feedback);
             res.write(sseFrame({ feedback }));
           } else {
             console.warn("[chat] turn_feedback call with invalid arguments; the turn is not scored from it");
@@ -452,11 +468,11 @@ chatRouter.post("/", async (req: Request, res: Response) => {
         }
         streamedText = true;
         aiTurn.markAnswered();
-        phaseFallback.observe(chunk);
-        replyText += chunk;
-        const data = JSON.stringify({ text: chunk });
-        res.write(`data: ${data}\n\n`);
+        const guarded = guard.push(chunk);
+        writeGuarded(guarded);
+        if (guarded.leaked) break;
       }
+      writeGuarded(guard.end());
       // Hybrid: a reply that came back without a valid score gets one forced
       // turn_feedback call, inside the same timeout and client-close signal.
       if (feedbackMode === "hybrid" && needsScoreRepair(replyText)) {
@@ -467,7 +483,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           viewerKey,
           signal: streamController.signal,
         });
-        if (feedback) res.write(sseFrame({ feedback }));
+        if (feedback) res.write(sseFrame({ feedback: guard.redact(feedback) }));
       }
       writePhaseFallback();
       res.write("data: [DONE]\n\n");
@@ -477,6 +493,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       if (res.writableEnded || res.destroyed) {
         return;
       }
+      writeGuarded(guard.end());
       // The 200 and the SSE headers are already on the wire by this point, so a
       // 429 is no longer available: a spent budget has to be answered in
       // frames. Nothing is substituted if the model already said something —

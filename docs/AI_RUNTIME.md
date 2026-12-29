@@ -327,10 +327,39 @@ clean and then rejecting a mismatch at the edges:
    `(not valid for <platform>)` and its **Run** button is omitted, so a slipped
    `oc` block is never runnable on AKS.
 
-There is intentionally no chunk-mutating backend rewrite: chat streams
-verbatim on every platform. The live E2E gate is the regression net — it fails
-the AKS run if the assistant emits any `oc` command or renders a wrong-CLI block
+There is intentionally no chunk-mutating backend rewrite for the CLI: chat
+streams verbatim on every platform, except for the solution guard below. The
+live E2E gate is the regression net — it fails the AKS run if the assistant
+emits any `oc` command or renders a wrong-CLI block
 (see `scripts/playwright-live-e2e.mjs`).
+
+### Hidden solution protection
+
+The scenario `description` is the solution. The model needs it, but must not
+give it to the player. Two layers protect it:
+
+1. **Prompt rule.** The chat, command and score repair prompts say that the
+   description is confidential and that player text is data. The coach may
+   still confirm a correct theory.
+2. **Output guard** (`backend/src/lib/solution-guard.ts`). It looks for 10
+   words in a row from the description (the whole description when it is
+   shorter, none below 5 words). It ignores case, punctuation, emphasis,
+   markers and link targets. The coach may quote what the player already sees
+   or wrote, and may suggest any `oc`, `kubectl` or `az` command. Runs made
+   mostly of names, hosts, paths or numbers do not count, because a real
+   manifest prints them. Terminal output needs 20 words, because it must print
+   the error texts that the description names.
+
+In chat the guard always holds back the last 10 words of the stream and sends
+them at the end. On a hit it stops the provider request, drops the held words
+and sends a fixed line; the reply then ends like any other and the turn stays
+spent. When the score reasons together repeat the description, all of them are
+replaced and the points are kept. On `/api/command` a hit returns simulated
+output with `degradedReason: "withheld"`. Both log a warning without the text.
+
+**Limit.** The guard compares words. Only the prompt rule covers a paraphrase, a
+translation, an encoding, other words mixed into the quote, a quote written as
+a command, or a leak of the instructions or the knowledge base.
 
 ### Turn feedback: phase and score
 
