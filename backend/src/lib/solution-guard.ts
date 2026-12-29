@@ -16,7 +16,8 @@ const REDACTED_REASON = "Reason withheld to avoid a spoiler";
 // Parts the player does not see as text. A score reason is shown, so only its prefix is hidden.
 const HIDDEN = /\[(?:PHASE:\w+|RESOLVED)\]|\[SCORE:\w+:[+-]?\d+:|\]\([^\s)\]]*\)/g;
 // The coach may suggest any command, also one the description names as evidence.
-const COMMAND = /(?:^[ \t]*|`)(?:oc|kubectl|az) [^`\n]*/gm;
+// A code block may name the tool only as its language.
+const COMMAND = /(?:(?:^[ \t]*|`)(?:oc|kubectl|az) |```(?:oc|kubectl|az)\n)[^`\n]*/gm;
 const WORD = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu;
 
 function words(text: string): string[] {

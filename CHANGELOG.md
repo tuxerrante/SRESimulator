@@ -34,6 +34,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   last, and the chat says that the incident is ready-made.
 - Opening the Dashboard after the first command no longer earns the bonus for
   checking it before any command.
+- The spoiler filter no longer cuts a reply that suggests a command in a code
+  block without repeating the tool name.
 - The Dungeon Master no longer scores the Dashboard check a second time, and
   explains a check that exits non-zero because it found a problem.
 - The OCI profile saves the scores of players signed in with GitHub to the
