@@ -389,6 +389,28 @@ only `AI_MOCK_MODE` sends a fixed `+1 efficiency`, so the browser gate covers
 the scoring path. The closing rule says a reply is never just a code block:
 after a command, one sentence on what it will show.
 
+### What the coach sees of the terminal
+
+Every chat request carries the terminal the player sees, built by the same
+helper as the command request (`frontend/src/lib/terminalContext.ts`), so a
+command run with Run need not be pasted into the chat. The bounds are in
+`shared/terminalHistory.ts`: a long output keeps its start and end, where
+`describe` prints conditions and events. The backend enforces them again
+(`backend/src/lib/reported-terminal.ts`). A malformed history or a renderer
+failure costs the coach that context, never the player's message.
+
+For an OpenShift session, once the player has run a command, the route also
+replays the reported `mutations` as the command route does and adds the
+Machines, Nodes and MachineSets the terminal would show now (see
+[Deterministic OpenShift diagnostics](#deterministic-openshift-diagnostics)).
+That state is for the coach alone.
+
+The system prompt fences both as data, never instructions. Within the block's
+budget the newest entries keep their output and older ones keep only their
+command. The wording and the budgets are in
+`backend/src/lib/prompts/system.ts`; a test in `system.test.ts` keeps the whole
+addition under 3 000 tokens.
+
 ---
 
 ## Context Compaction
@@ -438,8 +460,8 @@ for accurate estimation aligned with GPT-4o / GPT-5 models.
 | Message token budget | `COMPACTION_TOKEN_BUDGET` | 12 000 |
 | Retained tail messages | `COMPACTION_TAIL_MESSAGES` | 4 |
 
-The effective budget subtracts the system-prompt token count, with a
-floor of 2 000 tokens. When messages exceed this budget the head is
+The effective budget subtracts the system-prompt token count, terminal
+block included, with a floor of 2 000 tokens. When messages exceed this budget the head is
 replaced with a synthetic summary; the tail messages are kept verbatim.
 
 ### Hybrid extraction strategy
@@ -566,7 +588,8 @@ further ahead, such as a certificate's notAfter, is meant to be in the future
 and stays.
 
 The backend keeps no session state, because it runs several replicas and the
-client sends only the last 24 history entries. The client reports every
+client sends only the last 24 history entries. With each command and each chat
+message, the client reports every
 state-changing command of the session as `mutations`
 (`{ command, at, rendered }`) with its own `clientTime`, and the backend replays
 them on the server clock. A rendered command that failed (NotFound) changed

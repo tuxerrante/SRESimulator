@@ -13,6 +13,7 @@ import {
 import { MAX_CHAT_REQUEST_BYTES, type ChatMessage } from "@shared/types/chat";
 import { sanitizeTurnFeedback, type TurnFeedback } from "@shared/types/turn-feedback";
 import { resolutionEfficiencyBonus } from "@/lib/resolutionBonus";
+import { buildTerminalContext } from "@/lib/terminalContext";
 
 const TIMEOUT_ERROR_MESSAGE =
   "The request timed out before the Dungeon Master could reply. Please try again.";
@@ -208,7 +209,13 @@ export function useChat() {
 
       try {
         telemetryHeaders = await buildTelemetryHeaders(activeSessionToken);
-        const requestBase = { sessionToken: activeSessionToken, scenario, currentPhase };
+        const requestBase = {
+          sessionToken: activeSessionToken,
+          scenario,
+          currentPhase,
+          // The coach sees what the terminal shows and the state it changed.
+          ...buildTerminalContext(useGameStore.getState().terminalEntries),
+        };
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: {

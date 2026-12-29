@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
-import type { TerminalEntry, TerminalWatch } from "@shared/types/terminal";
+import type { TerminalEntry } from "@shared/types/terminal";
 import { stripTerminalCommandEcho } from "@shared/stripTerminalCommandEcho";
+import { printedWatchRows, watchEnd } from "@/lib/terminalContext";
 import { useGameStore } from "@/stores/gameStore";
 import { cn } from "@/lib/utils";
 
@@ -19,11 +20,6 @@ const TYPE_COLORS: Record<string, string> = {
 };
 
 const WATCH_TICK_MS = 500;
-
-/** When the watch stops printing: stopped by the player or the next command, or at its end. */
-function watchEnd(entry: TerminalEntry, watch: TerminalWatch): number {
-  return watch.stoppedAt ?? entry.timestamp + watch.durationMs;
-}
 
 /** The clock a running watch reveals its rows by; it stops ticking once the watch ends. */
 function useWatchClock(entry: TerminalEntry): number {
@@ -46,12 +42,9 @@ export function CommandBlock({ entry }: CommandBlockProps) {
   const stopWatch = useGameStore((s) => s.stopWatch);
   const now = useWatchClock(entry);
   const watch = entry.watch;
-  const shownUntil = watch ? Math.min(now, watchEnd(entry, watch)) : 0;
   // A stopped watch ends at once, even when the stop landed between two ticks.
   const watching = watch !== undefined && watch.stoppedAt === undefined && now < watchEnd(entry, watch);
-  const rows = watch
-    ? watch.events.filter((event) => entry.timestamp + event.afterMs <= shownUntil).map((event) => event.line)
-    : [];
+  const rows = printedWatchRows(entry, now);
   const displayOutput = [stripTerminalCommandEcho(entry.output, entry.command), ...rows].join("\n");
   // A running watch is the last entry (the next command ends it): keep its new rows in view.
   const end = useRef<HTMLDivElement>(null);

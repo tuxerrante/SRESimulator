@@ -33,6 +33,12 @@ import {
   type ReservedAiTurn,
 } from "../lib/session-turns";
 import { isPlayerScenario } from "../lib/scenario-validation";
+import { describeOpenShiftState } from "../lib/openshift-state-render";
+import {
+  parseTerminalHistory,
+  reportedRenderOptions,
+  type ReportedTerminal,
+} from "../lib/reported-terminal";
 import type { PlayerScenario } from "../../../shared/types/game";
 import {
   CHAT_MESSAGE_TOO_LONG_ERROR,
@@ -64,7 +70,7 @@ const VALID_PHASES: InvestigationPhase[] = [
   "action",
 ];
 
-interface ChatRequestBody {
+interface ChatRequestBody extends ReportedTerminal {
   sessionToken: string;
   /**
    * `feedback` is the turn feedback the client recorded for an assistant
@@ -74,6 +80,8 @@ interface ChatRequestBody {
   messages: { role: "user" | "assistant"; content: string; feedback?: unknown }[];
   scenario: PlayerScenario | null;
   currentPhase: InvestigationPhase;
+  /** The player's last terminal entries; see parseTerminalHistory. */
+  commandHistory?: unknown;
 }
 
 type ChatHistoryMessage = ChatRequestBody["messages"][number];
@@ -334,12 +342,29 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     const knowledgeBase = queryKnowledgeSections(sections, queryTerms, 8000);
     const feedbackMode = getTurnFeedbackMode(readiness.provider);
     const withTool = feedbackMode === "tool";
+    // The coach sees what the player ran and, for a modelled OpenShift
+    // session, the cluster state the command route renders after it. Before
+    // the first command that state would hand over findings.
+    const terminalHistory = parseTerminalHistory(body.commandHistory, scenario);
+    let clusterState: string | null = null;
+    if (session.platform === "openshift" && terminalHistory.length > 0) {
+      // A renderer failure costs the coach the state, never the player's message.
+      try {
+        clusterState = describeOpenShiftState(
+          scenario,
+          reportedRenderOptions(body, terminalHistory, scenario, Date.now()),
+        );
+      } catch (error) {
+        captureBackendRouteError(req, error, "Chat cluster state replay failed");
+      }
+    }
     const systemPrompt = buildSystemPrompt(
       knowledgeBase,
       scenario,
       currentPhase,
       profile,
       feedbackMode,
+      { history: terminalHistory, clusterState },
     );
     const systemPromptTokens = estimateTokens(systemPrompt);
 

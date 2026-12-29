@@ -272,6 +272,17 @@ describe("useChat", () => {
         });
       }
     }
+    // The terminal goes with every message, so it counts too: about 35 KB here.
+    for (let i = 0; i < 24; i += 1) {
+      useGameStore.getState().addTerminalEntry({
+        id: `t-${i}`,
+        command: `oc delete pod p-${i} ${"n".repeat(300)}`,
+        output: "z".repeat(2_000),
+        timestamp: i,
+        exitCode: 0,
+        type: "oc",
+      });
+    }
     const { result } = renderHook(() => useChat());
 
     await act(async () => {
@@ -280,6 +291,7 @@ describe("useChat", () => {
 
     const body = String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body);
     const sent = JSON.parse(body).messages as Array<{ role: string; content: string }>;
+    expect(JSON.parse(body).commandHistory).toHaveLength(24);
     expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(MAX_CHAT_REQUEST_BYTES * 0.75);
     expect(sent.length).toBeLessThan(21);
     expect(sent[0].role).toBe("user");
@@ -327,5 +339,83 @@ describe("useChat", () => {
     expect(useGameStore.getState().messages.at(-1)?.content).toBe(
       "Error: Something went wrong. Please try again.",
     );
+  });
+
+  it("sends the terminal the player sees and the session's state changes with each message", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error("network down"));
+    vi.stubGlobal("fetch", fetchMock);
+    useGameStore.getState().startGame(createScenario(), "session-raw-token");
+    const add = useGameStore.getState().addTerminalEntry;
+    const now = Date.now();
+    add({
+      id: "1",
+      command: "oc get nodes",
+      output: `${"z".repeat(1_000)}Events: DiskPressure`,
+      timestamp: now - 60_000,
+      exitCode: 0,
+      type: "oc",
+    });
+    add({
+      id: "2",
+      command: "oc delete machine m-2 -n openshift-machine-api",
+      output: 'machine.machine.openshift.io "m-2" deleted',
+      timestamp: now - 30_000,
+      exitCode: 0,
+      type: "oc",
+      mode: "scenario-state",
+    });
+    add({
+      id: "3",
+      command: "oc get machines -n openshift-machine-api -w",
+      output: "NAME PHASE",
+      timestamp: now - 20_000,
+      exitCode: 0,
+      type: "oc",
+      mode: "scenario-state",
+      // Stopped after the first row: the second never printed.
+      watch: {
+        events: [
+          { afterMs: 1_000, line: "m-3 Provisioning" },
+          { afterMs: 15_000, line: "m-3 Running" },
+        ],
+        durationMs: 60_000,
+        stoppedAt: now - 10_000,
+      },
+    });
+
+    const { result } = renderHook(() => useChat());
+    await act(async () => {
+      await result.current.sendMessage("I deleted the failed machine");
+    });
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.commandHistory).toEqual([
+      {
+        command: "oc get nodes",
+        output: `${"z".repeat(392)}\n...(truncated)\n${"z".repeat(372)}Events: DiskPressure`,
+        type: "oc",
+        exitCode: 0,
+      },
+      {
+        command: "oc delete machine m-2 -n openshift-machine-api",
+        output: 'machine.machine.openshift.io "m-2" deleted',
+        type: "oc",
+        exitCode: 0,
+        mode: "scenario-state",
+      },
+      {
+        command: "oc get machines -n openshift-machine-api -w",
+        output: "NAME PHASE",
+        type: "oc",
+        exitCode: 0,
+        mode: "scenario-state",
+        watchRows: ["m-3 Provisioning"],
+      },
+    ]);
+    expect(body.stateMutated).toBe(true);
+    expect(body.mutations).toEqual([
+      { command: "oc delete machine m-2 -n openshift-machine-api", at: now - 30_000, rendered: true },
+    ]);
+    expect(typeof body.clientTime).toBe("number");
   });
 });
