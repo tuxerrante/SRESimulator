@@ -7,7 +7,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Added (Unreleased)
+## [0.11.0] - 2026-12-29
+
+### Added (0.11.0)
 
 - `make oci-deploy` and `oci-refresh` can use another backend image
   (`OCI_BACKEND_IMAGE_REPOSITORY`) and a pull secret for a private one
@@ -16,7 +18,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   to the newest patches of the same minor, and reports support windows that a
   person has to update.
 
-### Fixed (Unreleased)
+### Fixed (0.11.0)
 
 - Chat messages are limited to 4,000 characters. The chat input shows a
   counter near the limit and will not send a longer message, and the backend
@@ -57,7 +59,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   must title the visible symptom, never the cause, the component to fix or the
   solution.
 
-### Security (Unreleased)
+### Security (0.11.0)
 
 - `POST /api/scenario` no longer sends the root cause and fix to the browser.
   Placeholders such as `<worker>` no longer resolve to names that only the
