@@ -48,8 +48,8 @@ Each account is set up once; the step names where its value ends up.
   Device Flow** off. The app asks for `read:user user:email`.
 
 Deploy inputs live in `.env.oci` at the repository root: copy
-[.env.oci.example](../../../.env.oci.example) and fill in `OCI_INGRESS_HOST`,
-`OCI_OPENROUTER_MODEL` and, for the direct edge, `OCI_EDGE=direct`. It holds
+[.env.oci.example](../../../.env.oci.example), which holds the values of the
+running deployment except its host, and set your own `OCI_INGRESS_HOST`, `OCI_EDGE` and models. It holds
 names, hosts and model ids only ([Inputs](#inputs)). Secret values (the Neon
 URL, the OpenRouter key, the Turnstile and OAuth keys) are kept in a password
 manager and typed into `make oci-secrets`; they never go into a file in the
