@@ -519,7 +519,7 @@ describe("state after oc delete machine", () => {
     expect(described).toContain("Provisioning");
     // NOW is 12:00:00Z and the delete ran 4s before it.
     expect(described).toContain(
-      `Machine deletions the player ran (a machine missing from the tables above is gone; describe returns NotFound):\nmachine ${M2} deleted at 2026-12-18T11:59:56Z`,
+      `Machine deletions the player ran (a machine missing from the tables below is gone; describe returns NotFound):\nmachine ${M2} deleted at 2026-12-18T11:59:56Z`,
     );
     expect(describeOpenShiftState(easy, { nowMs: NOW, mutations: [] })).not.toContain("deleted at");
   });

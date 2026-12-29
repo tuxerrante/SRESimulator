@@ -431,6 +431,28 @@ only `AI_MOCK_MODE` sends a fixed `+1 efficiency`, so the browser gate covers
 the scoring path. The closing rule says a reply is never just a code block:
 after a command, one sentence on what it will show.
 
+### What the coach sees of the terminal
+
+Every chat request carries the terminal the player sees, built by the same
+helper as the command request (`frontend/src/lib/terminalContext.ts`), so a
+command run with Run need not be pasted into the chat. The bounds are in
+`shared/terminalHistory.ts`: a long output keeps its start and end, where
+`describe` prints conditions and events. The backend enforces them again
+(`backend/src/lib/reported-terminal.ts`). A malformed history or a renderer
+failure costs the coach that context, never the player's message.
+
+For an OpenShift session, once the player has run a command, the route also
+replays the reported `mutations` as the command route does and adds the
+Machines, Nodes and MachineSets the terminal would show now (see
+[Deterministic OpenShift diagnostics](#deterministic-openshift-diagnostics)).
+That state is for the coach alone.
+
+The system prompt fences both as data, never instructions. Within the block's
+budget the newest entries keep their output and older ones keep only their
+command. The wording and the budgets are in
+`backend/src/lib/prompts/system.ts`; a test in `system.test.ts` keeps the whole
+addition under 3 000 tokens.
+
 ---
 
 ## Context Compaction
@@ -439,6 +461,34 @@ Long conversations are automatically compacted before each chat AI request.
 The compactor (`backend/src/lib/context-compactor.ts`) measures token usage
 and, when the total exceeds the budget, replaces older messages with a
 structured summary while keeping the most recent messages verbatim.
+
+### Message limits
+
+A chat message from the player is at most `MAX_CHAT_MESSAGE_CHARS` (4 000)
+characters, and a chat request at most `MAX_CHAT_REQUEST_BYTES` (256 KB),
+both from `shared/types/chat.ts`. The chat input shows a counter near the
+limit and will not send a longer message.
+
+The client sends the history without its failed turns (below), dropping the
+oldest messages until the JSON body fits 75% of the byte limit; a trimmed
+history starts on a user message.
+
+The route answers 400 with `{ error }`, before reading the session, when the
+newest user message is empty, missing or over the limit. History is bounded,
+never refused, because the player can no longer change it:
+
+- only the newest messages, twice the session's AI turn cap, are kept,
+  starting on a user message. Turns that spend no AI turn (mock mode,
+  simulated replies) can grow a history past that;
+- each kept entry is truncated to 4 000 characters for a user message and
+  16 000 for a reply, without splitting a surrogate pair, and gets a
+  `[truncated]` suffix.
+
+A turn that ends in an error stays on screen, but the client marks both of
+its messages `failed` and leaves them out of the history it sends next. A 400
+for length shows the limit, and a 413 says the conversation is too large. A
+429 quotes the `Retry-After` wait and offers a retry when that wait is under
+an hour; a longer one is a spent daily or per-viewer budget, with no retry.
 
 ### Token estimation
 
@@ -452,8 +502,8 @@ for accurate estimation aligned with GPT-4o / GPT-5 models.
 | Message token budget | `COMPACTION_TOKEN_BUDGET` | 12 000 |
 | Retained tail messages | `COMPACTION_TAIL_MESSAGES` | 4 |
 
-The effective budget subtracts the system-prompt token count, with a
-floor of 2 000 tokens. When messages exceed this budget the head is
+The effective budget subtracts the system-prompt token count, terminal
+block included, with a floor of 2 000 tokens. When messages exceed this budget the head is
 replaced with a synthetic summary; the tail messages are kept verbatim.
 
 ### Hybrid extraction strategy
@@ -580,7 +630,8 @@ further ahead, such as a certificate's notAfter, is meant to be in the future
 and stays.
 
 The backend keeps no session state, because it runs several replicas and the
-client sends only the last 24 history entries. The client reports every
+client sends only the last 24 history entries. With each command and each chat
+message, the client reports every
 state-changing command of the session as `mutations`
 (`{ command, at, rendered }`) with its own `clientTime`, and the backend replays
 them on the server clock. A rendered command that failed (NotFound) changed

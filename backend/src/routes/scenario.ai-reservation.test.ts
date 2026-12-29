@@ -12,6 +12,7 @@ import {
   hashAnonymousProofUserAgent,
 } from "../../../shared/auth/anonymous-proof";
 import { createSignedClientIp } from "../../../shared/auth/client-ip";
+import { toPlayerScenarioId } from "../lib/player-scenario";
 import { PLATFORM_VERSION_WINDOWS } from "../../../shared/platform-versions";
 import { buildAnonymousClaimKeys } from "../lib/anonymous-claim";
 
@@ -179,6 +180,14 @@ describe("scenario reservation before AI generation", () => {
     };
   }
 
+  /** No path may send the solution, or an id that names the cause. */
+  function expectPlayerView(body: Record<string, unknown>, realId: string) {
+    const scenario = body.scenario as Record<string, unknown>;
+    expect(scenario.id).toBe(toPlayerScenarioId(realId));
+    expect(scenario).not.toHaveProperty("description");
+    expect(JSON.stringify(body)).not.toContain(realId);
+  }
+
   function expectCatalogFallback(
     response: { status: number; body: Record<string, unknown> },
     degradedReason = "invalid_payload",
@@ -189,6 +198,7 @@ describe("scenario reservation before AI generation", () => {
     expect(
       (response.body.scenario as Record<string, unknown>).platform,
     ).toBe("openshift");
+    expectPlayerView(response.body, "openshift-easy-master-node-deleted");
   }
 
   function createAnonymousProofCookie(fingerprintHash: string): string {
@@ -658,7 +668,7 @@ describe("scenario reservation before AI generation", () => {
 
     expect(response.status).toBe(200);
     expect(response.body.mode).not.toBe("degraded");
-    expect((response.body.scenario as Record<string, unknown>).id).toBe("scenario_slow");
+    expectPlayerView(response.body, "scenario_slow");
   });
 
   it.each([
@@ -855,7 +865,7 @@ describe("scenario reservation before AI generation", () => {
 
     expect(response.status).toBe(200);
     const scenario = response.body.scenario as Record<string, unknown>;
-    expect(scenario.id).toBe("openshift-easy-master-node-deleted");
+    expectPlayerView(response.body, "openshift-easy-master-node-deleted");
     expect(JSON.stringify(scenario)).not.toContain("{{minutesAgo:");
     expect(JSON.stringify(scenario)).not.toContain("{{daysAgo:");
     expect(generateAiTextMock).not.toHaveBeenCalled();

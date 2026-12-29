@@ -2,7 +2,7 @@ import type { Server } from "http";
 import type { Express } from "express";
 import { VIEWER_SESSION_COOKIE } from "../../../shared/auth/constants";
 import { createViewerSessionToken } from "../../../shared/auth/session";
-import type { Difficulty, Scenario } from "../../../shared/types/game";
+import type { Difficulty, PlayerScenario } from "../../../shared/types/game";
 import type { PlatformId } from "../../../shared/types/platform";
 
 export interface SSEResult {
@@ -25,7 +25,7 @@ export interface ChatRequestBody {
 }
 
 export interface ScenarioResponse {
-  scenario: Scenario;
+  scenario: PlayerScenario;
   sessionToken: string;
 }
 
