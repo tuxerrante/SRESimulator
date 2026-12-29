@@ -118,6 +118,10 @@ SRESimulator/
 
 ## Final Infra Baseline (AKS default + Azure SQL)
 
+> [!WARNING]
+> The Azure deployment is no longer maintained. The maintained target is the
+> [OCI k3s box](operations/oci/README.md).
+
 For the final production-infra rehearsal, provision a dedicated environment
 through `infra/` with:
 

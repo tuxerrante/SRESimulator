@@ -16,7 +16,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "SRE Simulator",
-  description: "The Break-Fix Game for Azure Red Hat OpenShift",
+  description: "The Break-Fix Game for Kubernetes and OpenShift",
 };
 
 export default function RootLayout({
