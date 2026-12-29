@@ -64,8 +64,8 @@ all live-provider requirements and returns deterministic fixtures.
 
 **Helm wiring.** The chart carries OpenRouter under `ai.openrouter`:
 
-- `model`, `routeModels.{chat,command,scenario,probe}`, `baseUrl`, `siteUrl`
-  and `appTitle` render into the ConfigMap as `AI_OPENROUTER_*`. An empty
+- `model`, `fallbackModel`, `routeModels.{chat,command,scenario,probe}`,
+  `baseUrl`, `siteUrl` and `appTitle` render into the ConfigMap as `AI_OPENROUTER_*`. An empty
   route model renders no variable, so the backend's fallback chain below
   applies.
 - `credentials.existingSecretName` plus `credentials.key` (default `api-key`)
@@ -192,6 +192,23 @@ Scenario and probe fall through to the command model because all three are
 one-shot, non-conversational calls drawing on a single shared free-tier
 budget; curating four slugs out of a catalogue that churns would buy nothing.
 An explicit `AI_OPENROUTER_MODEL_SCENARIO` / `_PROBE` still wins.
+
+`AI_OPENROUTER_FALLBACK_MODEL` names one more model for chat, command and
+scenario; the live probe goes without it, so a dead model still fails the
+probe. It is sent as [`models`](https://openrouter.ai/docs/guides/routing/model-fallbacks) in the
+same request, and OpenRouter tries it when the route's model errors, is down or
+is rate-limited. The model that answers is the one billed, so a paid fallback
+behind a `:free` model costs money while the free one is failing; the
+`deployment` tag of the `[token-usage]` log line names the model that answered.
+The daily budget counts requests, not dollars: the credit limit on the
+OpenRouter key is what caps the spend. If the fallback fails too, its error is
+the one the backend handles. A fallback OpenRouter does not know makes it refuse
+the whole request; the backend then logs a warning, sends the request again and
+goes on without a fallback until it restarts.
+The fallback cannot stand in for a route model whose own name OpenRouter does not
+know: that request is refused too, and the turn fails.
+Pick a fallback that accepts every configured reasoning effort: some models
+refuse `none`, which the OCI profile sets for command and scenario.
 
 Unlike Azure deployments there are no independent rate-limit pools to win
 here: the free tier is capped per account, not per model, which is what

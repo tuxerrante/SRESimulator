@@ -323,7 +323,7 @@ for arg in \
 done
 assert_contains "https://sre.example.org/api/auth/github/callback" "$TMP_DIR/out"
 
-OCI_OPENROUTER_MODEL_CHAT=vendor/chat:free FAKE_SECRETS="$ALL_SECRETS" \
+OCI_OPENROUTER_MODEL_CHAT=vendor/chat:free OCI_OPENROUTER_FALLBACK_MODEL=vendor/backup FAKE_SECRETS="$ALL_SECRETS" \
   run_case "$TMP_DIR/out" "$DEPLOY"
 [ "$CASE_RC" -eq 0 ] || fail "the happy path must deploy: $(cat "$TMP_DIR/out")"
 for arg in \
@@ -332,6 +332,7 @@ for arg in \
   "ai.openrouter.credentials.existingSecretName=openrouter" \
   "ai.openrouter.credentials.key=api-key" \
   "ai.openrouter.routeModels.chat=vendor/chat:free" \
+  "ai.openrouter.fallbackModel=vendor/backup" \
   "database.existingSecretName=neon-db" \
   "sre-simulator-oci" \
   "ai.liveProbeToken=probe-token" \
@@ -758,6 +759,7 @@ oci_env_make() { # <output-file> <make args...>
   env -u OCI_EDGE -u OCI_INGRESS_HOST -u OCI_PUBLIC_IP -u DB_SECRET_NAME \
     -u OCI_OPENROUTER_SECRET_NAME -u OCI_OPENROUTER_MODEL -u OCI_NAMESPACE \
     -u OCI_BACKEND_IMAGE_REPOSITORY -u OCI_IMAGE_PULL_SECRET \
+    -u OCI_OPENROUTER_FALLBACK_MODEL \
     ${OCI_VAR_ENV[@]+"${OCI_VAR_ENV[@]}"} \
     make -s -C "$ROOT_DIR" --no-print-directory "$@" \
     OCI_METADATA_FILE="$TMP_DIR/no-route.env" >"$out" 2>&1
@@ -791,11 +793,12 @@ oci_env_make "$TMP_DIR/out" -n oci-deploy \
   OCI_ENV_FILE="$OCI_ENV_FIXTURE" E2E_ENV_FILE="$NO_BACKEND_ENV"
 assert_contains 'if [ -n "" ]; then' "$TMP_DIR/out"
 
-# The backend image and its pull secret go from the file to Helm. The image is
+# The backend image, its pull secret and the fallback model go from the file to
+# Helm. The image is
 # checked and pinned like the released one; the frontend does not change.
 {
   cat "$OCI_ENV_FIXTURE"
-  printf 'OCI_BACKEND_IMAGE_REPOSITORY=ghcr.io/example/custom-backend\nOCI_IMAGE_PULL_SECRET=ghcr-pull\n'
+  printf 'OCI_BACKEND_IMAGE_REPOSITORY=ghcr.io/example/custom-backend\nOCI_IMAGE_PULL_SECRET=ghcr-pull\nOCI_OPENROUTER_FALLBACK_MODEL=vendor/file-backup\n'
 } >"$TMP_DIR/custom.oci"
 : >"$FAKE_HELM_VALUES"
 FAKE_SERVER="https://127.0.0.1:6443" FAKE_SECRETS="$ALL_SECRETS ghcr-pull" \
@@ -808,6 +811,7 @@ assert_contains 'repository: "ghcr.io/example/custom-backend"' "$FAKE_HELM_VALUE
 assert_contains "tag: \"v0.6.0@$BE\"" "$FAKE_HELM_VALUES"
 assert_contains 'repository: "ghcr.io/tuxerrante/sre-simulator-frontend"' "$FAKE_HELM_VALUES"
 assert_contains "imagePullSecrets[0]=ghcr-pull" "$FAKE_HELM_ARGS"
+assert_contains "ai.openrouter.fallbackModel=vendor/file-backup" "$FAKE_HELM_ARGS"
 rm -f "$TMP_DIR/no-route.env"
 
 # The environment wins over the file ...

@@ -19,6 +19,7 @@ const TEST_ENV_KEYS = [
   "AI_OPENROUTER_MODEL_COMMAND",
   "AI_OPENROUTER_MODEL_SCENARIO",
   "AI_OPENROUTER_MODEL_PROBE",
+  "AI_OPENROUTER_FALLBACK_MODEL",
   "AI_OPENROUTER_SITE_URL",
   "AI_OPENROUTER_APP_TITLE",
   "AI_AZURE_OPENAI_ENDPOINT",
@@ -108,6 +109,82 @@ describe("openrouter provider", () => {
     vi.unstubAllGlobals();
     restoreTestEnv();
   });
+
+  it("names the fallback model in the request and logs it when it answers", async () => {
+    process.env.AI_OPENROUTER_FALLBACK_MODEL = "vendor/backup";
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
+    const choices = [{ delta: { content: "hi" }, message: { content: "hi" } }];
+    const payload = { model: "vendor/backup-20260604", choices, usage };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(errorResponse(200, payload))
+      .mockResolvedValueOnce(streamResponse([payload]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await generateAiText({ ...BASIC_REQUEST, route: "command" });
+    for await (const chunk of streamAiText({ ...BASIC_REQUEST, route: "chat" })) {
+      expect(chunk).toBe("hi");
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(JSON.parse(init.body)).toMatchObject({
+        model: "vendor/global:free",
+        models: ["vendor/backup"],
+      });
+    }
+    const lines = log.mock.calls.map(([line]) => String(line));
+    expect(lines.filter((line) => line.includes("deployment=vendor/backup-20260604"))).toHaveLength(2);
+  });
+
+  it("drops a fallback OpenRouter does not know and keeps the primary", async () => {
+    process.env.AI_OPENROUTER_FALLBACK_MODEL = "vendor/typo";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(errorResponse(400, {
+        error: { message: "vendor/typo is not a valid model ID", code: 400 },
+      }))
+      .mockImplementation(async () => okResponse("hi"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(generateAiText({ ...BASIC_REQUEST, route: "chat" })).resolves.toBe("hi");
+    await expect(generateAiText({ ...BASIC_REQUEST, route: "chat" })).resolves.toBe("hi");
+
+    const bodies = fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body));
+    expect(bodies.map((body) => body.models)).toEqual([["vendor/typo"], undefined, undefined]);
+    expect(bodies.map((body) => body.model)).toEqual(Array(3).fill("vendor/global:free"));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("AI_OPENROUTER_FALLBACK_MODEL=vendor/typo");
+  });
+
+  it("still fails when the primary itself is unknown", async () => {
+    process.env.AI_OPENROUTER_FALLBACK_MODEL = "vendor/backup";
+    const fetchMock = vi.fn(async () => errorResponse(400, {
+      error: { message: "vendor/global:free is not a valid model ID", code: 400 },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(generateAiText(BASIC_REQUEST)).rejects.toThrow("is not a valid model ID");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("probes the configured model without the fallback", async () => {
+    process.env.AI_OPENROUTER_FALLBACK_MODEL = "vendor/backup";
+    const fetchMock = vi.fn().mockResolvedValue(okResponse("pong"));
+    vi.stubGlobal("fetch", fetchMock);
+    await generateAiText({ ...BASIC_REQUEST, route: "probe" });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty("models");
+  });
+
+  it.each([undefined, " ", "vendor/global:free"])(
+    "sends no fallback list when the fallback is %j",
+    async (fallback) => {
+      if (fallback !== undefined) process.env.AI_OPENROUTER_FALLBACK_MODEL = fallback;
+      const fetchMock = vi.fn().mockResolvedValue(okResponse("hi"));
+      vi.stubGlobal("fetch", fetchMock);
+      await generateAiText(BASIC_REQUEST);
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty("models");
+    },
+  );
 
   it("survives an abort between two chunks, when the fetch has already errored the body", async () => {
     // A timeout or a closed page can abort while the route holds a chunk: no

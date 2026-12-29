@@ -156,11 +156,17 @@ export interface OpenAiCompatibleTarget {
   headers: Record<string, string>;
   /**
    * Model identity. Sent in the body under `modelField` when that is set, and
-   * always reported as the `deployment` tag in token telemetry.
+   * reported as the `deployment` tag in token telemetry, unless
+   * `providerFallbackModels` is set: then the model that answered is.
    */
   modelValue: string;
   /** Body key carrying `modelValue`, or null when the URL already names it. */
   modelField: string | null;
+  /**
+   * Models the provider itself tries, in order, when `modelValue` fails. Sent
+   * as `models` in the same request, so a fallback costs no second send.
+   */
+  providerFallbackModels?: string[];
   /** What `modelValue` is called in operator-facing warnings. */
   modelNoun?: string;
   maxTokensField: "max_tokens" | "max_completion_tokens";
@@ -197,4 +203,6 @@ export interface OpenAiCompatibleTarget {
   /** Retried once with this target when `isFallbackTrigger` matches. */
   fallbackTarget?: OpenAiCompatibleTarget;
   isFallbackTrigger?: (error: unknown) => boolean;
+  /** Warning logged on that retry, when the default "not found" one does not fit. */
+  fallbackNotice?: string;
 }

@@ -913,6 +913,7 @@ answer 403 `github_required`.
 | `OCI_OPENROUTER_MODEL` | yes | Base model every route falls back to; backend readiness requires it |
 | `OCI_AUTH_SECRET_NAME` | no | Runtime-auth Secret, default `sre-simulator-auth` |
 | `OCI_OPENROUTER_MODEL_{CHAT,COMMAND,SCENARIO,PROBE}` | no | Per-route overrides |
+| `OCI_OPENROUTER_FALLBACK_MODEL` | no | Model OpenRouter tries when the chat, command or scenario model fails; a paid slug is billed for the requests it answers |
 | `OCI_NAMESPACE` | no | Default `sre-simulator` |
 | `TAG` / `OCI_IMAGE_TAG` | no | Released image tag; default `latest` |
 | `OCI_BACKEND_IMAGE_REPOSITORY` | no | Another backend image, full repository without a tag; see [Backend image from another registry](#backend-image-from-another-registry) |

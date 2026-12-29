@@ -658,6 +658,7 @@ helm template sre-simulator "${CHART_DIR}" \
   --set exposure.scheme=https \
   --set-string ai.openrouter.baseUrl=https://openrouter.example/api/v1 \
   --set-string ai.openrouter.model=vendor/base:free \
+  --set-string ai.openrouter.fallbackModel=vendor/backup \
   --set-string ai.openrouter.routeModels.chat=vendor/chat:free \
   --set-string ai.openrouter.routeModels.command=vendor/command:free \
   --set-string ai.openrouter.siteUrl=https://sre.example \
@@ -668,6 +669,7 @@ helm template sre-simulator "${CHART_DIR}" \
 for entry in \
   'AI_OPENROUTER_BASE_URL: "https://openrouter.example/api/v1"' \
   'AI_OPENROUTER_MODEL: "vendor/base:free"' \
+  'AI_OPENROUTER_FALLBACK_MODEL: "vendor/backup"' \
   'AI_OPENROUTER_MODEL_CHAT: "vendor/chat:free"' \
   'AI_OPENROUTER_MODEL_COMMAND: "vendor/command:free"' \
   'AI_OPENROUTER_SITE_URL: "https://sre.example"' \

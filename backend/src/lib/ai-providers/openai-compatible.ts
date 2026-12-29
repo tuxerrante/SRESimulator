@@ -25,6 +25,8 @@ import {
 } from "./types";
 
 interface ChatResponse {
+  /** The model that answered; a provider-side fallback makes it differ from the one asked for. */
+  model?: string;
   choices?: Array<{
     finish_reason?: string;
     message?: {
@@ -145,6 +147,7 @@ function toWireMessages(request: AiTextRequest): Array<Record<string, unknown>> 
 }
 
 interface ChatStreamChunk {
+  model?: string;
   choices?: StreamChoice[];
   usage?: ChatResponse["usage"];
   /** OpenRouter reports a mid-stream upstream failure in-band, after HTTP 200. */
@@ -262,6 +265,7 @@ async function runOpenAiCompatibleRequest(
   if (forcedTool) toolChoice = { type: "function", function: { name: forcedTool } };
   const body: Record<string, unknown> = {
     ...(target.modelField ? { [target.modelField]: target.modelValue } : {}),
+    ...(target.providerFallbackModels?.length ? { models: target.providerFallbackModels } : {}),
     messages: toWireMessages({ ...request, tools }),
     ...(omitTemperature ? {} : { temperature: request.temperature ?? 0 }),
     ...effortBody,
@@ -407,6 +411,7 @@ async function requestOpenAiCompatibleResponse(
         ) {
           const noun = target.modelNoun ?? "model";
           console.warn(
+            target.fallbackNotice ??
             `[ai-runtime] route-specific ${target.providerLabel} ${noun} not found (${noun}=${target.modelValue}, route=${request.route ?? "none"}); retrying once with ${noun}=${target.fallbackTarget.modelValue}`,
           );
           target = target.fallbackTarget;
@@ -553,11 +558,23 @@ async function* parseOpenAiCompatibleStream(
   }
 }
 
+/**
+ * The `deployment` tag. With a provider-side fallback it is the model the
+ * response names, as reported: an alias or dated spelling must not pass for
+ * the primary.
+ */
+function servedDeployment(target: OpenAiCompatibleTarget, servedModel?: string): string {
+  return target.providerFallbackModels && servedModel
+    ? singleLine(servedModel)
+    : target.modelValue;
+}
+
 function logResponseUsage(
   request: AiTextRequest,
   target: OpenAiCompatibleTarget,
   usage: ChatResponse["usage"],
   latencyStartMs: number,
+  servedModel?: string,
 ): { completionTokens: number; reasoningTokens: number } {
   const promptTokens = usage?.prompt_tokens ?? 0;
   const completionTokens = usage?.completion_tokens ?? 0;
@@ -566,7 +583,7 @@ function logResponseUsage(
     logTokenUsage({
       route: request.route,
       model: getConfiguredModel(),
-      deployment: target.modelValue,
+      deployment: servedDeployment(target, servedModel),
       promptTokens,
       completionTokens,
       reasoningTokens,
@@ -594,7 +611,7 @@ export async function callOpenAiCompatibleToolCall(
   const { response, target, latencyStartMs } =
     await requestOpenAiCompatibleResponse(initialTarget, request);
   const payload = (await response.json()) as ChatResponse;
-  logResponseUsage(request, target, payload.usage, latencyStartMs);
+  logResponseUsage(request, target, payload.usage, latencyStartMs, payload.model);
 
   const name = request.toolChoice.name;
   const call = payload.choices?.[0]?.message?.tool_calls?.find(
@@ -612,7 +629,7 @@ export async function callOpenAiCompatible(
     await requestOpenAiCompatibleResponse(initialTarget, request);
   const payload = (await response.json()) as ChatResponse;
   const { completionTokens, reasoningTokens } =
-    logResponseUsage(request, target, payload.usage, latencyStartMs);
+    logResponseUsage(request, target, payload.usage, latencyStartMs, payload.model);
 
   const firstChoice = payload.choices?.[0];
   const messageContent = firstChoice?.message?.content;
@@ -647,6 +664,7 @@ export async function* streamOpenAiCompatible(
     await requestOpenAiCompatibleResponse(initialTarget, request, true);
   let finishReason: string | null | undefined;
   let usage: ChatResponse["usage"];
+  let servedModel: string | undefined;
   let sawText = false;
   let sawVisibleText = false;
   let refusal = "";
@@ -654,6 +672,7 @@ export async function* streamOpenAiCompatible(
   const toolCalls = createToolCallAccumulator();
 
   for await (const chunk of parseOpenAiCompatibleStream(response, target.providerLabel, request.signal)) {
+    servedModel = chunk.model ?? servedModel;
     if (chunk.usage) {
       usage = chunk.usage;
     }
@@ -689,7 +708,7 @@ export async function* streamOpenAiCompatible(
     logTokenUsage({
       route: request.route,
       model: getConfiguredModel(),
-      deployment: target.modelValue,
+      deployment: servedDeployment(target, servedModel),
       promptTokens,
       completionTokens,
       reasoningTokens,
