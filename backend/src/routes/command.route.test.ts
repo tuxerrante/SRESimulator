@@ -226,6 +226,30 @@ describe("POST /api/command", () => {
     expect(res.body.output).toContain("Dashboard: Mock Geneva View");
   });
 
+  it("answers with simulated output when the model repeats the hidden description", async () => {
+    enableLiveAiRuntime();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    generateAiTextMock.mockResolvedValue(
+      "NOTES\na worker node has gone\n**NotReady** due to DiskPressure",
+    );
+
+    const res = await postJson(createApp(), "/api/command", {
+      sessionToken: "session-123",
+      command: "oc describe node master-0",
+      type: "oc",
+      scenario: null,
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ mode: "degraded", degradedReason: "withheld", exitCode: 1 });
+    expect(JSON.stringify(res.body)).not.toContain("has gone");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("hidden scenario description"));
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("has gone");
+    // The model answered, so the turn is spent.
+    expect(storageMocks.releaseAiTurn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it("answers the player view with the stored scenario in the prompt", async () => {
     enableLiveAiRuntime();
     generateAiTextMock.mockResolvedValue("model answer");
@@ -682,7 +706,8 @@ describe("POST /api/command", () => {
       const scenario = await openshiftEasy();
       const request = {
         sessionToken: "session-123",
-        command: `oc describe machine ${failed} -n openshift-machine-api`,
+        // A flag the renderer does not take, so the mock or the model answers.
+        command: `oc describe machine ${failed} -n openshift-machine-api --show-events=false`,
         type: "oc",
         scenario,
         commandHistory: [],
@@ -693,6 +718,11 @@ describe("POST /api/command", () => {
       const notFound = `Error from server (NotFound): machines.machine.openshift.io "${failed}" not found`;
 
       process.env.AI_MOCK_MODE = "true";
+      const rendered = await postJson(createApp(), "/api/command", {
+        ...request,
+        command: `oc describe machine ${failed} -n openshift-machine-api`,
+      });
+      expect(rendered.body).toMatchObject({ mode: "scenario-state", output: notFound, exitCode: 1 });
       const mock = await postJson(createApp(), "/api/command", request);
       expect(mock.body.mode).toBe("mock");
       expect(mock.body.output).toBe(notFound);

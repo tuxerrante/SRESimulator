@@ -1,7 +1,10 @@
 import express from "express";
+import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
+import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Scenario } from "../../../shared/types/game";
 
 const mocks = vi.hoisted(() => ({
   captureBackendRouteError: vi.fn(),
@@ -78,6 +81,14 @@ vi.mock("../lib/context-compactor", () => ({
   estimateTokens: mocks.estimateTokens,
 }));
 
+// Real by default; one test makes it throw.
+vi.mock("../lib/openshift-state-render", async () => {
+  const actual = await vi.importActual<typeof import("../lib/openshift-state-render")>(
+    "../lib/openshift-state-render",
+  );
+  return { ...actual, describeOpenShiftState: vi.fn(actual.describeOpenShiftState) };
+});
+
 vi.mock("../lib/telemetry/capture", () => ({
   captureBackendRouteError: mocks.captureBackendRouteError,
 }));
@@ -94,8 +105,10 @@ import {
 } from "../lib/ai-runtime";
 import { TURN_FEEDBACK_TOOL } from "../lib/turn-feedback-tool";
 import { aiRateLimit } from "../lib/rate-limit";
+import { describeOpenShiftState } from "../lib/openshift-state-render";
 import { toPlayerScenario } from "../lib/player-scenario";
 import { chatRouter } from "./chat";
+import { CHAT_MESSAGE_TOO_LONG_ERROR, MAX_CHAT_MESSAGE_CHARS } from "../../../shared/types/chat";
 
 function createDeferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -757,6 +770,226 @@ describe("chatRouter", () => {
     });
   });
 
+  describe("solution guard", () => {
+    const SECRET =
+      "Someone rotated the backup key so the driver keeps a stale mount and no volume can attach";
+    const LINE = "Hold on, I was about to give the answer away.";
+    const REPAIR_ARGS = JSON.stringify({
+      scores: [{ dimension: "safety", points: 3, reason: SECRET }],
+    });
+
+    beforeEach(async () => {
+      const session = await mocks.sessionGet();
+      const payload = { ...JSON.parse(session.scenarioPayload), description: SECRET };
+      mocks.sessionGet.mockResolvedValue({ ...session, scenarioPayload: JSON.stringify(payload) });
+      mocks.generateMockChatResponse.mockReturnValue("simulated mentor reply");
+    });
+
+    async function post(chunks: string[], failure?: Error, extra: object = {}) {
+      const seen = { pulled: 0, returned: false };
+      mocks.streamAiText.mockImplementation(async function* () {
+        try {
+          for (const chunk of chunks) {
+            seen.pulled += 1;
+            yield chunk;
+          }
+          if (failure) throw failure;
+        } finally {
+          seen.returned = true;
+        }
+      });
+      let raw = "";
+      await withChatServer(async (url) => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...defaultChatBody(), ...extra }),
+        });
+        expect(response.status).toBe(200);
+        raw = await response.text();
+      });
+      const frames = raw.split("\n\n").filter(Boolean).map((frame) => frame.slice("data: ".length));
+      const text = frames
+        .filter((frame) => frame.startsWith('{"text"'))
+        .map((frame) => (JSON.parse(frame) as { text: string }).text)
+        .join("");
+      return { raw, frames, text, seen };
+    }
+
+    it("replaces a leak split across chunks, stops the provider and ends the reply cleanly", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const chunks = [...`Sure: ${SECRET}. `.match(/.{1,4}/g)!, "More ", "text"];
+
+      const { frames, text, seen } = await post(chunks);
+
+      expect(text.startsWith("\n\nHold on")).toBe(true);
+      expect(text).toContain(LINE);
+      expect(text).not.toMatch(/Someone|rotated|More/);
+      expect(text.endsWith("\n[PHASE:reading]")).toBe(true);
+      expect(frames[frames.length - 1]).toBe("[DONE]");
+      expect(frames.filter((frame) => frame === "[DONE]")).toHaveLength(1);
+      expect(frames.some((frame) => frame.includes('"error"'))).toBe(false);
+      expect(seen.returned).toBe(true);
+      expect(seen.pulled).toBeLessThan(chunks.length);
+      expect(mocks.releaseAiTurn).not.toHaveBeenCalled();
+      expect(mocks.captureBackendRouteError).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("hidden scenario description"));
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("rotated");
+    });
+
+    it("still repairs the score after a leak, from the text that was sent, with a clean reason", async () => {
+      mocks.getAiReadiness.mockReturnValue({ ready: true, mockMode: false, provider: "openrouter" });
+      mocks.reserveOptionalAiRequest.mockResolvedValue(true);
+      mocks.generateAiToolCall.mockResolvedValue(new AiToolCallEvent("turn_feedback", REPAIR_ARGS));
+
+      const { raw, frames } = await post([`Sure: ${SECRET} `]);
+
+      const request = mocks.generateAiToolCall.mock.calls[0][0];
+      expect(request.signal.aborted).toBe(false);
+      expect(request.messages.at(-2).content).toContain(LINE);
+      expect(JSON.stringify(request.messages)).not.toContain("rotated");
+      expect(frames.some((frame) => frame.startsWith('{"feedback"') && frame.includes('"points":3'))).toBe(true);
+      expect(raw).not.toContain("rotated");
+    });
+
+    it("lets the coach quote what the player's terminal already shows", async () => {
+      const entry = { command: "oc get events", type: "oc", exitCode: 0 };
+      for (const shown of [{ output: SECRET }, { output: "NAME", watchRows: [SECRET] }]) {
+        const { text } = await post([`You saw: ${SECRET}.`], undefined, { commandHistory: [{ ...entry, ...shown }] });
+        expect(text).toContain(SECRET);
+        expect(text).not.toContain(LINE);
+      }
+    });
+
+    it("sends held words when the reply ends or the stream fails", async () => {
+      expect((await post(["Ask ", "someone"])).text).toBe("Ask someone\n[PHASE:reading]");
+
+      const failed = await post(["Ask ", "someone"], new Error("upstream broke"));
+      expect(failed.text).toBe("Ask someone");
+      expect(failed.frames[failed.frames.length - 1]).toContain("Chat stream failed");
+
+      const spent = await post(["Someone"], new AiQuotaExhaustedError("daily", "spent"));
+      expect(spent.text).toBe("Someone\n[PHASE:reading]");
+      expect(spent.frames[spent.frames.length - 1]).toBe("[DONE]");
+    });
+  });
+
+  describe("message limits", () => {
+    async function post(messages: unknown[]): Promise<Response> {
+      let response!: Response;
+      await withChatServer(async (url) => {
+        response = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...defaultChatBody(), messages }),
+        });
+        await response.clone().text();
+      });
+      return response;
+    }
+
+    beforeEach(() => {
+      mocks.streamAiText.mockImplementation(async function* () {
+        yield "ok";
+      });
+    });
+
+    it.each([
+      ["empty", [{ role: "user", content: "   " }], "Chat message is empty"],
+      ["missing", [{ role: "assistant", content: "Welcome." }], "Chat message is empty"],
+      [
+        "over the limit",
+        [{ role: "user", content: "x".repeat(MAX_CHAT_MESSAGE_CHARS + 1) }],
+        CHAT_MESSAGE_TOO_LONG_ERROR,
+      ],
+      [
+        "over the limit after a short one",
+        [
+          { role: "user", content: "hello" },
+          { role: "assistant", content: "Welcome." },
+          { role: "user", content: "x".repeat(MAX_CHAT_MESSAGE_CHARS + 1) },
+          { role: "assistant", content: "" },
+        ],
+        CHAT_MESSAGE_TOO_LONG_ERROR,
+      ],
+    ])("refuses a newest user message that is %s, before any session read", async (_label, messages, error) => {
+      const response = await post(messages);
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error });
+      expect(mocks.sessionGet).not.toHaveBeenCalled();
+      expect(mocks.streamAiText).not.toHaveBeenCalled();
+    });
+
+    it("accepts a newest user message of exactly the limit, unchanged", async () => {
+      const content = "x".repeat(MAX_CHAT_MESSAGE_CHARS);
+      const response = await post([{ role: "user", content }]);
+
+      expect(response.status).toBe(200);
+      expect(mocks.compactHistory.mock.calls[0][0]).toEqual([{ role: "user", content }]);
+    });
+
+    it("truncates older entries over their cap instead of refusing the turn", async () => {
+      const response = await post([
+        { role: "user", content: "u".repeat(MAX_CHAT_MESSAGE_CHARS + 10) },
+        { role: "assistant", content: "a".repeat(20_000) },
+        { role: "user", content: "next" },
+      ]);
+
+      expect(response.status).toBe(200);
+      const history = mocks.compactHistory.mock.calls[0][0];
+      expect(history[0].content).toBe(`${"u".repeat(MAX_CHAT_MESSAGE_CHARS)}\n[truncated]`);
+      expect(history[1].content).toBe(`${"a".repeat(16_000)}\n[truncated]`);
+      expect(history[2]).toEqual({ role: "user", content: "next" });
+    });
+
+    const turns = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        role: i % 2 === 0 ? "user" : "assistant",
+        content: `turn ${i}`,
+      }));
+
+    it("keeps only the newest messages, from a user message, past twice the turn cap", async () => {
+      // The Easy cap is 40 turns: 80 messages are kept. Of 83, the window
+      // would open on reply 3, so it opens on user message 4.
+      const response = await post(turns(83));
+
+      expect(response.status).toBe(200);
+      const history = mocks.compactHistory.mock.calls[0][0];
+      expect(history).toHaveLength(79);
+      expect(history[0]).toEqual({ role: "user", content: "turn 4" });
+      expect(history.at(-1)).toEqual({ role: "user", content: "turn 82" });
+    });
+
+    it("still ends a long session with the closing message at its cap", async () => {
+      mocks.reserveAiTurn.mockResolvedValue("capped");
+      const response = await post(turns(81));
+
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('"sessionLimitReached":true');
+    });
+
+    it("answers a long mock-mode session, which spends no turns", async () => {
+      mocks.getAiReadiness.mockReturnValue({ ready: true, mockMode: true });
+      const response = await post(turns(201));
+
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("data: [DONE]");
+    });
+
+    it("does not split a surrogate pair when it truncates", async () => {
+      const response = await post([
+        { role: "user", content: `${"u".repeat(MAX_CHAT_MESSAGE_CHARS - 1)}\u{1F600}` },
+        { role: "user", content: "next" },
+      ]);
+
+      expect(response.status).toBe(200);
+      expect(mocks.compactHistory.mock.calls[0][0][0].content).toBe(
+        `${"u".repeat(MAX_CHAT_MESSAGE_CHARS - 1)}\n[truncated]`,
+      );
+    });
+  });
+
   it("reuses the rate-limit session lookup on hot chat requests", async () => {
     const sessionToken = "11111111-1111-4111-8111-111111111111";
     mocks.getAiReadiness.mockReturnValue({ ready: true, mockMode: true });
@@ -960,6 +1193,178 @@ describe("chatRouter", () => {
 
       expect(secondEvent).toBe(`data: ${JSON.stringify({ text: " second" })}\n\n`);
       expect(doneEvent).toBe("data: [DONE]\n\n");
+    });
+  });
+
+  describe("the player's terminal", () => {
+    async function postChat(extra: Record<string, unknown>, scenario: unknown = null) {
+      mocks.streamAiText.mockImplementation(async function* () {
+        yield "ok";
+      });
+      let status = 0;
+      await withChatServer(async (url) => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...defaultChatBody(), scenario, ...extra }),
+        });
+        status = response.status;
+        await response.text();
+      });
+      return { status, terminal: mocks.buildSystemPrompt.mock.calls[0]?.[5] };
+    }
+
+    async function machineLossSession(): Promise<Scenario> {
+      const scenario = JSON.parse(
+        readFileSync(
+          join(__dirname, "../../../scenarios/openshift/easy/master-node-deleted.json"),
+          "utf8",
+        ).replace(/\{\{(?:minutesAgo|daysAgo):\d+\}\}/g, "2026-12-12T12:00:00.000Z"),
+      ) as Scenario;
+      mocks.sessionGet.mockResolvedValue({
+        ...(await mocks.sessionGet()),
+        scenarioId: scenario.id,
+        scenarioTitle: scenario.title,
+        scenarioPayload: JSON.stringify(scenario),
+      });
+      return scenario;
+    }
+
+    it("hands the prompt the bounded history, dropping malformed entries", async () => {
+      const entries = Array.from({ length: 30 }, (_, index) => ({
+        command: `oc get pods -n ns-${index}`,
+        output: "x".repeat(2_000),
+        type: "oc",
+        exitCode: 0,
+      }));
+      const { status, terminal } = await postChat({
+        commandHistory: [
+          ...entries.slice(0, 26),
+          { command: "rm -rf /", output: "", type: "bash" },
+          { command: 42, output: "nope", type: "oc" },
+          "not an entry",
+          {
+            command: "oc get machines -n openshift-machine-api -w",
+            output: "NAME PHASE",
+            type: "oc",
+            exitCode: 0,
+            mode: "scenario-state",
+            watchRows: ["m-1 Running", 7, "m-2 Deleting"],
+          },
+        ],
+      });
+
+      expect(status).toBe(200);
+      // The last 24 entries, of which the three malformed ones are dropped.
+      expect(terminal.history).toHaveLength(21);
+      expect(terminal.history[0].command).toBe("oc get pods -n ns-6");
+      expect(terminal.history[0].output).toBe(`${"x".repeat(392)}\n...(truncated)\n${"x".repeat(392)}`);
+      expect(terminal.history.at(-1)).toEqual({
+        command: "oc get machines -n openshift-machine-api -w",
+        output: "NAME PHASE",
+        exitCode: 0,
+        mode: "scenario-state",
+        watchRows: ["m-1 Running", "m-2 Deleting"],
+      });
+      // Not a modelled machine-loss scenario: no replayed state.
+      expect(terminal.clusterState).toBeNull();
+    });
+
+    it("answers without the terminal when the client sends none or garbage", async () => {
+      for (const extra of [{}, { commandHistory: "oops", mutations: { a: 1 }, clientTime: "now" }]) {
+        mocks.buildSystemPrompt.mockClear();
+        const { status, terminal } = await postChat(extra);
+        expect(status).toBe(200);
+        expect(terminal).toEqual({ history: [], clusterState: null });
+      }
+    });
+
+    it("gives the coach the replayed cluster state after the player's deletion", async () => {
+      const scenario = await machineLossSession();
+      const failed = "ocp-prod-eastus2-04-x7k2p-master-2";
+      const deleteCommand = `oc delete machine ${failed} -n openshift-machine-api`;
+      // A client clock an hour behind: unaligned, the deletion would replay
+      // as an hour old and the Machine would be gone.
+      const clientNow = Date.now() - 3_600_000;
+      const { status, terminal } = await postChat(
+        {
+          commandHistory: [
+            {
+              command: deleteCommand,
+              output: `machine.machine.openshift.io "${failed}" deleted`,
+              type: "oc",
+              exitCode: 0,
+              mode: "scenario-state",
+            },
+          ],
+          stateMutated: true,
+          mutations: [{ command: deleteCommand, at: clientNow - 1_000, rendered: true }],
+          clientTime: clientNow,
+        },
+        scenario,
+      );
+
+      expect(status).toBe(200);
+      expect(terminal.history[0].command).toBe(deleteCommand);
+      expect(terminal.clusterState).toMatch(new RegExp(`${failed}\\s+Deleting`));
+      expect(terminal.clusterState).toContain(`machine ${failed} deleted at`);
+    });
+
+    it("answers with no state when reported times overflow the server clock", async () => {
+      const scenario = await machineLossSession();
+      const { status, terminal } = await postChat(
+        {
+          commandHistory: [{ command: "oc get nodes", output: "x", type: "oc", exitCode: 0 }],
+          stateMutated: true,
+          mutations: [
+            {
+              command: "oc delete machine ocp-prod-eastus2-04-x7k2p-master-2 -n openshift-machine-api",
+              at: -1e308,
+              rendered: true,
+            },
+          ],
+          clientTime: 1e308,
+        },
+        scenario,
+      );
+      expect(status).toBe(200);
+      expect(terminal.clusterState).toBeNull();
+      // Rejected as a bad list, not caught as a renderer failure.
+      expect(mocks.captureBackendRouteError).not.toHaveBeenCalled();
+    });
+
+    // The state is replayed only once the player has run a command.
+    const readOnly = {
+      commandHistory: [{ command: "oc get co", output: "x", type: "oc", exitCode: 0 }],
+      mutations: [],
+    };
+
+    it("withholds the cluster state until the player has run a command", async () => {
+      const scenario = await machineLossSession();
+      const { terminal } = await postChat({ mutations: [], clientTime: Date.now() }, scenario);
+      expect(terminal).toEqual({ history: [], clusterState: null });
+    });
+
+    it("answers without the state when the renderer fails", async () => {
+      const scenario = await machineLossSession();
+      vi.mocked(describeOpenShiftState).mockImplementationOnce(() => {
+        throw new RangeError("Invalid time value");
+      });
+      const { status, terminal } = await postChat({ ...readOnly, clientTime: Date.now() }, scenario);
+      expect(status).toBe(200);
+      expect(terminal.clusterState).toBeNull();
+      expect(mocks.captureBackendRouteError).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.any(RangeError),
+        "Chat cluster state replay failed",
+      );
+    });
+
+    it("shows the scenario's own state before any change", async () => {
+      const scenario = await machineLossSession();
+      const { terminal } = await postChat({ ...readOnly, clientTime: Date.now() }, scenario);
+      expect(terminal.clusterState).toMatch(/ocp-prod-eastus2-04-x7k2p-master-2\s+Failed/);
+      expect(terminal.clusterState).not.toContain("deleted at");
     });
   });
 
