@@ -614,6 +614,7 @@ describe("scores routes", () => {
     expect(res.status).toBe(200);
     expect(res.body.saved).toBe(false);
     expect(res.body.mode).toBe("ephemeral");
+    expect(res.body.notSavedReason).toBe("anonymous");
 
     const leaderboardRes = await httpRequest(app, "GET", "/api/scores?difficulty=easy");
     expect(leaderboardRes.status).toBe(200);
@@ -622,6 +623,63 @@ describe("scores routes", () => {
         (entry) => entry.nickname === "anonplayer"
       )
     ).toBe(false);
+  });
+
+  it("POST /api/scores says when the leaderboard is off", async () => {
+    const token = await getSessionStore().create({
+      platform: "openshift",
+      difficulty: "easy",
+      scenarioTitle: "Leaderboard Off",
+      identityKind: "github",
+      githubUserId: "leaderboard-off",
+      githubLogin: "offcat",
+      anonymousClaimKey: null,
+      persistentScoreEligible: true,
+    });
+    await recordCompletedTelemetry(token, { difficulty: "easy", scenarioTitle: "Leaderboard Off" });
+
+    process.env.PERSISTENT_LEADERBOARD_ENABLED = "false";
+    try {
+      const res = await httpRequest(createApp(), "POST", "/api/scores", { sessionToken: token });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ saved: false, mode: "ephemeral", notSavedReason: "leaderboard_off" });
+    } finally {
+      process.env.PERSISTENT_LEADERBOARD_ENABLED = "true";
+    }
+  });
+
+  it("POST /api/scores says when a lower score leaves the player's best in place", async () => {
+    const play = async (points: number) => {
+      const token = await getSessionStore().create({
+        platform: "openshift",
+        difficulty: "hard",
+        scenarioTitle: "Replay",
+        identityKind: "github",
+        githubUserId: "replayer",
+        githubLogin: "replaycat",
+        anonymousClaimKey: null,
+        persistentScoreEligible: true,
+      });
+      await recordCompletedTelemetry(token, {
+        difficulty: "hard",
+        scenarioTitle: "Replay",
+        scoringEvents: [{ type: "bonus", dimension: "accuracy", points, reason: "r", timestamp: Date.now() }],
+      });
+      return httpRequest(createApp(), "POST", "/api/scores", { sessionToken: token });
+    };
+
+    expect((await play(20)).body).toMatchObject({ saved: true, mode: "persistent" });
+    const lower = await play(10);
+    expect(lower.status).toBe(200);
+    expect(lower.body).toMatchObject({ saved: false, mode: "ephemeral", notSavedReason: "not_ranked" });
+
+    const { body } = await httpRequest(createApp(), "GET", "/api/scores?platform=openshift&difficulty=hard");
+    const entry = (body.entries as Array<Record<string, unknown>>).find((e) => e.nickname === "replaycat");
+    expect((entry?.score as { total: number }).total).toBe(20);
+    for (const key of ["githubUserId", "githubLogin", "identityKind", "trafficSource"]) {
+      expect(entry).not.toHaveProperty(key);
+    }
   });
 
   it("GET /api/scores excludes automated GitHub-backed runs from the public leaderboard", async () => {

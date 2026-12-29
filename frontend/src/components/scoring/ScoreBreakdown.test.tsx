@@ -15,6 +15,11 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/lib/scenario-start", () => ({ requestScenario }));
 
+vi.mock("@/lib/gameplayTelemetry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/gameplayTelemetry")>()),
+  sendCompletionTelemetryIfNeeded: vi.fn().mockResolvedValue(true),
+}));
+
 const finishedScenario = {
   id: "finished",
   title: "Finished scenario",
@@ -43,6 +48,7 @@ describe("ScoreBreakdown", () => {
     useGameStore.setState({ nickname: null, viewer: null, authConfigured: false });
     useGameStore.getState().resetGame();
     vi.clearAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("displays the GitHub login instead of an editable callsign", () => {
@@ -50,6 +56,36 @@ describe("ScoreBreakdown", () => {
 
     expect(screen.getByText("@octocat")).toBeTruthy();
     expect(screen.queryByPlaceholderText("Your callsign")).toBeNull();
+  });
+
+  it.each([
+    [{ mode: "persistent" }, true, true, "Persistent best score saved"],
+    [{ mode: "ephemeral" }, true, true, "Score not saved"],
+    [{ mode: "ephemeral", notSavedReason: "leaderboard_off" }, true, true, "Score not saved: the leaderboard is off"],
+    [
+      { mode: "ephemeral", notSavedReason: "not_ranked" }, true, true,
+      "Not on the leaderboard: it keeps your best score, among the top 10",
+    ],
+    [
+      { mode: "ephemeral", notSavedReason: "anonymous" }, true, true,
+      "Score not saved: this game started before you signed in",
+    ],
+    [
+      { mode: "ephemeral", notSavedReason: "anonymous" }, false, true,
+      "Score not saved: sign in with GitHub to enter the leaderboard",
+    ],
+    [
+      { mode: "ephemeral", notSavedReason: "anonymous" }, false, false,
+      "Score not saved: anonymous games do not enter the leaderboard",
+    ],
+  ])("for %j (signed in %s, login on %s) says: %s", async (payload, signedIn, authConfigured, message) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(payload))));
+    useGameStore.setState({ authConfigured, ...(signedIn ? {} : { viewer: null }) });
+
+    render(<ScoreBreakdown />);
+    fireEvent.click(screen.getByRole("button", { name: signedIn ? "Save Best Score" : "Finish Trial Run" }));
+
+    expect(await screen.findByText(message)).toBeTruthy();
   });
 
   it("starts the next scenario with the finished game's platform and difficulty", async () => {
