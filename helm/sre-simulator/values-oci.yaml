@@ -92,6 +92,9 @@ frontend:
     turnstileSiteKeyKey: turnstile-site-key
 
 backend:
+  # Traefik has no request timeout, so a long command output may take longer
+  # than the chart default allows.
+  aiCommandTimeoutMs: 20000
   # Must stay 1. The AI budget limiter defaults to the in-memory rate-limit
   # store, which is per-process: N replicas would each allow the full daily
   # OpenRouter quota. Set backend.rateLimit.redisUrl before raising this.

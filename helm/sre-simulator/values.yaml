@@ -152,8 +152,10 @@ backend:
   persistentLeaderboardEnabled: false
   allowDeployedJsonStorageForTests: false
   aiChatTimeoutMs: 30000
+  # Below Envoy Gateway's default 15s request timeout; values-oci.yaml raises
+  # it, because Traefik has none.
   aiCommandTimeoutMs: 12000
-  aiScenarioTimeoutMs: 12000
+  aiScenarioTimeoutMs: 16000
   # End-to-end application deadline for POST /api/scenario, including failure
   # cleanup. The backend clamps this to 24000 ms so it always answers before
   # the 30s Envoy Gateway timeout on the same route.
@@ -332,7 +334,7 @@ ingress:
 gateway:
   className: eg
   # Envoy Gateway defaults requests to 15s. Scenario creation needs enough
-  # headroom for the backend's 12s AI fallback plus verification and storage.
+  # headroom for the backend's 16s AI fallback plus verification and storage.
   scenarioRequestTimeout: 30s
   tls:
     secretName: sre-simulator-gateway-tls

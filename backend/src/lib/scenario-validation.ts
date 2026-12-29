@@ -202,8 +202,9 @@ export function getVersionRangeViolation(
     ]),
   ];
   const outside = shown.find(({ version }) => !isVersionInRange(version, range));
+  // The message is logged and the field is model-written: quote only a version.
   return outside
-    ? `${outside.field} ${outside.version} is outside ${formatVersionRange(range)}`
+    ? `${outside.field} ${/^[\w.+-]{1,32}$/.test(outside.version) ? outside.version : "(not a version)"} is outside ${formatVersionRange(range)}`
     : null;
 }
 

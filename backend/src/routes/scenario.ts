@@ -1,4 +1,4 @@
-import { errorIdentity, infraErrorFields, logLine, stackFrames } from "../lib/log-line";
+import { errorIdentity, infraErrorFields, logLine, singleLine, stackFrames } from "../lib/log-line";
 import { Router, type Request, type Response } from "express";
 import { loadKnowledgeBase } from "../lib/knowledge";
 import {
@@ -85,7 +85,9 @@ const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const TIMESTAMP_GRACE_MS = 5 * 60 * 1000;
 /** How long after the first alert a generated ticket is reported. */
 const TICKET_DELAY_MS = 10 * 60 * 1000;
-const DEFAULT_SCENARIO_TIMEOUT_MS = 12000;
+const DEFAULT_SCENARIO_TIMEOUT_MS = 16000;
+// A scenario takes some 700-1000 tokens; a cut one is not valid JSON.
+const MAX_SCENARIO_TOKENS = 1536;
 // Chat and command answers stay at temperature 0; a generated scenario needs
 // sampling, or the same prompt returns the same incident every time.
 const SCENARIO_GENERATION_TEMPERATURE = 0.9;
@@ -95,9 +97,11 @@ const DEFAULT_SCENARIO_REQUEST_BUDGET_MS = 24000;
 // Larger budgets would silently break the guarantee that the application
 // answers before the 30s Envoy Gateway timeout, so they are clamped.
 const MAX_SCENARIO_REQUEST_BUDGET_MS = 24000;
-// Share of the budget held back so session persistence and the catalog
-// fallback can always finish.
-const SESSION_COMPLETION_RESERVE_RATIO = 0.32;
+// Share of the budget held back, on top of the cleanup reserve, so session
+// persistence and the catalog fallback can always finish. The two reserves
+// leave some 17 s of the default budget for the work before generation and
+// DEFAULT_SCENARIO_TIMEOUT_MS.
+const SESSION_COMPLETION_RESERVE_RATIO = 0.16;
 // Share of the budget below which AI generation is not worth starting.
 const MIN_GENERATION_BUDGET_RATIO = 0.08;
 // Held back inside the deadline so failure cleanup cannot push the response
@@ -238,24 +242,7 @@ function assertStringArray(
   }
 }
 
-/**
- * Dates the ticket shortly after the first alert, or now when that is sooner.
- * Models misjudge the offset and often land in the future. A payload without
- * a readable alert time keeps the model's own value for the validator.
- */
-function dateTicketAfterFirstAlert(payload: unknown): void {
-  if (!isRecord(payload) || !isRecord(payload.incidentTicket) || !isRecord(payload.clusterContext)) return;
-  const { alerts } = payload.clusterContext;
-  if (!Array.isArray(alerts)) return;
-  const firingTimes = alerts
-    .map((alert) => (isRecord(alert) && typeof alert.firingTime === "string" ? Date.parse(alert.firingTime) : NaN))
-    .filter(Number.isFinite);
-  if (firingTimes.length === 0) return;
-  payload.incidentTicket.reportedTime = new Date(
-    Math.min(Math.min(...firingTimes) + TICKET_DELAY_MS, Date.now()),
-  ).toISOString();
-}
-
+/** Checks a generated payload and dates its ticket after the first alert. */
 function validateScenarioPayload(
   payload: unknown,
   platform: PlatformId,
@@ -288,19 +275,10 @@ function validateScenarioPayload(
   assertNonEmptyString(incidentTicket.title, "incidentTicket.title");
   assertNonEmptyString(incidentTicket.description, "incidentTicket.description");
   assertNonEmptyString(incidentTicket.customerImpact, "incidentTicket.customerImpact");
-  const reportedTime = assertIsoTimestamp(incidentTicket.reportedTime, "incidentTicket.reportedTime");
+  const modelReportedTime = assertIsoTimestamp(incidentTicket.reportedTime, "incidentTicket.reportedTime");
   assertNonEmptyString(incidentTicket.clusterName, "incidentTicket.clusterName");
   assertNonEmptyString(incidentTicket.region, "incidentTicket.region");
   const now = Date.now();
-  const reportedAgeMs = now - reportedTime.getTime();
-  if (
-    reportedAgeMs < -TIMESTAMP_GRACE_MS ||
-    reportedAgeMs > SEVEN_DAYS_MS + TIMESTAMP_GRACE_MS
-  ) {
-    throw new InvalidScenarioPayloadError(
-      "AI scenario field incidentTicket.reportedTime must be within the past 7 days",
-    );
-  }
 
   assertNonEmptyString(clusterContext.name, "clusterContext.name");
   assertNonEmptyString(clusterContext.version, "clusterContext.version");
@@ -339,6 +317,7 @@ function validateScenarioPayload(
       `AI scenario field clusterContext.alerts must contain at most ${MAX_ALERTS} items`,
     );
   }
+  let firstAlertMs = Infinity;
   for (const [index, alert] of clusterContext.alerts.entries()) {
     if (!isRecord(alert)) {
       throw new InvalidScenarioPayloadError(
@@ -358,7 +337,21 @@ function validateScenarioPayload(
         `AI scenario field clusterContext.alerts[${index}].firingTime must be within the past 7 days (allowing ${TIMESTAMP_GRACE_MS / (60 * 1000)} minutes of clock skew)`,
       );
     }
+    firstAlertMs = Math.min(firstAlertMs, firingTime.getTime());
   }
+
+  // Models misjudge the offset between the two times and often date the ticket
+  // in the future, so their value counts only when there is no alert.
+  const reportedMs = Math.min(
+    Number.isFinite(firstAlertMs) ? firstAlertMs + TICKET_DELAY_MS : modelReportedTime.getTime(),
+    now,
+  );
+  if (now - reportedMs > SEVEN_DAYS_MS + TIMESTAMP_GRACE_MS) {
+    throw new InvalidScenarioPayloadError(
+      "AI scenario field incidentTicket.reportedTime must be within the past 7 days",
+    );
+  }
+  incidentTicket.reportedTime = new Date(reportedMs).toISOString();
 
   if (!Array.isArray(clusterContext.upgradeHistory)) {
     throw new InvalidScenarioPayloadError(
@@ -710,8 +703,11 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       error: unknown,
     ): Promise<void> => {
       captureBackendRouteError(req, error);
-      console.warn(
+      logLine(
+        "warn",
         `[scenario] ${degradedReason}; returning catalog fallback for ${platform}/${difficulty}`,
+        // Names the field and the rule it broke, not the scenario text.
+        error instanceof InvalidScenarioPayloadError ? { reason: singleLine(error.message) } : undefined,
       );
       const fallbackScenario = await deadline.waitWithin(
         "catalog-fallback-read",
@@ -887,7 +883,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       responseText = await withAbortTimeout(
         (signal) =>
           generateAiText({
-            maxTokens: 1024,
+            maxTokens: MAX_SCENARIO_TOKENS,
             route: "scenario",
             temperature: SCENARIO_GENERATION_TEMPERATURE,
             budgetViewerKey: viewerKey,
@@ -941,7 +937,6 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
     let scenario: Scenario;
     try {
       const rawScenario = JSON.parse(text) as unknown;
-      dateTicketAfterFirstAlert(rawScenario);
       scenario = validateScenarioPayload(rawScenario, platform, difficulty);
     } catch (error) {
       const invalidPayloadError =

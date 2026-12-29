@@ -744,9 +744,12 @@ entire completion budget), the backend:
 
 Command generation has a 12-second default application timeout so the degraded
 mock response is returned before the public edge request budget can emit a 504.
-Scenario generation uses the same 12-second edge-safe budget and falls back to
-the matching curated platform catalog on timeout, provider throttling, or an
-invalid generated payload.
+`values-oci.yaml` raises it to 20 seconds, because Traefik sets no request
+timeout. Scenario generation has up to 16 seconds inside its own 24-second request
+budget and falls back to the matching curated platform catalog on timeout,
+provider throttling, or an invalid generated payload; the backend log gives the
+reason a payload was rejected. The backend dates a generated ticket shortly
+after its first alert instead of trusting the model's `reportedTime`.
 
 ---
 
@@ -885,7 +888,7 @@ message.
 
 OpenRouter reports two failures the caller cannot wait out inside one request.
 They must not enter the backoff loop above: retrying a cap that resets
-tomorrow burns the whole 12-second command budget before the route can answer.
+tomorrow burns the whole command budget before the route can answer.
 
 | Signal | Classified as | Retried |
 | --------------------------------- | ----------------------------------- | ------------------------------- |
