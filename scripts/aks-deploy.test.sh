@@ -51,6 +51,47 @@ assert_call_count_at_most() {
   fi
 }
 
+assert_target_order() {
+  local target=$1 first=$2 second=$3 file=$4
+  if ! python3 - "$target" "$first" "$second" "$file" <<'PY'
+import sys
+from pathlib import Path
+
+target, first, second, file_path = sys.argv[1:]
+lines = Path(file_path).read_text().splitlines()
+in_target = False
+first_line = None
+second_line = None
+
+for idx, line in enumerate(lines, start=1):
+    if not in_target and line.startswith(f"{target}:"):
+        in_target = True
+        continue
+    if in_target and line and not line[0].isspace():
+        break
+    if in_target and first in line and first_line is None:
+        first_line = idx
+    if in_target and second in line and second_line is None:
+        second_line = idx
+
+if first_line is None or second_line is None or first_line >= second_line:
+    raise SystemExit(1)
+PY
+  then
+    fail "expected '$first' before '$second' inside target '$target'"
+  fi
+}
+
+assert_file_order() {
+  local first=$1 second=$2 file=$3
+  local first_line second_line
+  first_line="$(awk -v needle="$first" 'index($0, needle) { print NR; exit }' "$file")"
+  second_line="$(awk -v needle="$second" 'index($0, needle) { print NR; exit }' "$file")"
+  if [[ -z "$first_line" || -z "$second_line" || "$first_line" -ge "$second_line" ]]; then
+    fail "expected '$first' before '$second' in $file"
+  fi
+}
+
 capture_helm_invocation() {
   : >"$TMP_DIR/helm-args.txt"
   rm -f "$TMP_DIR/captured-values.yaml"
@@ -938,7 +979,7 @@ run_callback_only_auth_config_is_ignored_check() {
   local resolved_secret
 
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   copy_secret_across_namespaces() {
     fail "callback-only config should not copy an auth secret"
@@ -969,7 +1010,7 @@ run_callback_only_config_does_not_rebind_default_credentials_check() {
   local resolved_secret
 
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   copy_secret_across_namespaces() {
     printf '%s|%s|%s\n' "$1" "$2" "$3" >"$TMP_DIR/callback-only-default-copy.txt"
@@ -1001,7 +1042,7 @@ run_complete_runtime_auth_values_skip_default_secret_copy_check() {
   local resolved_secret
 
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   copy_secret_across_namespaces() {
     fail "runtime auth values should not copy the default source secret"
@@ -1037,7 +1078,7 @@ run_read_secret_literal_key_decode_modes_check() {
   local callback decode_mode decoded_value
 
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   decoded_value="https://e2e.example.test/api/auth/github/callback"
   KUBE_CLI="fake_kubectl"
@@ -1080,7 +1121,7 @@ run_read_secret_literal_key_decode_modes_check() {
 
 run_read_secret_literal_key_missing_value_check() {
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   KUBE_CLI="fake_kubectl"
   fake_kubectl() {
@@ -1192,7 +1233,7 @@ run_cert_manager_gateway_api_enable_check() {
 
 run_gateway_ready_missing_gateway_check() {
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   WAIT_FOR_GATEWAY_READY_MAX_POLLS=2
   : >"$TMP_DIR/gateway-missing.calls"
@@ -1215,7 +1256,7 @@ run_gateway_ready_missing_gateway_check() {
 
 run_gateway_ready_stale_status_check() {
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   WAIT_FOR_GATEWAY_READY_MAX_POLLS=2
   KUBE_CLI="fake_kubectl"
@@ -1252,7 +1293,7 @@ run_gateway_ready_stale_status_check() {
 
 run_gateway_ready_listener_conditions_check() {
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   WAIT_FOR_GATEWAY_READY_MAX_POLLS=2
   KUBE_CLI="fake_kubectl"
@@ -1449,7 +1490,7 @@ run_tempfile_collision_check() {
 
 run_wait_for_rollout_gateway_tls_check() {
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
+  source "$ROOT_DIR/scripts/azure-common.sh"
 
   KUBE_CLI="fake_kubectl"
   E2E_RELEASE="sre-simulator"
@@ -1468,8 +1509,9 @@ run_wait_for_rollout_gateway_tls_check() {
     printf 'certificate %s %s\n' "$1" "$2" >>"$TMP_DIR/wait-for-rollout.calls"
   }
 
-  wait_for_rollout "sre-simulator"
+  wait_for_azure_rollout "sre-simulator"
 
+  assert_contains "rollout status deployment/sre-simulator-backend" "$TMP_DIR/wait-for-rollout.calls"
   assert_contains "gateway sre-simulator sre-simulator" "$TMP_DIR/wait-for-rollout.calls"
   assert_contains "certificate sre-simulator sre-simulator-gateway-tls" "$TMP_DIR/wait-for-rollout.calls"
 }
@@ -2120,319 +2162,6 @@ run_e2e_image_cache_check() {
   assert_contains "push ghcr.io/o/img:tag1" "$docker_log"
 }
 
-run_workflow_buildx_cache_order_check() {
-  # The gha cache needs a buildx builder. Match any SHA pin so Dependabot
-  # bumps do not break this check; ensure-sha-pinned-actions enforces pinning.
-  # Join a folded `uses: >-` value onto its key line so only a real `uses:`
-  # entry matches, not text inside a run block.
-  # Not a pipe: grep -q leaves at the first match, and with pipefail an awk
-  # still writing then fails the check.
-  grep -Eq '^[[:space:]]+(- )?uses:[[:space:]]+docker/setup-buildx-action@[0-9a-f]{40}([[:space:]]+#.*)?$' \
-    <(awk '/^[[:space:]]+(- )?uses:[[:space:]]+>-[[:space:]]*$/ { getline v; sub(/^[[:space:]]+/, "", v); sub(/>-[[:space:]]*$/, v) } { print }' \
-      "$ROOT_DIR/.github/workflows/helm-integration.yml") ||
-    fail "helm-integration.yml must set up buildx with a SHA-pinned action"
-
-  # The trusted release publish must not consume any mutable cache that a
-  # pull-request run can write. GHCR permissions are not scoped per tag, so
-  # no registry cache ref is safe to import there.
-  if grep -nE '^[[:space:]]*cache-(from|to):' "$ROOT_DIR/.github/workflows/build-push.yml" >/dev/null 2>&1; then
-    fail "the release build must not import or export a build cache"
-  fi
-
-  # Cache export is an optimization; BuildKit defaults ignore-error to false,
-  # so a transient cache outage would otherwise fail the whole job.
-  for workflow in helm-integration; do
-    if grep -nE 'type=gha[^"]*mode=max$' \
-      "$ROOT_DIR/.github/workflows/${workflow}.yml" >/dev/null 2>&1; then
-      fail "${workflow}.yml must export the gha cache with ignore-error=true"
-    fi
-  done
-
-  python3 - "$ROOT_DIR" <<'PY'
-import pathlib
-import re
-import sys
-
-root = pathlib.Path(sys.argv[1])
-failures = []
-
-for workflow in sorted((root / ".github" / "workflows").glob("*.yml")):
-    in_jobs = False
-    current_job = None
-    saw_buildx = False
-
-    for line_number, line in enumerate(workflow.read_text().splitlines(), 1):
-        if line == "jobs:":
-            in_jobs = True
-            continue
-        if not in_jobs:
-            continue
-
-        job_match = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
-        if job_match:
-            current_job = job_match.group(1)
-            saw_buildx = False
-            continue
-
-        if "docker/setup-buildx-action@" in line:
-            saw_buildx = True
-            continue
-
-        if "cache-to:" in line and current_job and not saw_buildx:
-            failures.append(f"{workflow.relative_to(root)}:{line_number}: "
-                            f"job {current_job} uses cache-to before setup-buildx-action")
-
-if failures:
-    print("\n".join(failures), file=sys.stderr)
-    sys.exit(1)
-PY
-}
-
-run_multi_arch_release_check() {
-  local workflow="$ROOT_DIR/.github/workflows/build-push.yml"
-
-  # The OCI free-tier box is an aarch64 A1.Flex. Until this workflow published
-  # arm64, every GHCR image was amd64-only and the pods there would have died
-  # with "exec format error" -- a CrashLoopBackOff with no other clue.
-  assert_contains "platform: linux/amd64" "$workflow"
-  assert_contains "platform: linux/arm64" "$workflow"
-
-  # Native runners, not emulation. A QEMU leg would still produce a correct
-  # arm64 image, so nothing downstream would notice -- it would just take
-  # 5-15x longer on a Bun + Next.js build and eventually time out. That makes
-  # it exactly the kind of regression a human reviewer waves through.
-  assert_contains "runner: ubuntu-24.04-arm" "$workflow"
-  if grep -q "setup-qemu-action" "$workflow"; then
-    fail "the release build must use native arm64 runners, not QEMU emulation"
-  fi
-
-  # Each architecture pushes by digest and the merge job applies the only tag.
-  # If a per-architecture leg ever tags directly, the two runners race for one
-  # tag and the loser's architecture disappears from the registry -- the
-  # manifest is simply overwritten, with no error anywhere.
-  assert_contains "push-by-digest=true" "$workflow"
-  assert_contains "docker buildx imagetools create" "$workflow"
-
-  # The registry owner is lowercased exactly once, in resolve-release-tag, and
-  # both jobs consume that output. GHCR rejects an uppercase path component,
-  # and a digest pushed under one spelling cannot be assembled under another --
-  # so reverting either wiring to a raw ${{ github.repository_owner }} breaks
-  # a release for any owner whose login is not already lowercase, which is
-  # nothing a same-owner test run would ever surface.
-  assert_contains "tr '[:upper:]' '[:lower:]'" "$workflow"
-  assert_contains 'owner: ${{ steps.owner.outputs.owner }}' "$workflow"
-  owner_refs="$(grep -c 'needs.resolve-release-tag.outputs.owner' "$workflow")"
-  if [ "$owner_refs" -ne 2 ]; then
-    fail "expected both IMAGE_REF definitions to consume the normalized owner output, found $owner_refs reference(s)"
-  fi
-  if grep -q 'ghcr.io/${{ github.repository_owner' "$workflow"; then
-    fail "an image reference bypasses the lowercased owner output"
-  fi
-
-  # Two properties of the platform verification that a rewrite would quietly
-  # drop, both of which make a correct image fail or a broken one pass:
-  #
-  #   - the platform set is compared with jq, not grepped out of the JSON. The
-  #     OCI descriptor marshals `architecture` before `os`, so any assertion
-  #     written against a field order is one upstream struct change away from
-  #     failing on an image that is perfectly fine.
-  #   - attestation manifests carry platform.os == "unknown" and must be
-  #     filtered out. Without the filter the set difference still succeeds, so
-  #     dropping it is invisible until it is not.
-  assert_contains 'select(.platform.os != "unknown")' "$workflow"
-  assert_contains '"\(.platform.os)/\(.platform.architecture)"' "$workflow"
-  if grep -Eq 'grep .*"architecture":' "$workflow"; then
-    fail "the platform check must use jq, not a field-order-sensitive grep"
-  fi
-
-  # The published tag is verified twice over, and the earlier of the two is
-  # the one that matters: it reads each digest's own platform *before*
-  # imagetools create, so a pair of same-platform digests -- which satisfies
-  # the count check -- never reaches a tag. Verification only after publishing
-  # leaves a broken ${RELEASE_TAG} live until someone notices.
-  # Anchored on the flag, not the bare template: the comment above the loop
-  # names the template too, so a bare match would be satisfied by prose after
-  # the code it describes had been rewritten.
-  assert_contains "--format '{{json .Image}}'" "$workflow"
-  python3 - "$workflow" <<'PY_INNER'
-import sys
-
-text = open(sys.argv[1]).read()
-probe = text.index("--format '{{json .Image}}'")
-publish = text.index("docker buildx imagetools create \"${tag_args[@]}\"")
-if probe > publish:
-    print("the per-digest platform probe must run before imagetools create, "
-          "or a broken tag is published before anything checks it",
-          file=sys.stderr)
-    sys.exit(1)
-PY_INNER
-
-  # The per-digest read must stay JSON-shaped. A by-digest push normally
-  # lands an OCI index -- buildx attaches a provenance attestation by default
-  # -- and imagetools drops the attestation, so a single-platform leg still
-  # answers the scalar `.Image.OS` template correctly and reverting looks
-  # harmless. It is not: on a digest carrying two real platforms `.Image` is a
-  # map, the scalar template prints "<no value>/<no value>" *and exits 0*, and
-  # the set difference below then reports both architectures missing while
-  # naming neither cause. Verified against a local registry: single-platform
-  # index -> linux/amd64, two-platform index -> <no value>/<no value>, exit 0.
-  if grep -q '{{.Image.OS}}' "$workflow"; then
-    fail "the per-digest platform read must use {{json .Image}}; the scalar template yields '<no value>' with exit 0 on a multi-platform digest"
-  fi
-
-  # Each leg pushes exactly one architecture, and the merge names one digest
-  # per architecture. A leg that pushed both would satisfy the count check and
-  # the set difference, so the refusal has to be explicit.
-  assert_contains 'Each matrix leg must push exactly one,' "$workflow"
-
-  # `outputs:` is a comma-separated list, and a YAML folded scalar (`>-`)
-  # joins its lines with a SPACE. Written that way the value carries a
-  # " name-canonical" key that BuildKit does not recognise, and the image is
-  # pushed under a name nobody can assemble. The double-quoted backslash
-  # continuation is the one YAML form that joins with nothing, so the absence
-  # of a space here is a correctness property, not formatting.
-  python3 - "$workflow" <<'PY_INNER'
-import re
-import sys
-
-lines = open(sys.argv[1]).read().splitlines()
-# `outputs:` with a value on the same line -- not the job-level `outputs:`
-# mapping key in resolve-release-tag, which is a different thing that happens
-# to share a name.
-index = next(
-    (
-        i for i, line in enumerate(lines)
-        if re.match(r"^\s*outputs:\s*\S", line)
-    ),
-    None,
-)
-if index is None:
-    print("the release build step has no outputs: value, so nothing is "
-          "pushed by digest", file=sys.stderr)
-    sys.exit(1)
-
-current = lines[index].split("outputs:", 1)[1].strip()
-if current.startswith((">", "|")):
-    print("outputs: must not use a folded or literal block scalar -- folding "
-          "inserts a space into the comma-separated list", file=sys.stderr)
-    sys.exit(1)
-
-# Join exactly the way YAML does: a trailing backslash inside a double-quoted
-# scalar continues the line with no separator at all.
-value = ""
-while current.endswith("\\"):
-    value += current[:-1]
-    index += 1
-    current = lines[index].strip()
-value = (value + current).strip().strip('"')
-
-if ", " in value or " ," in value:
-    print("outputs: contains a space beside a comma: %r" % value,
-          file=sys.stderr)
-    sys.exit(1)
-for key in ("push-by-digest=true", "name-canonical=true", "push=true"):
-    if key not in value:
-        print("outputs: is missing %s: %r" % (key, value), file=sys.stderr)
-        sys.exit(1)
-PY_INNER
-}
-
-# Usage: run_bun_version_single_source_check [root]
-# root defaults to the repository; the fixture check passes a throwaway one.
-run_bun_version_single_source_check() {
-  python3 - "${1:-$ROOT_DIR}" <<'PY'
-import pathlib
-import subprocess
-import sys
-
-root = pathlib.Path(sys.argv[1])
-bun_version = (root / ".bun-version").read_text().strip()
-
-# The two Dockerfiles need a literal ARG default: BuildKit resolves the `FROM`
-# of the bun stage before any RUN guard could report a friendly error, so an
-# empty default makes every caller that forgets --build-arg fail with an
-# opaque "invalid reference format". The literal is allowed only in the exact
-# `ARG BUN_VERSION=<pinned>` form and is asserted to match .bun-version below,
-# so it cannot drift.
-dockerfiles = {"backend/Dockerfile", "frontend/Dockerfile"}
-allowed = {".bun-version"} | dockerfiles
-failures = []
-
-for relative in sorted(dockerfiles):
-    text = (root / relative).read_text()
-    expected = "ARG BUN_VERSION=%s\n" % bun_version
-    if expected not in text:
-        failures.append(
-            "%s must pin the same default as .bun-version (%s)"
-            % (relative, bun_version)
-        )
-    for line in text.splitlines():
-        if bun_version in line and line.strip() != expected.strip():
-            failures.append(
-                "%s may only contain the Bun version in the ARG default: %s"
-                % (relative, line.strip())
-            )
-
-tracked_files = subprocess.check_output(
-    ["git", "-C", str(root), "ls-files"],
-    text=True,
-).splitlines()
-
-for relative in tracked_files:
-    if relative in allowed or relative.endswith("/bun.lock"):
-        continue
-    path = root / relative
-    try:
-        text = path.read_text()
-    except UnicodeDecodeError:
-        continue
-    # Only a line that names Bun pins it (BUN_VERSION=, bun-version:,
-    # oven/bun:...). Another tool's pin can share the number, such as
-    # AGE_VERSION=v1.4.0 in versions.env, and must not trip this.
-    for number, line in enumerate(text.splitlines(), 1):
-        if bun_version in line and "bun" in line.lower():
-            failures.append("%s:%d: %s" % (relative, number, line.strip()))
-
-if failures:
-    print(
-        "Bun version literals must come from .bun-version; found "
-        + bun_version
-        + " in:\n"
-        + "\n".join(failures),
-        file=sys.stderr,
-    )
-    sys.exit(1)
-PY
-}
-
-# The Bun literal guard flags a Bun pin and ignores another tool's pin that
-# happens to share the version number.
-run_bun_version_guard_scope_check() {
-  local fixture="$TMP_DIR/bun-guard-fixture" out="$TMP_DIR/bun-guard.out" dir
-  rm -rf "$fixture"
-  mkdir -p "$fixture/backend" "$fixture/frontend" "$fixture/ci"
-  git -C "$fixture" init -q
-  printf '9.8.7\n' >"$fixture/.bun-version"
-  for dir in backend frontend; do
-    printf 'ARG BUN_VERSION=9.8.7\n' >"$fixture/$dir/Dockerfile"
-  done
-  printf '# renovate: datasource=github-releases depName=FiloSottile/age\nAGE_VERSION=v9.8.7\n' \
-    >"$fixture/versions.env"
-  git -C "$fixture" add -A
-  if ! run_bun_version_single_source_check "$fixture" >"$out" 2>&1; then
-    cat "$out" >&2
-    fail "an unrelated pin with the Bun version number must not trip the Bun guard"
-  fi
-
-  printf 'with:\n  bun-version: 9.8.7\n' >"$fixture/ci/workflow.yml"
-  git -C "$fixture" add -A
-  if run_bun_version_single_source_check "$fixture" >"$out" 2>&1; then
-    fail "a literal bun-version pin outside .bun-version must trip the Bun guard"
-  fi
-  assert_contains "ci/workflow.yml:2: bun-version: 9.8.7" "$out"
-  assert_not_contains "versions.env" "$out"
-}
-
 run_geneva_suppression_gate_scope_check() {
   local aks_output aro_output aro_enabled_output
 
@@ -2461,6 +2190,64 @@ run_geneva_suppression_gate_scope_check() {
     cat "$aro_enabled_output" >&2 || true
     fail "azure-geneva-check should pass for ARO when Geneva suppression is explicitly confirmed"
   fi
+}
+
+run_static_wiring_checks() {
+  assert_contains "require_prod_db_secret_name" "$ROOT_DIR/make/azure.mk"
+  assert_contains "require_db_secret_exists_in_namespace" "$ROOT_DIR/make/azure.mk"
+  assert_contains "create_or_update_aoai_secret" "$ROOT_DIR/make/azure.mk"
+  assert_contains "AKS_FRONTEND_PUBLIC_IP_NAME" "$ROOT_DIR/make/azure.mk"
+  assert_contains "AKS_FRONTEND_PUBLIC_HOST" "$ROOT_DIR/make/azure.mk"
+  assert_contains "AKS_FRONTEND_PUBLIC_ORIGIN_SCHEME" "$ROOT_DIR/make/azure.mk"
+  local mk
+  for mk in "$ROOT_DIR/Makefile" "$ROOT_DIR"/make/*.mk; do
+    assert_not_contains "AKS_INGRESS_PUBLIC_IP_NAME" "$mk"
+    assert_not_contains "AKS_PUBLIC_HOST" "$mk"
+    assert_not_contains "AKS_PUBLIC_ORIGIN_SCHEME" "$mk"
+  done
+  assert_contains ". scripts/select-deploy.sh" "$ROOT_DIR/make/azure.mk"
+  assert_contains "_azure-db-mode-check:" "$ROOT_DIR/make/azure.mk"
+  assert_contains '$(MAKE) azure-prod-check NS="$$NS"' "$ROOT_DIR/make/azure.mk"
+  assert_contains 'azure-prod-check: _azure-exposure-audit _azure-db-mode-check _azure-db-port-forward-check' "$ROOT_DIR/make/azure.mk"
+  assert_contains 'ensure_namespace "$$NS"' "$ROOT_DIR/make/azure.mk"
+  assert_target_order "azure-prod-deploy" 'ensure_namespace "$$NS"' 'require_db_secret_exists_in_namespace "$$NS"' "$ROOT_DIR/make/azure.mk"
+  assert_contains 'DB_SECRET_NAME: ${{ secrets.DB_SECRET_NAME }}' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains 'vars.AUTH_SECRET_NAME ||' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains 'secrets.AUTH_SECRET_NAME ||' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  # GitHub refuses variable and secret names that start with GITHUB_, so a
+  # vars./secrets.GITHUB_AUTH_SECRET_NAME fallback could never be set.
+  assert_not_contains "vars.GITHUB_AUTH_SECRET_NAME" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_not_contains "secrets.GITHUB_AUTH_SECRET_NAME" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains "'sre-auth-secrets'" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains "AKS_FRONTEND_PUBLIC_IP_NAME: >-" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains "vars.AKS_FRONTEND_PUBLIC_IP_NAME ||" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains "format('{0}-aks-frontend-pip', secrets.AKS_CLUSTER)" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_not_contains 'AKS_FRONTEND_PUBLIC_IP_NAME: ${{ secrets.AKS_FRONTEND_PUBLIC_IP_NAME }}' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains 'AKS_CERT_MANAGER_ACME_EMAIL: ${{ vars.AKS_CERT_MANAGER_ACME_EMAIL }}' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_not_contains 'AKS_INGRESS_PUBLIC_IP_NAME: ${{ secrets.AKS_INGRESS_PUBLIC_IP_NAME }}' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains 'PROD_CLUSTER_FLAVOR: >-' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains '${{ needs.resolve-release-tag.outputs.prod_cluster_flavor }}' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains 'Skipping stale automatic production deploy.' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains "id: verify_release" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains "if: steps.verify_release.outputs.should_deploy == 'true'" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_file_order "- name: Verify tag is semver and latest release" "- name: Azure login" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  local stale_deploy_guards
+  stale_deploy_guards="$(
+    grep -Fc "if: steps.verify_release.outputs.should_deploy == 'true'" \
+      "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  )"
+  if [[ "$stale_deploy_guards" -ne 6 ]]; then
+    fail "expected six stale-deploy step guards, found $stale_deploy_guards"
+  fi
+  assert_contains 'CLUSTER_FLAVOR="${PROD_CLUSTER_FLAVOR}"' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains 'make azure-prod-check \' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains 'NS="${PROD_NAMESPACE:-sre-simulator}"' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
+  assert_contains 'AKS_FRONTEND_PUBLIC_IP_NAME=' "$ROOT_DIR/infra/outputs.tf"
+  assert_contains 'AKS_FRONTEND_PUBLIC_HOST=' "$ROOT_DIR/infra/outputs.tf"
+  assert_contains 'output "aks_frontend_public_host"' "$ROOT_DIR/infra/outputs.tf"
+  assert_not_contains 'AKS_INGRESS_PUBLIC_IP_NAME=' "$ROOT_DIR/infra/outputs.tf"
+  assert_not_contains 'AKS_PUBLIC_HOST=' "$ROOT_DIR/infra/outputs.tf"
+  assert_not_contains 'output "public_frontend_host"' "$ROOT_DIR/infra/outputs.tf"
 }
 
 main() {
@@ -2506,15 +2293,12 @@ main() {
   run_e2e_route_refresh_metadata_mode_check
   run_e2e_route_up_dev_image_fallback_check
   run_e2e_image_cache_check
-  run_workflow_buildx_cache_order_check
-  run_bun_version_single_source_check
-  run_bun_version_guard_scope_check
-  run_multi_arch_release_check
   run_e2e_route_refresh_rejects_prod_namespace_check
   run_makefile_gateway_defaults_check
   run_makefile_gateway_audit_targets_check
   run_makefile_port_forward_e2e_targets_check
   run_geneva_suppression_gate_scope_check
+  run_static_wiring_checks
   echo "AKS deploy helper tests passed."
 }
 

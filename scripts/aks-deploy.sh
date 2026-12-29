@@ -4,7 +4,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KUBE_CLI=kubectl
 # shellcheck disable=SC1091
-source "${SCRIPT_DIR}/kube-deploy-common.sh"
+source "${SCRIPT_DIR}/azure-common.sh"
 
 ENVOY_GATEWAY_CHART="oci://docker.io/envoyproxy/gateway-helm"
 ENVOY_GATEWAY_VERSION="v1.6.5"

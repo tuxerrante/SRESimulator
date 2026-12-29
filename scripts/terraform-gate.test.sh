@@ -131,12 +131,8 @@ PR's cloud-init with the default checkout, so its GITHUB_TOKEN sits in \
 .git/config where that code can read it; set persist-credentials: false on \
 its checkout"
 
-# --- 3. both roots are actually covered -----------------------------------
-# infra/tests/*.tftest.hcl was run by no workflow before this job existed.
-# Anchored: a substring match for 'working-directory: infra' is also satisfied
-# by 'working-directory: infra/oci', so the plain form would let the Azure root
-# fall out of the job while the test stayed green.
-assert_matches '^[[:space:]]*working-directory: infra$' "$JOB_FILE"
+# --- 3. the OCI root is actually covered ----------------------------------
+# The Azure root is not maintained: only `make azure-test` runs its tests.
 assert_matches '^[[:space:]]*working-directory: infra/oci$' "$JOB_FILE"
 assert_contains 'terraform -chdir=infra fmt -check -recursive' "$JOB_FILE"
 

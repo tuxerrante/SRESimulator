@@ -15,54 +15,6 @@ assert_contains() {
   grep -Fq "$needle" "$file" || fail "expected '$needle' in $file"
 }
 
-assert_not_contains() {
-  local needle=$1 file=$2
-  if grep -Fq "$needle" "$file"; then
-    fail "did not expect '$needle' in $file"
-  fi
-}
-
-assert_target_order() {
-  local target=$1 first=$2 second=$3 file=$4
-  if ! python3 - "$target" "$first" "$second" "$file" <<'PY'
-import sys
-from pathlib import Path
-
-target, first, second, file_path = sys.argv[1:]
-lines = Path(file_path).read_text().splitlines()
-in_target = False
-first_line = None
-second_line = None
-
-for idx, line in enumerate(lines, start=1):
-    if not in_target and line.startswith(f"{target}:"):
-        in_target = True
-        continue
-    if in_target and line and not line[0].isspace():
-        break
-    if in_target and first in line and first_line is None:
-        first_line = idx
-    if in_target and second in line and second_line is None:
-        second_line = idx
-
-if first_line is None or second_line is None or first_line >= second_line:
-    raise SystemExit(1)
-PY
-  then
-    fail "expected '$first' before '$second' inside target '$target'"
-  fi
-}
-
-assert_file_order() {
-  local first=$1 second=$2 file=$3
-  local first_line second_line
-  first_line="$(awk -v needle="$first" 'index($0, needle) { print NR; exit }' "$file")"
-  second_line="$(awk -v needle="$second" 'index($0, needle) { print NR; exit }' "$file")"
-  if [[ -z "$first_line" || -z "$second_line" || "$first_line" -ge "$second_line" ]]; then
-    fail "expected '$first' before '$second' in $file"
-  fi
-}
-
 assert_function_exists() {
   local name=$1
   if ! declare -F "$name" >/dev/null; then
@@ -111,8 +63,10 @@ EOF
 
 run_helper_tests() {
   write_oc_stub
+  # shellcheck disable=SC2034 # read by kube-deploy-common.sh
+  KUBE_CLI=oc
   # shellcheck disable=SC1091
-  source "$ROOT_DIR/scripts/aro-deploy.sh"
+  source "$ROOT_DIR/scripts/kube-deploy-common.sh"
 
   assert_function_exists "require_prod_db_secret_name"
   assert_function_exists "require_db_secret_exists_in_namespace"
@@ -153,67 +107,8 @@ run_helper_tests() {
   assert_contains 'Error from server (NotFound): namespaces "sre-simulator" not found' "$TMP_DIR/namespace-error.txt"
 }
 
-run_static_wiring_checks() {
-  assert_contains "require_prod_db_secret_name" "$ROOT_DIR/make/azure.mk"
-  assert_contains "require_db_secret_exists_in_namespace" "$ROOT_DIR/make/azure.mk"
-  assert_contains "create_or_update_aoai_secret" "$ROOT_DIR/make/azure.mk"
-  assert_contains "AKS_FRONTEND_PUBLIC_IP_NAME" "$ROOT_DIR/make/azure.mk"
-  assert_contains "AKS_FRONTEND_PUBLIC_HOST" "$ROOT_DIR/make/azure.mk"
-  assert_contains "AKS_FRONTEND_PUBLIC_ORIGIN_SCHEME" "$ROOT_DIR/make/azure.mk"
-  local mk
-  for mk in "$ROOT_DIR/Makefile" "$ROOT_DIR"/make/*.mk; do
-    assert_not_contains "AKS_INGRESS_PUBLIC_IP_NAME" "$mk"
-    assert_not_contains "AKS_PUBLIC_HOST" "$mk"
-    assert_not_contains "AKS_PUBLIC_ORIGIN_SCHEME" "$mk"
-  done
-  assert_contains ". scripts/select-deploy.sh" "$ROOT_DIR/make/azure.mk"
-  assert_contains "_azure-db-mode-check:" "$ROOT_DIR/make/azure.mk"
-  assert_contains '$(MAKE) azure-prod-check NS="$$NS"' "$ROOT_DIR/make/azure.mk"
-  assert_contains 'azure-prod-check: _azure-exposure-audit _azure-db-mode-check _azure-db-port-forward-check' "$ROOT_DIR/make/azure.mk"
-  assert_contains 'ensure_namespace "$$NS"' "$ROOT_DIR/make/azure.mk"
-  assert_target_order "azure-prod-deploy" 'ensure_namespace "$$NS"' 'require_db_secret_exists_in_namespace "$$NS"' "$ROOT_DIR/make/azure.mk"
-  assert_contains 'DB_SECRET_NAME: ${{ secrets.DB_SECRET_NAME }}' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains 'vars.AUTH_SECRET_NAME ||' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains 'secrets.AUTH_SECRET_NAME ||' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  # GitHub refuses variable and secret names that start with GITHUB_, so a
-  # vars./secrets.GITHUB_AUTH_SECRET_NAME fallback could never be set.
-  assert_not_contains "vars.GITHUB_AUTH_SECRET_NAME" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_not_contains "secrets.GITHUB_AUTH_SECRET_NAME" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains "'sre-auth-secrets'" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains "AKS_FRONTEND_PUBLIC_IP_NAME: >-" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains "vars.AKS_FRONTEND_PUBLIC_IP_NAME ||" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains "format('{0}-aks-frontend-pip', secrets.AKS_CLUSTER)" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_not_contains 'AKS_FRONTEND_PUBLIC_IP_NAME: ${{ secrets.AKS_FRONTEND_PUBLIC_IP_NAME }}' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains 'AKS_CERT_MANAGER_ACME_EMAIL: ${{ vars.AKS_CERT_MANAGER_ACME_EMAIL }}' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_not_contains 'AKS_INGRESS_PUBLIC_IP_NAME: ${{ secrets.AKS_INGRESS_PUBLIC_IP_NAME }}' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains 'PROD_CLUSTER_FLAVOR: >-' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains '${{ needs.resolve-release-tag.outputs.prod_cluster_flavor }}' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains 'Skipping stale automatic production deploy.' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains "id: verify_release" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains "if: steps.verify_release.outputs.should_deploy == 'true'" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_file_order "- name: Verify tag is semver and latest release" "- name: Azure login" "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  local stale_deploy_guards
-  stale_deploy_guards="$(
-    grep -Fc "if: steps.verify_release.outputs.should_deploy == 'true'" \
-      "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  )"
-  if [[ "$stale_deploy_guards" -ne 6 ]]; then
-    fail "expected six stale-deploy step guards, found $stale_deploy_guards"
-  fi
-  assert_contains 'CLUSTER_FLAVOR="${PROD_CLUSTER_FLAVOR}"' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains 'make azure-prod-check \' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains 'NS="${PROD_NAMESPACE:-sre-simulator}"' "$ROOT_DIR/.github/workflows/deploy-prod.yml"
-  assert_contains 'AKS_FRONTEND_PUBLIC_IP_NAME=' "$ROOT_DIR/infra/outputs.tf"
-  assert_contains 'AKS_FRONTEND_PUBLIC_HOST=' "$ROOT_DIR/infra/outputs.tf"
-  assert_contains 'output "aks_frontend_public_host"' "$ROOT_DIR/infra/outputs.tf"
-  assert_not_contains 'AKS_INGRESS_PUBLIC_IP_NAME=' "$ROOT_DIR/infra/outputs.tf"
-  assert_not_contains 'AKS_PUBLIC_HOST=' "$ROOT_DIR/infra/outputs.tf"
-  assert_not_contains 'output "public_frontend_host"' "$ROOT_DIR/infra/outputs.tf"
-}
-
 main() {
   run_helper_tests
-  run_static_wiring_checks
   echo "prod DB guard tests passed."
 }
 
