@@ -286,11 +286,11 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     const feedbackMode = getTurnFeedbackMode(readiness.provider);
     const withTool = feedbackMode === "tool";
     // The coach sees what the player ran and, for a modelled OpenShift
-    // session, the cluster state the command route renders after it (the
-    // prompt shows it once the player has run a command).
+    // session, the cluster state the command route renders after it. Before
+    // the first command that state would hand over findings.
     const terminalHistory = parseTerminalHistory(body.commandHistory, scenario);
     let clusterState: string | null = null;
-    if (session.platform === "openshift") {
+    if (session.platform === "openshift" && terminalHistory.length > 0) {
       // A renderer failure costs the coach the state, never the player's message.
       try {
         clusterState = describeOpenShiftState(

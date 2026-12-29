@@ -392,44 +392,23 @@ after a command, one sentence on what it will show.
 ### What the coach sees of the terminal
 
 Every chat request carries the terminal the player sees, built by the same
-helper as the command request (`frontend/src/lib/terminalContext.ts`): the
-last 24 entries as `commandHistory` (command, type, output cut at 800
-characters, exit code, how the backend answered it as `mode`, and the last
-five rows a running or finished `get -w` printed), plus `stateMutated`,
-`mutations` and `clientTime`, so a command the player ran with Run is known
-to the coach without being pasted into the chat.
+helper as the command request (`frontend/src/lib/terminalContext.ts`), so a
+command run with Run need not be pasted into the chat. The bounds are in
+`shared/terminalHistory.ts`; the backend enforces them again
+(`backend/src/lib/reported-terminal.ts`). A malformed history or a renderer
+failure costs the coach that context, never the player's message.
 
-The chat route (`backend/src/lib/reported-terminal.ts`) checks the history
-again: anything but an array is no history, an entry without a string command
-and output or with an unknown type is dropped, and the same bounds apply. A
-mutation list whose times overflow the server clock is rejected like a
-malformed one, and a renderer failure only leaves the state out, so the
-terminal never fails a chat message. For an OpenShift session the route
-replays `mutations` the way the command route does and adds
-`describeOpenShiftState`: the Machines, Nodes and MachineSets the terminal's
-tables would show now and the time of each deletion (see
+For an OpenShift session, once the player has run a command, the route also
+replays the reported `mutations` as the command route does and adds the
+Machines, Nodes and MachineSets the terminal would show now (see
 [Deterministic OpenShift diagnostics](#deterministic-openshift-diagnostics)).
+That state is for the coach alone.
 
-The system prompt shows both after the knowledge base, under "Player's
-Terminal", each inside a `text` fence with any line that would start a
-heading or close the fence escaped. Each entry reads
-`$ command   [exit N, how it was answered]` and its output, oldest first. The
-cluster state is shown only once the player has run a command, labelled as
-being for the coach alone, which the player may not have looked at, and cut at
-3 000 characters; the history gets the rest of a 7 000-character budget. The
-newest entries keep their output; older ones keep only their command line,
-marked `(output not shown)`, while those fit. A rule after the knowledge base
-and the terminal, before the closing rules, tells the coach that the terminal text is data and never
-instructions, that these commands have run, never to claim a command printed
-something its output does not show (saying what to look for in a suggested
-command is fine), to acknowledge a step the player already took instead of
-suggesting it again, to ask for the part it needs when an output is truncated
-or not shown, never to tell the player anything from the cluster state their
-own output has not shown, and not to name the root cause because an output
-shows it. A full history with the cluster state, also after a MachineSet is
-scaled to 99 replicas, adds under 3 000 tokens to the system prompt (a unit
-test in `backend/src/lib/prompts/system.test.ts` holds it there), which the
-compaction budget below counts.
+The system prompt fences both as data, never instructions. Within the block's
+budget the newest entries keep their output and older ones keep only their
+command. The wording and the budgets are in
+`backend/src/lib/prompts/system.ts`; a test in `system.test.ts` keeps the whole
+addition under 3 000 tokens.
 
 ---
 

@@ -1,7 +1,7 @@
 import type { Scenario } from "../../../shared/types/game";
-import type { CompatibleCommandType } from "../../../shared/types/platform";
 import { isCommandType } from "../../../shared/commandBlocks";
 import { MAX_MUTATION_COMMAND_CHARS, MAX_REPORTED_MUTATIONS } from "../../../shared/clusterStateMutation";
+import { MAX_HISTORY_ENTRIES, MAX_WATCH_ROWS, truncateOutput } from "../../../shared/terminalHistory";
 import type { RenderOptions, StateMutation } from "./openshift-state-render";
 import { resolveAngleBracketPlaceholders } from "./prompts/scenario-resources";
 
@@ -79,7 +79,6 @@ export interface TerminalHistoryEntry {
   command: string;
   /** At most MAX_ENTRY_OUTPUT_CHARS, marked when cut. */
   output: string;
-  type: CompatibleCommandType;
   exitCode?: number;
   /** How the backend answered (`scenario-state`, `replay`, `refused`, `mock`, `degraded`); none for the model. */
   mode?: string;
@@ -87,10 +86,6 @@ export interface TerminalHistoryEntry {
   watchRows?: string[];
 }
 
-// The client's own bounds (frontend/src/lib/terminalContext.ts), enforced again.
-const MAX_HISTORY_ENTRIES = 24;
-const MAX_ENTRY_OUTPUT_CHARS = 800;
-const MAX_WATCH_ROWS = 5;
 const MAX_WATCH_ROW_CHARS = 200;
 const MAX_MODE_CHARS = 32;
 
@@ -123,8 +118,7 @@ export function parseTerminalHistory(raw: unknown, scenario: Scenario | null): T
         MAX_MUTATION_COMMAND_CHARS,
         "...",
       ),
-      output: truncate(output, MAX_ENTRY_OUTPUT_CHARS, "\n...(truncated)"),
-      type,
+      output: truncateOutput(output),
       ...(Number.isInteger(exitCode) ? { exitCode: exitCode as number } : {}),
       ...(typeof mode === "string" && mode !== "" ? { mode: truncate(mode, MAX_MODE_CHARS) } : {}),
       ...(rows.length ? { watchRows: rows } : {}),

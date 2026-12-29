@@ -171,7 +171,6 @@ export function useCommand() {
           });
           return;
         }
-        const terminalContext = buildTerminalContext(entries, Date.now());
         telemetryHeaders = await buildTelemetryHeaders(activeSessionToken);
 
         const response = await fetch("/api/command", {
@@ -185,8 +184,7 @@ export function useCommand() {
             command,
             type,
             scenario,
-            ...terminalContext,
-            clientTime: Date.now(),
+            ...buildTerminalContext(entries),
           }),
         });
 

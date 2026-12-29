@@ -6,6 +6,7 @@ import type { TurnFeedbackMode } from "../ai-runtime";
 import { getResourceIdentifiersCsv } from "./scenario-resources";
 import { PLATFORM_PROMPT_FRAGMENTS } from "./platform";
 import { formatHistoryEntries } from "./command";
+import { MAX_ENTRY_OUTPUT_CHARS, TRUNCATED } from "../../../../shared/terminalHistory";
 import type { TerminalHistoryEntry } from "../reported-terminal";
 import {
   PLATFORM_DOCUMENTATION_REFERENCES,
@@ -83,7 +84,7 @@ End EVERY reply with these lines, each on its own line, hidden from the player a
 /** What the player's Terminal shows: its last entries and, when modelled, the cluster state they left. */
 export interface PlayerTerminal {
   history: readonly TerminalHistoryEntry[];
-  /** The replayed Machines, Nodes and MachineSets (describeOpenShiftState), or null when not modelled. */
+  /** The replayed Machines, Nodes and MachineSets (describeOpenShiftState), or null when not modelled or nothing has run yet. */
   clusterState: string | null;
 }
 
@@ -92,7 +93,6 @@ export interface PlayerTerminal {
 // history gets the rest, at least 4 000.
 const MAX_TERMINAL_CHARS = 7000;
 const MAX_CLUSTER_STATE_CHARS = 3000;
-const TRUNCATED = "...(truncated)";
 
 const MODE_LABELS: Record<string, string> = {
   "scenario-state": "rendered from the cluster state",
@@ -121,13 +121,8 @@ function cutAtLine(text: string, max: number): string {
   return `${text.slice(0, end > 0 ? end : max - TRUNCATED.length - 1)}\n${TRUNCATED}`;
 }
 
-/** The cluster state is shown only once the player has run a command: before that it would hand over findings. */
-function shownClusterState({ history, clusterState }: PlayerTerminal): string | null {
-  return history.length > 0 && clusterState ? cutAtLine(clusterState, MAX_CLUSTER_STATE_CHARS) : null;
-}
-
 function formatPlayerTerminal(terminal: PlayerTerminal): string {
-  const state = shownClusterState(terminal);
+  const state = terminal.clusterState && cutAtLine(terminal.clusterState, MAX_CLUSTER_STATE_CHARS);
   const lines = formatHistoryEntries(
     terminal.history.map((entry) => {
       const notes = [
@@ -154,14 +149,14 @@ What the Terminal would show for the Machines, Nodes and MachineSets if the play
 ${fenced(asData(state))}`
     : "";
   return `## Player's Terminal
-The commands the player ran in the Terminal tab, oldest to newest, as it printed them. An output over 800 characters is cut where "${TRUNCATED}" appears (a watch's rows follow it); older outputs that did not fit read "(output not shown)".
+The commands the player ran in the Terminal tab, oldest to newest, as it printed them. An output over ${MAX_ENTRY_OUTPUT_CHARS} characters is cut where "${TRUNCATED}" appears (a watch's rows follow it); older outputs that did not fit read "(output not shown)".
 
 ${fenced(lines.join("\n\n"))}${stateBlock}`;
 }
 
 // Near the end with the closing rules, for the same recency reason.
 function buildTerminalRule(terminal: PlayerTerminal): string {
-  const stateRule = shownClusterState(terminal)
+  const stateRule = terminal.clusterState
     ? "\n- The cluster state is for you alone: use it to keep your guidance consistent, never to tell the player anything their own output above has not shown."
     : "";
   return `## What the Player Ran

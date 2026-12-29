@@ -1,6 +1,7 @@
 import { utcNow } from "../sim-clock";
 import type { Scenario } from "../../../../shared/types/game";
 import type { CompatibleCommandType } from "../../../../shared/types/platform";
+import { MAX_HISTORY_ENTRIES, truncateOutput } from "../../../../shared/terminalHistory";
 import type { RuntimePlatformProfile } from "../platform-profiles";
 import { formatResourceHintsForPrompt } from "./scenario-resources";
 import { PLATFORM_PROMPT_FRAGMENTS } from "./platform";
@@ -11,9 +12,7 @@ export interface CommandHistoryEntry {
   type: CompatibleCommandType;
 }
 
-const MAX_HISTORY_ENTRIES = 24;
 const MAX_HISTORY_CHARS = 12000;
-const MAX_ENTRY_OUTPUT_CHARS = 800;
 
 function formatCommandHistory(history: CommandHistoryEntry[] | undefined): string {
   if (!Array.isArray(history) || history.length === 0) return "";
@@ -24,11 +23,8 @@ function formatCommandHistory(history: CommandHistoryEntry[] | undefined): strin
     .filter((h): h is CommandHistoryEntry => h != null && typeof h === "object")
     .map((h) => {
       const command = typeof h.command === "string" ? h.command : String(h.command ?? "");
-      const rawOutput = typeof h.output === "string" ? h.output : String(h.output ?? "");
-      const output = rawOutput.length > MAX_ENTRY_OUTPUT_CHARS
-        ? rawOutput.slice(0, MAX_ENTRY_OUTPUT_CHARS) + "\n...(truncated)"
-        : rawOutput;
-      return { command, output };
+      const output = typeof h.output === "string" ? h.output : String(h.output ?? "");
+      return { command, output: truncateOutput(output) };
     })
     .filter((h) => h.command !== "" || h.output !== "");
 
@@ -59,18 +55,15 @@ export function formatHistoryEntries(
 
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const { heading, output } = entries[index]!;
-    const separator = lines.length > 0 ? 2 : 0;
-    const full = `${heading}\n${output}`;
-    if (withOutput && totalChars + separator + full.length <= maxChars) {
-      lines.unshift(full);
-      totalChars += separator + full.length;
-      continue;
+    const used = totalChars + (lines.length > 0 ? 2 : 0);
+    let line = `${heading}\n${output}`;
+    if (!withOutput || used + line.length > maxChars) {
+      withOutput = false;
+      line = `${heading}\n(output not shown)`;
+      if (!headingOnlyOverBudget || used + line.length > maxChars) break;
     }
-    withOutput = false;
-    const short = `${heading}\n(output not shown)`;
-    if (!headingOnlyOverBudget || totalChars + separator + short.length > maxChars) break;
-    lines.unshift(short);
-    totalChars += separator + short.length;
+    lines.unshift(line);
+    totalChars = used + line.length;
   }
 
   return lines;

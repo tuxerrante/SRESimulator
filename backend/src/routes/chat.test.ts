@@ -1040,7 +1040,6 @@ describe("chatRouter", () => {
       expect(terminal.history.at(-1)).toEqual({
         command: "oc get machines -n openshift-machine-api -w",
         output: "NAME PHASE",
-        type: "oc",
         exitCode: 0,
         mode: "scenario-state",
         watchRows: ["m-1 Running", "m-2 Deleting"],
@@ -1112,12 +1111,24 @@ describe("chatRouter", () => {
       expect(mocks.captureBackendRouteError).not.toHaveBeenCalled();
     });
 
+    // The state is replayed only once the player has run a command.
+    const readOnly = {
+      commandHistory: [{ command: "oc get co", output: "x", type: "oc", exitCode: 0 }],
+      mutations: [],
+    };
+
+    it("withholds the cluster state until the player has run a command", async () => {
+      const scenario = await machineLossSession();
+      const { terminal } = await postChat({ mutations: [], clientTime: Date.now() }, scenario);
+      expect(terminal).toEqual({ history: [], clusterState: null });
+    });
+
     it("answers without the state when the renderer fails", async () => {
       const scenario = await machineLossSession();
       vi.mocked(describeOpenShiftState).mockImplementationOnce(() => {
         throw new RangeError("Invalid time value");
       });
-      const { status, terminal } = await postChat({ mutations: [], clientTime: Date.now() }, scenario);
+      const { status, terminal } = await postChat({ ...readOnly, clientTime: Date.now() }, scenario);
       expect(status).toBe(200);
       expect(terminal.clusterState).toBeNull();
       expect(mocks.captureBackendRouteError).toHaveBeenCalledWith(
@@ -1129,7 +1140,7 @@ describe("chatRouter", () => {
 
     it("shows the scenario's own state before any change", async () => {
       const scenario = await machineLossSession();
-      const { terminal } = await postChat({ mutations: [], clientTime: Date.now() }, scenario);
+      const { terminal } = await postChat({ ...readOnly, clientTime: Date.now() }, scenario);
       expect(terminal.clusterState).toMatch(/ocp-prod-eastus2-04-x7k2p-master-2\s+Failed/);
       expect(terminal.clusterState).not.toContain("deleted at");
     });

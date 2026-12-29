@@ -145,11 +145,6 @@ export function useChat() {
       let telemetryHeaders: Record<string, string> = {};
 
       try {
-        // The coach sees what the terminal shows and the state it changed.
-        const terminalContext = buildTerminalContext(
-          useGameStore.getState().terminalEntries,
-          Date.now(),
-        );
         telemetryHeaders = await buildTelemetryHeaders(activeSessionToken);
         const response = await fetch("/api/chat", {
           method: "POST",
@@ -162,8 +157,8 @@ export function useChat() {
             messages: chatMessages,
             scenario,
             currentPhase,
-            ...terminalContext,
-            clientTime: Date.now(),
+            // The coach sees what the terminal shows and the state it changed.
+            ...buildTerminalContext(useGameStore.getState().terminalEntries),
           }),
         });
 
