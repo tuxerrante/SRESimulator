@@ -1,11 +1,14 @@
 "use client";
 
 import type { IncidentTicket as IncidentTicketType } from "@shared/types/game";
+import { useState } from "react";
 import { cn } from "@/lib/utils";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
 
 interface IncidentTicketProps {
   ticket: IncidentTicketType;
+  /** Shows the whole ticket whatever the player chose: the UI tour points at it. */
+  forceOpen?: boolean;
 }
 
 const SEV_COLORS: Record<string, string> = {
@@ -15,12 +18,30 @@ const SEV_COLORS: Record<string, string> = {
   Sev4: "bg-blue-600/20 text-blue-400 ring-blue-600/50",
 };
 
-export function IncidentTicket({ ticket }: IncidentTicketProps) {
+export function IncidentTicket({ ticket, forceOpen = false }: IncidentTicketProps) {
+  const [expanded, setExpanded] = useState(true);
+  const open = expanded || forceOpen;
+
   return (
     <div data-tour="incident-ticket" className="border-b border-zinc-700 bg-zinc-800/50 overflow-hidden">
-      <div className="flex items-center gap-2 px-3 py-2 bg-zinc-800 border-b border-zinc-700">
-        <AlertTriangle size={14} className="text-amber-500" />
-        <span className="text-xs font-semibold text-zinc-300">
+      <button
+        type="button"
+        onClick={() => setExpanded(!expanded)}
+        aria-expanded={open}
+        className={cn(
+          "flex w-full items-center gap-2 px-3 py-2 bg-zinc-800 text-left hover:bg-zinc-700/60",
+          // Inset: the root clips anything drawn outside the button.
+          "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-amber-400",
+          open && "border-b border-zinc-700",
+        )}
+      >
+        {open ? (
+          <ChevronDown size={12} className="shrink-0 text-zinc-400" />
+        ) : (
+          <ChevronRight size={12} className="shrink-0 text-zinc-400" />
+        )}
+        <AlertTriangle size={14} className="shrink-0 text-amber-500" />
+        <span className="shrink-0 text-xs font-semibold text-zinc-300">
           INCIDENT TICKET
         </span>
         <span
@@ -31,34 +52,39 @@ export function IncidentTicket({ ticket }: IncidentTicketProps) {
         >
           {ticket.severity}
         </span>
-        <span className="text-xs text-zinc-500 ml-auto">{ticket.id}</span>
-      </div>
-      <div className="px-3 py-2 space-y-2 text-sm">
-        <div>
-          <span className="font-semibold text-zinc-200">{ticket.title}</span>
+        {!open && (
+          <span className="min-w-0 truncate text-xs text-zinc-400">{ticket.title}</span>
+        )}
+        <span className="shrink-0 text-xs text-zinc-500 ml-auto">{ticket.id}</span>
+      </button>
+      {open && (
+        <div className="px-3 py-2 space-y-2 text-sm">
+          <div>
+            <span className="font-semibold text-zinc-200">{ticket.title}</span>
+          </div>
+          <div className="text-zinc-400 text-xs leading-relaxed">
+            {ticket.description}
+          </div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+            <div>
+              <span className="text-zinc-500">Customer Impact: </span>
+              <span className="text-zinc-300">{ticket.customerImpact}</span>
+            </div>
+            <div>
+              <span className="text-zinc-500">Reported: </span>
+              <span className="text-zinc-300">{ticket.reportedTime}</span>
+            </div>
+            <div>
+              <span className="text-zinc-500">Cluster: </span>
+              <span className="text-zinc-300 font-mono">{ticket.clusterName}</span>
+            </div>
+            <div>
+              <span className="text-zinc-500">Region: </span>
+              <span className="text-zinc-300">{ticket.region}</span>
+            </div>
+          </div>
         </div>
-        <div className="text-zinc-400 text-xs leading-relaxed">
-          {ticket.description}
-        </div>
-        <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-          <div>
-            <span className="text-zinc-500">Customer Impact: </span>
-            <span className="text-zinc-300">{ticket.customerImpact}</span>
-          </div>
-          <div>
-            <span className="text-zinc-500">Reported: </span>
-            <span className="text-zinc-300">{ticket.reportedTime}</span>
-          </div>
-          <div>
-            <span className="text-zinc-500">Cluster: </span>
-            <span className="text-zinc-300 font-mono">{ticket.clusterName}</span>
-          </div>
-          <div>
-            <span className="text-zinc-500">Region: </span>
-            <span className="text-zinc-300">{ticket.region}</span>
-          </div>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

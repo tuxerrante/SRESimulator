@@ -64,6 +64,9 @@ grep -Eq 'AI_SCENARIO_TIMEOUT_MS: "16000"' "${route_render}" || \
 grep -Eq 'ALLOW_DEPLOYED_JSON_STORAGE_FOR_TESTS: "false"' "${route_render}" || \
   fail "Deployed JSON storage test mode must default to false."
 
+grep -Eq 'PERSISTENT_LEADERBOARD_ENABLED: "false"' "${route_render}" || \
+  fail "The persistent leaderboard must stay opt-in in the chart defaults."
+
 helm template sre-simulator "${CHART_DIR}" \
   --set exposure.mode=route \
   --set exposure.host=route.example.com \
@@ -542,6 +545,8 @@ helm template sre-simulator "${CHART_DIR}" \
 header_count="$(grep -Ec '^      requestHeaderName: "CF-Connecting-IP"$' "${traefik_mw_oci_render}" || true)"
 [ "${header_count}" -eq 2 ] || \
   fail "The OCI profile must key both Middlewares on CF-Connecting-IP, got ${header_count}."
+grep -Eq 'PERSISTENT_LEADERBOARD_ENABLED: "true"' "${traefik_mw_oci_render}" || \
+  fail "The OCI profile must save signed-in players' scores."
 if grep -Fq 'ipStrategy' "${traefik_mw_oci_render}"; then
   fail "A Middleware keyed on a header must not also carry an ipStrategy."
 fi

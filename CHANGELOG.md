@@ -20,6 +20,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - A weekly bot opens a pull request that moves OpenShift and ARO HCP scenarios
   to the newest patches of the same minor, and reports support windows that a
   person has to update.
+- The incident ticket collapses to its header, like the suggested commands, to
+  leave more room for the chat.
 
 ### Fixed (0.11.0)
 
@@ -30,6 +32,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   the simulator falls back, and the backend logs why it rejects a scenario.
 - The Dungeon Master no longer scores the Dashboard check a second time, and
   explains a check that exits non-zero because it found a problem.
+- The OCI profile saves the scores of players signed in with GitHub to the
+  leaderboard, and the score screen says when and why a score was not saved.
 - Chat messages are limited to 4,000 characters. The chat input shows a
   counter near the limit and will not send a longer message, and the backend
   answers one, or an empty one, with a 400. History is bounded instead of

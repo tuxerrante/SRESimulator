@@ -332,6 +332,14 @@ You start at **0/100** and earn points through good investigation practices.
   +10 efficiency for 1-5 charged commands, +5 for 6-10. The count is the one
   behind the command-count penalty (`frontend/src/lib/commandCount.ts`).
 
+**Saving scores:** the leaderboard keeps the best score of each player signed in
+with GitHub, among the top 10 per platform and difficulty, and only when `PERSISTENT_LEADERBOARD_ENABLED` is `true` (chart value
+`backend.persistentLeaderboardEnabled`, off by default, on in `values-oci.yaml`).
+Otherwise the score screen says that the score was not saved, and why. The
+backend computes the total from scoring events the browser reports, so a
+signed-in player can forge a score, and enough forged ones push other players'
+rows out of the top 10 for good.
+
 ### Running commands
 
 - A new game opens on the Guide tab; running a command switches to the

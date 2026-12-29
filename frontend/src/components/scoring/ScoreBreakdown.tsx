@@ -20,6 +20,25 @@ const DIMENSIONS = [
   { key: "accuracy" as const, label: "Accuracy", icon: Crosshair, color: "amber", description: "Correctly identified root cause" },
 ];
 
+function notSavedMessage(
+  reason: "anonymous" | "leaderboard_off" | "not_ranked" | undefined,
+  signedIn: boolean,
+  authConfigured: boolean,
+): string {
+  switch (reason) {
+    case "leaderboard_off":
+      return "Score not saved: the leaderboard is off";
+    case "not_ranked":
+      return "Not on the leaderboard: it keeps your best score, among the top 10";
+    case "anonymous":
+      if (signedIn) return "Score not saved: this game started before you signed in";
+      if (authConfigured) return "Score not saved: sign in with GitHub to enter the leaderboard";
+      return "Score not saved: anonymous games do not enter the leaderboard";
+    default:
+      return "Score not saved";
+  }
+}
+
 export function ScoreBreakdown() {
   const router = useRouter();
   const score = useGameStore((s) => s.score);
@@ -37,6 +56,7 @@ export function ScoreBreakdown() {
   const [nickname, setNickname] = useState(storedNickname ?? "");
   const [submitState, setSubmitState] = useState<"idle" | "submitting" | "submitted">("idle");
   const [submitMessage, setSubmitMessage] = useState("Submitted!");
+  const [scoreSaved, setScoreSaved] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [startingNext, setStartingNext] = useState(false);
   const [nextError, setNextError] = useState<string | null>(null);
@@ -115,15 +135,19 @@ export function ScoreBreakdown() {
         throw new Error(payload.error ?? "Submission failed");
       }
 
-      const payload = (await response.json()) as { mode?: "ephemeral" | "persistent" };
+      const payload = (await response.json()) as {
+        mode?: "ephemeral" | "persistent";
+        notSavedReason?: "anonymous" | "leaderboard_off" | "not_ranked";
+      };
       if (!viewer) {
         updateNickname(callsign);
       }
       setSubmitMessage(
-        payload.mode === "ephemeral"
-          ? "Trial run saved locally only"
-          : "Persistent best score saved"
+        payload.mode !== "ephemeral"
+          ? "Persistent best score saved"
+          : notSavedMessage(payload.notSavedReason, Boolean(viewer), authConfigured)
       );
+      setScoreSaved(payload.mode !== "ephemeral");
       setSubmitState("submitted");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Submission failed";
@@ -278,8 +302,13 @@ export function ScoreBreakdown() {
               ) : null}
             </div>
           ) : (
-            <div className="flex items-center gap-2 text-emerald-400 text-sm justify-center py-2">
-              <Check size={16} />
+            <div
+              className={cn(
+                "flex items-center gap-2 text-sm justify-center py-2",
+                scoreSaved ? "text-emerald-400" : "text-zinc-400",
+              )}
+            >
+              {scoreSaved && <Check size={16} />}
               {submitMessage}
             </div>
           )}

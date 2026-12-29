@@ -207,7 +207,9 @@ the whole request; the backend then logs a warning, sends the request again and
 goes on without a fallback until it restarts.
 The fallback cannot stand in for a route model whose own name OpenRouter does not
 know: that request is refused too, and the turn fails.
-Pick a fallback that accepts every configured reasoning effort: some models
+Do not pair a `:free` model with its own paid variant: OpenRouter then answers
+with the paid one even while the free one works. Pick a fallback that accepts
+every configured reasoning effort: some models
 refuse `none`, which the OCI profile sets for command and scenario.
 
 Unlike Azure deployments there are no independent rate-limit pools to win
