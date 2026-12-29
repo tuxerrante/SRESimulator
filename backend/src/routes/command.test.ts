@@ -216,7 +216,7 @@ describe("commandRouter", () => {
     vi.restoreAllMocks();
   });
 
-  it("captures degraded fallback errors before returning mock command output", async () => {
+  it("reports a missing answer and asks the player to run the command again", async () => {
     const degradedError = new Error("model did not include text content");
     mocks.generateAiText.mockRejectedValue(degradedError);
 
@@ -243,9 +243,9 @@ describe("commandRouter", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toEqual({
-        output: "fallback output\nError: missing_output",
+        output: "The simulator gave no answer and the command did not run. Run it again.",
         exitCode: 1,
-        mode: "degraded",
+        mode: "refused",
         degradedReason: "missing_output",
       });
       expect(mocks.captureBackendRouteError).toHaveBeenCalledTimes(1);
@@ -511,7 +511,7 @@ describe("commandRouter", () => {
     await expectTurnReleased();
   });
 
-  it("hands the turn back when the model returns no output and the fallback answers", async () => {
+  it("hands the turn back when the model returns no output", async () => {
     mocks.generateAiText.mockRejectedValue(new Error("Response finished without output text"));
 
     const response = await postCommand();
@@ -537,9 +537,9 @@ describe("commandRouter", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toEqual({
-        output: "fallback output\nError: missing_output",
+        output: "The simulator gave no answer and the command did not run. Run it again.",
         exitCode: 1,
-        mode: "degraded",
+        mode: "refused",
         degradedReason: "missing_output",
       });
       await expectTurnReleased();

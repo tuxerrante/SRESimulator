@@ -38,17 +38,17 @@ export function printedWatchRows(entry: TerminalEntry, now: number): string[] {
 
 /**
  * What the terminal tells the backend with a command or a chat message: the
- * last entries with their output cut short, and every state-changing command of
+ * last entries with their output cut to `maxOutputChars`, and every state-changing command of
  * the session, which the backend replays to know the cluster's state.
  * `clientTime`, the client's clock, aligns them: build this right before sending.
  */
-export function buildTerminalContext(entries: readonly TerminalEntry[]) {
+export function buildTerminalContext(entries: readonly TerminalEntry[], maxOutputChars?: number) {
   const clientTime = Date.now();
   const commandHistory = entries.slice(-MAX_HISTORY_ENTRIES).map((e) => {
     const watchRows = printedWatchRows(e, clientTime).slice(-MAX_WATCH_ROWS);
     return {
       command: e.command,
-      output: truncateOutput(e.output),
+      output: truncateOutput(e.output, maxOutputChars),
       type: e.type,
       exitCode: e.exitCode,
       ...(e.mode ? { mode: e.mode } : {}),

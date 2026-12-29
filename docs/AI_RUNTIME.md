@@ -694,6 +694,13 @@ to an hour later than now back to now before returning the answer. A date
 further ahead, such as a certificate's notAfter, is meant to be in the future
 and stays.
 
+The simulator reads its own earlier outputs back, up to 4,000 characters each
+and 32,000 in total, so a name or an address from the middle of a long list
+stays the same in the next command. The chat coach reads the same entries cut to
+800 characters. The context gives the age next to every past timestamp of the
+scenario, because models get that subtraction wrong. A command that prints
+nothing, such as a redirect or a `grep` without a match, answers `(no output)`.
+
 The backend keeps no session state, because it runs several replicas and the
 client sends only the last 24 history entries. With each command and each chat
 message, the client reports every
@@ -741,11 +748,12 @@ If Azure OpenAI returns empty text (e.g. reasoning tokens consumed the
 entire completion budget), the backend:
 
 1. Retries once with `reasoning_effort=low`.
-2. If still empty, the command route falls back to deterministic mock output
-   so gameplay continues unblocked.
+2. If still empty, the command route says that the command did not run and asks
+   the player to run it again. It is a `refused` entry, so it costs nothing. The
+   mock cluster is not used here: its names contradict every earlier output.
 
-Command generation has a 12-second default application timeout so the degraded
-mock response is returned before the public edge request budget can emit a 504.
+Command generation has a 12-second default application timeout, with the same
+answer, so the public edge request budget cannot emit a 504 first.
 `values-oci.yaml` raises it to 20 seconds, because Traefik sets no request
 timeout. Scenario generation has up to 16 seconds inside its own 24-second request
 budget and falls back to the matching curated platform catalog on timeout,

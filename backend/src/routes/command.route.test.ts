@@ -25,6 +25,7 @@ vi.mock("../lib/storage", () => ({
   getSessionStore: storageMocks.getSessionStore,
 }));
 
+import { AiQuotaExhaustedError } from "../lib/ai-runtime";
 import { toPlayerScenario } from "../lib/player-scenario";
 import { commandRouter, resolveCommandHistoryPlaceholders } from "./command";
 
@@ -460,7 +461,7 @@ describe("POST /api/command", () => {
     expect(String(res.body.output)).not.toContain("worker-eastus2-2");
   });
 
-  it("falls back to mock output when live command generation exceeds the timeout budget", async () => {
+  it("says that the command did not run when live generation exceeds the timeout budget", async () => {
     enableLiveAiRuntime();
     process.env.AI_COMMAND_TIMEOUT_MS = "50";
     let aborted = false;
@@ -483,9 +484,10 @@ describe("POST /api/command", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.exitCode).toBe(1);
-    expect(res.body.mode).toBe("degraded");
+    // Never the mock cluster, whose names contradict the outputs before it.
+    expect(res.body.mode).toBe("refused");
     expect(res.body.degradedReason).toBe("timeout");
-    expect(res.body.output).toContain("Name:");
+    expect(res.body.output).toContain("Run it again");
     expect(res.body.output).not.toContain("delayed synthetic response");
     expect(aborted).toBe(true);
     // The model never answered, so the session does not pay for the turn.
@@ -734,8 +736,7 @@ describe("POST /api/command", () => {
       expect(unnamed.body.output).not.toContain("NotFound");
 
       enableLiveAiRuntime();
-      process.env.AI_COMMAND_TIMEOUT_MS = "50";
-      generateAiTextMock.mockImplementation(() => new Promise(() => {}));
+      generateAiTextMock.mockRejectedValue(new AiQuotaExhaustedError("daily", "spent"));
       const degraded = await postJson(createApp(), "/api/command", request);
       expect(degraded.body.mode).toBe("degraded");
       expect(degraded.body.output).toContain(notFound);

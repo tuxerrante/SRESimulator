@@ -357,7 +357,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
           messages: [
             {
               role: "user",
-              content: `Simulate the output for this ${type} command:\n\n${commandResolved}`,
+              content: `Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}`,
             },
           ],
           route: "command",
@@ -434,16 +434,19 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       captureBackendRouteError(req, error);
       if (error instanceof CommandGenerationTimeoutError) {
         console.warn(
-          `[command] timed out after ${getCommandTimeoutMs()}ms; returning mock fallback for ${fallbackType} command`,
+          `[command] timed out after ${getCommandTimeoutMs()}ms; the player can run the command again`,
         );
       }
-      res.json(
-        buildFallbackFromRequest(
-          error instanceof CommandGenerationTimeoutError
-            ? "timeout"
-            : "missing_output",
-        ),
-      );
+      // Not the mock cluster: its names contradict everything printed before.
+      // "refused" is the client's word for a command that never ran, so it
+      // costs nothing and changed nothing.
+      res.json({
+        output: "The simulator gave no answer and the command did not run. Run it again.",
+        exitCode: 1,
+        mode: "refused",
+        degradedReason:
+          error instanceof CommandGenerationTimeoutError ? "timeout" : "missing_output",
+      });
       return;
     }
 
