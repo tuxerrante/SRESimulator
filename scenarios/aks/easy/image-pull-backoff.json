@@ -14,7 +14,7 @@
     "title": "New deployment stuck in ImagePullBackOff on AKS",
     "description": "A recently rolled deployment is not becoming ready and users report the service never came up after release.",
     "customerImpact": "The affected application remains unavailable because new pods cannot pull their container image.",
-    "reportedTime": "{{daysAgo:1}}",
+    "reportedTime": "{{minutesAgo:7}}",
     "clusterName": "aks-prod-westus3-01",
     "region": "westus3"
   },

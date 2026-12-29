@@ -14,7 +14,7 @@
     "title": "AKS workloads failing DNS lookups after egress change",
     "description": "Multiple namespaces report timeouts and service discovery failures after an egress policy adjustment in the cluster network path.",
     "customerImpact": "Applications cannot reliably resolve upstream dependencies and some pods fail readiness because DNS is timing out.",
-    "reportedTime": "{{daysAgo:2}}",
+    "reportedTime": "{{minutesAgo:6}}",
     "clusterName": "aks-stage-northeurope-02",
     "region": "northeurope"
   },

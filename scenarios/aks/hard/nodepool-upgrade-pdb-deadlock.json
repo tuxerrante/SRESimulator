@@ -14,7 +14,7 @@
     "title": "AKS node pool upgrade failed with no safe eviction path",
     "description": "An AKS worker pool upgrade failed after the drain timeout while a stateful workload with a strict disruption budget refused eviction.",
     "customerImpact": "Node maintenance is blocked and the cluster risks prolonged skew between desired and actual worker versions.",
-    "reportedTime": "{{daysAgo:3}}",
+    "reportedTime": "{{minutesAgo:27}}",
     "clusterName": "aks-prod-centralus-05",
     "region": "centralus"
   },

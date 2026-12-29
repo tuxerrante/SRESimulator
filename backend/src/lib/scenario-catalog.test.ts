@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readdirSync, readFileSync } from "fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { PLATFORM_VERSION_WINDOWS, formatVersionRange } from "../../../shared/platform-versions";
+import type { Scenario } from "../../../shared/types/game";
 import { PLATFORM_IDS, type PlatformId } from "../../../shared/types/platform";
 
 function validScenario(platform: PlatformId = "aks") {
@@ -90,6 +92,21 @@ describe("easy scenario titles", () => {
     ["Network Policies Block Traffic", "networkpolicy.json", ["network", "policies"]],
   ])("flags %s for %s", (title, file, expected) => {
     expect(sharedStems(title, file)).toEqual(expected);
+  });
+});
+
+describe("catalog ticket times", () => {
+  const minutesAgo = (stamp: string) => Number(/^\{\{minutesAgo:(\d+)\}\}$/.exec(stamp)?.[1]);
+  const files = readdirSync(SCENARIO_ROOT, { recursive: true, encoding: "utf8" }).filter((file) =>
+    file.endsWith(".json"),
+  );
+
+  it.each(files)("reports %s after its first alert", (file) => {
+    const { incidentTicket, clusterContext } = JSON.parse(
+      readFileSync(join(SCENARIO_ROOT, file), "utf8"),
+    ) as Scenario;
+    const firstAlert = Math.max(...clusterContext.alerts.map((alert) => minutesAgo(alert.firingTime)));
+    expect(minutesAgo(incidentTicket.reportedTime)).toBeLessThan(firstAlert);
   });
 });
 

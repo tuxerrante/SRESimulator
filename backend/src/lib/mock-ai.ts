@@ -12,7 +12,7 @@ import {
   type PlatformId,
 } from "../../../shared/types/platform";
 import type { TurnFeedback } from "../../../shared/types/turn-feedback";
-import { utcOffsetMinutes, utcDaysAgo } from "./sim-clock";
+import { utcOffsetMinutes } from "./sim-clock";
 import type { MachineState } from "./openshift-machine-lifecycle";
 
 const REGION = "westus3";
@@ -177,7 +177,7 @@ export function generateMockScenario(
         `This ticket is generated in AI mock mode to validate ${platform} end-to-end plumbing.`,
       customerImpact:
         "No customer impact. This is a non-production mock validation scenario.",
-      reportedTime: utcDaysAgo(),
+      reportedTime: utcOffsetMinutes(-20),
       clusterName,
       region: REGION,
     },

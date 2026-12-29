@@ -793,6 +793,47 @@ describe("scenario reservation before AI generation", () => {
     expectCatalogFallback(response);
   });
 
+  it.each([
+    { firedMinutesAgo: 60, reportedMinutesAgo: 50 },
+    { firedMinutesAgo: 4, reportedMinutesAgo: 0 },
+  ])("dates the ticket after an alert $firedMinutesAgo minutes old, never in the future", async ({ firedMinutesAgo, reportedMinutesAgo }) => {
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const base = createValidAiScenario();
+    const scenario = {
+      ...base,
+      incidentTicket: { ...base.incidentTicket, reportedTime: minutesAgo(-30) },
+      clusterContext: {
+        ...base.clusterContext,
+        alerts: [
+          { name: "Later", severity: "warning", message: "m", firingTime: minutesAgo(2) },
+          { name: "First", severity: "warning", message: "m", firingTime: minutesAgo(firedMinutesAgo) },
+        ],
+      },
+    };
+    generateAiTextMock.mockResolvedValueOnce(JSON.stringify(scenario));
+
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    const response = await postJson(
+      createApp(scenarioModule.scenarioRouter),
+      "/api/scenario",
+      { difficulty: "easy", turnstileToken: "pass" },
+      {
+        cookie: createAnonymousProofCookie(`fp_recent_ticket_${firedMinutesAgo}`),
+        "user-agent": anonymousUserAgent,
+        ...createSignedClientIpHeaders("203.0.113.96"),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body.mode).toBeUndefined();
+    const ticket = (response.body.scenario as { incidentTicket: { reportedTime: string } }).incidentTicket;
+    const age = Date.now() - Date.parse(ticket.reportedTime);
+    expect(age).toBeGreaterThanOrEqual(reportedMinutesAgo * 60_000 - 1_000);
+    expect(age).toBeLessThan(reportedMinutesAgo * 60_000 + 30_000);
+  });
+
   it("falls back when timestamps are parseable but not strict ISO 8601", async () => {
     const invalidScenario = createValidAiScenario();
     invalidScenario.incidentTicket.reportedTime = "03/07/2026 12:34:56";

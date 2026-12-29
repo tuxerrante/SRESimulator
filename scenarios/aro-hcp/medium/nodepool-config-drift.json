@@ -14,7 +14,7 @@
     "title": "Hosted cluster workloads pending after node pool scale-out",
     "description": "After a node pool configuration change and a scale-out, the new worker-b nodes accept no application pods and some workloads stay Pending.",
     "customerImpact": "Some workloads remain pending or rescheduled unevenly while the guest cluster attempts to reconcile node pool state.",
-    "reportedTime": "{{daysAgo:2}}",
+    "reportedTime": "{{minutesAgo:7}}",
     "clusterName": "hcp-stage-westeurope-03",
     "region": "westeurope"
   },

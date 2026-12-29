@@ -81,9 +81,10 @@ const MAX_RECENT_EVENTS = 50;
 const MAX_ALERTS = 20;
 const MAX_UPGRADE_HISTORY = 20;
 const ISO_8601_UTC_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
-const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-const SEVEN_DAYS_MS = 7 * ONE_DAY_MS;
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const TIMESTAMP_GRACE_MS = 5 * 60 * 1000;
+/** How long after the first alert a generated ticket is reported. */
+const TICKET_DELAY_MS = 10 * 60 * 1000;
 const DEFAULT_SCENARIO_TIMEOUT_MS = 12000;
 // Chat and command answers stay at temperature 0; a generated scenario needs
 // sampling, or the same prompt returns the same incident every time.
@@ -237,6 +238,24 @@ function assertStringArray(
   }
 }
 
+/**
+ * Dates the ticket shortly after the first alert, or now when that is sooner.
+ * Models misjudge the offset and often land in the future. A payload without
+ * a readable alert time keeps the model's own value for the validator.
+ */
+function dateTicketAfterFirstAlert(payload: unknown): void {
+  if (!isRecord(payload) || !isRecord(payload.incidentTicket) || !isRecord(payload.clusterContext)) return;
+  const { alerts } = payload.clusterContext;
+  if (!Array.isArray(alerts)) return;
+  const firingTimes = alerts
+    .map((alert) => (isRecord(alert) && typeof alert.firingTime === "string" ? Date.parse(alert.firingTime) : NaN))
+    .filter(Number.isFinite);
+  if (firingTimes.length === 0) return;
+  payload.incidentTicket.reportedTime = new Date(
+    Math.min(Math.min(...firingTimes) + TICKET_DELAY_MS, Date.now()),
+  ).toISOString();
+}
+
 function validateScenarioPayload(
   payload: unknown,
   platform: PlatformId,
@@ -275,11 +294,11 @@ function validateScenarioPayload(
   const now = Date.now();
   const reportedAgeMs = now - reportedTime.getTime();
   if (
-    reportedAgeMs < ONE_DAY_MS - TIMESTAMP_GRACE_MS ||
+    reportedAgeMs < -TIMESTAMP_GRACE_MS ||
     reportedAgeMs > SEVEN_DAYS_MS + TIMESTAMP_GRACE_MS
   ) {
     throw new InvalidScenarioPayloadError(
-      "AI scenario field incidentTicket.reportedTime must be within the past 1-7 days",
+      "AI scenario field incidentTicket.reportedTime must be within the past 7 days",
     );
   }
 
@@ -922,6 +941,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
     let scenario: Scenario;
     try {
       const rawScenario = JSON.parse(text) as unknown;
+      dateTicketAfterFirstAlert(rawScenario);
       scenario = validateScenarioPayload(rawScenario, platform, difficulty);
     } catch (error) {
       const invalidPayloadError =
