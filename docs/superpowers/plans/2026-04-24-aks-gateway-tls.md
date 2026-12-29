@@ -392,10 +392,10 @@ run_clusterissuer_manifest_check() {
   # shellcheck disable=SC1091
   source "$ROOT_DIR/scripts/aks-deploy.sh"
 
-  AZURE_SUBSCRIPTION_ID="fe16a035-e540-4ab7-80d9-373fa9a3d6ae"
+  AZURE_SUBSCRIPTION_ID="00000000-0000-0000-0000-000000000003"
   AKS_DNS_ZONE_NAME="osadev.cloud"
   AKS_DNS_ZONE_RESOURCE_GROUP="dns"
-  AKS_CERT_MANAGER_ACME_EMAIL="aaffinit@redhat.com"
+  AKS_CERT_MANAGER_ACME_EMAIL="ops@example.com"
   AKS_CERT_MANAGER_IDENTITY_CLIENT_ID="00000000-0000-0000-0000-000000000099"
 
   manifest="$(write_aks_clusterissuer_manifest)"
@@ -807,7 +807,7 @@ AKS_CLUSTER_ISSUER_NAME ?= letsencrypt-azuredns-prod
 AKS_DNS_ZONE_NAME ?= osadev.cloud
 AKS_DNS_ZONE_RESOURCE_GROUP ?= dns
 AKS_CERT_MANAGER_IDENTITY_NAME ?= $(if $(strip $(AKS_CLUSTER)),$(AKS_CLUSTER)-cert-manager-dns,)
-AKS_CERT_MANAGER_ACME_EMAIL ?= aaffinit@redhat.com
+AKS_CERT_MANAGER_ACME_EMAIL ?= ops@example.com
 
 export AKS_EXPOSURE_MODE AKS_GATEWAY_HOST AKS_GATEWAY_CLASS_NAME
 export AKS_GATEWAY_TLS_SECRET_NAME AKS_CLUSTER_ISSUER_NAME

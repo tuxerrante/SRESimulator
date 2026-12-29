@@ -1108,16 +1108,16 @@ run_clusterissuer_manifest_check() {
   # shellcheck disable=SC1091
   source "$ROOT_DIR/scripts/aks-deploy.sh"
 
-  AZURE_SUBSCRIPTION_ID="fe16a035-e540-4ab7-80d9-373fa9a3d6ae"
+  AZURE_SUBSCRIPTION_ID="00000000-0000-0000-0000-000000000003"
   AKS_DNS_ZONE_NAME="osadev.cloud"
   AKS_DNS_ZONE_RESOURCE_GROUP="dns"
-  AKS_CERT_MANAGER_ACME_EMAIL="aaffinit@redhat.com"
+  AKS_CERT_MANAGER_ACME_EMAIL="ops@example.com"
   AKS_CERT_MANAGER_IDENTITY_CLIENT_ID="00000000-0000-0000-0000-000000000099"
 
   manifest="$(write_aks_clusterissuer_manifest)"
   assert_contains 'name: letsencrypt-azuredns-staging' "$manifest"
   assert_contains 'name: letsencrypt-azuredns-prod' "$manifest"
-  assert_contains 'subscriptionID: fe16a035-e540-4ab7-80d9-373fa9a3d6ae' "$manifest"
+  assert_contains 'subscriptionID: 00000000-0000-0000-0000-000000000003' "$manifest"
   assert_contains 'resourceGroupName: dns' "$manifest"
   assert_contains 'hostedZoneName: osadev.cloud' "$manifest"
   assert_contains 'clientID: 00000000-0000-0000-0000-000000000099' "$manifest"
@@ -1128,7 +1128,7 @@ run_clusterissuer_manifest_requires_email_check() {
   # shellcheck disable=SC1091
   source "$ROOT_DIR/scripts/aks-deploy.sh"
 
-  AZURE_SUBSCRIPTION_ID="fe16a035-e540-4ab7-80d9-373fa9a3d6ae"
+  AZURE_SUBSCRIPTION_ID="00000000-0000-0000-0000-000000000003"
   AKS_DNS_ZONE_NAME="osadev.cloud"
   AKS_DNS_ZONE_RESOURCE_GROUP="dns"
   AKS_CERT_MANAGER_IDENTITY_CLIENT_ID="00000000-0000-0000-0000-000000000099"
@@ -1981,7 +1981,7 @@ run_makefile_gateway_defaults_check() {
   assert_contains 'AKS_DNS_ZONE_RESOURCE_GROUP ?= dns' "$makefile"
   assert_contains 'AKS_CERT_MANAGER_IDENTITY_NAME ?= $(if $(strip $(AKS_CLUSTER)),$(AKS_CLUSTER)-cert-manager-dns,)' "$makefile"
   assert_contains 'AKS_CERT_MANAGER_ACME_EMAIL ?=' "$makefile"
-  assert_not_contains 'AKS_CERT_MANAGER_ACME_EMAIL ?= aaffinit@redhat.com' "$makefile"
+  assert_not_contains 'AKS_CERT_MANAGER_ACME_EMAIL ?= ' "$makefile"
   assert_contains 'AKS_SKIP_GATEWAY_BOOTSTRAP ?= false' "$makefile"
   assert_contains 'AKS_E2E_PUSH_DEV_IMAGES ?= false' "$makefile"
   assert_contains 'AKS_E2E_IMAGE_CACHE ?= false' "$makefile"
