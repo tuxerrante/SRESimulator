@@ -724,7 +724,7 @@ describe("toPgText / toPgJson", () => {
 describe("buildPgPoolConfig", () => {
   it("bounds queries on the client and sends no startup options", async () => {
     const { buildPgPoolConfig } = await import("./pg-pool");
-    const url = "postgres://u:p@ep-x-pooler.eu-central-1.aws.neon.tech/db?sslmode=require";
+    const url = "postgres://u:p@ep-x-pooler.eu-central-1.aws.neon.tech/db";
 
     const config = buildPgPoolConfig(url);
 
@@ -733,6 +733,32 @@ describe("buildPgPoolConfig", () => {
     expect(config.connectionString).toBe(url);
     expect(config.query_timeout).toBe(15_000);
   });
+
+  it("verifies the server certificate by name, so pg does not warn", async () => {
+    const { buildPgPoolConfig } = await import("./pg-pool");
+    const pg = await import("pg");
+    const emitWarning = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+    const url = "postgres://u:p@db.example.test/db?application_name=x&sslmode=";
+
+    for (const mode of ["require", "prefer", "verify-ca", "verify-full"]) {
+      const { connectionString } = buildPgPoolConfig(`${url}${mode}&connect_timeout=5`);
+      expect(connectionString).toBe(`${url}verify-full&connect_timeout=5`);
+      new pg.default.Client({ connectionString });
+    }
+
+    expect(emitWarning).not.toHaveBeenCalled();
+    emitWarning.mockRestore();
+  });
+
+  it.each(["?sslmode=disable", "?sslmode=no-verify", "?uselibpqcompat=true&sslmode=require", ""])(
+    "leaves %j as configured",
+    async (query) => {
+      const { buildPgPoolConfig } = await import("./pg-pool");
+      const url = `postgres://u:p@localhost:5432/db${query}`;
+
+      expect(buildPgPoolConfig(url).connectionString).toBe(url);
+    },
+  );
 });
 
 describe("isReadOnlyStatement", () => {

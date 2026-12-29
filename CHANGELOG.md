@@ -49,6 +49,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   and its replacement with the phases `oc get machines` shows. A Failed
   Machine's `-o wide` STATE is `Unknown`, and it keeps the name of its deleted
   Node. A deleted worker is replaced at once, not after it is gone.
+- The backend and the maintenance command no longer print the `pg` warning about
+  `sslmode=require`. They ask for `verify-full`, which is what `pg` already did.
 - The backend no longer crashes when a chat reply is aborted between two
   chunks of the provider stream, for example when the player closes the page.
 - A game can be finished. The coach answers for people outside the chat when the
