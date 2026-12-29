@@ -30,6 +30,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   events no longer show the symptom before its cause.
 - Generated scenarios get 16 seconds and, on OCI, simulated commands 20 before
   the simulator falls back, and the backend logs why it rejects a scenario.
+- When a scenario cannot be generated, the catalog avoids the ones the player had
+  last, and the chat says that the incident is ready-made.
 - The Dungeon Master no longer scores the Dashboard check a second time, and
   explains a check that exits non-zero because it found a problem.
 - The OCI profile saves the scores of players signed in with GitHub to the

@@ -55,6 +55,8 @@ interface GameState {
   selectedPlatform: PlatformId;
   scenario: PlayerScenario | null;
   sessionToken: string | null;
+  /** The AI could not write a new incident, so this one comes from the catalog. */
+  readyMade: boolean;
   startTime: number | null;
   endTime: number | null;
   setSelectedPlatform: (platform: PlatformId) => void;
@@ -82,7 +84,7 @@ interface GameState {
   // Actions
   setStatus: (status: GameStatus) => void;
   setScenario: (scenario: PlayerScenario) => void;
-  startGame: (scenario: PlayerScenario, sessionToken: string) => void;
+  startGame: (scenario: PlayerScenario, sessionToken: string, readyMade?: boolean) => void;
   endGame: () => void;
   resetGame: () => void;
 
@@ -166,6 +168,7 @@ export const useGameStore = create<GameState>((set) => ({
   selectedPlatform: DEFAULT_PLATFORM_ID,
   scenario: null,
   sessionToken: null,
+  readyMade: false,
   startTime: null,
   endTime: null,
   setSelectedPlatform: (platform) => {
@@ -205,13 +208,14 @@ export const useGameStore = create<GameState>((set) => ({
   setStatus: (status) => set({ status }),
   setScenario: (scenario) => set({ scenario }),
 
-  startGame: (scenario, sessionToken) => {
+  startGame: (scenario, sessionToken, readyMade = false) => {
     rememberScenarioTitle(scenario.title);
     set({
       status: "playing",
       selectedPlatform: scenario.platform,
       scenario,
       sessionToken,
+      readyMade,
       startTime: Date.now(),
       endTime: null,
       messages: [],
@@ -239,6 +243,7 @@ export const useGameStore = create<GameState>((set) => ({
       status: "idle",
       scenario: null,
       sessionToken: null,
+      readyMade: false,
       startTime: null,
       endTime: null,
       messages: [],

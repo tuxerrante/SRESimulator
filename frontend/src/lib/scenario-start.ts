@@ -16,6 +16,8 @@ import { captureFrontendError } from "@/lib/telemetry/capture";
 export interface StartedScenario {
   scenario: PlayerScenario;
   sessionToken: string;
+  /** Set when generation failed and the game is a ready-made catalog scenario. */
+  mode?: "degraded";
 }
 
 /**
