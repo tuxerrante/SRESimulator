@@ -10,7 +10,7 @@ import { MAX_ENTRY_OUTPUT_CHARS, TRUNCATED } from "../../../../shared/terminalHi
 import type { TerminalHistoryEntry } from "../reported-terminal";
 import { pinOpenShiftDocsLinks } from "../../../../shared/platform-versions";
 import {
-  getPlatformDocumentationReferences,
+  PLATFORM_DOCUMENTATION_REFERENCES,
   isDocumentationUrlAllowedForPlatform,
   type PlatformId,
 } from "../../../../shared/types/platform";
@@ -34,14 +34,14 @@ function prepareKnowledgeBase(
   );
 }
 
-function formatDocumentationReferences(platform: PlatformId, clusterVersion?: string): string {
-  return getPlatformDocumentationReferences(platform, clusterVersion)
+function formatDocumentationReferences(platform: PlatformId): string {
+  return PLATFORM_DOCUMENTATION_REFERENCES[platform]
     .map((reference) => `[${reference.label}](${reference.url})`)
     .join(", ");
 }
 
-function getSupportGuidance(platform: PlatformId, clusterVersion?: string): string {
-  const references = formatDocumentationReferences(platform, clusterVersion);
+function getSupportGuidance(platform: PlatformId): string {
+  const references = formatDocumentationReferences(platform);
   if (platform === "aks") {
     return `## AKS Support Guidance
 Use AKS-managed cluster language. The managed control plane is provider-owned, so investigations should focus on workloads, nodes, node pools, add-ons, and observable platform symptoms rather than direct control-plane remediation.
@@ -75,7 +75,7 @@ const SCORE_EXAMPLES = `- Spotted the key facts: documentation +3
 // same recency reason as that rule: the short-reply rules above would
 // otherwise win on free models and drop the link.
 const OFF_TRACK_RULE = `## Off-Track Requests
-When the player asks for something wrong, unsafe or out of place for this incident (a fix before any evidence, a destructive or irreversible step, a tool or resource this platform does not have, or a topic unrelated to the cluster), push back in one sentence and end the visible reply with exactly one Markdown link, the one closest to the request, copied character for character from the Documentation References above or from a knowledge base **References:** list. Those are the only links the player can open: never invent, shorten or re-version a documentation path.`;
+When the player asks for something wrong, unsafe or out of place for this incident (a fix before any evidence, a destructive or irreversible step, a tool or resource this platform does not have, or an unrelated topic), push back in one sentence and end the visible reply with exactly one Markdown link, the one closest to the request, copied unchanged from the Documentation References above or from a knowledge base **References:** list. The player can open no other link.`;
 
 const NO_BARE_CODE_RULE =
   "A reply is never just a code block: after a command, add one sentence on what it will show.";
@@ -214,7 +214,7 @@ export function buildSystemPrompt(
         ? "`oc describe node <node-name>`"
         : "`kubectl describe node <node-name>`";
   const clusterVersion = scenario?.clusterContext.version;
-  const supportGuidance = getSupportGuidance(profile.id, clusterVersion);
+  const supportGuidance = pinOpenShiftDocsLinks(getSupportGuidance(profile.id), profile.id, clusterVersion);
 
   // The model carries an OpenShift/`oc` pretraining bias, so restate the
   // kubectl-only constraint AFTER the knowledge base: a late, high-recency

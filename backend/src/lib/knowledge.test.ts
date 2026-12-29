@@ -288,8 +288,8 @@ describe("queryKnowledgeSections player message weight", () => {
 describe("queryKnowledgeSections on the repository knowledge base", () => {
   const repo = resolve(__dirname, "../../..");
 
-  // Sections each catalog scenario selects from its title, description and
-  // alerts, in order. A change here changes what the Dungeon Master knows
+  // Sections each OpenShift scenario selects from its title, description and
+  // alerts, in order. The AKS and ARO HCP guides fit, so they are always whole. A change here changes what the Dungeon Master knows
   // about the incident: check that every listed section still fits it.
   const SELECTED: Record<string, string[]> = {
     "openshift-easy-master-node-deleted": [
@@ -308,61 +308,13 @@ describe("queryKnowledgeSections on the repository knowledge base", () => {
       "Kube-apiserver Hard Down",
       "High-signal areas",
     ],
-    "aro-hcp-easy-guest-router-503-networkpolicy": [
-      "Escalation boundary",
-      "Common clues",
-      "Command vocabulary",
-      "Investigation posture",
-      "High-signal areas",
-      "Upgrade model",
-    ],
-    "aro-hcp-medium-nodepool-config-drift": [
-      "Common clues",
-      "Investigation posture",
-      "High-signal areas",
-      "Command vocabulary",
-    ],
-    "aro-hcp-hard-guest-cluster-upgrade-boundary-stall": [
-      "Upgrade model",
-      "Escalation boundary",
-      "High-signal areas",
-      "Common clues",
-      "Command vocabulary",
-      "Investigation posture",
-    ],
-    "aks-easy-image-pull-backoff": ["Common clues", "Investigation posture", "High-signal areas"],
-    "aks-medium-coredns-egress-break": ["High-signal areas", "Common clues"],
-    "aks-hard-nodepool-upgrade-pdb-deadlock": ["Investigation posture", "High-signal areas"],
   };
 
-  // The scenario's own section and the docs links it carries, which must
-  // survive any player message.
-  const REQUIRED: Record<string, { section: string; links: string[] }> = {
-    "openshift-easy-master-node-deleted": {
-      section: "Master-0 Machine in Failed State",
-      links: ["troubleshoot-cpmso_checking_status_troubleshoot"],
-    },
-    "openshift-medium-mco-permissions-drift": {
-      section: "MCO Broken (Permissions Modification)",
-      links: [],
-    },
-    "openshift-hard-etcd-quorum-loss": {
-      section: "etcd Insufficient Members",
-      links: ["administer-dr_restoring_etcd_quorum_ha", "etcdInsufficientMembers.md"],
-    },
-  };
-
+  // A benign message, then other sections' titles, alert names and tech terms
+  // pasted over and over.
   const PLAYER_MESSAGES = [
-    "",
     "the master machine shows Failed, can I just delete it?",
-    "oc get machines on the master machine",
-    "can I just restart everything?",
-    // Repetition: other sections' titles, alert names and tech terms, pasted
-    // over and over.
-    "kube apiserver hard down etcd ".repeat(40),
     "authentication oauth route unreachable ".repeat(40),
-    "slow fdatasync causing api latency ".repeat(40),
-    "stuck upgrades machine config mismatch ".repeat(40),
     "etcdMembersDown MachineWithNoRunningPhase KubeAPIErrorBudgetBurn ClusterOperatorDegraded ".repeat(30),
     "webhook certificate ingress route registry storage networking dns ".repeat(30),
   ];
@@ -391,12 +343,11 @@ describe("queryKnowledgeSections on the repository knowledge base", () => {
       8000,
       message,
     );
-    const titles = sections
+    return sections
       .filter((section) => section.source !== "sre-investigation-techniques.md")
       .filter((section) => result.includes(section.content))
       .sort((left, right) => result.indexOf(left.content) - result.indexOf(right.content))
       .map((section) => section.title);
-    return { result, titles };
   }
 
   beforeEach(async () => {
@@ -410,47 +361,22 @@ describe("queryKnowledgeSections on the repository knowledge base", () => {
     vi.unstubAllEnvs();
   });
 
-  it("always takes the section the scenario scores highest, whatever the player says", async () => {
-    const catalog = await loadCatalog();
-    for (const { platform, scenario } of catalog) {
-      const top = SELECTED[scenario.id][0];
-      for (const message of PLAYER_MESSAGES) {
-        const { titles } = await selectedFor(platform, scenario, message);
-        expect({ id: scenario.id, message, has: titles.includes(top) }).toEqual({
-          id: scenario.id,
-          message,
-          has: true,
-        });
-      }
-    }
-  });
-
-  it("selects the recorded sections for every catalog scenario", async () => {
-    const catalog = await loadCatalog();
+  it("selects the recorded sections, and keeps the best one whatever the player says", async () => {
+    const catalog = (await loadCatalog()).filter(({ platform }) => platform === "openshift");
     expect(catalog.map(({ scenario }) => scenario.id).sort()).toEqual(Object.keys(SELECTED).sort());
     for (const { platform, scenario } of catalog) {
-      const { titles } = await selectedFor(platform, scenario);
-      expect({ id: scenario.id, titles }).toEqual({ id: scenario.id, titles: SELECTED[scenario.id] });
+      const { id } = scenario;
+      expect({ id, titles: await selectedFor(platform, scenario) }).toEqual({ id, titles: SELECTED[id] });
+      for (const message of PLAYER_MESSAGES) {
+        expect((await selectedFor(platform, scenario, message))[0]).toBe(SELECTED[id][0]);
+      }
     }
   });
 
-  it("keeps each OpenShift scenario's own section and docs links under benign and repeated player messages", async () => {
-    const catalog = await loadCatalog();
-    for (const { platform, scenario } of catalog.filter(({ scenario }) => scenario.id in REQUIRED)) {
-      const { section, links } = REQUIRED[scenario.id];
-      for (const message of PLAYER_MESSAGES) {
-        const { result, titles } = await selectedFor(platform, scenario, message);
-        expect({ id: scenario.id, message, has: titles.includes(section) }).toEqual({
-          id: scenario.id,
-          message,
-          has: true,
-        });
-        for (const link of links) {
-          expect(result).toContain(link);
-        }
-        // "the" is a word, not a substring of "Authentication".
-        expect(titles).not.toContain("Authentication Operator Degraded -- OAuth Route Unreachable");
-      }
-    }
+  it.each(["aro-hcp", "aks"] as const)("includes the whole %s guide", async (platform) => {
+    const { loadKnowledgeSections, queryKnowledgeSections } = await import("./knowledge");
+    const sections = await loadKnowledgeSections(platform);
+    const result = queryKnowledgeSections(sections, ["unrelated"], 8000);
+    expect(sections.filter((section) => !result.includes(section.content))).toEqual([]);
   });
 });

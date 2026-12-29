@@ -185,28 +185,21 @@ function significantWords(text: string): string[] {
 // word's worth.
 const MAX_PLAYER_SCORE = 3;
 
-function titleScore(titleWords: string[], queryWords: Iterable<string>, weight: number): number {
-  let score = 0;
-  for (const word of queryWords) {
-    if (titleWords.some((titleWord) => matchesTitleWord(word, titleWord))) score += weight;
-  }
-  return score;
+/** How many of the words name a word of the title. */
+function titleHits(title: string, queryWords: readonly string[]): number {
+  const titleWords = words(title);
+  return queryWords.filter((word) => titleWords.some((other) => matchesTitleWord(word, other))).length;
 }
 
-function keywordScore(keywords: string[], text: string, weight: number): number {
-  return keywords.filter((keyword) => text.includes(keyword)).length * weight;
+function keywordHits(keywords: readonly string[], text: string): number {
+  return keywords.filter((keyword) => text.includes(keyword)).length;
 }
 
 /**
- * The knowledge base sections for a turn, after the investigation
- * methodology, within `maxChars`. `queryTerms` describe the scenario: each
- * word naming a section title word (see matchesTitleWord) scores 3 per
- * occurrence, each tech term the section shares with them 2. `playerMessage`
- * is the player's latest message: each distinct word or shared tech term
- * scores 1, at most MAX_PLAYER_SCORE per section. The section the scenario
- * scores highest is always taken first, so no message can push it out; the
- * rest follow by total score, so a message only reorders sections the
- * scenario scores within MAX_PLAYER_SCORE of each other.
+ * The knowledge base sections for a turn, after the investigation methodology,
+ * within `maxChars`. The scenario (`queryTerms`) weighs more than the player's
+ * latest message, and its best section always comes first, so no message can
+ * push that section out. A knowledge base that fits is included whole.
  */
 export function queryKnowledgeSections(
   sections: KBSection[],
@@ -217,7 +210,11 @@ export function queryKnowledgeSections(
   const scenarioText = queryTerms.filter(Boolean).join(" ").toLowerCase();
   const scenarioWords = queryTerms.flatMap(significantWords);
   const playerText = playerMessage.toLowerCase();
-  const playerWords = new Set(significantWords(playerMessage));
+  const playerWords = [...new Set(significantWords(playerMessage))];
+
+  const separator = "\n\n---\n\n";
+  const fitsWhole =
+    sections.reduce((total, section) => total + section.content.length + separator.length, 0) <= maxChars;
 
   const investigationSections: KBSection[] = [];
   const scoredSections: Array<{ section: KBSection; scenario: number; score: number }> = [];
@@ -228,30 +225,23 @@ export function queryKnowledgeSections(
       continue;
     }
 
-    const titleWords = words(section.title);
     const scenario =
-      titleScore(titleWords, scenarioWords, 3) + keywordScore(section.keywords, scenarioText, 2);
-    const player = Math.min(
-      MAX_PLAYER_SCORE,
-      titleScore(titleWords, playerWords, 1) + keywordScore(section.keywords, playerText, 1),
-    );
-    const score = scenario + player;
+      3 * titleHits(section.title, scenarioWords) + 2 * keywordHits(section.keywords, scenarioText);
+    const player =
+      titleHits(section.title, playerWords) + keywordHits(section.keywords, playerText);
+    const score = scenario + Math.min(MAX_PLAYER_SCORE, player);
 
-    if (score > 0) {
+    if (score > 0 || fitsWhole) {
       scoredSections.push({ section, scenario, score });
     }
   }
 
-  const top = scoredSections.reduce<(typeof scoredSections)[number] | null>(
-    (best, entry) => (entry.scenario > (best?.scenario ?? 0) ? entry : best),
-    null,
-  );
-  scoredSections.sort(
-    (left, right) =>
-      Number(right === top) - Number(left === top) || right.score - left.score,
+  const best = Math.max(0, ...scoredSections.map((entry) => entry.scenario));
+  const top = scoredSections.find((entry) => best > 0 && entry.scenario === best);
+  scoredSections.sort((left, right) =>
+    left === top ? -1 : right === top ? 1 : right.score - left.score,
   );
 
-  const separator = "\n\n---\n\n";
   const investigationText = investigationSections
     .map((section) => section.content)
     .join("\n\n");

@@ -1,8 +1,4 @@
-import {
-  OPENSHIFT_DOCS_URL,
-  openshiftDocsRoots,
-  openshiftDocsUrl,
-} from "../platform-versions";
+import { OPENSHIFT_DOCS_URL } from "../platform-versions";
 
 export type PlatformId = "openshift" | "aro-hcp" | "aks";
 
@@ -150,40 +146,17 @@ export const PLATFORM_DOCUMENTATION_REFERENCES: Record<
 };
 
 /**
- * Red Hat pages the OpenShift knowledge base cites under a reference's host
- * but outside its path.
+ * Links a reply may carry beyond the references: the pages the OpenShift
+ * knowledge base cites, and the OpenShift docs on any version, under both path
+ * names (the first redirects to the second).
  */
-const OPENSHIFT_KNOWLEDGE_BASE_LINK_PREFIXES = [
+const OPENSHIFT_LINK_PREFIXES = [
+  "https://docs.redhat.com/en/documentation/red_hat_openshift/",
+  "https://docs.redhat.com/en/documentation/openshift_container_platform/",
   "https://access.redhat.com/solutions/",
   "https://access.redhat.com/articles/",
   "https://github.com/openshift/runbooks/blob/master/alerts/",
-] as const;
-
-/**
- * Links a reply may carry beyond the references: the OpenShift docs on every
- * minor of the platform's window, under both docs path names, and the pages
- * the knowledge base cites.
- */
-const PLATFORM_DOCUMENTATION_LINK_PREFIXES: Record<PlatformId, readonly string[]> = {
-  openshift: [...openshiftDocsRoots("openshift"), ...OPENSHIFT_KNOWLEDGE_BASE_LINK_PREFIXES],
-  "aro-hcp": [...openshiftDocsRoots("aro-hcp"), ...OPENSHIFT_KNOWLEDGE_BASE_LINK_PREFIXES],
-  aks: [],
-};
-
-/**
- * The platform's references, with the OpenShift docs link on the docs minor
- * of a `platform` cluster on `clusterVersion` (see openshiftDocsUrl).
- */
-export function getPlatformDocumentationReferences(
-  platform: PlatformId,
-  clusterVersion?: string,
-): readonly PlatformDocumentationReference[] {
-  return PLATFORM_DOCUMENTATION_REFERENCES[platform].map((reference) =>
-    reference.url === OPENSHIFT_DOCS_URL
-      ? { ...reference, url: openshiftDocsUrl(platform, clusterVersion) }
-      : reference,
-  );
-}
+];
 
 /** Stored ids, current first; the legacy id last, for read-only views. */
 export const STORED_PLATFORM_IDS = [
@@ -217,17 +190,6 @@ export function isCommandTypeCompatibleWithPlatform(
   );
 }
 
-/**
- * Every URL isDocumentationUrlAllowedForPlatform accepts for `platform`, and
- * the paths below it. scripts/live-e2e-doc-links.mjs mirrors this list.
- */
-export function getDocumentationLinkPrefixes(platform: PlatformId): string[] {
-  return [
-    ...PLATFORM_DOCUMENTATION_REFERENCES[platform].map((reference) => reference.url),
-    ...PLATFORM_DOCUMENTATION_LINK_PREFIXES[platform],
-  ];
-}
-
 export function isDocumentationUrlAllowedForPlatform(
   platform: PlatformId,
   href: string,
@@ -239,7 +201,10 @@ export function isDocumentationUrlAllowedForPlatform(
     return false;
   }
 
-  return getDocumentationLinkPrefixes(platform).some((url) => {
+  return [
+    ...PLATFORM_DOCUMENTATION_REFERENCES[platform].map((reference) => reference.url),
+    ...(platform === "aks" ? [] : OPENSHIFT_LINK_PREFIXES),
+  ].some((url) => {
     const allowed = new URL(url);
     const allowedPath = allowed.pathname.endsWith("/")
       ? allowed.pathname

@@ -5,7 +5,6 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isAllowedReference } from "./live-e2e-doc-links.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -81,6 +80,38 @@ const platforms = [
   },
 ];
 
+// Mirrors isDocumentationUrlAllowedForPlatform in shared/types/platform.ts.
+const openshiftLinkPrefixes = [
+  "https://docs.redhat.com/en/documentation/red_hat_openshift/",
+  "https://docs.redhat.com/en/documentation/openshift_container_platform/",
+  "https://access.redhat.com/solutions/",
+  "https://access.redhat.com/articles/",
+  "https://github.com/openshift/runbooks/blob/master/alerts/",
+];
+
+const allowedReferences = {
+  aks: [
+    "https://learn.microsoft.com/en-us/azure/aks/",
+    "https://learn.microsoft.com/en-us/troubleshoot/azure/azure-kubernetes/",
+    "https://learn.microsoft.com/en-us/azure/aks/support-policies",
+    "https://kubernetes.io/docs/",
+    "https://learn.microsoft.com/en-us/azure/azure-monitor/",
+  ],
+  "aro-hcp": [
+    "https://learn.microsoft.com/en-us/azure/openshift/support-lifecycle-hosted",
+    "https://github.com/Azure/ARO-HCP",
+    ...openshiftLinkPrefixes,
+    "https://access.redhat.com/knowledgebase",
+    "https://github.com/openshift/runbooks/tree/master/alerts",
+  ],
+  openshift: [
+    "https://access.redhat.com/support/policy/updates/openshift",
+    ...openshiftLinkPrefixes,
+    "https://access.redhat.com/knowledgebase",
+    "https://github.com/openshift/runbooks/tree/master/alerts",
+  ],
+};
+
 function createViewerToken(platformId) {
   const now = Date.now();
   const payload = Buffer.from(
@@ -99,6 +130,21 @@ function createViewerToken(platformId) {
     .update(payload)
     .digest("base64url");
   return `${payload}.${signature}`;
+}
+
+function isAllowedReference(platform, href) {
+  const candidate = new URL(href);
+  return allowedReferences[platform].some((allowedHref) => {
+    const allowed = new URL(allowedHref);
+    const prefix = allowed.pathname.endsWith("/")
+      ? allowed.pathname
+      : `${allowed.pathname}/`;
+    return (
+      candidate.origin === allowed.origin &&
+      (candidate.pathname === allowed.pathname ||
+        candidate.pathname.startsWith(prefix))
+    );
+  });
 }
 
 async function waitForAssistant(page, previousCount) {

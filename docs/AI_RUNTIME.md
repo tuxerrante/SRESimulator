@@ -213,49 +213,24 @@ files. Every session then adds the matching
 `knowledge_base/platforms/<platform>/platform-operations.md` bundle before
 retrieval ranking runs. Relevant sections are selected by keyword scoring
 against the scenario title, description, platform context, alerts, and the
-user's latest message, capped at 8000 characters (~2K tokens). Query words
-match title words whole, up to a plural `s`, or as the start of a longer
-title word from four letters ("delete" names "Deleted"); camelCase alert
-names split into words, and common words such as "the" or "and" do not
-count. The scenario's words score 3 per title match and 2 per tech term
-the section shares with them. The player's latest message scores 1 per
-distinct word or shared tech term, at most 3 per section. The section the
-scenario scores highest is always taken first, so no message can push it
-out; the others follow by total score, so a message only reorders sections
-the scenario scores within 3 points of each other.
-`backend/src/lib/knowledge.test.ts` records the sections each catalog
-scenario selects and checks them against repeated and pasted messages.
+user's latest message, capped at 8000 characters (~2K tokens). Words match
+whole, and the section the scenario matches best always comes first, whatever
+the player writes. A knowledge base that fits is included whole, as on AKS and
+ARO HCP. `backend/src/lib/knowledge.test.ts` records the sections each
+catalog scenario selects.
 
 ### Documentation links
 
-The chat prompt lists the platform's documentation references
-(`getPlatformDocumentationReferences` in `shared/types/platform.ts`) and
-closes, right before the turn feedback rule, with an off-track rule: when the
-player asks for something wrong, unsafe or out of place, the Dungeon Master
-pushes back in one sentence and ends the reply with exactly one link copied
-from those references or from a knowledge base **References:** list. The rule
-sits late for the same recency reason as the feedback rule; the backend never
-appends a link itself. Before the knowledge base goes into the prompt, every
-Markdown link the chat would render as grey text is reduced to its label, so
-each link the model can copy is one the player can open.
+An off-track rule near the end of the chat prompt makes the Dungeon Master push
+back on a wrong, unsafe or unrelated request and end the reply with one link,
+copied from the platform's references or from a knowledge base
+**References:** list. The backend never adds a link itself.
 
-On OpenShift and ARO HCP the OpenShift docs reference and every
-docs.redhat.com link in the injected knowledge base are pinned to the session
-cluster's minor (`openshiftDocsUrl` and `pinOpenShiftDocsLinks` in
-`shared/platform-versions.ts`), or to the default docs version when the
-cluster version is outside the session platform's window. AKS links on learn.microsoft.com are
-not versioned and stay as written.
-
-The chat renders a link as clickable only when
-`isDocumentationUrlAllowedForPlatform` accepts it for the session platform:
-the references, the OpenShift docs on every minor of the platform's window
-under both docs path names, and, on OpenShift and ARO HCP, the Red Hat
-solutions, articles and runbook pages the knowledge base cites. Any other link
-renders as grey text. `make test-e2e-live` checks every rendered link against
-`scripts/live-e2e-doc-links.mjs`, a plain-node mirror of that list that
-`backend/src/lib/live-e2e-doc-links.test.ts` keeps identical.
-[Platform versions](platform-versions.md) has the docs.redhat.com path rules
-and `make check-kb-docs-links`.
+`isDocumentationUrlAllowedForPlatform` in `shared/types/platform.ts` decides
+which links the chat opens; any other link is grey text, and the prompt reduces
+it to its label. On OpenShift and ARO HCP the prompt moves docs links to the
+cluster's minor (`pinOpenShiftDocsLinks`). AKS uses the AKS, Kubernetes and
+Azure Monitor docs, which have no version in the path.
 
 This reduces per-request *prompt* tokens from ~32K to ~2.5K (measured on
 gpt-5.2 with prompt caching active), enabling roughly 10x more concurrent

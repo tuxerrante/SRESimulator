@@ -96,20 +96,11 @@ const OPENSHIFT_KUBERNETES_MINORS: Readonly<Record<string, string>> = {
 };
 
 /**
- * OpenShift docs version the knowledge base links are written against, and
- * the version a docs link uses when the cluster version is not in a window.
+ * OpenShift docs version the knowledge base and the in-game links are written
+ * against. The chat prompt moves them to the cluster's minor.
  */
 const OPENSHIFT_DOCS_VERSION = "5.0";
-
-/**
- * Path names docs.redhat.com serves OpenShift docs under: the canonical one
- * first, then the one that 301-redirects to it.
- */
-const OPENSHIFT_DOCS_PRODUCTS = ["openshift_container_platform", "red_hat_openshift"] as const;
-const OPENSHIFT_DOCS_BASE = "https://docs.redhat.com/en/documentation/";
-const OPENSHIFT_DOCS_LINK_VERSION =
-  /(docs\.redhat\.com\/en\/documentation\/)(?:openshift_container_platform|red_hat_openshift)\/\d+\.\d+(?![\d.])/g;
-const OPENSHIFT_DOCS_LABEL_VERSION = /\bOpenShift \d+\.\d+ Docs\b/g;
+export const OPENSHIFT_DOCS_URL = `https://docs.redhat.com/en/documentation/red_hat_openshift/${OPENSHIFT_DOCS_VERSION}/`;
 
 interface ParsedVersion {
   major: number;
@@ -198,59 +189,21 @@ export function formatVersionRange(range: VersionRange | PlatformVersionWindow):
 }
 
 /**
- * Docs minor for a `platform` cluster on `clusterVersion`: its MAJOR.MINOR
- * when that is in the platform's window, else OPENSHIFT_DOCS_VERSION.
- */
-function openshiftDocsVersion(platform: PlatformId, clusterVersion?: string): string {
-  const parsed = clusterVersion ? parseMinor(clusterVersion) : null;
-  const minor = parsed ? `${parsed.major}.${parsed.minor}` : null;
-  const { minors, product } = PLATFORM_VERSION_WINDOWS[platform];
-  return minor && product === "OpenShift" && minors.includes(minor)
-    ? minor
-    : OPENSHIFT_DOCS_VERSION;
-}
-
-/**
- * Canonical docs.redhat.com URL of `topic` (a slug such as
- * `troubleshoot-cpmso_checking_status_troubleshoot`, or empty for the docs
- * home) on the docs minor of a `platform` cluster on `clusterVersion`.
- */
-export function openshiftDocsUrl(
-  platform: PlatformId,
-  clusterVersion?: string,
-  topic = "",
-): string {
-  return `${OPENSHIFT_DOCS_BASE}${OPENSHIFT_DOCS_PRODUCTS[0]}/${openshiftDocsVersion(platform, clusterVersion)}/${topic}`;
-}
-
-export const OPENSHIFT_DOCS_URL = `${OPENSHIFT_DOCS_BASE}${OPENSHIFT_DOCS_PRODUCTS[0]}/${OPENSHIFT_DOCS_VERSION}/`;
-
-/**
- * Every docs root an OpenShift link may start with on `platform`: both path
- * names for each minor of its window and for the default docs version.
- */
-export function openshiftDocsRoots(platform: PlatformId): string[] {
-  const { minors, product } = PLATFORM_VERSION_WINDOWS[platform];
-  const pinned = product === "OpenShift" ? minors : [];
-  return [...new Set([...pinned, OPENSHIFT_DOCS_VERSION])].flatMap((minor) =>
-    OPENSHIFT_DOCS_PRODUCTS.map((product) => `${OPENSHIFT_DOCS_BASE}${product}/${minor}/`),
-  );
-}
-
-/**
- * Points every OpenShift docs link in `text` (and the "OpenShift X.Y Docs"
- * labels the knowledge base gives them) at the docs minor of a `platform`
- * cluster on `clusterVersion`, on the canonical path. Topic slugs are
- * unchanged; the knowledge base topics exist under the same slug on every
- * window minor.
+ * Moves the OpenShift docs links in `text`, and the labels that name their
+ * version, to the minor of a cluster on `clusterVersion`. They stay as written
+ * when that minor is not in the platform's window.
  */
 export function pinOpenShiftDocsLinks(
   text: string,
   platform: PlatformId,
-  clusterVersion?: string,
+  clusterVersion = "",
 ): string {
-  const version = openshiftDocsVersion(platform, clusterVersion);
+  const minor = PLATFORM_VERSION_WINDOWS[platform].minors.find((candidate) =>
+    `${clusterVersion}.`.startsWith(`${candidate}.`),
+  );
+  if (!minor) return text;
+  const pinned = OPENSHIFT_DOCS_URL.replace(OPENSHIFT_DOCS_VERSION, minor);
   return text
-    .replace(OPENSHIFT_DOCS_LINK_VERSION, `$1${OPENSHIFT_DOCS_PRODUCTS[0]}/${version}`)
-    .replace(OPENSHIFT_DOCS_LABEL_VERSION, `OpenShift ${version} Docs`);
+    .split(OPENSHIFT_DOCS_URL).join(pinned)
+    .split(`OpenShift ${OPENSHIFT_DOCS_VERSION} Docs`).join(`OpenShift ${minor} Docs`);
 }

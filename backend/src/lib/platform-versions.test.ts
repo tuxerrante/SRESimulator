@@ -8,7 +8,6 @@ import {
   isRangeWithin,
   isVersionInRange,
   kubernetesMinorOf,
-  openshiftDocsUrl,
   pinOpenShiftDocsLinks,
   type VersionRange,
 } from "../../../shared/platform-versions";
@@ -122,50 +121,20 @@ describe("platform version windows", () => {
   });
 });
 
-// Built in pieces: scripts/game-platform-versions.test.sh flags a whole
-// versioned docs link outside shared/platform-versions.ts.
-const DOCS_ROOT = "https://docs.redhat.com/en/documentation/openshift_container_platform/";
-const REDIRECTING_DOCS_ROOT = "https://docs.redhat.com/en/documentation/red_hat_openshift/";
+describe("pinOpenShiftDocsLinks", () => {
+  const kb = `[OpenShift 5.0 Docs: DNS](${OPENSHIFT_DOCS_URL}dns) [AKS](https://learn.microsoft.com/en-us/azure/aks/)`;
 
-describe("OpenShift docs links", () => {
-  it("pins the docs to the cluster's minor when it is in a window", () => {
-    expect(openshiftDocsUrl("openshift", "4.21.45")).toBe(`${DOCS_ROOT}4.21/`);
-    expect(openshiftDocsUrl("aro-hcp", "4.22.25", "discover-cluster_dns_operator")).toBe(
-      `${DOCS_ROOT}4.22/discover-cluster_dns_operator`,
+  it("moves docs links and their labels to the cluster's minor", () => {
+    expect(pinOpenShiftDocsLinks(kb, "aro-hcp", "4.22.25")).toBe(
+      `[OpenShift 4.22 Docs: DNS](${OPENSHIFT_DOCS_URL.replace("5.0", "4.22")}dns) [AKS](https://learn.microsoft.com/en-us/azure/aks/)`,
     );
-    expect(openshiftDocsUrl("openshift", "5.0.4")).toBe(`${DOCS_ROOT}5.0/`);
-    expect(openshiftDocsUrl("aro-hcp", "4.20.49")).toBe(`${DOCS_ROOT}4.20/`);
   });
 
-  it("pins only to a minor of the session platform's own window", () => {
+  it("leaves the text as written outside the platform's own window", () => {
     // 4.20 is in the ARO HCP window, not the OpenShift one.
-    expect(openshiftDocsUrl("openshift", "4.20.49")).toBe(OPENSHIFT_DOCS_URL);
-    expect(openshiftDocsUrl("aks", "4.22.25")).toBe(OPENSHIFT_DOCS_URL);
-  });
-
-  it("falls back to the default docs version outside every window", () => {
-    expect(OPENSHIFT_DOCS_URL.startsWith(DOCS_ROOT)).toBe(true);
-    for (const version of ["4.18.6", "4.99.0", "5.1.0", "latest", "", undefined]) {
-      expect(openshiftDocsUrl("openshift", version)).toBe(OPENSHIFT_DOCS_URL);
+    for (const version of ["4.20.49", "4.2", "latest", undefined]) {
+      expect(pinOpenShiftDocsLinks(kb, "openshift", version)).toBe(kb);
     }
-  });
-
-  it("re-pins knowledge base docs links and their labels to the cluster's minor", () => {
-    const kb = [
-      `[OpenShift 5.0 Docs: Restoring etcd quorum](${REDIRECTING_DOCS_ROOT}5.0/administer-dr_restoring_etcd_quorum_ha)`,
-      `[OpenShift Container Platform Documentation](${REDIRECTING_DOCS_ROOT}5.0/)`,
-      `[DNS](${DOCS_ROOT}4.21/discover-cluster_dns_operator)`,
-      "[AKS](https://learn.microsoft.com/en-us/azure/aks/)",
-    ].join("\n");
-
-    expect(pinOpenShiftDocsLinks(kb, "aro-hcp", "4.22.25").split("\n")).toEqual([
-      `[OpenShift 4.22 Docs: Restoring etcd quorum](${DOCS_ROOT}4.22/administer-dr_restoring_etcd_quorum_ha)`,
-      `[OpenShift Container Platform Documentation](${DOCS_ROOT}4.22/)`,
-      `[DNS](${DOCS_ROOT}4.22/discover-cluster_dns_operator)`,
-      "[AKS](https://learn.microsoft.com/en-us/azure/aks/)",
-    ]);
-    expect(pinOpenShiftDocsLinks(kb, "openshift", "4.18.6")).toContain(OPENSHIFT_DOCS_URL);
-    expect(pinOpenShiftDocsLinks(kb, "openshift", "4.18.6")).not.toContain(REDIRECTING_DOCS_ROOT);
   });
 });
 
