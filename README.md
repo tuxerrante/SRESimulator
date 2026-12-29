@@ -86,33 +86,13 @@ you would like to support my work on it, you can do that here:
 
 ## Deployment targets
 
-The simulator runs on Azure (AKS or ARO) or on a single k3s box in the Oracle
-Cloud (OCI) Always Free tier.
-
-### Oracle Cloud
-
-`make oci-deploy` installs a release on the k3s box, with Neon Postgres and
+The maintained target is a single k3s box in the Oracle Cloud (OCI) Always Free
+tier. `make oci-deploy` installs a release on it, with Neon Postgres and
 OpenRouter. The [OCI runbook](docs/operations/oci/README.md) covers the setup.
 
-### Azure
-
-Production-style semver deployments now target **AKS by default**. That path
-uses GHCR images, Envoy Gateway on the existing static public IP, and the
-custom hostname `https://play.sresimulator.osadev.cloud`. The frontend stays on
-a cluster-internal `ClusterIP` service, while the backend remains private and
-is reached only through the frontend's same-origin proxy. Azure SQL-backed
-backend scaling still activates when `DB_SECRET_NAME` is provided.
-
-The explicit AKS rollback path is still `publicService` mode, which promotes
-only the frontend back to a public `LoadBalancer` service without changing the
-rest of the deployment workflow. The previous **ARO** deployment flow remains
-supported as a platform fallback; switch between platforms with
-`CLUSTER_FLAVOR=aks|aro` locally or `PROD_CLUSTER_FLAVOR=aks|aro` in GitHub
-Actions.
-
-Most customer-managed Azure resources remain in the main resource group. The
-only expected exception is the AKS-managed node resource group, which Azure
-creates automatically.
+The Azure (AKS/ARO) Terraform, scripts and production workflow are still in the
+repository but are **no longer maintained**. The
+[Azure runbook](docs/operations/azure/README.md) is kept for reference.
 
 ### Sentry
 
@@ -145,10 +125,10 @@ deployed same-origin proxy path.
 - Runtime internals: [docs/AI_RUNTIME.md](docs/AI_RUNTIME.md)
 - Content boundary: [docs/CONTENT_BOUNDARY.md](docs/CONTENT_BOUNDARY.md)
 - Setup and operations: [docs/OPERATIONS.md](docs/OPERATIONS.md)
-- Azure (AKS/ARO) operations:
-  [docs/operations/azure/README.md](docs/operations/azure/README.md)
 - Oracle Cloud (k3s) operations:
   [docs/operations/oci/README.md](docs/operations/oci/README.md)
+- Azure (AKS/ARO) operations, no longer maintained:
+  [docs/operations/azure/README.md](docs/operations/azure/README.md)
 - Infra post-apply checklist:
   [infra/POST_APPLY_CHECKLIST.md](infra/POST_APPLY_CHECKLIST.md)
 - Release and versioning policy:
