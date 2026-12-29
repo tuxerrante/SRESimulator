@@ -1,7 +1,7 @@
 {
   "id": "openshift-easy-master-node-deleted",
   "platform": "openshift",
-  "title": "Master Node Deleted",
+  "title": "Control Plane Redundancy Lost",
   "difficulty": "easy",
   "validVersions": {
     "min": "4.21",
