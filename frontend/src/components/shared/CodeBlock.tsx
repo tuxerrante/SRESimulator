@@ -107,8 +107,9 @@ export function CodeBlock({
           )}
         </div>
       </div>
-      <pre className="p-3 overflow-x-auto text-sm">
-        <code className="text-emerald-400 font-mono whitespace-pre-wrap">
+      {/* The padding is on the code: globals.css clears it on every pre in chat prose. */}
+      <pre className="overflow-x-auto text-sm">
+        <code className="block p-3 text-emerald-400 font-mono whitespace-pre-wrap">
           {code}
         </code>
       </pre>
