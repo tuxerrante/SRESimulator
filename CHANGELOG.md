@@ -7,6 +7,30 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-30
+
+### Added (0.11.2)
+
+- Both images are labelled with the repository, commit and build run they come
+  from. `make oci-deploy` and `oci-refresh` copy these labels to the Deployments
+  as annotations.
+- `oci-deploy`, `oci-refresh` and `oci-status` list the workloads in the
+  namespace that no `make` target installed. They do not touch them.
+- The chart accepts `frontend.annotations` and `backend.annotations`.
+
+### Changed (0.11.2)
+
+- A game without penalties scores higher: the safety bonus goes from 10 to 20
+  points, and the bonus for at most 5 commands from 10 to 15. Grade thresholds
+  stay the same.
+- `helm get values` no longer lists every chart default as a chosen value.
+- Next.js, Sentry, Helmet and other dependencies are updated.
+
+### Fixed (0.11.2)
+
+- The Dungeon Master no longer gives the cause away at the start: it does not
+  receive the hidden description until a command has run in the Terminal.
+
 ## [0.11.1] - 2026-12-30
 
 ### Added (0.11.1)
