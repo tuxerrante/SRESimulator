@@ -79,6 +79,12 @@ describe("buildSystemPrompt", () => {
     });
   });
 
+  it("asks for command evidence with the command, and keeps knowledge base suspects to itself", () => {
+    const prompt = buildSystemPrompt("kb", makeScenario(), "facts", openshiftProfile);
+    expect(prompt).toContain("put that command in a fenced block in the same reply, or ask what the player wants to check");
+    expect(prompt).toContain("do not bring up a suspect from it");
+  });
+
   it("closes only on a fix that ran, with approvals the player asked for", () => {
     const prompt = buildSystemPrompt("kb", makeScenario(), "action", openshiftProfile);
     const closing = prompt.slice(prompt.indexOf("## Closing the Incident"));
