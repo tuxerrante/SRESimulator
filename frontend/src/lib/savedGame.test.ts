@@ -3,9 +3,8 @@ import { useGameStore } from "@/stores/gameStore";
 import type { ChatMessage } from "@shared/types/chat";
 import type { PlayerScenario } from "@shared/types/game";
 import { CONNECTION_LOST_MESSAGE } from "./api-client";
-import { REPLY_CUT_OFF_MESSAGE, cutOffUserMessage } from "./savedGame";
+import { REPLY_CUT_OFF_MESSAGE, SAVED_GAME_KEY as KEY } from "./savedGame";
 
-const KEY = "sre-game";
 const scenario = { id: "s", platform: "openshift", title: "Machine loss", difficulty: "easy" } as PlayerScenario;
 const message = (role: ChatMessage["role"], content: string): ChatMessage => ({
   id: `${role}-${content}`, role, content, timestamp: 1,
@@ -15,8 +14,6 @@ const store = () => useGameStore.getState();
 /** Empties the store as a reload does; the tab's storage stays. */
 function reload(): boolean {
   const saved = sessionStorage.getItem(KEY);
-  store().setStreaming(false);
-  store().setExecuting(false);
   store().resetGame();
   if (saved !== null) sessionStorage.setItem(KEY, saved);
   return store().hydrateGame();
@@ -64,6 +61,7 @@ describe("saved game", () => {
     store().startGame(scenario, "token");
     store().addMessage(message("user", "first"));
     store().addMessage(message("assistant", "answer"));
+    store().setRetryMessage("second");
     store().addMessage(message("user", "second"));
     store().addMessage(message("assistant", ""));
     store().setStreaming(true);
@@ -73,8 +71,7 @@ describe("saved game", () => {
     expect(store().messages.map(({ content, failed }) => [content, Boolean(failed)])).toEqual([
       ["first", false], ["answer", false], ["second", true], [REPLY_CUT_OFF_MESSAGE, true],
     ]);
-    expect(cutOffUserMessage(store().messages)).toBe("second");
-    expect(cutOffUserMessage(store().messages.slice(0, 2))).toBeNull();
+    expect(store().retryMessage).toBe("second");
   });
 
   it("forgets what a command cut by the reload had already scored", () => {

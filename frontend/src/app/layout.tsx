@@ -16,8 +16,6 @@ const geistMono = Geist_Mono({
 });
 
 const TITLE = "SRE Simulator";
-const DESCRIPTION =
-  "A free browser game: an AI breaks a simulated Kubernetes or OpenShift cluster, and you investigate and fix it.";
 
 export async function generateMetadata(): Promise<Metadata> {
   // Link previews need absolute addresses, and the public one is known only
@@ -27,15 +25,14 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     metadataBase: URL.canParse(origin) ? new URL(origin) : undefined,
     title: TITLE,
-    description: DESCRIPTION,
+    description:
+      "A free browser game: an AI breaks a simulated Kubernetes or OpenShift cluster, and you investigate and fix it.",
+    // The preview takes the title and the text above, and the image file.
     openGraph: {
-      title: TITLE,
-      description: DESCRIPTION,
       siteName: TITLE,
       type: "website",
       url: "./",
     },
-    twitter: { card: "summary_large_image" },
   };
 }
 

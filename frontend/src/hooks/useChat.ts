@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { useGameStore } from "@/stores/gameStore";
 import { scoreTurn } from "@/lib/chat-markers";
 import { buildTelemetryHeaders } from "@/lib/telemetry/request-context";
@@ -13,7 +13,7 @@ import {
 import { MAX_CHAT_REQUEST_BYTES, type ChatMessage } from "@shared/types/chat";
 import { sanitizeTurnFeedback, type TurnFeedback } from "@shared/types/turn-feedback";
 import { resolutionBonuses } from "@/lib/resolutionBonus";
-import { REPLY_CUT_OFF_MESSAGE, cutOffUserMessage } from "@/lib/savedGame";
+import { REPLY_CUT_OFF_MESSAGE } from "@/lib/savedGame";
 import { CONNECTION_LOST_MESSAGE } from "@/lib/api-client";
 import { buildTerminalContext } from "@/lib/terminalContext";
 
@@ -131,11 +131,9 @@ function getNextSseEvent(buffer: string): { data: string; rest: string } | null 
 }
 
 export function useChat() {
-  const [retryMessage, setRetryMessage] = useState<string | null>(() =>
-    cutOffUserMessage(useGameStore.getState().messages),
-  );
   const {
     messages,
+    retryMessage,
     isStreaming,
     scenario,
     sessionToken: activeSessionToken,
@@ -144,6 +142,7 @@ export function useChat() {
     updateLastAssistantMessage,
     setLastAssistantFeedback,
     setLastTurnFailed,
+    setRetryMessage,
     setStreaming,
     setPhase,
     addScoringEvent,
@@ -156,7 +155,8 @@ export function useChat() {
       const trimmedContent = content.trim();
       if (isStreaming || !trimmedContent) return;
 
-      setRetryMessage(null);
+      // Kept until the reply is complete, so a reload can offer it again.
+      setRetryMessage(trimmedContent);
 
       const shouldReuseFailedTurn =
         options?.retry === true &&
@@ -346,10 +346,7 @@ export function useChat() {
 
         for (const event of turn.events) addScoringEvent(event);
         // Paid once: the game ends below, and a game that has ended pays nothing.
-        const game = useGameStore.getState();
-        if (turn.resolved && game.status !== "completed") {
-          resolutionBonuses(game).forEach(addScoringEvent);
-        }
+        if (turn.resolved) resolutionBonuses(useGameStore.getState()).forEach(addScoringEvent);
         recalculateScore();
 
         if (sessionLimitReached || turn.resolved) endGame(!turn.resolved);
@@ -368,9 +365,7 @@ export function useChat() {
         const chatError = toUserFacingChatError(error);
         updateLastAssistantMessage(chatError.message);
         setLastTurnFailed(true);
-        if (chatError.retryable) {
-          setRetryMessage(trimmedContent);
-        }
+        if (!chatError.retryable) setRetryMessage(null);
       } finally {
         if (!gameChanged()) setStreaming(false);
       }
@@ -385,6 +380,7 @@ export function useChat() {
       updateLastAssistantMessage,
       setLastAssistantFeedback,
       setLastTurnFailed,
+      setRetryMessage,
       setStreaming,
       setPhase,
       addScoringEvent,

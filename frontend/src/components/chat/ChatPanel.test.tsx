@@ -75,9 +75,9 @@ describe("ChatPanel timeout handling", () => {
   it.each([
     ["a lost connection", () => Promise.reject(new TypeError("Failed to fetch")), /^Connection lost/],
     ["a server failure", () => Promise.resolve(new Response("<html>", { status: 502 })), "Server error (502)"],
-  ])("offers a retry after %s", async (_name, answer, text) => {
+  ])("offers a retry after %s, also when the player leaves and comes back", async (_name, answer, text) => {
     fetchMock.mockImplementationOnce(answer);
-    render(<ChatPanel />);
+    const { unmount } = render(<ChatPanel />);
 
     fireEvent.change(
       screen.getByPlaceholderText("Describe what you want to investigate..."),
@@ -86,6 +86,10 @@ describe("ChatPanel timeout handling", () => {
     fireEvent.click(screen.getByTitle("Send message"));
 
     expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /retry last message/i })).toBeTruthy();
+
+    unmount();
+    render(<ChatPanel />);
     expect(screen.getByRole("button", { name: /retry last message/i })).toBeTruthy();
   });
 

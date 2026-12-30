@@ -1,8 +1,7 @@
 import type { Difficulty } from "../../../shared/types/game";
 import { parsePositiveIntEnv } from "./env";
 
-/** Hard lifetime of a game session, counted from its start. */
-export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+export { GAME_SESSION_TTL_MS as SESSION_TTL_MS } from "../../../shared/auth/constants";
 
 /** What a player sees when the session is over: idle too long, too old, or already scored. */
 export const SESSION_EXPIRED_MESSAGE =
