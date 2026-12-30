@@ -58,6 +58,31 @@ function findSecret(scenario: Scenario | null, playerTexts: string[] = [], leakW
 const WITHHELD_DESCRIPTION =
   "Not given to you yet, because the player has run no command. You do not know the cause: do not guess it, and neither confirm nor reject a theory. Nobody the player asks knows more than the ticket says. Help the player read the ticket and the Dashboard, then suggest the first check.";
 
+/** Whether the player ran a command: a refused one never ran and shows no evidence. */
+export function hasRunCommand(history: readonly TerminalHistoryEntry[]): boolean {
+  return history.some(({ mode }) => mode !== "refused");
+}
+
+/**
+ * What ranks the knowledge base sections for the scenario. Before the first
+ * command only text the player can see does: sections picked with the hidden
+ * description would point the coach at the cause.
+ */
+export function knowledgeQueryTerms(
+  scenario: Scenario | null,
+  history: readonly TerminalHistoryEntry[],
+): string[] {
+  if (!scenario) return [];
+  const { title, description, incidentTicket, clusterContext } = scenario;
+  return [
+    title,
+    ...(hasRunCommand(history)
+      ? [description]
+      : [incidentTicket.title, incidentTicket.description, ...clusterContext.recentEvents]),
+    ...clusterContext.alerts.map((alert) => alert.name),
+  ];
+}
+
 /**
  * The scenario as the coach may know it. Before the first command nothing the
  * player saw can back a finding, so the hidden description stays out of the
@@ -68,7 +93,7 @@ export function scenarioForCoach(
   scenario: Scenario | null,
   history: readonly TerminalHistoryEntry[],
 ): Scenario | null {
-  if (!scenario || history.some(({ mode }) => mode !== "refused")) return scenario;
+  if (!scenario || hasRunCommand(history)) return scenario;
   return { ...scenario, description: WITHHELD_DESCRIPTION };
 }
 

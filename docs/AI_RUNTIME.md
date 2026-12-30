@@ -231,12 +231,14 @@ OpenShift issue catalogs, while AKS and ARO HCP exclude those OpenShift-only
 files. Every session then adds the matching
 `knowledge_base/platforms/<platform>/platform-operations.md` bundle before
 retrieval ranking runs. Relevant sections are selected by keyword scoring
-against the scenario title, description, platform context, alerts, and the
-user's latest message, capped at 8000 characters (~2K tokens). Words match
+against the scenario title, description, alert names, and the user's latest
+message, capped at 8000 characters (~2K tokens). Until a command has run, the
+ticket and the Dashboard's recent events stand in for the hidden scenario
+description, so nothing from it shapes the selection. Words match
 whole, and the section the scenario matches best always comes first, whatever
 the player writes. A knowledge base that fits is included whole, as on AKS and
 ARO HCP. `backend/src/lib/knowledge.test.ts` records the sections each
-catalog scenario selects.
+catalog scenario selects before and after the first command.
 
 ### Documentation links
 
