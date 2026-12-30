@@ -25,7 +25,10 @@ export interface GameplayTelemetryStateSnapshot {
   checkedDashboard: boolean;
   terminalEntries: TerminalEntry[];
   commandCount: number;
-  messages: Array<{ role: "user" | "assistant"; content: string }>;
+  messages: Array<{ role: "user" | "assistant"; content: string; failed?: boolean }>;
+  isStreaming: boolean;
+  failedReplies: number;
+  lastReplyFailure: string | null;
   score: Score;
   scoringEvents: ScoringEvent[];
 }
@@ -41,6 +44,19 @@ interface SendGameplayTelemetryOptions {
 
 interface CompletionTelemetryOptions {
   requirePersistenceAck?: boolean;
+}
+
+/**
+ * Whether the mentor still owes the player an answer. A limit that refused the
+ * message, or a message too long to send, is not the mentor's failure.
+ */
+function isUnanswered(state: GameplayTelemetryStateSnapshot): boolean {
+  if (state.isStreaming) return true;
+  return (
+    state.messages.at(-1)?.failed === true &&
+    state.lastReplyFailure !== "rate_limited" &&
+    state.lastReplyFailure !== "too_large"
+  );
 }
 
 export function buildGameplayTelemetryPayload(
@@ -73,6 +89,9 @@ export function buildGameplayTelemetryPayload(
       checkedDashboard: state.checkedDashboard,
       scenarioId: state.scenario.id,
       scenarioTitle: state.scenario.title,
+      failedReplies: state.failedReplies,
+      lastReplyFailure: state.lastReplyFailure,
+      leftUnanswered: lifecycleState === "abandoned" && isUnanswered(state),
     },
   };
 

@@ -4,6 +4,7 @@ import { getRuntimePlatformProfile } from "../lib/platform-profiles";
 import { buildSystemPrompt } from "../lib/prompts/system";
 import { getAiReadiness, shouldDegradeOnQuotaExhausted } from "../lib/ai-config";
 import {
+  AI_BUDGET_HEADER,
   buildAiBudgetEndMessage,
   chargeAiBudget,
   rejectWithAiBudgetRefusal,
@@ -15,6 +16,7 @@ import {
   AiQuotaExhaustedError,
   AiThrottledError,
   AiReasoningRetryEvent,
+  AiStreamCutOffEvent,
   AiToolCallEvent,
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
@@ -23,6 +25,7 @@ import { createSolutionGuard, hasRunCommand, knowledgeQueryTerms, scenarioForCoa
 import { needsScoreRepair, repairTurnScores } from "../lib/turn-feedback-repair";
 import { TURN_FEEDBACK_TOOL, toModelHistoryMessage } from "../lib/turn-feedback-tool";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
+import { budgetFailureReason, chatFailureReason, logChatFailure } from "../lib/telemetry/game-log";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
 import { validateSessionScenario } from "../lib/session-scenario";
@@ -259,6 +262,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       return;
     }
     if (!readiness.ready) {
+      logChatFailure("not_configured");
       res.status(503).json({
         error: "AI runtime configuration is invalid",
         details: readiness.reasons,
@@ -292,6 +296,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     aiTurn = turn;
     const viewerKey = getAiViewerKey(req, session);
     const budget = await chargeAiBudget(res, { viewerKey });
+    if (budget !== "ok") logChatFailure(budgetFailureReason(res.getHeader(AI_BUDGET_HEADER)));
     if (budget === "answered") {
       // Already refused with the structured budget body -- code, scope,
       // resetAt -- which is strictly more than this route could say alone.
@@ -392,6 +397,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     // "not valid for AKS" and made non-runnable by the frontend, and the
     // `/command` route rejects a mismatched CLI with HTTP 409.
     let replyText = "";
+    let cutOff = false;
     // The first valid `turn_feedback` call of the reply (streamed in tool
     // mode, a repair in hybrid mode), sent to the client as one `feedback`
     // frame. A second call, or one with arguments that fail validation, is
@@ -425,6 +431,10 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           res.write(`data: ${JSON.stringify({ reasoning: true })}\n\n`);
           continue;
         }
+        if (chunk instanceof AiStreamCutOffEvent) {
+          cutOff = true;
+          continue;
+        }
         if (chunk instanceof AiToolCallEvent) {
           if (feedback || chunk.name !== TURN_FEEDBACK_TOOL_NAME) continue;
           feedback = parseTurnFeedbackArguments(chunk.args);
@@ -442,6 +452,8 @@ chatRouter.post("/", async (req: Request, res: Response) => {
         if (guarded.leaked) break;
       }
       writeGuarded(guard.end());
+      if (!replyText.trim()) logChatFailure("empty_reply");
+      else if (cutOff) logChatFailure("cut_off");
       // Hybrid: a reply that came back without a valid score gets one forced
       // turn_feedback call, inside the same timeout and client-close signal.
       if (feedbackMode === "hybrid" && needsScoreRepair(replyText)) {
@@ -462,6 +474,8 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       if (res.writableEnded || res.destroyed) {
         return;
       }
+      const streamTimedOut = isTimedOutChatError(error, streamController.signal, timedOut);
+      logChatFailure(chatFailureReason(error, streamTimedOut), error);
       writeGuarded(guard.end());
       // The player keeps whatever the model already said, and reads below it
       // why the game stops here.
@@ -478,7 +492,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
         });
         return;
       }
-      const errorMessage = isTimedOutChatError(error, streamController.signal, timedOut)
+      const errorMessage = streamTimedOut
         ? "Chat stream timed out. Please retry."
         : "Chat stream failed";
       res.write(`data: ${JSON.stringify({ error: errorMessage })}\n\n`);
@@ -488,7 +502,10 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       req.off("close", onClientClose);
     }
   } catch (error) {
-    if (error instanceof ChatStreamTimeoutError || (error instanceof Error && error.name === "AbortError")) {
+    const timedOut =
+      error instanceof ChatStreamTimeoutError || (error instanceof Error && error.name === "AbortError");
+    logChatFailure(chatFailureReason(error, timedOut), error);
+    if (timedOut) {
       res.status(504).json({ error: "Chat stream timed out. Please retry." });
       return;
     }

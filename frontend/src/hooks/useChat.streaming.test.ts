@@ -103,6 +103,28 @@ describe("useChat streaming", () => {
     expect(cancel).toHaveBeenCalled();
   });
 
+  it.each([
+    ["connection", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["timeout", () => Promise.resolve(new Response("{}", { status: 504 }))],
+    ["rate_limited", () => Promise.resolve(new Response("{}", { status: 429 }))],
+    ["server", () => Promise.resolve(new Response("{}", { status: 500 }))],
+    ["cut_off", () => Promise.resolve(createStreamResponse(['data: {"text":"Half"}\n\n']))],
+  ])("counts every failed reply, retries included, and keeps the last kind: %s", async (kind, answer) => {
+    Object.defineProperty(globalThis, "fetch", { configurable: true, value: vi.fn(answer) });
+    const { result } = renderHook(() => useChat());
+
+    await act(async () => {
+      await result.current.sendMessage("Is anyone there?");
+    });
+    await act(async () => {
+      await result.current.sendMessage("Is anyone there?", { retry: true });
+    });
+
+    expect(useGameStore.getState()).toMatchObject({ failedReplies: 2, lastReplyFailure: kind });
+    useGameStore.getState().startGame({ id: "s", platform: "openshift", title: "Next" } as PlayerScenario, "next");
+    expect(useGameStore.getState()).toMatchObject({ failedReplies: 0, lastReplyFailure: null });
+  });
+
   it("reassembles SSE events split across chunk boundaries", async () => {
     Object.defineProperty(globalThis, "fetch", {
       configurable: true,

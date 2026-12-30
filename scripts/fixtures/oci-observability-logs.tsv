@@ -7,6 +7,9 @@
 sre-simulator	[token-usage] route=chat model=openai/gpt-4.1-mini prompt=1200 completion=300 reasoning=0 total=1500 latency=2345ms	[token-usage] route=chat model=openai/gpt-4.1-mini prompt=1200 completion=300 reasoning=0 total=1500 latency=2345ms
 sre-simulator	[token-usage] route=command model=meta-llama/llama-3.3-70b-instruct:free deployment=or-1 prompt=10 completion=5 reasoning=2 cached=4 total=17 latency=999ms compacted=3msgs	[token-usage] route=command model=meta-llama/llama-3.3-70b-instruct:free deployment=or-1 prompt=10 completion=5 reasoning=2 cached=4 total=17 latency=999ms compacted=3msgs
 sre-simulator	[token-usage] route=scenario error="OpenRouter request timed out after 30000ms"	[token-usage] route=scenario error="OpenRouter request timed out after 30000ms"
+# Lines the alert rules parse, so byte-for-byte too.
+sre-simulator	[chat-failure] {"reason":"timeout","errorName":"ChatStreamTimeoutError"}	[chat-failure] {"reason":"timeout","errorName":"ChatStreamTimeoutError"}
+sre-simulator	[gameplay] {"lifecycleState":"abandoned","platform":"openshift","difficulty":"easy","trafficSource":"player","chatMessages":1,"commands":0,"failedReplies":2,"leftUnanswered":true,"minutes":35}	[gameplay] {"lifecycleState":"abandoned","platform":"openshift","difficulty":"easy","trafficSource":"player","chatMessages":1,"commands":0,"failedReplies":2,"leftUnanswered":true,"minutes":35}
 # A moderation refusal, as token-logger.ts sanitizes it (quotes become spaces).
 sre-simulator	[token-usage] route=chat error="{ error :{ message : Your input was flagged , code :403, metadata :{ reasons :[ harassment ], flagged_input : you are all useless, my name is Jane Doe , provider_name : OpenRouter }}}"	[token-usage] route=chat error="{ error :{ message : Your input was flagged , code :403, metadata <redacted>
 # The same body unsanitized, in a stream warning, or as an older backend's

@@ -6,6 +6,7 @@ import { getScenarioRateLimitKey, gameplayTelemetryRateLimit } from "../lib/rate
 import { matchesSharedSecret } from "../lib/shared-secret";
 import { getSessionIdleTimeoutMs } from "../lib/session-limits";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
+import { logGameplayEvent, type GameplayLogEntry } from "../lib/telemetry/game-log";
 import {
   validateTelemetryCommands,
   type GameplayLifecycleState,
@@ -217,7 +218,27 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
       return;
     }
 
+    const metadata = sanitizeMetadata(body.metadata);
+    const logEvent = (extra: Partial<GameplayLogEntry>) => {
+      const durationMs = sanitizeNumber(body.durationMs);
+      logGameplayEvent({
+        lifecycleState: body.lifecycleState!,
+        platform: session.platform,
+        difficulty: session.difficulty,
+        trafficSource: session.trafficSource,
+        chatMessages: sanitizeNumber(body.chatMessageCount),
+        commands: sanitizeNumber(body.commandCount),
+        failedReplies: sanitizeNumber(metadata.failedReplies),
+        leftUnanswered: metadata.leftUnanswered === true,
+        minutes: durationMs === undefined ? undefined : Math.round(durationMs / 60_000),
+        ...extra,
+      });
+    };
+
     if (await getMetricsStore().hasLifecycleEvent(body.sessionToken, body.lifecycleState)) {
+      // The table keeps the first event only, and a reload already sends one.
+      // The log keeps the later ones, or a player lost after a reload is missed.
+      if (body.lifecycleState === "abandoned") logEvent({ repeat: true });
       res.status(202).json({ ok: true, deduped: true });
       return;
     }
@@ -250,8 +271,9 @@ gameplayRouter.post("/", gameplayTelemetryRateLimit, async (req: Request, res: R
       scoreTotal,
       grade: scoreTotal === undefined ? undefined : scoreToGrade(scoreTotal),
       completed,
-      metadata: sanitizeMetadata(body.metadata),
+      metadata,
     });
+    logEvent(scoreTotal === undefined ? {} : { grade: scoreToGrade(scoreTotal) });
 
     res.status(202).json({ ok: true });
   } catch (error) {

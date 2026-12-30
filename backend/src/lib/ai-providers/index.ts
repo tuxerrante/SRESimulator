@@ -7,11 +7,11 @@ import {
   streamOpenAiCompatible,
 } from "./openai-compatible";
 import { generateVertexText, streamVertexText } from "./vertex";
-import type { AiTextRequest, AiToolCallEvent, OpenAiCompatibleTarget } from "./types";
+import type { AiStreamCutOffEvent, AiTextRequest, AiToolCallEvent, OpenAiCompatibleTarget } from "./types";
 
 export interface AiProviderAdapter {
   generate(request: AiTextRequest): Promise<string>;
-  stream(request: AiTextRequest): AsyncGenerator<string | AiToolCallEvent, void, void>;
+  stream(request: AiTextRequest): AsyncGenerator<string | AiToolCallEvent | AiStreamCutOffEvent, void, void>;
   /**
    * Whether `stream` sends `request.tools` and yields the model's calls as
    * AiToolCallEvents. An adapter without it ignores the tools, so a caller
