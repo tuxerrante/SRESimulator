@@ -19,7 +19,7 @@ import {
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
 import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
-import { createSolutionGuard, scenarioForCoach } from "../lib/solution-guard";
+import { createSolutionGuard, knowledgeQueryTerms, scenarioForCoach } from "../lib/solution-guard";
 import { needsScoreRepair, repairTurnScores } from "../lib/turn-feedback-repair";
 import { TURN_FEEDBACK_TOOL, toModelHistoryMessage } from "../lib/turn-feedback-tool";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
@@ -308,17 +308,6 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     }
 
     const sections = await loadKnowledgeSections(session.platform);
-    const queryTerms = [
-      scenario?.title,
-      scenario?.description,
-      ...(scenario?.clusterContext.alerts.map((a) => a.name) ?? []),
-    ].filter(Boolean) as string[];
-    const knowledgeBase = queryKnowledgeSections(
-      sections,
-      queryTerms,
-      8000,
-      history[history.length - 1]?.content,
-    );
     const feedbackMode = getTurnFeedbackMode(readiness.provider);
     const withTool = feedbackMode === "tool";
     // The coach sees what the player ran and, for a modelled OpenShift
@@ -338,6 +327,12 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       }
     }
     const coachScenario = scenarioForCoach(scenario, terminalHistory);
+    const knowledgeBase = queryKnowledgeSections(
+      sections,
+      knowledgeQueryTerms(scenario, terminalHistory),
+      8000,
+      history[history.length - 1]?.content,
+    );
     const systemPrompt = buildSystemPrompt(
       knowledgeBase,
       coachScenario,

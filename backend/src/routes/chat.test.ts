@@ -1360,7 +1360,7 @@ describe("chatRouter", () => {
     ["before the first command", [], false],
     ["after a command that was refused", [{ type: "oc", command: "oc get nodes", output: "refused", exitCode: 1, mode: "refused" }], false],
     ["after a command that ran", [{ type: "oc", command: "oc get nodes", output: "node-1 Ready", exitCode: 0 }], true],
-  ])("puts the stored description in the prompt only once a command ran: %s", async (_when, commandHistory, told) => {
+  ])("uses the stored description only once a command ran: %s", async (_when, commandHistory, told) => {
     const actual = await vi.importActual<typeof import("../lib/prompts/system")>(
       "../lib/prompts/system",
     );
@@ -1381,6 +1381,9 @@ describe("chatRouter", () => {
       const system = mocks.streamAiText.mock.calls[0]?.[0].system;
       expect(system.includes("Test scenario description")).toBe(told);
       expect(system.includes("the player has run no command. You do not know the cause")).toBe(!told);
+      const queryTerms = mocks.queryKnowledgeSections.mock.calls[0]?.[1];
+      expect(queryTerms.includes("Test scenario description")).toBe(told);
+      expect(queryTerms.includes(scenario.incidentTicket.description)).toBe(!told);
     });
   });
 
