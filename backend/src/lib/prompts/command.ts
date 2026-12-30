@@ -146,6 +146,7 @@ Rules:
 - Make the output realistic and consistent with the scenario.
 - Include realistic timestamps, pod names, node names, and IP addresses.
 - For ${commandLabel} commands, format output appropriately.
+- For \`-o yaml\` that is not piped or redirected, print the whole object, \`apiVersion\` and \`kind\` included. Its status conditions must not contradict each other.
 - If the command would reveal the root cause, include subtle clues but don't make it too obvious.
 - Use consistent naming: cluster name, node names, etc. from the scenario context.
 - For KQL queries, format as a table with headers and rows.

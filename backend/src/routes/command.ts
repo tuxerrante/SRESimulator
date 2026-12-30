@@ -48,6 +48,7 @@ import type {
 } from "../../../shared/types/platform";
 import { stripTerminalCommandEcho } from "../../../shared/stripTerminalCommandEcho";
 import { clampFutureTimestamps } from "../lib/sim-clock";
+import { orderYamlFields } from "../lib/yaml-key-order";
 import { reportedRenderOptions, type ReportedTerminal } from "../lib/reported-terminal";
 
 export const commandRouter = Router();
@@ -364,6 +365,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     output = output.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
     output = stripTerminalCommandEcho(output, commandResolved);
     output = clampFutureTimestamps(output, Date.now());
+    output = orderYamlFields(output, commandResolved);
     if (NO_OUTPUT.test(output)) output = "(no output)";
 
     // Checked here rather than per provider: some adapters (Vertex) return an
