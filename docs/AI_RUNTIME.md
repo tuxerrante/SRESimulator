@@ -200,8 +200,8 @@ same request, and OpenRouter tries it when the route's model errors, is down or
 is rate-limited. The model that answers is the one billed, so a paid fallback
 behind a `:free` model costs money while the free one is failing; the
 `deployment` tag of the `[token-usage]` log line names the model that answered.
-The daily budget counts requests, not dollars: the credit limit on the
-OpenRouter key is what caps the spend. If the fallback fails too, its error is
+The daily budget counts requests, not dollars: the spending limit on the
+OpenRouter key is what stops the cost. If the fallback fails too, its error is
 the one the backend handles. A fallback OpenRouter does not know makes it refuse
 the whole request; the backend then logs a warning, sends the request again and
 goes on without a fallback until it restarts.
@@ -378,8 +378,9 @@ In chat the guard always holds back the last 10 words of the stream and sends
 them at the end. On a hit it stops the provider request, drops the held words
 and sends a fixed line; the reply then ends like any other and the turn stays
 spent. When the score reasons together repeat the description, all of them are
-replaced and the points are kept. On `/api/command` a hit returns simulated
-output with `degradedReason: "withheld"`. Both log a warning without the text.
+replaced and the points are kept. On `/api/command` a hit says that the command
+did not run, as a `refused` entry with `degradedReason: "withheld"` that costs
+the player nothing. Both log a warning without the text.
 
 **Limit.** The guard compares words. Only the prompt rule covers a paraphrase, a
 translation, an encoding, other words mixed into the quote, a quote written as
@@ -461,15 +462,14 @@ often it happens.
 **Phase fallback.** When a reply neither called the tool with a phase nor
 carried a phase marker, the chat route
 (`backend/src/lib/phase-marker-fallback.ts`) streams `\n[PHASE:<current phase>]`
-before `[DONE]`, also when the reply was cut short by a spent budget. That
+before `[DONE]`, except when a spent budget ended the game. That
 restates the phase the request was made in and never advances it; only the
 model moves the investigation forward. Code-only replies get it too.
 
 There is no fallback for a score or for the sentence that should go with a
 command: the backend cannot know what the player earned or what a command will
-show, and an invented score would end up on the leaderboard. The simulated
-reply that stands in for a spent budget therefore reports no feedback at all;
-only `AI_MOCK_MODE` sends a fixed `+1 efficiency`, so the browser gate covers
+show, and an invented score would end up on the leaderboard. Only
+`AI_MOCK_MODE` sends a fixed `+1 efficiency`, so the browser gate covers
 the scoring path. The closing rule says a reply is never just a code block:
 after a command, one sentence on what it will show.
 
@@ -520,8 +520,8 @@ newest user message is empty, missing or over the limit. History is bounded,
 never refused, because the player can no longer change it:
 
 - only the newest messages, twice the session's AI turn cap, are kept,
-  starting on a user message. Turns that spend no AI turn (mock mode,
-  simulated replies) can grow a history past that;
+  starting on a user message. Turns that spend no AI turn (mock mode) can grow
+  a history past that;
 - each kept entry is truncated to 4 000 characters for a user message and
   16 000 for a reply, without splitting a surrogate pair, and gets a
   `[truncated]` suffix.
@@ -685,7 +685,7 @@ for a controller's logs to name the objects it reconciles, as the state gives
 them. Only the
 deletions before the first state change the model answered are listed; a
 later rendered deletion reaches the model through the command history alone,
-without its time. Mock and degraded answers use the same replayed Machines,
+without its time. Mock answers use the same replayed Machines,
 so they never show a deleted one.
 
 A model answer does not run ahead of the server clock: the prompt asks for
@@ -711,8 +711,8 @@ nothing and is left out; a command the model answered stays listed whatever its
 exit code. A reported command longer than 500 characters (the client sends at
 most 501 of them) counts as a change the
 renderer does not model, an etcdctl write run through `oc exec` or `oc rsh` is a
-state change, and a request the backend refused before running it (400, 403, 409
-or 429) is not. Any state change that is not a rendered `oc delete machine` (or a
+state change, and a request the backend refused before running it (400, 403, 409,
+429 or 503) is not. Any state change that is not a rendered `oc delete machine` (or a
 list the client could not send, more than 50 commands) hands the rest of the
 session to the model, which keeps its own state-continuity rule and receives the
 state after the deletions that came before it.
@@ -735,7 +735,7 @@ only when all of these hold:
   five minutes old, because the renderer's Machine lifecycle keeps changing
   phases for under 20 seconds after a deletion.
 
-Rendered, mock, degraded and failed answers are always requested again.
+Rendered, mock and failed answers are always requested again.
 Repeating a read is also free for scoring: the efficiency penalty and the
 resolution bonus share one count, in `frontend/src/lib/commandCount.ts`, where a
 repeated read and a refused command cost nothing and a repeated state-changing
@@ -758,7 +758,7 @@ answer, so the public edge request budget cannot emit a 504 first.
 `values-oci.yaml` raises it to 20 seconds, because Traefik sets no request
 timeout. Scenario generation has up to 16 seconds inside its own 24-second request
 budget and falls back to the matching curated platform catalog on timeout,
-provider throttling, or an invalid generated payload; the backend log gives the
+a provider's per-minute throttling, or an invalid generated payload; the backend log gives the
 reason a payload was rejected. The backend dates a generated ticket shortly
 after its first alert instead of trusting the model's `reportedTime`.
 In a catalog scenario the ticket follows an alert within 30 minutes, and a test
@@ -787,7 +787,7 @@ in production.
 ### `GET /api/ai/budget`
 
 Public, unauthenticated and secret-free: the home-page banner polls it to
-explain why answers may be simulated. Rate-limited with its own
+say when new games cannot start. Rate-limited with its own
 `aiBudgetReadRateLimit` (default 120/min, `AI_BUDGET_READ_RATE_LIMIT_MAX`), not
 the per-identity `aiRateLimit`: `/api/ai/*` is otherwise unlimited and every
 visitor reads this one, but the read is deployment-wide and costs a map lookup
@@ -798,7 +798,6 @@ banner exactly when traffic makes a spent budget most likely.
 {
   "enabled": true, "dailyLimit": 1000, "dailyRemaining": 940,
   "minuteLimit": 20, "minuteRemaining": 19, "degraded": false,
-  "exhaustedBehaviour": "simulated",
   "resetAt": "2026-09-19T00:00:00.000Z",
   "upstream": { "dailyLimit": 1000, "dailyRemaining": 940 }
 }
@@ -820,32 +819,6 @@ fails, and deliberately has **no fallback field**: `limit_remaining` is a
 fractional credit balance, and rendering it as "requests left today" would be
 a confident wrong number where silence is correct.
 
-`exhaustedBehaviour` says what this deployment answers with once the budget
-is spent, and a consumer cannot derive it: `simulated` means a playable mock
-answer at HTTP 200, `rejected` means 429. It is `simulated` only when **both**
-`AI_GLOBAL_DAILY_EXHAUSTED_MODE=degrade` and
-`AI_DEGRADE_ON_QUOTA_EXHAUSTED=true` hold -- either switch alone leaves one
-path refusing -- so promising a playable answer off the first switch would be
-wrong on a deployment that set only it. The banner renders the two cases with
-different copy, which is the whole reason the field is in the response rather
-than in the operator's head.
-
-It describes the **deployment**, not a per-route response status, and four
-routes charge the budget. `/api/chat` and `/api/command` match it in every
-configuration. The other two do not, and a consumer reading `rejected` as
-"expect a 429 here" will be wrong on both:
-
-- `/api/scenario` never answers 429 under `degrade`. With
-  `AI_DEGRADE_ON_QUOTA_EXHAUSTED=false` -- the one combination that reports
-  `rejected` without `AI_GLOBAL_DAILY_EXHAUSTED_MODE=reject` -- it still serves
-  a catalog scenario at HTTP 200, labelled `degradedReason: "throttled"` rather
-  than `"quota_exhausted"`. Only `AI_GLOBAL_DAILY_EXHAUSTED_MODE=reject` makes
-  it refuse, and that mode refuses above every route alike.
-- `/api/ai/probe?live=true` always refuses, `simulated` included. A mock
-  "pong" would assert nothing about the provider, which is the one thing the
-  probe exists to check, and the refusal says which cause it is: 429 for a
-  spent day, 503 for an unreachable window store.
-
 `degraded` is true when *either* view reports the day spent: the local counter
 at zero, or the provider reporting its own account-wide counter at zero while
 this process still holds slots. Both make every remaining slot buy a refusal,
@@ -853,7 +826,10 @@ so reporting only the local half would answer `degraded: false` beside an
 `upstream.dailyRemaining` of `0` in the same response. The upstream half needs
 both `dailyLimit` and `dailyRemaining` to be numbers, mirroring the
 both-or-neither rule the banner renders by, so a partial reading degrades
-nothing.
+nothing. A provider refusal for spent credit or a spent day also sets
+`degraded` for `AI_OPENROUTER_QUOTA_TTL_MS`; `resetAt` is then `null` for
+credit, because nobody can say when it is topped up. `upstream` is also `null` when the account's free-model limit is not
+this deployment's limit ([paid fallback](#global-ai-budget)).
 
 ---
 
@@ -923,8 +899,7 @@ routes that want to tell the player *why* test for the subclass first.
 The mid-stream case is thrown rather than logged, even though text was already
 yielded and the HTTP 200 is long gone. Returning quietly there ends a capped
 stream with a bare `[DONE]`, which on the wire is indistinguishable from a
-complete answer; the chat route's catch is the only thing that writes the
-marker frame, and it already declines to substitute a mock over real text.
+complete answer; the chat route's catch ends the game below the partial text.
 Truncation the player can do nothing about still returns quietly.
 
 **Keep-alive warmups are skipped for OpenRouter.** `warmupAiModel` exists to
@@ -935,27 +910,34 @@ below the route middleware, so nothing counts it. The provider adapter carries
 `warmupCostsSharedQuota` and the warmup returns early; Vertex and Azure are
 unaffected.
 
-### Degrading on an exhausted budget
+### When the budget is spent
 
-With `AI_DEGRADE_ON_QUOTA_EXHAUSTED=true` (the default) a spent budget is
-answered at HTTP 200 with simulated output, because a hard error for the rest
-of the day reads as an outage rather than as a limit:
+The budget is spent when the shared day or the viewer's share is used up, or
+when the provider refuses for its daily limit or for credit. A game cannot go
+on without the model, and made-up answers would contradict everything the
+player saw before, so the game ends with its score and no new one starts:
 
-| Route | Degraded response |
+| Route | Answer |
 | ------------- | ----------------------------------------------------------------- |
-| `/api/scenario` | curated catalog scenario with `degradedReason: "quota_exhausted"` |
-| `/api/command` | mock command output with `degradedReason: "quota_exhausted"` |
-| `/api/chat` | mock SSE text frames, then `{"degraded":true,"degradedReason":"quota_exhausted"}` before `[DONE]` |
+| `/api/chat` | HTTP 200: a closing message, below the partial reply if there is one, then `{"sessionLimitReached":true,"degradedReason":"quota_exhausted"}` before `[DONE]` |
+| `/api/command` | HTTP 200: `{ output, exitCode: 1, mode: "refused", degradedReason: "quota_exhausted", sessionLimitReached: true }`. A command the simulator renders itself is still answered |
+| `/api/scenario` | 429 `ai_budget_exhausted` |
 
-The chat route substitutes nothing if the model already streamed text: the
-player keeps the partial answer and only the marker frame is appended. The
-frontend SSE reader ignores frames it does not recognise, so the marker is
-inert until a banner consumes it.
+The frontend ends the game on the flag exactly as at the
+[session's turn cap](#per-session-limits), and a `refused` command is neither
+counted nor penalised.
 
-Setting `AI_DEGRADE_ON_QUOTA_EXHAUSTED=false` restores the pre-OpenRouter
-behaviour on all three routes, down to the reason label: an exhausted budget
-is then an `AiThrottledError` like any other and each route answers it exactly
-as it did before.
+`/api/scenario` checks the budget, without charging it, before it reserves a
+guest's daily run, also with `SCENARIO_SOURCE=catalog`: the first message of a
+catalog game needs the model too. If the budget turns out to be spent only at
+the charge or at the provider, the guest gets the run back. Only a provider
+refusal shows that the credit or the provider's day is spent. The backend
+remembers it for `AI_OPENROUTER_QUOTA_TTL_MS`, so new games stay refused that
+long after it. The next catalog game can then start and end at its first
+message, which renews the refusal.
+
+With `AI_DEGRADE_ON_QUOTA_EXHAUSTED=false` chat and command answer the same 429
+instead and the game stays open.
 
 ### Global AI budget
 
@@ -983,30 +965,26 @@ anyone has to remember to pass:
   most in the `free-e2e` gate, which drives four simulated players through
   chat and command with mock AI.
 - **`SCENARIO_SOURCE=catalog`** — `/api/scenario` serves a curated scenario and
-  returns before the charge.
+  returns before the charge; it only reads the budget first.
 - **Every probe that answers from configuration alone** — an invalid readiness,
   a probe without `?live=true`, and an unauthorized production caller all
   return above the call site, because none of them sends anything.
 
-`/api/ai/probe?live=true` is the one charged route that **refuses** a spent day
-instead of degrading (429, `code: "ai_budget_exhausted"`). It has no simulated
-answer worth giving: a mock "pong" asserts nothing about the provider, which is
-the single thing the endpoint exists to check, and a live call with the day
-spent comes back as the provider's own 429 anyway — the same answer, one slot
-poorer. It is easy to forget precisely because it is not a gameplay route:
-before this it called `generateAiText` directly and spent the shared account
+`/api/ai/probe?live=true` is charged too and refuses a spent day (429,
+`code: "ai_budget_exhausted"`). It is easy to forget precisely because it is
+not a gameplay route: before this it called `generateAiText` directly and spent the shared account
 without moving `global:ai:*`, so the banner kept reporting an intact day while
 it drained.
 
 | Variable | Default | Meaning |
 | --------------------------------- | -------------------------------- | ----------------------------------------------------- |
 | `AI_GLOBAL_BUDGET_ENABLED` | `true` when `AI_PROVIDER=openrouter` | Master switch |
-| `AI_GLOBAL_MINUTE_MAX` | `20` | Requests allowed across all callers per minute |
-| `AI_GLOBAL_DAILY_MAX` | `1000`, or `50` on OpenRouter until the account's limit is observed | Requests allowed across all callers per day, **clamped down to the account's own limit** once one has been read (see below). The default matches OpenRouter's post-purchase tier; an account below 10 lifetime credits is allowed 50, so on OpenRouter an unset value enforces 50 until the account has been observed. Setting this is a claim about your own account and is honoured immediately. |
-| `AI_GLOBAL_DAILY_EXHAUSTED_MODE` | `degrade` | `degrade` answers with simulated output; `reject` answers 429 |
+| `AI_GLOBAL_MINUTE_MAX` | `20` | Requests allowed across all callers per minute. Chart: `backend.aiGlobalBudget.minuteMax` |
+| `AI_GLOBAL_DAILY_MAX` | `1000`, or `50` on OpenRouter until the account's limit is observed | Requests allowed across all callers per day, **clamped down to the account's own limit** once one has been read (see below). The default matches OpenRouter's post-purchase tier; an account below 10 lifetime credits is allowed 50, so on OpenRouter an unset value enforces 50 until the account has been observed. Setting this is a claim about your own account and is honoured immediately. Chart: `backend.aiGlobalBudget.dailyMax` |
+| `AI_GLOBAL_DAILY_EXHAUSTED_MODE` | `degrade` | `degrade` lets each route answer [as above](#when-the-budget-is-spent); `reject` answers 429 on every route |
 | `AI_GLOBAL_BUDGET_FAIL_MODE` | `closed` | Behaviour when the window store cannot answer |
 
-Six properties are deliberate and each is covered by a test:
+Seven properties are deliberate and each is covered by a test:
 
 - **The configured cap is clamped down to the account's own daily limit.** The
   default is the post-purchase tier, so an un-credited account would otherwise
@@ -1017,6 +995,11 @@ Six properties are deliberate and each is covered by a test:
   overspend nothing. It deliberately ignores the `AI_OPENROUTER_QUOTA_TTL_MS`
   expiry: that TTL keeps a *displayed* remaining count fresh, while the tier
   limit moves once, when an account buys credit.
+- **A paid fallback lifts that clamp, for a cap the operator stated.** With an
+  `AI_OPENROUTER_FALLBACK_MODEL` that is not a `:free` one, requests past the
+  account's free limit can still be answered, so a stated
+  `AI_GLOBAL_DAILY_MAX` holds as it is. Unset, or without such a fallback, the
+  clamp stays.
 - **Before anything has been observed, OpenRouter is enforced at the
   un-credited tier.** The clamp above reads a cache the banner fills, so a
   process that has just started has nothing to clamp against — and a
@@ -1033,8 +1016,7 @@ Six properties are deliberate and each is covered by a test:
 - **The store failure mode is inverted relative to `aiRateLimit`.** The
   per-identity limiter fails open, which is right for abuse protection and
   backwards for spend: an unreadable counter must not authorise spending on a
-  shared account. Failing closed is affordable only because a spent budget is
-  playable — it degrades rather than erroring.
+  shared account. The refusal is a 503 to retry and the game stays open.
 - **The daily cap is a UTC calendar day, not a rolling 24 hours.** The counter
   lives under a date-suffixed key (`global:ai:day:YYYY-MM-DD`) so it starts
   empty at midnight UTC, which is when OpenRouter's own free-model allowance
@@ -1045,10 +1027,8 @@ Six properties are deliberate and each is covered by a test:
   expires the key, so yesterday's counters do not accumulate — while
   `Retry-After` and `resetAt` are computed from the calendar.
 - **A spent daily budget is answered inside the route, not by the provider.**
-  `chargeAiBudget` returns `exhausted` and each route answers the way it
-  already answers a spent provider quota, so the degraded answer and its
-  reason label are decided in exactly one place. The doomed round trip is
-  never made.
+  `chargeAiBudget` says what is spent and each route answers as it answers a
+  spent provider quota. The doomed round trip is never made.
 
 Every response from the four charged routes carries `x-sresim-ai-budget`, so a
 streaming response can be read without parsing a body:
@@ -1057,21 +1037,11 @@ streaming response can be read without parsing a body:
 | ------------------- | ------------------------------------------------------- |
 | `ok` | Charged, within budget |
 | `minute-exhausted` | Refused on the per-minute window (429, retry helps) |
-| `daily-exhausted` | Refused on the daily window (429). Reached under `reject` mode, and always on the live probe, which has no simulated answer to degrade to |
-| `viewer-exhausted` | This viewer's daily share is spent (see below): 429 with `scope: "viewer"` under `reject` mode, otherwise answered with simulated output |
-| `degraded` | Daily budget or this viewer's share spent, and this response is simulated output |
-| `store-unavailable` | Window store unreadable: 503 under `reject` mode, a simulated answer under `degrade`, and 503 again on the routes that decline to degrade |
+| `daily-exhausted` | The shared day is spent |
+| `viewer-exhausted` | This viewer's daily share is spent (see below) |
+| `credits-exhausted` | The provider refused for credit and the route answered 429 |
+| `store-unavailable` | Window store unreadable (503) |
 | `fail-open` | Store unavailable and `AI_GLOBAL_BUDGET_FAIL_MODE=open` |
-
-`chargeAiBudget` writes the *cause* it observed and the route overwrites it
-with `degraded` once it has actually chosen simulated output, because the
-routes disagree: with `AI_DEGRADE_ON_QUOTA_EXHAUSTED=false`, chat and command
-answer a spent budget with a 429 while `/api/scenario` still returns a
-playable catalog session. A header set before the answer exists would be a
-guess on two routes out of three. `store-unavailable` is deliberately *not*
-overwritten: it is the only signal that the window store, rather than the
-account, is what degraded the deployment, and an operator reading logs during
-an incident needs the two to stay distinguishable.
 
 The 429 body keeps `error` as its first key so existing clients surface a
 sane message, and adds `code: "ai_budget_exhausted"`, `scope`,
@@ -1082,12 +1052,8 @@ observed and nothing was spent, so reporting an exhausted day would send the
 client away until tomorrow for what is usually a blip, and send the operator
 reading the response to the budget instead of to the store.
 
-That holds on both paths that refuse rather than degrade: the middleware under
-`AI_GLOBAL_DAILY_EXHAUSTED_MODE=reject`, and chat and command under
-`AI_DEGRADE_ON_QUOTA_EXHAUSTED=false`, which see the same `exhausted` verdict a
-spent day produces and tell the two apart by the header alone. Both go through
-one refusal helper, so a route cannot answer an outage with "come back
-tomorrow".
+That holds for chat, command and scenario in every mode, so an outage never
+ends a game or sends a player away until tomorrow.
 
 **The counters are process-local unless Redis is configured.** With more than
 one replica each pod would allow the full budget, which is why the OCI values
@@ -1098,7 +1064,7 @@ documented escape hatch and the global keys work unchanged through it.
 
 The global budget bounds the deployment, not any one player: at the
 per-identity rate limit a single player could still spend the whole day in
-about an hour and leave everybody else on simulated answers. So each charge
+about an hour and end everybody else's game. So each charge
 also consumes one slot of that **viewer's share** of the day, between the
 minute window and the day window:
 
@@ -1136,16 +1102,14 @@ Provider retries (429 backoff, parameter fallbacks, the reasoning retry) are
 charged to the same share: the route passes the identity on the provider
 request, and `chargeAiProviderRetry` records the viewer window alongside the
 shared ones. Like those, a retry is recorded rather than refused, because it
-is already on its way out; a share it carries past the limit makes that
-viewer's next request degrade.
+is already on its way out; a share it carries past the limit ends that
+viewer's game at the next request.
 
-A spent share is answered exactly like a spent day: `chargeAiBudget` returns
-`exhausted` with `x-sresim-ai-budget: viewer-exhausted`, and the route degrades
-the way it already does (simulated chat and command output, a catalog
-scenario), or under `AI_GLOBAL_DAILY_EXHAUSTED_MODE=reject` answers 429
-`ai_budget_exhausted` with `scope: "viewer"`. Only that viewer is affected. A
-request the share refuses never charges the day, and a request the day refuses
-hands its share slot back. `/api/scenario` charges the share too; the live
+A spent share is answered like a spent day, with
+`x-sresim-ai-budget: viewer-exhausted`: the closing message names the share,
+and a 429 carries `scope: "viewer"`. Only that viewer is affected. A request
+the share refuses never charges the day, and a request the day refuses hands
+its share slot back. `/api/scenario` charges the share too; the live
 probe does not.
 
 ### Per-session limits
@@ -1169,7 +1133,7 @@ conditional write (`ai_turns = ai_turns + 1 … WHERE ai_turns < cap`), so
 concurrent requests at the last turn cannot both take it and a refused
 reservation writes nothing. It is kept once the model produces text (the first
 streamed chunk for chat, non-empty generated output for command) and handed
-back on every other ending: a budget refusal or simulated answer, a provider
+back on every other ending: a budget refusal, a provider
 throttle or quota error, a timeout, missing or empty output answered by the
 fallback (checked in the route, so every provider is covered), or a failure
 before the first chunk. Mock mode, validation failures and readiness

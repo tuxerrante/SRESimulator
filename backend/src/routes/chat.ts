@@ -4,8 +4,8 @@ import { getRuntimePlatformProfile } from "../lib/platform-profiles";
 import { buildSystemPrompt } from "../lib/prompts/system";
 import { getAiReadiness, shouldDegradeOnQuotaExhausted } from "../lib/ai-config";
 import {
+  buildAiBudgetEndMessage,
   chargeAiBudget,
-  markAiBudgetDegraded,
   rejectWithAiBudgetRefusal,
 } from "../lib/ai-budget";
 import { generateMockChatResponse, generateMockTurnFeedback } from "../lib/mock-ai";
@@ -138,19 +138,21 @@ function sseFrame(payload: unknown): string {
 }
 
 /**
- * A reply the backend writes itself: AI_MOCK_MODE, or a spent budget. Mock
- * mode reports turn feedback like a model would, so the browser gate covers
- * the scoring path. A budget fallback sends none: no model judged the turn,
- * so it awards nothing and the phase stays where it is.
+ * A fixed closing message and the flag on which the client ends the game with
+ * the score so far.
  */
-function writeSimulatedReply(
-  res: Response,
-  phase: InvestigationPhase,
-  platform: Parameters<typeof generateMockChatResponse>[0],
-  { withFeedback }: { withFeedback: boolean },
-): void {
-  res.write(sseFrame({ text: generateMockChatResponse(platform) }));
-  if (withFeedback) res.write(sseFrame({ feedback: generateMockTurnFeedback(phase) }));
+function writeSessionEnd(res: Response, text: string, detail: Record<string, unknown>): void {
+  // Mid-stream the headers are already sent.
+  if (!res.headersSent) {
+    markSessionLimitReached(res);
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+  }
+  res.write(sseFrame({ text }));
+  res.write(sseFrame({ sessionLimitReached: true, ...detail }));
+  res.write("data: [DONE]\n\n");
+  res.end();
 }
 
 function getChatTimeoutMs(): number {
@@ -230,8 +232,8 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     }
     const scenario = scenarioResult.scenario;
     // Twice the AI turn cap: a session whose every turn was chat holds that
-    // many messages at its cap. Turns that spend none (mock mode, simulated
-    // replies) can grow it further; only the oldest are dropped then.
+    // many messages at its cap. Turns that spend none (mock mode) can
+    // grow it further; only the oldest are dropped then.
     const history = boundHistory(messages, 2 * getSessionAiTurnCap(session.difficulty));
     const profile = getRuntimePlatformProfile(session.platform);
 
@@ -242,7 +244,10 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
       res.flushHeaders();
-      writeSimulatedReply(res, currentPhase, session.platform, { withFeedback: true });
+      // Mock mode reports turn feedback like a model would, so the browser gate
+      // covers the scoring path.
+      res.write(sseFrame({ text: generateMockChatResponse(session.platform) }));
+      res.write(sseFrame({ feedback: generateMockTurnFeedback(currentPhase) }));
       res.write("data: [DONE]\n\n");
       res.end();
       return;
@@ -273,19 +278,9 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     }
     if (!turn.allowed) {
       console.warn(`[chat] session AI turn cap (${turn.cap}) reached; ending the session`);
-      markSessionLimitReached(res);
-      res.setHeader("Content-Type", "text/event-stream");
-      res.setHeader("Cache-Control", "no-cache");
-      res.setHeader("Connection", "keep-alive");
-      res.flushHeaders();
-      res.write(
-        `data: ${JSON.stringify({ text: buildSessionLimitMessage(session.difficulty, turn.cap) })}\n\n`,
-      );
-      res.write(
-        `data: ${JSON.stringify({ sessionLimitReached: true, aiTurnCap: turn.cap })}\n\n`,
-      );
-      res.write("data: [DONE]\n\n");
-      res.end();
+      writeSessionEnd(res, buildSessionLimitMessage(session.difficulty, turn.cap), {
+        aiTurnCap: turn.cap,
+      });
       return;
     }
     aiTurn = turn;
@@ -296,40 +291,13 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       // resetAt -- which is strictly more than this route could say alone.
       return;
     }
-    if (budget === "exhausted" && !shouldDegradeOnQuotaExhausted()) {
-      // Degradation switched off: answer the way a provider throttle is
-      // answered, but without spending a request proving what is already known.
-      //
-      // The same body the middleware-side refusal writes, rather than a bare
-      // `{ error }`: a client that cannot tell this from the per-identity 429
-      // retries in a minute, all day, against a cap that only clears at
-      // midnight UTC.
-      //
-      // Which refusal it writes depends on why the budget said no. A window
-      // store this route could not read is not a spent day: nothing was
-      // observed and nothing spent, so it answers 503 and asks for a retry in
-      // a minute rather than sending the client away until midnight.
-      rejectWithAiBudgetRefusal(res);
+    if (budget === "unavailable" || (budget !== "ok" && !shouldDegradeOnQuotaExhausted())) {
+      rejectWithAiBudgetRefusal(res, budget);
       return;
     }
-    if (budget === "exhausted") {
-      // The same frames the mid-stream quota path emits, so the client cannot
-      // tell which side of the call ran out.
-      console.warn("[chat] AI budget exhausted (daily); returning simulated response");
-      // Before flushHeaders: an SSE client reads these once, and this is the
-      // only place it can learn the stream below is simulated without waiting
-      // for the marker frame.
-      markAiBudgetDegraded(res);
-      res.setHeader("Content-Type", "text/event-stream");
-      res.setHeader("Cache-Control", "no-cache");
-      res.setHeader("Connection", "keep-alive");
-      res.flushHeaders();
-      writeSimulatedReply(res, currentPhase, session.platform, { withFeedback: false });
-      res.write(
-        `data: ${JSON.stringify({ degraded: true, degradedReason: "quota_exhausted" })}\n\n`,
-      );
-      res.write("data: [DONE]\n\n");
-      res.end();
+    if (budget !== "ok") {
+      console.warn("[chat] AI budget exhausted; ending the session");
+      writeSessionEnd(res, buildAiBudgetEndMessage(budget), { degradedReason: "quota_exhausted" });
       return;
     }
 
@@ -420,7 +388,6 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     // CLI reminder in the system prompt; a slipped `oc` block is still labelled
     // "not valid for AKS" and made non-runnable by the frontend, and the
     // `/command` route rejects a mismatched CLI with HTTP 409.
-    let streamedText = false;
     let replyText = "";
     // The first valid `turn_feedback` call of the reply (streamed in tool
     // mode, a repair in hybrid mode), sent to the client as one `feedback`
@@ -466,7 +433,6 @@ chatRouter.post("/", async (req: Request, res: Response) => {
           }
           continue;
         }
-        streamedText = true;
         aiTurn.markAnswered();
         const guarded = guard.push(chunk);
         writeGuarded(guarded);
@@ -494,29 +460,19 @@ chatRouter.post("/", async (req: Request, res: Response) => {
         return;
       }
       writeGuarded(guard.end());
-      // The 200 and the SSE headers are already on the wire by this point, so a
-      // 429 is no longer available: a spent budget has to be answered in
-      // frames. Nothing is substituted if the model already said something —
-      // the player keeps the partial answer and only learns why it stopped.
+      // The player keeps whatever the model already said, and reads below it
+      // why the game stops here.
       if (
         error instanceof AiQuotaExhaustedError &&
         shouldDegradeOnQuotaExhausted()
       ) {
         console.warn(
-          `[chat] AI budget exhausted (${error.scope}); returning simulated response`,
+          `[chat] AI budget exhausted (${error.scope}); ending the session`,
         );
-        if (!streamedText) {
-          // A feedback frame the model already sent before the budget ran
-          // out stands: that call was its judgement of the turn.
-          writeSimulatedReply(res, currentPhase, session.platform, { withFeedback: false });
-        } else {
-          writePhaseFallback();
-        }
-        res.write(
-          `data: ${JSON.stringify({ degraded: true, degradedReason: "quota_exhausted" })}\n\n`,
-        );
-        res.write("data: [DONE]\n\n");
-        res.end();
+        const separator = replyText ? "\n\n" : "";
+        writeSessionEnd(res, separator + buildAiBudgetEndMessage(error.scope), {
+          degradedReason: "quota_exhausted",
+        });
         return;
       }
       const errorMessage = isTimedOutChatError(error, streamController.signal, timedOut)
@@ -543,8 +499,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     res.status(500).json({ error: "Chat request failed" });
   } finally {
     // Every path that ends without model text -- a budget refusal, a
-    // simulated answer, a throttle, a timeout or a failure before the first
-    // chunk -- hands the turn back here.
+    // throttle, a timeout or a failure before the first chunk -- hands the turn back here.
     await aiTurn?.settle();
   }
 });

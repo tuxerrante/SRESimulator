@@ -170,9 +170,15 @@ backend:
       easy: 40
       medium: 60
       hard: 80
+  # Provider requests allowed across all players, per minute and per UTC day.
+  # Empty keeps the backend's defaults (AI_GLOBAL_MINUTE_MAX and
+  # AI_GLOBAL_DAILY_MAX in docs/AI_RUNTIME.md).
+  aiGlobalBudget:
+    minuteMax: ""
+    dailyMax: ""
   # One viewer's share of the effective shared daily AI cap (only enforced when
   # the global budget is, i.e. on OpenRouter by default): percent of the cap,
-  # raised to minPerViewer. Past it, that viewer gets simulated answers.
+  # raised to minPerViewer. Past it, that viewer's game ends with its score.
   aiViewerShare:
     percent: 10
     minPerViewer: 10

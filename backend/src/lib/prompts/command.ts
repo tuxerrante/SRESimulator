@@ -21,8 +21,6 @@ export interface CommandHistoryEntry {
 }
 
 const MAX_HISTORY_CHARS = 32_000;
-/** Answers that did not come from this simulator: their names belong to no cluster of this game. */
-const FALLBACK_MODES = new Set(["degraded", "refused"]);
 
 function formatCommandHistory(history: CommandHistoryEntry[] | undefined): string {
   if (!Array.isArray(history) || history.length === 0) return "";
@@ -31,7 +29,7 @@ function formatCommandHistory(history: CommandHistoryEntry[] | undefined): strin
 
   const sanitized = recent
     .filter((h): h is CommandHistoryEntry => h != null && typeof h === "object")
-    .filter((h) => !FALLBACK_MODES.has(h.mode ?? ""))
+    .filter((h) => h.mode !== "refused")
     .map((h) => {
       const command = typeof h.command === "string" ? h.command : String(h.command ?? "");
       const output = typeof h.output === "string" ? h.output : String(h.output ?? "");

@@ -362,12 +362,10 @@ describe("GET /api/ai/probe", () => {
   });
 
   it("says the budget could not be read, not that the day is spent, on a store outage", async () => {
-    // Failing closed and finding the day spent both come back as `exhausted`,
-    // and answering an outage with 429 "come back tomorrow" is a wrong answer
+    // Answering an outage with 429 "come back tomorrow" is a wrong answer
     // to the operator most likely to be running this probe during one:
     // nothing was observed, nothing was spent, and the blip may already be
-    // over. Driven through a throwing store rather than a stubbed outcome,
-    // because the two cases are indistinguishable at the return value.
+    // over. Driven through a throwing store rather than a stubbed outcome.
     storeFailure = new Error("redis unreachable");
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
@@ -390,9 +388,8 @@ describe("GET /api/ai/probe", () => {
     // `app.ts` mounts the gameplay routes behind `aiRateLimit` and mounts
     // `/api/ai` behind nothing. That was defensible while the probe spent only
     // the deployer's own account; it stopped being defensible when the probe
-    // was wired into the shared budget, because a looped probe now degrades
-    // every player to simulated answers -- from an endpoint that needs no
-    // session, no scenario and no credential outside production.
+    // was wired into the shared budget, because a looped probe now ends
+    // every player's game -- from an endpoint that needs no session, no scenario and no credential outside production.
     process.env.AI_LIVE_PROBE_RATE_LIMIT_MAX = "2";
 
     await withAiServer(async (baseUrl) => {

@@ -657,10 +657,16 @@ if grep -Fq 'AI_OPENROUTER' "${route_render}"; then
   fail "Every ai.openrouter field is empty by default; no AI_OPENROUTER_* variable may render."
 fi
 
+if grep -Fq 'AI_GLOBAL_' "${route_render}"; then
+  fail "The shared AI limits are empty by default; no AI_GLOBAL_* variable may render."
+fi
+
 helm template sre-simulator "${CHART_DIR}" \
   --set exposure.mode=ingress \
   --set exposure.host=ingress.example.com \
   --set exposure.scheme=https \
+  --set-string backend.aiGlobalBudget.minuteMax=30 \
+  --set backend.aiGlobalBudget.dailyMax=2000000 \
   --set-string ai.openrouter.baseUrl=https://openrouter.example/api/v1 \
   --set-string ai.openrouter.model=vendor/base:free \
   --set-string ai.openrouter.fallbackModel=vendor/backup \
@@ -675,6 +681,8 @@ for entry in \
   'AI_OPENROUTER_BASE_URL: "https://openrouter.example/api/v1"' \
   'AI_OPENROUTER_MODEL: "vendor/base:free"' \
   'AI_OPENROUTER_FALLBACK_MODEL: "vendor/backup"' \
+  'AI_GLOBAL_MINUTE_MAX: "30"' \
+  'AI_GLOBAL_DAILY_MAX: "2000000"' \
   'AI_OPENROUTER_MODEL_CHAT: "vendor/chat:free"' \
   'AI_OPENROUTER_MODEL_COMMAND: "vendor/command:free"' \
   'AI_OPENROUTER_SITE_URL: "https://sre.example"' \

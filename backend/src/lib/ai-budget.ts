@@ -1,16 +1,19 @@
 import { logLine, infraErrorFields } from "./log-line";
 import { createHmac, randomBytes } from "node:crypto";
 import type { Response } from "express";
-import {
-  getAiReadiness,
-  getConfiguredProvider,
-  shouldDegradeOnQuotaExhausted,
-} from "./ai-config";
+import { getAiReadiness, getConfiguredProvider } from "./ai-config";
 import {
   fetchOpenRouterKeyStatus,
+  hasPaidOpenRouterFallback,
   readLastKnownOpenRouterDailyLimit,
+  readRecentOpenRouterRefusal,
 } from "./ai-providers/openrouter";
-import { consumeSharedWindow, recordSharedWindow, releaseSharedWindow } from "./rate-limit";
+import {
+  consumeSharedWindow,
+  countSharedWindow,
+  recordSharedWindow,
+  releaseSharedWindow,
+} from "./rate-limit";
 
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -38,8 +41,12 @@ const DAY_KEY_PREFIX = "global:ai:day";
 const AI_BUDGET_HEADER = "x-sresim-ai-budget";
 
 type BudgetScope = "minute" | "daily";
-/** `viewer` is one identity's share of the daily scope; see `getViewerDailyMax`. */
-type RefusalScope = BudgetScope | "viewer";
+/**
+ * What is spent: `viewer` is one identity's share of the daily scope (see
+ * `getViewerDailyMax`), `credits` is the provider account's own balance.
+ */
+type SpentScope = "daily" | "viewer" | "credits";
+type RefusalScope = BudgetScope | SpentScope;
 const VIEWER_DAY_KEY_PREFIX = "global:ai:viewer-day";
 const DEFAULT_VIEWER_DAILY_SHARE_PERCENT = 10;
 const DEFAULT_VIEWER_DAILY_MIN = 10;
@@ -182,6 +189,12 @@ function warmOpenRouterDailyLimit(): void {
   void fetchOpenRouterKeyStatus().catch(() => undefined);
 }
 
+/** Whether the account's free-model day limit applies on top of the operator's own figure. */
+function isBoundByFreeModelLimit(): boolean {
+  return getConfiguredProvider() === "openrouter" &&
+    !(readConfiguredDailyMax().stated && hasPaidOpenRouterFallback());
+}
+
 /**
  * The enforced daily cap: the account's own limit once observed, the operator's
  * figure if they stated one, and the un-credited tier until then.
@@ -197,7 +210,10 @@ function warmOpenRouterDailyLimit(): void {
  * So before any observation the answer is `UNOBSERVED_OPENROUTER_DAILY_MAX`,
  * which is the tier an account is on if nobody has established otherwise --
  * unless the operator stated a figure, in which case that is their account and
- * their call. `warmOpenRouterDailyLimit`, which `chargeAiBudget` fires beside
+ * their call. The same holds after an observation when a paid fallback model
+ * is configured: it answers what the free models no longer can, so the
+ * account's free limit is not theirs, and the spending limit on the key is
+ * what stops the cost. `warmOpenRouterDailyLimit`, which `chargeAiBudget` fires beside
  * this, bounds how long the unobserved case lasts: the credited deployment that configures nothing still reaches 1000
  * within one round trip of its first request, and the minute window (20/min)
  * means no plausible burst can spend 50 inside it.
@@ -215,7 +231,7 @@ function warmOpenRouterDailyLimit(): void {
  */
 function getGlobalDailyMax(): number {
   const { value: configured, stated } = readConfiguredDailyMax();
-  if (getConfiguredProvider() !== "openrouter") {
+  if (!isBoundByFreeModelLimit()) {
     return configured;
   }
 
@@ -229,7 +245,7 @@ function getGlobalDailyMax(): number {
 
 /**
  * One identity's share of the enforced daily cap, so a single player cannot
- * spend the whole shared day and push everybody else onto simulated answers.
+ * spend the whole shared day and end everybody else's game.
  *
  * A percentage of the *effective* cap (after the OpenRouter clamp), raised to
  * a floor so a small account still leaves each player a usable allowance, and
@@ -271,7 +287,7 @@ function resolveViewerDayKey(viewerKey: string | undefined, nowMs: number): stri
   return `${VIEWER_DAY_KEY_PREFIX}:${new Date(nowMs).toISOString().slice(0, 10)}:${digest}`;
 }
 
-/** `degrade` answers with simulated output; `reject` answers 429. */
+/** `degrade` lets the route end the game with its score; `reject` answers 429. */
 function shouldDegradeOnDailyExhaustion(): boolean {
   return (process.env.AI_GLOBAL_DAILY_EXHAUSTED_MODE ?? "degrade")
     .trim()
@@ -279,27 +295,9 @@ function shouldDegradeOnDailyExhaustion(): boolean {
 }
 
 /**
- * What an exhausted budget actually answers with, so the banner can say it
- * rather than assume it.
- *
- * `simulated` requires *both* switches to degrade. The snapshot cannot tell
- * which exhaustion the reader is about to hit -- the local counter answers
- * under `AI_GLOBAL_DAILY_EXHAUSTED_MODE`, a provider 429 under
- * `AI_DEGRADE_ON_QUOTA_EXHAUSTED` -- so promising a playable answer while
- * either path returns 429 is the same confidently-wrong sentence the upstream
- * pairing rule already refuses to render.
- */
-function getExhaustedBehaviour(): AiExhaustedBehaviour {
-  return shouldDegradeOnDailyExhaustion() && shouldDegradeOnQuotaExhausted()
-    ? "simulated"
-    : "rejected";
-}
-
-/**
  * The per-identity limiter fails *open* when Redis is unavailable, which is
  * right for abuse protection and backwards for a spend budget: failing open
- * there means overspending a real account. Failing closed is affordable only
- * because an exhausted budget is playable -- it degrades to simulated output.
+ * there means overspending a real account.
  */
 function shouldFailClosed(): boolean {
   return (process.env.AI_GLOBAL_BUDGET_FAIL_MODE ?? "closed")
@@ -314,8 +312,8 @@ function rememberWindow(scope: BudgetScope, state: WindowState): void {
 /**
  * A remembered decision describes the window it was taken in and nothing
  * after it. Once `resetAtMs` passes the window is empty again, so returning
- * the old `remaining: 0` would leave the banner insisting answers are
- * simulated until the next AI request happens to refresh the map -- which on
+ * the old `remaining: 0` would leave the banner insisting the day is spent
+ * until the next AI request happens to refresh the map -- which on
  * a quiet deployment is exactly the request the banner just discouraged.
  */
 function readWindow(scope: BudgetScope, nowMs: number): WindowState | undefined {
@@ -331,19 +329,18 @@ function readWindow(scope: BudgetScope, nowMs: number): WindowState | undefined 
 /**
  * What the caller must do next.
  *
- * - `ok`         the request is charged and may call the provider.
- * - `exhausted`  the day budget is spent (or unverifiable while failing
- *                closed). Nothing was charged and no response was written:
- *                answer the way this route already answers a provider quota
- *                exhaustion. Deliberately *not* named `degraded` -- whether
- *                the answer degrades is `AI_DEGRADE_ON_QUOTA_EXHAUSTED`, and
- *                the routes disagree about what it means. Chat and command
- *                turn it off into a 429; scenario relabels its catalog
- *                fallback `throttled` and still returns a playable session.
- *                Deciding that here would have quietly made scenario 429.
- * - `answered`   a response has already been written (429 or 503). Return.
+ * - `ok`           the request is charged and may call the provider.
+ * - `daily`,
+ *   `viewer`       the shared day or this viewer's share is spent. Nothing was
+ *                  charged and no response was written: chat and command end the
+ *                  game with its score (`buildAiBudgetEndMessage`), or refuse
+ *                  under `AI_DEGRADE_ON_QUOTA_EXHAUSTED=false`; scenario refuses.
+ * - `unavailable`  the store could not be read while failing closed. Nothing was
+ *                  observed, let alone spent, so it never ends a game: refuse
+ *                  with a short retry.
+ * - `answered`     a response has already been written (429 or 503). Return.
  */
-export type AiBudgetOutcome = "ok" | "exhausted" | "answered";
+export type AiBudgetOutcome = "ok" | "daily" | "viewer" | "unavailable" | "answered";
 
 /**
  * A store outage is not an exhausted account, and saying so misleads exactly
@@ -376,7 +373,22 @@ const EXHAUSTED_MESSAGES: Record<RefusalScope, string> = {
   minute: "The shared AI budget is busy right now. Please retry in a moment.",
   daily: "The shared AI budget for today is spent. Please try again tomorrow.",
   viewer: "Your share of today's AI budget is spent. Please try again tomorrow.",
+  credits: "The shared AI budget is spent. Please come back later.",
 };
+
+const END_MESSAGES: Record<SpentScope, string> = {
+  daily:
+    "The shared AI budget for today is spent, so this investigation ends here with your score so far. The budget resets at midnight UTC.",
+  viewer:
+    "Your share of today's AI budget is spent, so this investigation ends here with your score so far. Your share resets at midnight UTC.",
+  credits:
+    "The shared AI budget is spent, so this investigation ends here with your score so far. Please come back later.",
+};
+
+/** The closing line of a game that ran out of budget. */
+export function buildAiBudgetEndMessage(spent: SpentScope): string {
+  return END_MESSAGES[spent];
+}
 
 function rejectWithBudgetExhausted(
   res: Response,
@@ -399,71 +411,69 @@ function rejectWithBudgetExhausted(
 }
 
 /**
- * The same structured refusal, for the routes that decline to degrade.
- *
- * `chargeAiBudget` answers a spent day by returning `exhausted` and leaving
- * the response to the caller, because most callers degrade. The two that
- * refuse instead -- chat and command under
- * `AI_DEGRADE_ON_QUOTA_EXHAUSTED=false` -- were each writing their own bare
- * `{ error }` body, which drops everything a client can act on: no
- * `Retry-After`, no `code` to branch on, no `resetAt`. A 429 from a spent
- * shared day then reads exactly like a 429 from the per-identity limiter,
- * where the advice is "retry in a moment" rather than "tomorrow", and the
- * `x-sresim-ai-budget` header the frontend watches on streaming responses was
- * not set at all.
+ * Refuse the request with the structured body of the middleware's own refusal,
+ * so a client can tell a spent day (429, back at midnight UTC) from a store
+ * outage (503, back in a minute) and from the per-identity limiter.
  *
  * The reset is derived rather than read from the remembered window: the daily
  * scope *is* the UTC calendar day (see the note above
  * `DEFAULT_GLOBAL_DAILY_MAX`), so midnight UTC is the answer whether or not
  * this process happens to hold window state for it.
  */
-function rejectWithAiDailyBudgetExhausted(res: Response): void {
-  const reset = describeAiDailyBudgetReset();
-  rejectWithBudgetExhausted(
-    res,
-    reset.scope,
-    reset.retryAfterSeconds,
-    reset.resetAtMs,
-  );
-}
-
-/**
- * Refuse the request the budget declined, saying which of the two things
- * happened.
- *
- * `chargeAiBudget` answers `exhausted` for both a spent day and a window store
- * it could not read -- under `degrade` mode a store outage is meant to produce
- * a simulated answer, so it comes back as the same "no provider call" verdict.
- * The two are told apart by the header, and only by the header: the outage
- * path sets `store-unavailable` where a real cap sets `daily-exhausted`.
- *
- * A route that declines to degrade has to answer both, and answering them the
- * same way is wrong in the expensive direction. A blip in the window store
- * would send every client away until midnight UTC over an outage that may
- * already be over, on a budget where nothing was observed and nothing spent.
- * The middleware-side refusal already makes this distinction (503
- * `ai_budget_unavailable` against 429 `ai_budget_exhausted`) and so does the
- * live probe; this is the same distinction for the routes, from one place, so
- * chat and command cannot drift apart from each other or from the docs.
- */
-export function rejectWithAiBudgetRefusal(res: Response): void {
-  if (isAiBudgetStoreUnavailable(res)) {
+export function rejectWithAiBudgetRefusal(res: Response, cause: SpentScope | "unavailable"): void {
+  if (cause === "unavailable") {
     rejectWithBudgetUnavailable(res, AI_BUDGET_UNAVAILABLE_RETRY_AFTER_SECONDS);
     return;
   }
-  if (res.getHeader(AI_BUDGET_HEADER) === "viewer-exhausted") {
-    const reset = describeAiDailyBudgetReset();
-    rejectWithBudgetExhausted(res, "viewer", reset.retryAfterSeconds, reset.resetAtMs);
-    return;
+  const reset = describeAiDailyBudgetReset();
+  rejectWithBudgetExhausted(res, cause, reset.retryAfterSeconds, reset.resetAtMs);
+}
+
+/**
+ * What a new game would find spent, or null. Such a game would end at its first
+ * message. It charges nothing, so it can run before the route reserves
+ * anything.
+ */
+export async function findSpentAiBudget(
+  options: ChargeAiBudgetOptions = {},
+): Promise<SpentScope | null> {
+  // The account can be out of credit with the local budget switched off too.
+  const refused = readRecentOpenRouterRefusal();
+  if (refused) {
+    return refused;
   }
-  rejectWithAiDailyBudgetExhausted(res);
+  if (!isAiGlobalBudgetEnabled()) {
+    return null;
+  }
+
+  const { degraded, dailyLimit } = await getAiBudgetSnapshot();
+  if (degraded) {
+    return "daily";
+  }
+  const nowMs = Date.now();
+  const viewerDayKey = resolveViewerDayKey(options.viewerKey, nowMs);
+  try {
+    // The snapshot knows only what this process charged; another replica may
+    // have spent the day.
+    if (await countSharedWindow(dayKeyForUtcDate(nowMs), DAY_MS, nowMs) >= dailyLimit) {
+      return "daily";
+    }
+    return viewerDayKey &&
+        await countSharedWindow(viewerDayKey, DAY_MS, nowMs) >= getViewerDailyMax(dailyLimit)
+      ? "viewer"
+      : null;
+  } catch (error) {
+    // The charge decides what an unreadable store means.
+    logLine("warn", "[ai-budget] budget store unavailable, skipping the new-game check", infraErrorFields(error));
+    return null;
+  }
 }
 
 /**
  * When the shared day comes back, in the fields a client can act on.
  *
  * Extracted because two refusals describe the same event in different
- * envelopes and must not disagree about it. `rejectWithAiDailyBudgetExhausted`
+ * envelopes and must not disagree about it. `rejectWithAiBudgetRefusal`
  * writes the documented `{ error, code, scope, retryAfterSeconds, resetAt }`
  * body; the live probe answers in its own `{ ok, mode, reason, code }` shape,
  * which its success and 503 siblings already use and an operator's monitor
@@ -492,50 +502,6 @@ export function describeAiDailyBudgetReset(nowMs: number = Date.now()): {
 }
 
 /**
- * Did the budget fail to *observe* the account, rather than find it spent?
- *
- * `chargeAiBudget` returns `exhausted` for both, deliberately: the three
- * gameplay routes answer them the same way -- a simulated answer, because that
- * is the only thing a player can use -- and collapsing them there keeps the
- * degraded-answer contract to one case. The cause is still recorded, in the
- * header, which is also where `markAiBudgetDegraded` reads it.
- *
- * The live probe is the one caller that must tell them apart. It has no
- * simulated answer to give -- "pong" from the mock generator asserts nothing
- * about the provider, which is the single thing the endpoint exists to check
- * -- so it refuses either way, and a refusal has to name its reason. Telling
- * an operator the day is spent when a Redis blip is the truth sends them away
- * until tomorrow over an outage that may already be over.
- */
-export function isAiBudgetStoreUnavailable(res: Response): boolean {
-  return res.getHeader(AI_BUDGET_HEADER) === "store-unavailable";
-}
-
-/**
- * Record that the route answered this request with simulated output.
- *
- * `chargeAiBudget` sets the *cause* -- what the budget observed -- and cannot
- * set the *outcome*, because the outcome is the route's decision and the three
- * routes disagree: with `AI_DEGRADE_ON_QUOTA_EXHAUSTED=false`, chat and command
- * answer a spent budget with a 429 while scenario still returns a playable
- * catalog session. So the route says so once it has chosen, and a streaming
- * client reading only headers can tell a refusal from a simulated answer.
- *
- * It upgrades a spent day and a spent viewer share alike, since the answer is
- * simulated either way. It refuses to overwrite `store-unavailable`: that
- * value is the one signal an operator has that the window store, not the
- * account, is what degraded the deployment, and the response is equally
- * simulated either way.
- */
-export function markAiBudgetDegraded(res: Response): void {
-  const cause = res.getHeader(AI_BUDGET_HEADER);
-  if (cause !== "daily-exhausted" && cause !== "viewer-exhausted") {
-    return;
-  }
-  res.setHeader(AI_BUDGET_HEADER, "degraded");
-}
-
-/**
  * Charge the shared AI account for one provider call.
  *
  * **Called by the route, immediately before the provider call -- not as
@@ -545,7 +511,7 @@ export function markAiBudgetDegraded(res: Response): void {
  * to return the readiness 503 still burned a daily slot. The day budget is
  * the scarce shared resource (50 requests on an un-credited account), so a
  * caller could drain it without a single request reaching OpenRouter, and
- * every real player would be pushed onto simulated answers by traffic the
+ * every real player's game would end because of traffic the
  * provider never saw. Three of the four call sites -- chat, command and
  * scenario -- are the points those routes had already chosen as their
  * provider boundary. The fourth is `/api/ai/probe?live=true`, which reaches
@@ -574,8 +540,8 @@ export function markAiBudgetDegraded(res: Response): void {
  *
  * The minute window is charged before the day window, so every path that
  * refuses below that point is holding a slot for a request that reaches no
- * provider: a day consume that throws, a spent day answered with a 429, and a
- * spent day answered with simulated output. The last one is the expensive
+ * provider: a day consume that throws, and a spent day however the route
+ * answers it. The last one is the expensive
  * case -- it is every request for the rest of the day -- and it is also the
  * one that makes the minute window lie across the UTC reset, because a caller
  * arriving just after midnight can be refused on a window filled entirely by
@@ -680,7 +646,7 @@ export async function chargeAiBudget(
 
     if (!minute.decision.allowed) {
       // Transient by construction: the window rolls in under a minute, so a
-      // retry genuinely helps and simulated output would be a worse answer.
+      // retry genuinely helps.
       rejectWithBudgetExhausted(
         res,
         "minute",
@@ -733,14 +699,10 @@ export async function chargeAiBudget(
       rejectWithBudgetUnavailable(res, AI_BUDGET_UNAVAILABLE_RETRY_AFTER_SECONDS);
       return "answered";
     }
-    // The header says `store-unavailable`, not `daily-exhausted`: nothing was
-    // observed here, let alone spent, and an operator reading these during an
-    // incident needs the outage to be distinguishable from a real cap. The
-    // route's own body will still say `quota_exhausted`, because that is the
-    // only vocabulary the degraded-answer contract has and it is the one the
-    // client can act on -- the cause lives in this header and the log line.
+    // The header says `store-unavailable`, not `daily-exhausted`: an operator
+    // reading these during an incident has to tell an outage from a real cap.
     res.setHeader(AI_BUDGET_HEADER, "store-unavailable");
-    return "exhausted";
+    return "unavailable";
   }
 
   if (!day) {
@@ -758,7 +720,7 @@ export async function chargeAiBudget(
       return "answered";
     }
     res.setHeader(AI_BUDGET_HEADER, "viewer-exhausted");
-    return "exhausted";
+    return "viewer";
   }
 
   if (day.decision.allowed) {
@@ -767,8 +729,7 @@ export async function chargeAiBudget(
   }
 
   // The day is spent, so this request reaches no provider whichever way the
-  // route answers it -- the 429 below, or the simulated output the degraded
-  // path produces. It charged a minute slot on the way in; hand that back, on
+  // route answers it. It charged a minute slot on the way in; hand that back, on
   // the same rule that stops a request refused on the minute window charging
   // the day. The viewer's share is handed back for the same reason.
   await releaseChargedMinute(minute, minuteMax);
@@ -785,13 +746,10 @@ export async function chargeAiBudget(
   }
 
   // Handing back here rather than at the provider saves a round trip that can
-  // only come back 429. The header states what was observed -- the day is
-  // spent -- rather than predicting how the route will answer, which is the
-  // route's decision and not the same one everywhere. The route that does
-  // answer with simulated output calls `markAiBudgetDegraded` and overwrites
-  // it, so no client is told `degraded` before the answer exists.
+  // only come back 429. The header states what was observed, not how the route
+  // will answer.
   res.setHeader(AI_BUDGET_HEADER, "daily-exhausted");
-  return "exhausted";
+  return "daily";
 }
 
 /**
@@ -892,7 +850,7 @@ export async function reserveOptionalAiRequest(
  *
  * It never refuses and never throws. The first request of this call was
  * already paid for and is in flight, so declining the retry would abandon a
- * slot already spent and hand the caller a 500 where the degraded answer is
+ * slot already spent and hand the caller a 500 where an answer is
  * strictly better. What it does instead is record the overspend, which is
  * what makes the *next* caller get refused on time. A store outage is logged
  * and swallowed for the same reason -- failing closed here would convert a
@@ -914,7 +872,7 @@ export async function chargeAiProviderRetry(
     // The viewer's share is recorded like the shared windows, for the same
     // reason: the retry is already going out, so it cannot be refused, but a
     // share it carries past the limit makes that viewer's *next* request
-    // degrade on time.
+    // stop on time.
     if (viewerDayKey) {
       await recordSharedWindow(viewerDayKey, DAY_MS, getViewerDailyMax(dailyMax), nowMs);
     }
@@ -938,18 +896,14 @@ export async function chargeAiProviderRetry(
   }
 }
 
-/** Whether a spent budget still answers playably, or answers 429. */
-export type AiExhaustedBehaviour = "simulated" | "rejected";
-
 export interface AiBudgetSnapshot {
   enabled: boolean;
   dailyLimit: number;
   dailyRemaining: number;
   minuteLimit: number;
   minuteRemaining: number;
+  /** The day is spent: running games end and new ones are refused. */
   degraded: boolean;
-  /** What this deployment answers with once the budget is spent. */
-  exhaustedBehaviour: AiExhaustedBehaviour;
   resetAt: string | null;
   /** Live numbers from the provider, or null when unavailable. */
   upstream: { dailyLimit: number | null; dailyRemaining: number | null } | null;
@@ -970,9 +924,10 @@ export async function getAiBudgetSnapshot(): Promise<AiBudgetSnapshot> {
   // Gated on the provider, not on `enabled`: AI_GLOBAL_BUDGET_ENABLED=true is
   // supported on Azure and Vertex, and a deployment that still carries an
   // OpenRouter key from an earlier experiment would otherwise have the banner
-  // report an unrelated account's quota.
+  // report an unrelated account's quota. Nor is the free-model quota this
+  // deployment's limit when a paid fallback carries it past that.
   const upstream =
-    enabled && getConfiguredProvider() === "openrouter"
+    enabled && isBoundByFreeModelLimit()
       ? await fetchOpenRouterKeyStatus()
       : null;
 
@@ -981,11 +936,10 @@ export async function getAiBudgetSnapshot(): Promise<AiBudgetSnapshot> {
   // whichever visitor happened to load the banner first and the clamped one to
   // everybody after them.
   const dailyLimit = getGlobalDailyMax();
-  // A window charged before the clamp learned the account's limit can hold
-  // more slots than the cap now allows; reporting `dailyRemaining` above
-  // `dailyLimit` would make the documented response contradict itself until
-  // the next charge re-counted against the tighter figure.
-  const dailyRemaining = Math.min(day?.remaining ?? dailyLimit, dailyLimit);
+  // Counted from the slots used, because the cap can move after the last charge
+  // once the account's limit is read. New games are refused on this figure, so
+  // an old `remaining: 0` would refuse them until midnight.
+  const dailyRemaining = Math.max(0, dailyLimit - (day ? day.limit - day.remaining : 0));
 
   // The banner prefers the provider's own pair over the local counter and
   // renders both numbers or neither, so an account the provider reports spent
@@ -998,7 +952,11 @@ export async function getAiBudgetSnapshot(): Promise<AiBudgetSnapshot> {
     typeof upstream?.dailyLimit === "number" &&
     typeof upstream?.dailyRemaining === "number" &&
     upstream.dailyRemaining <= 0;
-  const resetAtMs = day?.resetAtMs ?? (upstreamExhausted ? nextUtcMidnightMs(nowMs) : null);
+  const refused = enabled ? readRecentOpenRouterRefusal() : null;
+  // Nobody can say when spent credit is topped up.
+  const resetAtMs = refused === "credits"
+    ? null
+    : day?.resetAtMs ?? (upstreamExhausted || refused ? nextUtcMidnightMs(nowMs) : null);
 
   return {
     enabled,
@@ -1014,9 +972,9 @@ export async function getAiBudgetSnapshot(): Promise<AiBudgetSnapshot> {
     // documented endpoint contradict itself, and left the banner's own
     // fallback as the only consumer that noticed. The upstream half keeps its
     // both-fields gate, so a partial reading from the provider degrades
-    // nothing.
-    degraded: enabled && (dailyRemaining <= 0 || upstreamExhausted),
-    exhaustedBehaviour: getExhaustedBehaviour(),
+    // nothing. The provider's own recent refusal counts too: it is the only
+    // sign of spent credit.
+    degraded: enabled && (dailyRemaining <= 0 || upstreamExhausted || refused !== null),
     resetAt: resetAtMs === null ? null : new Date(resetAtMs).toISOString(),
     upstream,
   };

@@ -80,7 +80,7 @@ export interface TerminalHistoryEntry {
   /** At most MAX_ENTRY_OUTPUT_CHARS, marked when cut. */
   output: string;
   exitCode?: number;
-  /** How the backend answered (`scenario-state`, `replay`, `refused`, `mock`, `degraded`); none for the model. */
+  /** How the backend answered (`scenario-state`, `replay`, `refused`, `mock`); none for the model. */
   mode?: string;
   /** The last rows a `get -w` printed after its table. */
   watchRows?: string[];

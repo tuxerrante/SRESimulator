@@ -323,7 +323,7 @@ for arg in \
 done
 assert_contains "https://sre.example.org/api/auth/github/callback" "$TMP_DIR/out"
 
-OCI_OPENROUTER_MODEL_CHAT=vendor/chat:free OCI_OPENROUTER_FALLBACK_MODEL=vendor/backup FAKE_SECRETS="$ALL_SECRETS" \
+OCI_OPENROUTER_MODEL_CHAT=vendor/chat:free OCI_OPENROUTER_FALLBACK_MODEL=vendor/backup OCI_AI_MINUTE_MAX=30 OCI_AI_DAILY_MAX=2000 FAKE_SECRETS="$ALL_SECRETS" \
   run_case "$TMP_DIR/out" "$DEPLOY"
 [ "$CASE_RC" -eq 0 ] || fail "the happy path must deploy: $(cat "$TMP_DIR/out")"
 for arg in \
@@ -333,6 +333,8 @@ for arg in \
   "ai.openrouter.credentials.key=api-key" \
   "ai.openrouter.routeModels.chat=vendor/chat:free" \
   "ai.openrouter.fallbackModel=vendor/backup" \
+  "backend.aiGlobalBudget.minuteMax=30" \
+  "backend.aiGlobalBudget.dailyMax=2000" \
   "database.existingSecretName=neon-db" \
   "sre-simulator-oci" \
   "ai.liveProbeToken=probe-token" \
@@ -759,7 +761,7 @@ oci_env_make() { # <output-file> <make args...>
   env -u OCI_EDGE -u OCI_INGRESS_HOST -u OCI_PUBLIC_IP -u DB_SECRET_NAME \
     -u OCI_OPENROUTER_SECRET_NAME -u OCI_OPENROUTER_MODEL -u OCI_NAMESPACE \
     -u OCI_BACKEND_IMAGE_REPOSITORY -u OCI_IMAGE_PULL_SECRET \
-    -u OCI_OPENROUTER_FALLBACK_MODEL \
+    -u OCI_OPENROUTER_FALLBACK_MODEL -u OCI_AI_MINUTE_MAX -u OCI_AI_DAILY_MAX \
     ${OCI_VAR_ENV[@]+"${OCI_VAR_ENV[@]}"} \
     make -s -C "$ROOT_DIR" --no-print-directory "$@" \
     OCI_METADATA_FILE="$TMP_DIR/no-route.env" >"$out" 2>&1
@@ -793,12 +795,12 @@ oci_env_make "$TMP_DIR/out" -n oci-deploy \
   OCI_ENV_FILE="$OCI_ENV_FIXTURE" E2E_ENV_FILE="$NO_BACKEND_ENV"
 assert_contains 'if [ -n "" ]; then' "$TMP_DIR/out"
 
-# The backend image, its pull secret and the fallback model go from the file to
-# Helm. The image is
+# The backend image, its pull secret, the fallback model and the daily AI limit
+# go from the file to Helm; an unset limit passes nothing. The image is
 # checked and pinned like the released one; the frontend does not change.
 {
   cat "$OCI_ENV_FIXTURE"
-  printf 'OCI_BACKEND_IMAGE_REPOSITORY=ghcr.io/example/custom-backend\nOCI_IMAGE_PULL_SECRET=ghcr-pull\nOCI_OPENROUTER_FALLBACK_MODEL=vendor/file-backup\n'
+  printf 'OCI_BACKEND_IMAGE_REPOSITORY=ghcr.io/example/custom-backend\nOCI_IMAGE_PULL_SECRET=ghcr-pull\nOCI_OPENROUTER_FALLBACK_MODEL=vendor/file-backup\nOCI_AI_DAILY_MAX=1500\n'
 } >"$TMP_DIR/custom.oci"
 : >"$FAKE_HELM_VALUES"
 FAKE_SERVER="https://127.0.0.1:6443" FAKE_SECRETS="$ALL_SECRETS ghcr-pull" \
@@ -812,6 +814,10 @@ assert_contains "tag: \"v0.6.0@$BE\"" "$FAKE_HELM_VALUES"
 assert_contains 'repository: "ghcr.io/tuxerrante/sre-simulator-frontend"' "$FAKE_HELM_VALUES"
 assert_contains "imagePullSecrets[0]=ghcr-pull" "$FAKE_HELM_ARGS"
 assert_contains "ai.openrouter.fallbackModel=vendor/file-backup" "$FAKE_HELM_ARGS"
+assert_contains "backend.aiGlobalBudget.dailyMax=1500" "$FAKE_HELM_ARGS"
+if grep -Fq "aiGlobalBudget.minuteMax" "$FAKE_HELM_ARGS"; then
+  fail "an unset OCI_AI_MINUTE_MAX must pass no value"
+fi
 rm -f "$TMP_DIR/no-route.env"
 
 # The environment wins over the file ...

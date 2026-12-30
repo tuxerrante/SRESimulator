@@ -37,7 +37,8 @@ Each account is set up once; the step names where its value ends up.
   credit limit set on the key, and a base model id for `OCI_OPENROUTER_MODEL`
   ([per-route models](../../AI_RUNTIME.md#openrouter-per-route-models)). The
   key goes into Secret `openrouter` in step 4. Prefer a limit that resets
-  daily: once it is reached, players get simulated answers until the reset.
+  daily: once it is reached, running games end and no new ones are played until
+  the reset.
 - **Cloudflare Turnstile**: a
   [widget](https://developers.cloudflare.com/turnstile/get-started/) whose
   hostname is `<host>`. It gives a site key and a secret key for step 4.
@@ -297,8 +298,8 @@ curl -s https://<host>/api/ai/budget
 The header must be `x-real-ip` on the direct edge and `cf-connecting-ip` on
 the Cloudflare edge ([why](#client-ip-headers)). The budget response is
 described in [`GET /api/ai/budget`](../../AI_RUNTIME.md#get-apiaibudget);
-`"degraded": true` means answers are simulated
-([quota exhaustion](../../AI_RUNTIME.md#openrouter-quota-exhaustion)).
+`"degraded": true` means today's budget is spent and no new game can start
+([quota exhaustion](../../AI_RUNTIME.md#when-the-budget-is-spent)).
 
 On the direct edge, also check DNS, the redirect and the certificate:
 
@@ -915,6 +916,8 @@ answer 403 `github_required`.
 | `OCI_AUTH_SECRET_NAME` | no | Runtime-auth Secret, default `sre-simulator-auth` |
 | `OCI_OPENROUTER_MODEL_{CHAT,COMMAND,SCENARIO,PROBE}` | no | Per-route overrides |
 | `OCI_OPENROUTER_FALLBACK_MODEL` | no | Model OpenRouter tries when the chat, command or scenario model fails; a paid slug is billed for the requests it answers |
+| `OCI_AI_MINUTE_MAX` | no | AI requests a minute for all players together, default 20 |
+| `OCI_AI_DAILY_MAX` | no | AI requests a UTC day for all players together; default is the account's free-model limit, and only a paid fallback model lets it go higher ([global AI budget](../../AI_RUNTIME.md#global-ai-budget)). The spending limit on the OpenRouter key is what stops the cost |
 | `OCI_NAMESPACE` | no | Default `sre-simulator` |
 | `TAG` / `OCI_IMAGE_TAG` | no | Released image tag; default `latest` |
 | `OCI_BACKEND_IMAGE_REPOSITORY` | no | Another backend image, full repository without a tag; see [Backend image from another registry](#backend-image-from-another-registry) |

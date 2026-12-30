@@ -96,23 +96,41 @@ function isSpendingLimit(body: string): boolean {
   }
 }
 
+let lastSpentRefusal: { scope: AiQuotaExhaustedError["scope"]; atMs: number } | null = null;
+
+/**
+ * What OpenRouter itself last refused as spent, for AI_OPENROUTER_QUOTA_TTL_MS.
+ * GET /key does not report spent credit, so this is the only way to know it
+ * before the next request.
+ */
+export function readRecentOpenRouterRefusal(): AiQuotaExhaustedError["scope"] | null {
+  return lastSpentRefusal && Date.now() - lastSpentRefusal.atMs < getQuotaTtlMs()
+    ? lastSpentRefusal.scope
+    : null;
+}
+
+function spentAccountError(scope: AiQuotaExhaustedError["scope"], message: string): Error {
+  lastSpentRefusal = { scope, atMs: Date.now() };
+  return new AiQuotaExhaustedError(scope, message);
+}
+
 function classifyOpenRouterFailure(status: number, body: string): Error | null {
   if (status === 402) {
-    return new AiQuotaExhaustedError(
+    return spentAccountError(
       "credits",
-      "The shared OpenRouter account is out of credit. Responses are simulated until it is topped up.",
+      "The shared OpenRouter account is out of credit.",
     );
   }
   if (status === 403 && isSpendingLimit(body)) {
-    return new AiQuotaExhaustedError(
+    return spentAccountError(
       "credits",
-      "The shared OpenRouter key reached its spending limit. Responses are simulated until the limit resets or is raised.",
+      "The shared OpenRouter key reached its spending limit.",
     );
   }
   if (status === 429 && isDayScopedRateLimit(body)) {
-    return new AiQuotaExhaustedError(
+    return spentAccountError(
       "daily",
-      "The shared OpenRouter daily request budget is spent. Responses are simulated until it resets.",
+      "The shared OpenRouter daily request budget is spent.",
     );
   }
   return null;
@@ -126,6 +144,17 @@ const invalidFallbackModels = new Set<string>();
 
 /** Slugs whose upstream rejected `reasoning`; see buildOpenRouterTarget. */
 const modelsRejectingReasoning = new Set<string>();
+
+/**
+ * Whether a paid model stands behind the gameplay routes, so the account's
+ * free-model limits do not end their requests. False once OpenRouter has said
+ * that it does not know the slug, because requests then go without it.
+ */
+export function hasPaidOpenRouterFallback(): boolean {
+  const model = process.env.AI_OPENROUTER_FALLBACK_MODEL?.trim();
+  // `openrouter/free` picks among the free models, so it is as limited as they are.
+  return Boolean(model && !/[:/]free$/.test(model) && !invalidFallbackModels.has(model));
+}
 
 export function buildOpenRouterTarget(request: AiTextRequest): OpenAiCompatibleTarget {
   const key = process.env.AI_OPENROUTER_API_KEY!;

@@ -211,7 +211,7 @@ describe("HomePage AI budget refresh", () => {
 
     // The budget is spent by every other player too, so the value read at
     // mount goes stale with nothing on this page happening -- including the
-    // "answers are simulated" banner, which must disappear on its own once
+    // "new games cannot start" banner, which must disappear on its own once
     // the window rolls.
     await act(async () => {
       vi.advanceTimersByTime(POLL_INTERVAL_MS);
@@ -264,5 +264,23 @@ describe("HomePage AI budget refresh", () => {
     await flushMicrotasks();
 
     expect(budgetReads()).toBe(1);
+  });
+
+  it("puts the spent-budget banner above the platform choice", async () => {
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) =>
+      url === "/api/ai/budget"
+        ? new Response(
+            JSON.stringify({ enabled: true, dailyLimit: 50, dailyRemaining: 0, degraded: true, resetAt: null, upstream: null }),
+            { status: 200 },
+          )
+        : respond(url),
+    );
+    render(<HomePage />);
+    await flushMicrotasks();
+
+    const banner = screen.getByText(/new games cannot start/);
+    const platform = screen.getAllByText(/OpenShift/)[0];
+    expect(banner.compareDocumentPosition(platform) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

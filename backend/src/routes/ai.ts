@@ -7,7 +7,6 @@ import {
   chargeAiBudget,
   describeAiDailyBudgetReset,
   getAiBudgetSnapshot,
-  isAiBudgetStoreUnavailable,
 } from "../lib/ai-budget";
 import { aiBudgetReadRateLimit, aiLiveProbeRateLimit } from "../lib/rate-limit";
 
@@ -128,19 +127,15 @@ aiRouter.get("/probe", async (req: Request, res: Response) => {
   if (budget === "answered") {
     return;
   }
-  if (budget === "exhausted") {
-    // Refuses instead of degrading. A probe has no simulated answer to fall
-    // back on -- "pong" from the mock generator would assert nothing about the
-    // provider, which is the single thing this endpoint exists to check -- and
-    // a live call with the day spent comes back as the provider's own 429
+  if (budget !== "ok") {
+    // A live call with the day spent comes back as the provider's own 429
     // anyway: the same answer, one slot poorer.
     //
     // Which refusal, though, is not the same question. Failing closed on an
-    // unreachable window store also returns `exhausted`, and answering that
+    // unreachable window store is no spent day, and answering that
     // with "the day is spent, come back tomorrow" is a wrong answer to the
     // operator most likely to be reading it: nothing was observed and nothing
-    // was spent, and the outage may be over by the time they act on it. The
-    // header already carries the cause -- this is the body catching up.
+    // was spent, and the outage may be over by the time they act on it.
     //
     // Either way the refusal has to say when to come back. The probe keeps its
     // own `{ ok, mode, reason, code }` envelope -- its success and 503 answers
@@ -150,7 +145,7 @@ aiRouter.get("/probe", async (req: Request, res: Response) => {
     // `AI_BUDGET_UNAVAILABLE_RETRY_AFTER_SECONDS` are read from `ai-budget` so
     // this endpoint cannot disagree with the middleware about it. The
     // `x-sresim-ai-budget` header is already set by `chargeAiBudget`.
-    if (isAiBudgetStoreUnavailable(res)) {
+    if (budget === "unavailable") {
       res.setHeader(
         "Retry-After",
         String(AI_BUDGET_UNAVAILABLE_RETRY_AFTER_SECONDS),
@@ -229,7 +224,7 @@ aiRouter.get("/token-metrics", (_req: Request, res: Response) => {
 
 /**
  * Public, unauthenticated and secret-free: the home page banner reads it to
- * explain why answers may be simulated. Rate-limited because /api/ai/* is not,
+ * explain why new games may not start. Rate-limited because /api/ai/* is not,
  * and this one is read by every visitor.
  *
  * Its own limiter, not `aiRateLimit`: behind the Next.js proxy every anonymous

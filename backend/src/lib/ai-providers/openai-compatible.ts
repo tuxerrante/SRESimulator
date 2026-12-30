@@ -756,10 +756,10 @@ export async function* streamOpenAiCompatible(
     }
     // A spent quota is the one mid-stream failure the caller can act on, so it
     // is thrown even though text was yielded: the chat route's catch is what
-    // writes the `quota_exhausted` marker frame, and swallowing the error here
+    // ends the game with a closing message, and swallowing the error here
     // ends a capped stream with a bare `[DONE]` that is indistinguishable from
-    // a complete answer. Nothing is lost by throwing -- the route tracks
-    // whether it streamed text and appends only the marker when it did.
+    // a complete answer. Nothing is lost by throwing: the player keeps the text
+    // already streamed.
     // Non-quota truncation keeps the original quiet return; Azure classifies
     // only DeploymentNotFound, so its behaviour here is unchanged.
     if (classified instanceof AiQuotaExhaustedError) {
