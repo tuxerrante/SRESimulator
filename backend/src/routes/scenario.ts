@@ -7,8 +7,8 @@ import {
   getPlayerStore,
   getSessionStore,
 } from "../lib/storage";
-import { getAiReadiness, shouldDegradeOnQuotaExhausted } from "../lib/ai-config";
-import { chargeAiBudget, markAiBudgetDegraded } from "../lib/ai-budget";
+import { getAiReadiness } from "../lib/ai-config";
+import { chargeAiBudget, findSpentAiBudget, rejectWithAiBudgetRefusal } from "../lib/ai-budget";
 import { generateMockScenario } from "../lib/mock-ai";
 import {
   generateAiText,
@@ -690,11 +690,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
     };
 
     const respondWithCatalogFallback = async (
-      degradedReason:
-        | "timeout"
-        | "throttled"
-        | "quota_exhausted"
-        | "invalid_payload",
+      degradedReason: "timeout" | "throttled" | "invalid_payload",
       error: unknown,
     ): Promise<void> => {
       captureBackendRouteError(req, error);
@@ -727,6 +723,32 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
         mode: "degraded",
         degradedReason,
       });
+    };
+
+    // An anonymous run is charged to the claim key its session will carry, so
+    // generation and the run's turns share one bucket that a fresh cookie or
+    // proof cannot reset.
+    const viewerKey = getAiViewerKey(
+      req,
+      accessDecision.sessionIdentityKind === "anonymous" && anonymousClaimKeys[0]
+        ? { identityKind: "anonymous", githubUserId: null, anonymousClaimKey: anonymousClaimKeys[0] }
+        : null,
+    );
+    // Before the claim below, so a refused guest keeps today's run, and for
+    // catalog games too: their first message would need the model.
+    const spent = await deadline.waitWithin(
+      "ai-budget-check",
+      findSpentAiBudget({ viewerKey }),
+      { reserveMs: preGenerationReserveMs, abortSignal: disconnect.signal },
+    );
+    if (spent) {
+      rejectWithAiBudgetRefusal(res, spent);
+      return;
+    }
+
+    const releaseReservedClaims = async (): Promise<void> => {
+      await releaseClaimKeysSafely(reservedClaimKeys, "ai-budget-refused", cleanupReserveMs);
+      reservedClaimKeys = [];
     };
 
     if (isCatalogScenarioSource()) {
@@ -820,55 +842,17 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       return;
     }
 
-    // Charged at the provider boundary: every `return` between here and the
-    // generation call answers without reaching a provider, so a charge placed
-    // earlier is spent on a request that never leaves the process. This sat
-    // ahead of the knowledge-base read for one round, so that a slow
-    // filesystem eating the deadline could not relabel a spent budget as a
-    // timeout -- but that trade was the wrong way round. The mislabel costs a
-    // `degradedReason` on a response that is a catalog scenario either way;
-    // the early charge costs a real slot out of an account capped at 50
-    // requests a day, on exactly the requests that are already going badly.
-    //
-    // It is also past the `SCENARIO_SOURCE=catalog` return above, so a
-    // deployment serving curated scenarios charges nothing -- the predicate
-    // this used to need is now a property of where the call sits.
-    // An anonymous run is charged to the claim key its session will carry, so
-    // generation and the run's turns share one bucket that a fresh cookie or
-    // proof cannot reset.
-    const viewerKey = getAiViewerKey(
-      req,
-      reservedClaimKeys[0]
-        ? { identityKind: "anonymous", githubUserId: null, anonymousClaimKey: reservedClaimKeys[0] }
-        : null,
-    );
+    // Charged at the provider boundary: every `return` above answers without
+    // reaching a provider, `SCENARIO_SOURCE=catalog` included, so an earlier
+    // charge would spend a slot on a request that never leaves the process.
     const budget = await chargeAiBudget(res, { viewerKey });
-    if (budget === "answered") {
-      // The refusal is already written, so the outer catch -- the only thing
-      // that releases the reservation -- never runs. Without this an anonymous
-      // caller refused on the minute window, or by a fail-closed store, spends
-      // their one daily trial on a request that created no session and is then
-      // blocked from the retry the 429 just told them to make.
-      await releaseClaimKeysSafely(
-        reservedClaimKeys,
-        "ai-budget-refused",
-        cleanupReserveMs,
-      );
-      reservedClaimKeys = [];
-      return;
-    }
-    if (budget === "exhausted") {
-      // The answer below is a catalog scenario, not a model one, on both
-      // labels: the header stops describing the budget and starts describing
-      // the response.
-      markAiBudgetDegraded(res);
-      await respondWithCatalogFallback(
-        shouldDegradeOnQuotaExhausted() ? "quota_exhausted" : "throttled",
-        new AiQuotaExhaustedError(
-          "daily",
-          "The shared AI request budget for today is spent.",
-        ),
-      );
+    if (budget !== "ok") {
+      // No throw, so the outer catch -- the only thing that releases the
+      // reservation -- never runs. Without this a refused anonymous
+      // caller spends their one daily trial on a request that created no
+      // session and is then blocked from the retry the 429 just told them to make.
+      await releaseReservedClaims();
+      if (budget !== "answered") rejectWithAiBudgetRefusal(res, budget);
       return;
     }
     try {
@@ -900,22 +884,22 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
         { abortSignal: disconnect.signal },
       );
     } catch (error) {
+      // A catalog game would end at its first message, so a spent account
+      // starts none.
+      if (error instanceof AiQuotaExhaustedError) {
+        captureBackendRouteError(req, error);
+        await releaseReservedClaims();
+        rejectWithAiBudgetRefusal(res, error.scope);
+        return;
+      }
       if (
         error instanceof ScenarioGenerationTimeoutError ||
         error instanceof AiThrottledError
       ) {
-        // A spent budget already degraded here, because AiQuotaExhaustedError
-        // is an AiThrottledError. Naming it separately is what lets the player
-        // be told the difference between "retry in a moment" and "simulated
-        // until the budget resets".
-        const degradedReason =
-          error instanceof ScenarioGenerationTimeoutError
-            ? "timeout"
-            : error instanceof AiQuotaExhaustedError &&
-                shouldDegradeOnQuotaExhausted()
-              ? "quota_exhausted"
-              : "throttled";
-        await respondWithCatalogFallback(degradedReason, error);
+        await respondWithCatalogFallback(
+          error instanceof ScenarioGenerationTimeoutError ? "timeout" : "throttled",
+          error,
+        );
         return;
       }
       throw error;

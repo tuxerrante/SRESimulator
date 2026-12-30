@@ -45,6 +45,7 @@ export function ScoreBreakdown() {
   const scoringEvents = useGameStore((s) => s.scoringEvents);
   const scenario = useGameStore((s) => s.scenario);
   const commandCount = useGameStore((s) => s.commandCount);
+  const endedByLimit = useGameStore((s) => s.endedByLimit);
   const sessionToken = useGameStore((s) => s.sessionToken);
   const resetGame = useGameStore((s) => s.resetGame);
   const storedNickname = useGameStore((s) => s.nickname);
@@ -168,7 +169,7 @@ export function ScoreBreakdown() {
         <div className="flex shrink-0 items-center justify-between px-5 py-4 border-b border-zinc-700">
           <div className="flex items-center gap-2">
             <Trophy size={20} className="text-amber-500" />
-            <h2 className="font-bold text-zinc-200">Investigation Complete</h2>
+            <h2 className="font-bold text-zinc-200">{endedByLimit ? "Investigation stopped" : "Investigation Complete"}</h2>
           </div>
           <button
             onClick={handleClose}
@@ -183,6 +184,11 @@ export function ScoreBreakdown() {
             <div className="text-sm text-zinc-400 mb-4">
               Scenario: <span className="text-zinc-200">{scenario.title}</span>
             </div>
+          )}
+          {endedByLimit && (
+            <p className="text-sm text-amber-300 mb-4">
+              An AI limit was reached, so the game stopped here. This is your score so far.
+            </p>
           )}
 
           <div className="flex items-center justify-center gap-4 mb-6">

@@ -51,6 +51,14 @@ describe("ScoreBreakdown", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([true, false])("says that an AI limit stopped the game only when it did (%s)", (byLimit) => {
+    useGameStore.getState().endGame(byLimit);
+    render(<ScoreBreakdown />);
+
+    expect(Boolean(screen.queryByText(/An AI limit was reached/))).toBe(byLimit);
+    expect(Boolean(screen.queryByText("Investigation Complete"))).toBe(!byLimit);
+  });
+
   it("displays the GitHub login instead of an editable callsign", () => {
     render(<ScoreBreakdown />);
 

@@ -327,9 +327,8 @@ describe("buildCommandSystemPrompt", () => {
     for (const row of rows) expect(prompt).toContain(row);
   });
 
-  it("leaves out answers that did not come from the simulator", () => {
+  it("leaves out commands that did not run", () => {
     const prompt = buildCommandSystemPrompt("oc", "ctx", "now", [
-      { command: "oc get nodes", output: "ocp-mock-x7k2p-master-0 Ready", type: "oc", mode: "degraded" },
       { command: "oc get pods", output: "did not run", type: "oc", mode: "refused" },
     ]);
     expect(prompt).not.toContain("Previously Executed Commands");

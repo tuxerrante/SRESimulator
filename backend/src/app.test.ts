@@ -351,8 +351,8 @@ describe("AI shared-budget charging", { timeout: 15000 }, () => {
     // validation, long before a prompt exists -- but middleware runs first,
     // so mounted there it charged the shared day for every one of them. On an
     // un-credited account that is 50 requests a day one caller can spend
-    // without OpenRouter seeing a single request, and every real player is
-    // pushed onto simulated answers by traffic that never happened.
+    // without OpenRouter seeing a single request, and every real
+    // player's game is ended by traffic that never happened.
     process.env.AI_PROVIDER = "openrouter";
     delete process.env.AI_MOCK_MODE;
     const { app, consumedKeys, chargeAiBudget } = await loadAppWithRecordingBudget("allow");

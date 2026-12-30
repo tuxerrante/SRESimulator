@@ -399,8 +399,8 @@ Key design highlights:
   maximize Azure OpenAI cache hits across players.
 - **Per-route deployments** — separate Azure OpenAI deployments per route
   for independent rate-limit pools.
-- **Graceful degradation** — retries with reduced reasoning effort, then
-  falls back to mock output if the model exhausts its budget.
+- **Graceful degradation** — retries with reduced reasoning effort; a command
+  that still has no answer says that it did not run.
 
 ---
 

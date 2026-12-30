@@ -132,9 +132,8 @@ export default function HomePage() {
   }, [clearViewer, hydrateNickname, hydrateSelectedPlatform, setAuthConfigured, setViewer]);
 
   // The shared budget is spent by everyone, not by this tab, so a value read
-  // once at mount goes stale without anything on this page happening. The two
-  // states the banner explains -- "answers are simulated" and its
-  // disappearance when the window rolls -- are both caused elsewhere. The
+  // once at mount goes stale without anything on this page happening. The
+  // banner appears when others spend it and goes when the day rolls over. The
   // floor matters because the endpoint is rate-limited: a tab flipped to and
   // away repeatedly would spend reads describing a budget that cannot have
   // moved in the meantime.
@@ -371,6 +370,8 @@ export default function HomePage() {
           </div>
         )}
 
+        <AiBudgetBanner snapshot={aiBudget} />
+
         <PlatformSelector
           value={selectedPlatform}
           onChange={setSelectedPlatform}
@@ -409,7 +410,6 @@ export default function HomePage() {
           </div>
         )}
 
-        <AiBudgetBanner snapshot={aiBudget} />
       </div>
 
       <footer className="flex flex-col items-center gap-4 py-6 px-6">

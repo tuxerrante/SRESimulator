@@ -72,7 +72,7 @@ function isGatewayTimeout(status: number | null, message: string): boolean {
 }
 
 /**
- * A 429 shows the server's own text. A wait under an hour is quoted and
+ * A refusal with a wait shows the server's own text. A wait under an hour is quoted and
  * offered as a retry; a longer one is a spent daily or per-viewer budget,
  * whose text already says "tomorrow", so no retry is offered.
  */
@@ -246,7 +246,8 @@ export function useChat() {
           if (response.status === 413) {
             throw new ChatRequestError(CONVERSATION_TOO_LARGE_MESSAGE);
           }
-          if (response.status === 429) {
+          // A 503 with a wait is an outage the server expects to be short.
+          if (response.status === 429 || response.headers.has("Retry-After")) {
             throw rateLimitedError(serverError, response.headers.get("Retry-After"));
           }
           throw new ChatRequestError(errorMessage);
@@ -259,8 +260,8 @@ export function useChat() {
         let accumulated = "";
         let buffer = "";
         let streamDone = false;
-        // The backend ends a session that has spent its AI turns with a fixed
-        // closing message and this flag; the game ends exactly as on [RESOLVED].
+        // The backend ends a session that has spent its AI turns, or the shared
+        // AI budget, with a fixed closing message and this flag; the game ends exactly as on [RESOLVED].
         let sessionLimitReached = false;
         // The reply's turn_feedback call, from its single `feedback` frame.
         // Applied only once the stream has finished cleanly, like inline
@@ -340,7 +341,7 @@ export function useChat() {
         }
         if (events.length > 0) recalculateScore();
 
-        if (sessionLimitReached || turn.resolved) endGame();
+        if (sessionLimitReached || turn.resolved) endGame(!turn.resolved);
         setRetryMessage(null);
       } catch (error) {
         captureFrontendError(error, {
