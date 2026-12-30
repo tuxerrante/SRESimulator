@@ -11,6 +11,7 @@ import {
   ArrowLeft,
   X,
 } from "lucide-react";
+import type { PhonePanel } from "@/components/layout/GameLayout";
 import { useGameStore } from "@/stores/gameStore";
 import {
   PLATFORM_PROFILES,
@@ -26,6 +27,8 @@ export function hasSeenOnboardingTour(): boolean {
 
 interface TourStep {
   target: string | null;
+  /** The panel the target sits in: a phone shows one at a time. */
+  panel: PhonePanel;
   title: string;
   message: string;
   icon: typeof Shield;
@@ -36,6 +39,7 @@ export function getOnboardingSteps(platform: PlatformId): TourStep[] {
   const profile = PLATFORM_PROFILES[platform];
   return [{
     target: null,
+    panel: "chat",
     title: "Welcome to SRE Simulator",
     message: `You're about to investigate a live incident on ${profile.label}. Let's take a quick tour of the cockpit so you know where everything is.`,
     icon: Shield,
@@ -43,6 +47,7 @@ export function getOnboardingSteps(platform: PlatformId): TourStep[] {
   },
   {
     target: '[data-tour="incident-ticket"]',
+    panel: "chat",
     title: "Incident Ticket",
     message:
       "This is your incident ticket. Read it carefully — understanding the problem statement is the first step of any investigation.",
@@ -51,6 +56,7 @@ export function getOnboardingSteps(platform: PlatformId): TourStep[] {
   },
   {
     target: '[data-tour="chat-panel"]',
+    panel: "chat",
     title: "Investigation Chat",
     message: `Chat with the AI mentor here. Describe what you want to investigate and it will translate your intent into ${profile.primaryCli}/KQL commands.`,
     icon: MessageSquare,
@@ -58,6 +64,7 @@ export function getOnboardingSteps(platform: PlatformId): TourStep[] {
   },
   {
     target: '[data-tour="dashboard-tab"]',
+    panel: "tools",
     title: "Cluster Dashboard",
     message:
       "Check the Dashboard tab for cluster status, active alerts, and recent events. Always gather context before running commands!",
@@ -66,6 +73,7 @@ export function getOnboardingSteps(platform: PlatformId): TourStep[] {
   },
   {
     target: '[data-tour="guide-tab"]',
+    panel: "tools",
     title: "Investigation Guide",
     message:
       "The Guide tab explains the 5-phase investigation method (Reading, Context, Facts, Theory, Action). Follow it for a higher score!",
@@ -83,9 +91,10 @@ interface SpotlightRect {
 
 interface OnboardingTourProps {
   onComplete: (result: { completed: boolean }) => void;
+  onPhonePanelChange?: (panel: PhonePanel) => void;
 }
 
-export function OnboardingTour({ onComplete }: OnboardingTourProps) {
+export function OnboardingTour({ onComplete, onPhonePanelChange }: OnboardingTourProps) {
   const platform = useGameStore(
     (state) => state.scenario?.platform ?? state.selectedPlatform,
   );
@@ -132,16 +141,21 @@ export function OnboardingTour({ onComplete }: OnboardingTourProps) {
     [onComplete],
   );
 
+  const goTo = (index: number) => {
+    setStep(index);
+    onPhonePanelChange?.(steps[index].panel);
+  };
+
   const next = () => {
     if (step < steps.length - 1) {
-      setStep(step + 1);
+      goTo(step + 1);
     } else {
       finish(true);
     }
   };
 
   const prev = () => {
-    if (step > 0) setStep(step - 1);
+    if (step > 0) goTo(step - 1);
   };
 
   const current = steps[step];
@@ -191,7 +205,7 @@ export function OnboardingTour({ onComplete }: OnboardingTourProps) {
         className="absolute transition-all duration-300"
         style={tooltipPosition}
       >
-        <div className="bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl w-[360px] overflow-hidden">
+        <div className="bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl w-[min(360px,calc(100vw-24px))] overflow-hidden">
           {/* Header */}
           <div className="flex items-center gap-2.5 px-4 py-3 border-b border-zinc-800 bg-zinc-800/50">
             <Icon size={18} className={current.iconColor} />
@@ -279,7 +293,7 @@ function getTooltipPosition(
 
   const viewW = typeof window !== "undefined" ? window.innerWidth : 1280;
   const viewH = typeof window !== "undefined" ? window.innerHeight : 720;
-  const tooltipW = 360;
+  const tooltipW = Math.min(360, viewW - 24);
   const tooltipH = 200;
   const gap = 12;
 

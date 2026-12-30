@@ -18,6 +18,20 @@ body {
   font-family: var(--font-sans), system-ui, sans-serif;
 }
 
+/* A phone, upright or on its side: on its side it is wider than md, but very short. */
+@custom-variant phone {
+  @media (width < 48rem), (height < 31.25rem) {
+    @slot;
+  }
+}
+
+/* An edge glow that shows while there is more to scroll to on the right. */
+@utility scroll-cue {
+  background:
+    linear-gradient(to left, var(--background) 1.5rem, transparent) right / 3rem 100% no-repeat local,
+    linear-gradient(to left, rgb(161 161 170 / 0.45), transparent) right / 1rem 100% no-repeat scroll;
+}
+
 /* Scrollbar styling for the ops-console feel */
 ::-webkit-scrollbar {
   width: 6px;

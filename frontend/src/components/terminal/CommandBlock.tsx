@@ -63,9 +63,9 @@ export function CommandBlock({ entry }: CommandBlockProps) {
       </div>
       <div className="flex items-start">
         <span className="text-emerald-500 mr-2 select-none">$</span>
-        <span className="text-zinc-200">{entry.command}</span>
+        <span className="min-w-0 wrap-anywhere text-zinc-200">{entry.command}</span>
       </div>
-      <pre className="mt-1 text-zinc-400 whitespace-pre-wrap text-xs leading-relaxed pl-4">
+      <pre className="mt-1 text-zinc-400 whitespace-pre-wrap text-xs leading-relaxed pl-4 phone:overflow-x-auto phone:whitespace-pre phone:scroll-cue">
         {displayOutput}
       </pre>
       {watching && (

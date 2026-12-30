@@ -66,8 +66,10 @@ export function ChatInput({ onSend, disabled }: ChatInputProps) {
           aria-describedby={showCounter ? `${hintId} ${counterId}` : hintId}
           aria-invalid={tooLong || undefined}
           className={cn(
-            "flex-1 resize-none rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2",
-            "text-sm text-zinc-100 placeholder-zinc-500",
+            "flex-1 resize-none phone:max-h-[20dvh] rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2",
+            // iOS zooms the page in on a focused field with text under 16px.
+            "text-sm pointer-coarse:text-base text-zinc-100 placeholder-zinc-500",
+            "pointer-coarse:placeholder:text-sm pointer-coarse:placeholder:whitespace-nowrap",
             "focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500",
             "disabled:opacity-50 disabled:cursor-not-allowed",
             tooLong && "border-red-500 focus:ring-red-500 focus:border-red-500"
@@ -87,7 +89,12 @@ export function ChatInput({ onSend, disabled }: ChatInputProps) {
           <Send size={18} />
         </button>
       </div>
-      <div className="mt-1.5 flex items-start justify-between gap-2 text-xs text-zinc-600">
+      <div
+        className={cn(
+          "mt-1.5 flex items-start justify-between gap-2 text-xs text-zinc-600",
+          !showCounter && "phone:hidden"
+        )}
+      >
         <span id={hintId} className={cn(tooLong && "text-red-400")}>
           {tooLong
             ? `Messages are limited to ${MAX_LABEL} characters. Shorten yours to send it.`
