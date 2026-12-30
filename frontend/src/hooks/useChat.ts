@@ -107,7 +107,7 @@ function toUserFacingChatError(error: unknown): ChatRequestError {
     return new ChatRequestError(TIMEOUT_ERROR_MESSAGE, true);
   }
 
-  return new ChatRequestError(formatGenericChatError(message));
+  return new ChatRequestError(formatGenericChatError(message), true);
 }
 
 function getNextSseEvent(buffer: string): { data: string; rest: string } | null {

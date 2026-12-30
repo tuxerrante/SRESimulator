@@ -376,6 +376,7 @@ describe("useChat streaming", () => {
       });
 
       const state = useGameStore.getState();
+      expect(result.current.canRetryLastMessage).toBe(true);
       expect(state.scoringEvents).toHaveLength(0);
       expect(state.messages[1]?.feedback).toBeUndefined();
     });
