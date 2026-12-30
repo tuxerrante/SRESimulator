@@ -196,6 +196,9 @@ The commands the player ran in the Terminal tab, oldest to newest, as it printed
 ${fenced(lines.join("\n\n"))}${stateBlock}`;
 }
 
+const DASHBOARD_OPENED_RULE = `
+- The player has already opened the Dashboard: do not send them there as the next step. Build on what they reported from it; when a key alert or event is still missing, ask what else they see on it.`;
+
 // Near the end with the closing rules, for the same recency reason.
 function buildTerminalRule(terminal: PlayerTerminal): string {
   const stateRule = terminal.clusterState
@@ -217,6 +220,7 @@ export function buildSystemPrompt(
   profile: RuntimePlatformProfile,
   feedbackMode: TurnFeedbackMode = "markers",
   terminal: PlayerTerminal = { history: [], clusterState: null },
+  dashboardOpened = false,
 ): string {
   const now = utcNow();
   const fragments = PLATFORM_PROMPT_FRAGMENTS[profile.id];
@@ -333,7 +337,7 @@ ${prepareKnowledgeBase(knowledgeBase, profile.id, clusterVersion)}
 
 ${formatPlayerTerminal(terminal)}${finalCliDirective}
 
-${buildTerminalRule(terminal)}
+${buildTerminalRule(terminal)}${dashboardOpened ? DASHBOARD_OPENED_RULE : ""}
 
 ${CONFIDENTIALITY_RULE}
 

@@ -483,6 +483,9 @@ command run with Run need not be pasted into the chat. The bounds are in
 (`backend/src/lib/reported-terminal.ts`). A malformed history or a renderer
 failure costs the coach that context, never the player's message.
 
+The request also says whether the player has opened the Dashboard
+(`dashboardOpened`), so the coach does not send them to a tab they have read.
+
 For an OpenShift session, once the player has run a command, the route also
 replays the reported `mutations` as the command route does and adds the
 Machines, Nodes and MachineSets the terminal would show now (see

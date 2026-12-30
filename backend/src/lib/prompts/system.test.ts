@@ -88,6 +88,13 @@ describe("buildSystemPrompt", () => {
     expect(prompt.indexOf("## Closing the Incident")).toBeGreaterThan(prompt.indexOf("## Knowledge Base Reference"));
   });
 
+  it("does not send the player to a Dashboard they already opened", () => {
+    const build = (opened: boolean) =>
+      buildSystemPrompt("kb", makeScenario(), "context", openshiftProfile, "markers", undefined, opened);
+    expect(build(true)).toContain("already opened the Dashboard");
+    expect(build(false)).not.toContain("already opened the Dashboard");
+  });
+
   describe("simulator UI awareness", () => {
     it("describes the Dashboard tab", () => {
       const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
