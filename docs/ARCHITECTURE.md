@@ -488,9 +488,12 @@ Public and unauthenticated:
 `{ maintenance: { active, until, remainingMs, message } }`, the state of the
 site-wide maintenance banner. Every page polls it every 30 s while visible
 and in use (`MaintenanceBanner` in the root layout) and shows a red bar while
-`active`, taking it down after `remainingMs` even if later reads fail. A tab
-with no input for 3 minutes stops polling until the next input, so an open tab
-nobody uses lets Neon suspend. The flag is one row in the app database
+`active`, taking it down after `remainingMs` even if later reads fail. Outside
+such a window, unanswered reads a poll period apart (no response within 30 s,
+or a 5xx) show the same bar with "The game server is not responding" until a
+read is answered. A page whose frontend is down too cannot show it. A tab with
+no input for 3 minutes stops polling until the next input, so an open tab
+nobody uses lets Neon suspend; an unanswered read suspends that pause. The flag is one row in the app database
 (`maintenance_window`, or `maintenance.json` in JSON mode) holding an expiry
 in epoch ms and an optional message, so it clears itself even if nothing
 switches it off. Each pod caches the read for 15 s and keeps the last answer

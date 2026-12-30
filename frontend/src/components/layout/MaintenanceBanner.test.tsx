@@ -5,7 +5,7 @@ import {
   MAINTENANCE_STATUS_POLL_INTERVAL_MS as POLL_INTERVAL_MS,
   type MaintenanceStatus,
 } from "@shared/types/maintenance";
-import { MAINTENANCE_DEFAULT_COPY, MaintenanceBanner } from "./MaintenanceBanner";
+import { MAINTENANCE_DEFAULT_COPY, MaintenanceBanner, SERVER_DOWN_COPY } from "./MaintenanceBanner";
 
 const INACTIVE: MaintenanceStatus = { active: false, until: null, remainingMs: null, message: null };
 const UNTIL = "2026-12-13T12:15:00.000Z";
@@ -94,7 +94,7 @@ describe("MaintenanceBanner", () => {
     expect(screen.getByRole("status")).toBeTruthy();
   });
 
-  it("comes down when its window ends even while every read fails", async () => {
+  it("gives way to the server notice when its window ends while every read fails", async () => {
     answer = respond(active({ remainingMs: 70_000 }));
     render(<MaintenanceBanner />);
     await flush();
@@ -102,10 +102,133 @@ describe("MaintenanceBanner", () => {
     answer = () => new Response("Bad Gateway", { status: 502 });
     await poll();
     await poll();
-    expect(screen.getByRole("status")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(MAINTENANCE_DEFAULT_COPY);
 
     await advance(10_000);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe(SERVER_DOWN_COPY);
+  });
+
+  describe("when the server does not answer", () => {
+    const badGateway = () =>
+      new Response(JSON.stringify({ error: "Backend proxy failed" }), { status: 502 });
+
+    it("says so after the second failed read, until the server answers again", async () => {
+      render(<MaintenanceBanner />);
+      await flush();
+
+      answer = badGateway;
+      await poll();
+      expect(screen.queryByRole("status")).toBeNull();
+      await poll();
+      expect(screen.getByRole("status").textContent).toBe(SERVER_DOWN_COPY);
+
+      answer = respond(INACTIVE);
+      await poll();
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("says so on a page opened during the outage, also when nothing answers at all", async () => {
+      answer = () => {
+        throw new TypeError("Failed to fetch");
+      };
+      render(<MaintenanceBanner />);
+      await flush();
+      await poll();
+      expect(screen.getByRole("status").textContent).toBe(SERVER_DOWN_COPY);
+    });
+
+    it("can be dismissed for this outage, and shows again for the next one", async () => {
+      render(<MaintenanceBanner />);
+      await flush();
+      answer = badGateway;
+      await poll();
+      await poll();
+
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss server notice" }));
+      await poll();
+      expect(screen.queryByRole("status")).toBeNull();
+
+      answer = respond(INACTIVE);
+      fireEvent.pointerMove(window);
+      await poll();
+      answer = badGateway;
+      await poll();
+      await poll();
+      expect(screen.getByRole("status").textContent).toBe(SERVER_DOWN_COPY);
+    });
+
+    it("goes away for a player who waits without touching anything", async () => {
+      render(<MaintenanceBanner />);
+      await flush();
+      answer = badGateway;
+      await poll();
+      await poll();
+      for (let waited = 0; waited < 2 * MAINTENANCE_STATUS_IDLE_AFTER_MS; waited += POLL_INTERVAL_MS) {
+        await poll();
+      }
+      expect(screen.getByRole("status").textContent).toBe(SERVER_DOWN_COPY);
+
+      answer = respond(INACTIVE);
+      await poll();
+      expect(screen.queryByRole("status")).toBeNull();
+      const reads = statusReads();
+      await poll();
+      expect(statusReads()).toBe(reads);
+    });
+
+    it.each([
+      ["right after the first, on returning to the tab", 10_000],
+      ["hours after the first, on waking up", 8 * 60 * 60_000],
+    ])("does not count a failed read %s", async (_when, gapMs) => {
+      answer = badGateway;
+      render(<MaintenanceBanner />);
+      await flush();
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      await advance(gapMs);
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+      await flush();
+      expect(statusReads()).toBe(2);
+      expect(screen.queryByRole("status")).toBeNull();
+      visibility.mockRestore();
+    });
+
+    it("keeps a dismissed maintenance notice dismissed", async () => {
+      answer = respond(active());
+      render(<MaintenanceBanner />);
+      await flush();
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss maintenance notice" }));
+
+      answer = badGateway;
+      await poll();
+      await poll();
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it.each([
+      ["rate limited", () => new Response(JSON.stringify({ error: "Too many" }), { status: 429 })],
+      ["answered by another page", () => new Response("<html>", { status: 200 })],
+    ])("stays silent when the read is %s", async (_what, response) => {
+      answer = response;
+      render(<MaintenanceBanner />);
+      await flush();
+      await poll();
+      await poll();
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("stays silent when the browser itself is offline", async () => {
+      const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      answer = () => {
+        throw new TypeError("Failed to fetch");
+      };
+      render(<MaintenanceBanner />);
+      await flush();
+      await poll();
+      await poll();
+      expect(screen.queryByRole("status")).toBeNull();
+      onLine.mockRestore();
+    });
   });
 
   it("times the expiry from the server, not from a client clock that runs fast", async () => {

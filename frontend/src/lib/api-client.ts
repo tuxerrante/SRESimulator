@@ -1,8 +1,18 @@
 export const CONNECTION_LOST_MESSAGE =
   "Connection lost. Check your network and try again.";
 
+/** An answer that is no use (an error status, or no JSON), as opposed to no answer. */
+export class HttpStatusError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 function serverErrorFromRaw(status: number, raw: string): Error {
-  return new Error(`Server error (${status}): ${raw.slice(0, 120)}`);
+  return new HttpStatusError(`Server error (${status}): ${raw.slice(0, 120)}`, status);
 }
 
 export function parseJsonObject(raw: string): Record<string, unknown> {
@@ -38,13 +48,14 @@ export async function fetchJsonObject(
   } catch (error) {
     if (response.ok) {
       const reason = error instanceof Error ? error.message : "Invalid JSON response";
-      throw new Error(`${fallbackErrorMessage}: ${reason}`);
+      throw new HttpStatusError(`${fallbackErrorMessage}: ${reason}`, response.status);
     }
     throw serverErrorFromRaw(response.status, raw);
   }
   if (!response.ok) {
-    throw new Error(
+    throw new HttpStatusError(
       typeof parsed.error === "string" ? parsed.error : fallbackErrorMessage,
+      response.status,
     );
   }
   return parsed;
