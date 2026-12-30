@@ -19,7 +19,7 @@ import {
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
 import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
-import { createSolutionGuard, knowledgeQueryTerms, scenarioForCoach } from "../lib/solution-guard";
+import { createSolutionGuard, hasRunCommand, knowledgeQueryTerms, scenarioForCoach } from "../lib/solution-guard";
 import { needsScoreRepair, repairTurnScores } from "../lib/turn-feedback-repair";
 import { TURN_FEEDBACK_TOOL, toModelHistoryMessage } from "../lib/turn-feedback-tool";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
@@ -315,7 +315,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     // the first command that state would hand over findings.
     const terminalHistory = parseTerminalHistory(body.commandHistory, scenario);
     let clusterState: string | null = null;
-    if (session.platform === "openshift" && terminalHistory.length > 0) {
+    if (session.platform === "openshift" && hasRunCommand(terminalHistory)) {
       // A renderer failure costs the coach the state, never the player's message.
       try {
         clusterState = describeOpenShiftState(

@@ -1333,6 +1333,14 @@ describe("chatRouter", () => {
       expect(terminal).toEqual({ history: [], clusterState: null });
     });
 
+    it("withholds the state while every command was refused", async () => {
+      const scenario = await machineLossSession();
+      const refused = { type: "oc", command: "oc get nodes", output: "refused", exitCode: 1, mode: "refused" };
+      const { terminal } = await postChat({ commandHistory: [refused], clientTime: Date.now() }, scenario);
+      expect(terminal.history).toHaveLength(1);
+      expect(terminal.clusterState).toBeNull();
+    });
+
     it("answers without the state when the renderer fails", async () => {
       const scenario = await machineLossSession();
       vi.mocked(describeOpenShiftState).mockImplementationOnce(() => {
