@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAiText, streamAiText } from "../ai-runtime";
 import { hasPaidOpenRouterFallback } from "./openrouter";
-import { AiQuotaExhaustedError, AiThrottledError } from "./types";
+import { AiQuotaExhaustedError, AiStreamCutOffEvent, AiThrottledError } from "./types";
 import { _resetForTests } from "../token-logger";
 
 const TEST_ENV_KEYS = [
@@ -795,12 +795,10 @@ describe("openrouter provider", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    const chunks: string[] = [];
-    for await (const chunk of streamAiText({ ...BASIC_REQUEST, route: "chat" })) {
-      if (typeof chunk === "string") chunks.push(chunk);
-    }
+    const chunks: unknown[] = [];
+    for await (const chunk of streamAiText({ ...BASIC_REQUEST, route: "chat" })) chunks.push(chunk);
 
-    expect(chunks.join("")).toBe("partial");
+    expect(chunks).toEqual(["partial", new AiStreamCutOffEvent()]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("stream ended early"));
   });

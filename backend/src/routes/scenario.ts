@@ -43,6 +43,7 @@ import { buildAnonymousClaimKeys } from "../lib/anonymous-claim";
 import { ANONYMOUS_DAILY_LIMIT_MESSAGE, evaluateScenarioAccess } from "../lib/scenario-access";
 import { matchesSharedSecret } from "../lib/shared-secret";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
+import { logGameplayEvent } from "../lib/telemetry/game-log";
 import { isSentryEnabled } from "../lib/telemetry/sentry";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getAiViewerKey } from "../lib/rate-limit";
@@ -470,6 +471,7 @@ async function recordStartedTelemetry(
       completed: false,
       metadata: { source },
     });
+    logGameplayEvent({ lifecycleState: "started", platform, difficulty, trafficSource });
   } catch (error) {
     // The title is scenario text and the token a credential: neither is
     // logged, only what says which kind of game failed to record and why.

@@ -471,6 +471,18 @@ response body:
   failed call adds the HTTP status and the provider's own error code and
   message, never the rest of the body (OpenRouter's moderation refusal puts
   the flagged player text in `metadata.flagged_input`).
+- `[chat-failure]` lines, one per player message that reached the AI budget
+  check and got no complete reply, carry a `reason` and the error's class name.
+  `budget_refused` is the per-minute or the player's own daily AI limit doing
+  its job; every other reason needs a look. There is no line for a message
+  refused earlier (rate limit, expired session, turn cap, body too large) or a
+  failure after the player disconnected.
+- `[gameplay]` lines, one per started, completed or abandoned game, carry the
+  platform, difficulty, traffic source, grade and counts (messages, commands,
+  failed replies, minutes), and `leftUnanswered` when the player left with a
+  message the mentor had not answered. They carry no player name, session
+  token or scenario title. A page reload counts as abandoned; later ones of the
+  same game carry `repeat`, and the database keeps only the first.
 - An error that can wrap a provider response is logged by class name and
   stage timings only, plus stack frames without the message line where
   Sentry cannot report. Storage, Redis and filesystem errors also carry a
@@ -491,8 +503,8 @@ that regresses or a framework that prints on its own:
 - Every IPv4 and IPv6 address, in any namespace, becomes `<ipv4>` or
   `<ipv6>`.
 
-`[token-usage]` usage lines match none of these and arrive unchanged, so
-dashboards can parse them. `make test-oci-observability` renders the chart and
+`[token-usage]`, `[chat-failure]` and `[gameplay]` lines match none of these
+and arrive unchanged, so dashboards and alert rules can parse them. `make test-oci-observability` renders the chart and
 runs its pod-log pipeline in the pinned Alloy over
 [scripts/fixtures/oci-observability-logs.tsv](../../../scripts/fixtures/oci-observability-logs.tsv),
 multiline records included: a line that should be redacted, kept or dropped

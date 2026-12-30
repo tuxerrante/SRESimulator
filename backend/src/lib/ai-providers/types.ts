@@ -131,6 +131,11 @@ export class AiReasoningRetryEvent {
   readonly type = "reasoning-retry" as const;
 }
 
+/** The provider stopped after part of the text: what was streamed is not a whole reply. */
+export class AiStreamCutOffEvent {
+  readonly type = "cut-off" as const;
+}
+
 /**
  * A complete tool call the model made, yielded by a streaming transport once
  * the stream has finished. The arguments are the raw JSON string, unvalidated:

@@ -97,6 +97,7 @@ vi.mock("../lib/storage", () => ({
 
 import {
   AiQuotaExhaustedError,
+  AiStreamCutOffEvent,
   AiReasoningRetryEvent,
   AiThrottledError,
   AiToolCallEvent,
@@ -1060,6 +1061,95 @@ describe("chatRouter", () => {
       expect(mocks.captureBackendRouteError.mock.calls[0]?.[1]).toBe(streamError);
       expect(mocks.captureBackendRouteError.mock.calls[0]?.[2]).toBe("Chat stream failed");
     });
+  });
+
+  it.each([
+    ["error", new TypeError("said by the provider"), { reason: "error", errorName: "TypeError" }],
+    ["throttled", new AiThrottledError("slow down"), { reason: "throttled", errorName: "AiThrottledError" }],
+    ["budget_exhausted", new AiQuotaExhaustedError("daily", "spent"), { reason: "budget_exhausted", errorName: "AiQuotaExhaustedError" }],
+    ["empty_reply", null, { reason: "empty_reply" }],
+  ])("logs one [chat-failure] line without the error's message: %s", async (_reason, error, fields) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    // eslint-disable-next-line require-yield
+    mocks.streamAiText.mockImplementation(async function* () {
+      if (error) throw error;
+    });
+
+    await withChatServer(async (url) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(defaultChatBody()),
+      });
+      await response.text();
+    });
+
+    const lines = log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[chat-failure]"));
+    log.mockRestore();
+    expect(lines).toEqual([`[chat-failure] ${JSON.stringify(fields)}`]);
+  });
+
+  it.each([
+    ["minute-exhausted", "answered", "budget_refused"],
+    ["viewer-exhausted", "viewer", "budget_refused"],
+    ["daily-exhausted", "daily", "budget_exhausted"],
+    ["daily-exhausted", "answered", "budget_exhausted"],
+    ["store-unavailable", "unavailable", "budget_unavailable"],
+  ] as const)("logs a budget refusal by its cause: %s, %s", async (header, outcome, reason) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.chargeAiBudget.mockImplementation(async (res: express.Response) => {
+      res.setHeader("x-sresim-ai-budget", header);
+      if (outcome === "answered") res.status(429).json({});
+      return outcome;
+    });
+    await withChatServer(async (url) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(defaultChatBody()),
+      });
+      await response.text();
+    });
+    const lines = log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[chat-failure]"));
+    log.mockRestore();
+    expect(lines).toEqual([`[chat-failure] ${JSON.stringify({ reason })}`]);
+  });
+
+  it("logs a reply the provider cut off after some text", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.streamAiText.mockImplementation(async function* () {
+      yield "Half an ans";
+      yield new AiStreamCutOffEvent();
+    });
+    await withChatServer(async (url) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(defaultChatBody()),
+      });
+      expect(await response.text()).toContain("[DONE]");
+    });
+    const lines = log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[chat-failure]"));
+    log.mockRestore();
+    expect(lines).toEqual(['[chat-failure] {"reason":"cut_off"}']);
+  });
+
+  it("logs no [chat-failure] line for a complete reply", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.streamAiText.mockImplementation(async function* () {
+      yield "Hello";
+    });
+    await withChatServer(async (url) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(defaultChatBody()),
+      });
+      await response.text();
+    });
+    const lines = log.mock.calls.filter(([line]) => String(line).startsWith("[chat-failure]"));
+    log.mockRestore();
+    expect(lines).toEqual([]);
   });
 
   it("streams responses chunk-by-chunk unchanged, leaving oc blocks intact", async () => {

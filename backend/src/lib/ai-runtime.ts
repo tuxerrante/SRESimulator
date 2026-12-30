@@ -4,6 +4,7 @@ import { isAiGlobalBudgetEnabled } from "./ai-budget";
 import {
   AiReasoningExhaustedError,
   AiReasoningRetryEvent,
+  AiStreamCutOffEvent,
 } from "./ai-providers/types";
 import type { AiRoute } from "./token-logger";
 
@@ -15,6 +16,7 @@ export {
   AiQuotaExhaustedError,
   AiReasoningExhaustedError,
   AiReasoningRetryEvent,
+  AiStreamCutOffEvent,
   AiThrottledError,
   AiToolCallEvent,
 } from "./ai-providers/types";
@@ -117,7 +119,7 @@ export function warmupAiModel(route: AiRoute = "command"): void {
 
 export async function* streamAiText(
   request: AiTextRequest
-): AsyncGenerator<string | AiReasoningRetryEvent | AiToolCallEvent, void, void> {
+): AsyncGenerator<string | AiReasoningRetryEvent | AiToolCallEvent | AiStreamCutOffEvent, void, void> {
   const readiness = assertAiReadyForRuntime();
   const provider = getProviderAdapter(readiness.provider);
   try {

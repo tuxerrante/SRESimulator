@@ -36,6 +36,15 @@ function normalizeNickname(name: string): string | null {
   return normalized || null;
 }
 
+/** Why the player's message got no complete reply, as the browser saw it. */
+export type ReplyFailureKind =
+  | "timeout"
+  | "rate_limited"
+  | "connection"
+  | "cut_off"
+  | "too_large"
+  | "server";
+
 interface GameState {
   // Player identity (persisted in localStorage, never sent to LLM)
   nickname: string | null;
@@ -71,6 +80,9 @@ interface GameState {
   messages: ChatMessage[];
   /** The player's message whose reply is missing, to offer it again. */
   retryMessage: string | null;
+  /** Failed replies in this game, retries included, and why the last one failed. */
+  failedReplies: number;
+  lastReplyFailure: ReplyFailureKind | null;
   isStreaming: boolean;
 
   // Investigation phase
@@ -103,6 +115,7 @@ interface GameState {
   setLastAssistantFeedback: (feedback: TurnFeedback) => void;
   /** Flags (or clears) the last assistant reply and the user turn before it. */
   setLastTurnFailed: (failed: boolean) => void;
+  recordReplyFailure: (kind: ReplyFailureKind) => void;
   setRetryMessage: (content: string | null) => void;
   setStreaming: (streaming: boolean) => void;
 
@@ -205,6 +218,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   messages: [],
   retryMessage: null,
+  failedReplies: 0,
+  lastReplyFailure: null,
   isStreaming: false,
 
   currentPhase: "reading",
@@ -236,6 +251,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       scoreSent: false,
       messages: [],
       retryMessage: null,
+      failedReplies: 0,
+      lastReplyFailure: null,
       currentPhase: "reading",
       phaseHistory: ["reading"],
       checkedDashboard: false,
@@ -270,6 +287,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       scoreSent: false,
       messages: [],
       retryMessage: null,
+      failedReplies: 0,
+      lastReplyFailure: null,
       currentPhase: "reading",
       phaseHistory: [],
       checkedDashboard: false,
@@ -328,6 +347,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       }
       return { messages };
     }),
+
+  recordReplyFailure: (kind) =>
+    set((state) => ({ failedReplies: state.failedReplies + 1, lastReplyFailure: kind })),
 
   setRetryMessage: (retryMessage) => set({ retryMessage }),
 
