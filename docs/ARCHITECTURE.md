@@ -332,7 +332,8 @@ You start at **0/100** and earn points through good investigation practices.
   pays these bonuses, once per game (`frontend/src/lib/resolutionBonus.ts`):
   - +20 accuracy.
   - +15 documentation when the game went through at least three phases.
-  - +10 safety when the game has no safety penalty.
+  - +10 safety when no step was unsafe. Skipping the dashboard costs its own 5
+    points, not this bonus.
   - +10 efficiency for 1-5 charged commands, +5 for 6-10. The count is the one
     behind the command-count penalty (`frontend/src/lib/commandCount.ts`).
 

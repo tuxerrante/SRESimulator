@@ -9,6 +9,9 @@ import { actsOnCluster, chargedCommands } from "@/lib/commandCount";
  */
 const MIN_PHASES = 3;
 
+/** Costs its own points only: the step was early, not unsafe, so the safety bonus stays. */
+export const NO_DASHBOARD_PENALTY = "Ran commands without checking dashboard first";
+
 interface ResolvedGame {
   terminalEntries: readonly TerminalEntry[];
   scoringEvents: readonly ScoringEvent[];
@@ -39,7 +42,11 @@ export function resolutionBonuses(game: ResolvedGame): ScoringEvent[] {
   if (phaseHistory.length >= MIN_PHASES) {
     bonuses.push(bonus("documentation", 15, "Investigated step by step"));
   }
-  if (!scoringEvents.some((event) => event.type === "penalty" && event.dimension === "safety")) {
+  const unsafe = scoringEvents.some(
+    ({ type, dimension, reason }) =>
+      type === "penalty" && dimension === "safety" && reason !== NO_DASHBOARD_PENALTY,
+  );
+  if (!unsafe) {
     bonuses.push(bonus("safety", 10, "No unsafe step"));
   }
   const count = chargedCommands(terminalEntries);

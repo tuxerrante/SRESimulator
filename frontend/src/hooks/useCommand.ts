@@ -13,6 +13,7 @@ import {
 import type { CompatibleCommandType } from "@shared/types/platform";
 import type { TerminalEntry, TerminalWatch } from "@shared/types/terminal";
 import { chargedCommands, isKnownRead } from "@/lib/commandCount";
+import { NO_DASHBOARD_PENALTY } from "@/lib/resolutionBonus";
 import { buildTerminalContext, changedState } from "@/lib/terminalContext";
 import { MAX_COMMAND_ENTRY_OUTPUT_CHARS } from "@shared/terminalHistory";
 
@@ -105,7 +106,7 @@ export function useCommand() {
           type: "penalty",
           dimension: "safety",
           points: 5,
-          reason: "Ran commands without checking dashboard first",
+          reason: NO_DASHBOARD_PENALTY,
           timestamp: Date.now(),
         });
       }

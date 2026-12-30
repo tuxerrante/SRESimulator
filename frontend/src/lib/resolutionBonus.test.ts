@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolutionBonuses } from "./resolutionBonus";
+import { NO_DASHBOARD_PENALTY, resolutionBonuses } from "./resolutionBonus";
 import { computeScore, scoreToGrade, validateScoringEvents, type ScoringEvent } from "@shared/types/scoring";
 import type { InvestigationPhase } from "@shared/types/chat";
 import type { TerminalEntry } from "@shared/types/terminal";
@@ -57,6 +57,17 @@ describe("resolutionBonuses", () => {
     expect(scoreToGrade(total)).toBe("B");
     expect(score(["reading", "action"])).toBe(withoutPhases);
     expect(scoreToGrade(withoutPhases)).toBe("D");
+  });
+
+  it("charges a skipped dashboard once, so a short correct game still passes", () => {
+    // Recorded from a real game: two commands, no dashboard. It used to end at 57 (F).
+    const events = [
+      event("bonus", "documentation", 2), event("bonus", "efficiency", 3),
+      event("bonus", "accuracy", 7), event("bonus", "safety", 2),
+      { ...event("penalty", "safety", 5), reason: NO_DASHBOARD_PENALTY },
+    ];
+    const total = computeScore([...events, ...bonusesFor(entries("oc get machines", FIX), events)]).total;
+    expect(scoreToGrade(total)).toBe("D");
   });
 
   it("counts a repeated fix but not a repeated read", () => {
