@@ -11,7 +11,7 @@
 - **Framework:** Next.js 16 (App Router, TypeScript)
 - **API Backend:** Node.js + Express
 - **Styling:** Tailwind CSS v4
-- **State:** Zustand
+- **State:** Zustand; the running game is also kept in the tab's `sessionStorage` (`frontend/src/lib/savedGame.ts`), so a reload or a visit to the home page does not lose it
 - **AI Providers:** Vertex AI (Anthropic SDK) + Azure OpenAI/Foundry (chat completions REST)
 - **AI Runtime:** Provider-agnostic adapter in `backend/src/lib/ai-runtime.ts`
 - **NLP:** compromise (sentence-level fact/hypothesis extraction for context compaction)
@@ -328,9 +328,14 @@ You start at **0/100** and earn points through good investigation practices.
   6th, 9th, 12th, …). A refused command and a repeated read are not charged;
   a repeated state-changing command is.
 - Resolving the incident after a successful command that acts on the cluster
-  (a state change, or `oc debug`, `exec`, `rsh` or `adm` except `adm top`) →
-  +10 efficiency for 1-5 charged commands, +5 for 6-10. The count is the one
-  behind the command-count penalty (`frontend/src/lib/commandCount.ts`).
+  (a state change, or `oc debug`, `exec`, `rsh` or `adm` except `adm top`)
+  pays these bonuses, once per game (`frontend/src/lib/resolutionBonus.ts`):
+  - +20 accuracy.
+  - +15 documentation when the game went through at least three phases.
+  - +10 safety when no step was unsafe. Skipping the dashboard costs its own 5
+    points, not this bonus.
+  - +10 efficiency for 1-5 charged commands, +5 for 6-10. The count is the one
+    behind the command-count penalty (`frontend/src/lib/commandCount.ts`).
 
 **Saving scores:** the leaderboard keeps the best score of each player signed in
 with GitHub, among the top 10 per platform and difficulty, and only when `PERSISTENT_LEADERBOARD_ENABLED` is `true` (chart value

@@ -6,6 +6,7 @@ import { PhaseTracker } from "@/components/scoring/PhaseTracker";
 import { Shield, ArrowLeft, ChevronDown, Target, FileText, Crosshair, HelpCircle, User } from "lucide-react";
 import { Github } from "@/components/icons/Github";
 import Link from "next/link";
+import { REPO_URL } from "@/lib/release";
 
 interface ScorePopup {
   id: number;
@@ -75,6 +76,8 @@ export function Header({ onTourRestart }: HeaderProps) {
       <div data-testid="header-left-cluster" className="flex min-w-0 flex-1 items-center gap-3 max-md:min-w-fit">
         <Link
           href="/"
+          title="Home page (your game stays open)"
+          aria-label="Back to the home page, your game stays open"
           className="flex items-center gap-1 text-zinc-500 hover:text-zinc-300 transition-colors max-md:p-2"
         >
           <ArrowLeft size={16} />
@@ -239,12 +242,12 @@ export function Header({ onTourRestart }: HeaderProps) {
           </>
         )}
         <a
-          href="https://github.com/tuxerrante"
+          href={REPO_URL}
           target="_blank"
           rel="noopener noreferrer"
           className="text-zinc-600 hover:text-zinc-300 transition-colors p-2 rounded hover:bg-zinc-800 max-md:hidden"
-          title="tuxerrante on GitHub"
-          aria-label="Visit tuxerrante on GitHub"
+          title="Source on GitHub"
+          aria-label="Source on GitHub"
         >
           <Github size={16} />
         </a>

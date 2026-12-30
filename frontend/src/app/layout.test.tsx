@@ -7,6 +7,8 @@ vi.mock("next/font/google", () => ({
   Geist_Mono: () => ({ variable: "font-geist-mono" }),
 }));
 
+vi.mock("next/server", () => ({ connection: async () => undefined }));
+
 vi.mock("next/script", () => ({
   default: function MockNextScript() {
     return null;
@@ -31,6 +33,17 @@ describe("RootLayout", () => {
 
   afterEach(() => {
     process.env = originalEnv;
+  });
+
+  it("builds link previews on the public address known when the server runs", async () => {
+    const { generateMetadata } = await import("./layout");
+
+    process.env.PUBLIC_APP_ORIGIN = "https://play.example.com";
+    expect((await generateMetadata()).metadataBase).toEqual(new URL("https://play.example.com"));
+    process.env.PUBLIC_APP_ORIGIN = "not an address";
+    expect((await generateMetadata()).metadataBase).toBeUndefined();
+    delete process.env.PUBLIC_APP_ORIGIN;
+    expect((await generateMetadata()).metadataBase).toBeUndefined();
   });
 
   it("loads runtime sentry bootstrap from the telemetry config route", async () => {

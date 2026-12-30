@@ -2,7 +2,7 @@
 
 import { useCallback } from "react";
 import { useGameStore } from "@/stores/gameStore";
-import { parseJsonObject } from "@/lib/api-client";
+import { CONNECTION_LOST_MESSAGE, parseJsonObject } from "@/lib/api-client";
 import { buildTelemetryHeaders } from "@/lib/telemetry/request-context";
 import { captureFrontendError } from "@/lib/telemetry/capture";
 import {
@@ -13,6 +13,7 @@ import {
 import type { CompatibleCommandType } from "@shared/types/platform";
 import type { TerminalEntry, TerminalWatch } from "@shared/types/terminal";
 import { chargedCommands, isKnownRead } from "@/lib/commandCount";
+import { NO_DASHBOARD_PENALTY } from "@/lib/resolutionBonus";
 import { buildTerminalContext, changedState } from "@/lib/terminalContext";
 import { MAX_COMMAND_ENTRY_OUTPUT_CHARS } from "@shared/terminalHistory";
 
@@ -117,7 +118,7 @@ export function useCommand() {
             type: "penalty",
             dimension: "safety",
             points: 5,
-            reason: "Ran commands without checking dashboard first",
+            reason: NO_DASHBOARD_PENALTY,
             timestamp: Date.now(),
           });
         }
@@ -139,7 +140,12 @@ export function useCommand() {
         }
       };
 
+      // The player can leave by the arrow and start another game before this
+      // command ends: its result must not reach the new game.
+      const gameChanged = () => useGameStore.getState().sessionToken !== activeSessionToken;
+
       const recordEntry = (entry: TerminalEntry) => {
+        if (gameChanged()) return;
         const before = chargedCommands(useGameStore.getState().terminalEntries);
         addTerminalEntry(entry);
         // A refused command never ran, so it costs nothing.
@@ -238,14 +244,18 @@ export function useCommand() {
 
         // The session's AI turns or the shared AI budget are spent: the output
         // above is the backend's closing message, and the game ends as on [RESOLVED].
-        if (data.sessionLimitReached === true) {
+        if (data.sessionLimitReached === true && !gameChanged()) {
           useGameStore.getState().endGame(true);
         }
       } catch (error) {
         captureFrontendError(error, buildCommandTelemetryContext());
+        // fetch reports a lost connection as a TypeError, also when a reload
+        // cuts the command. No output came back, so it counts as never run.
+        const connectionLost = error instanceof TypeError;
         const errorMessage = error instanceof Error ? error.message : String(error ?? "");
-        const output =
-          isGatewayTimeout(null, errorMessage)
+        const output = connectionLost
+          ? `Error: ${CONNECTION_LOST_MESSAGE}`
+          : isGatewayTimeout(null, errorMessage)
             ? COMMAND_TIMEOUT_ERROR_MESSAGE
             : "Error: Failed to simulate command execution";
         recordEntry({
@@ -255,9 +265,10 @@ export function useCommand() {
           timestamp: Date.now(),
           exitCode: 1,
           type,
+          mode: connectionLost ? "refused" : undefined,
         });
       } finally {
-        setExecuting(false);
+        if (!gameChanged()) setExecuting(false);
       }
     },
     [scenario, addTerminalEntry, addScoringEvent, recalculateScore, setExecuting]

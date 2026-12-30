@@ -33,6 +33,7 @@ function GameView() {
   const scenario = useGameStore((s) => s.scenario);
   const status = useGameStore((s) => s.status);
   const sessionToken = useGameStore((s) => s.sessionToken);
+  const hydrateGame = useGameStore((s) => s.hydrateGame);
   const { executeCommand } = useCommand();
 
   const [activeTab, setActiveTab] = useState<RightPanelTab>("guide");
@@ -40,16 +41,17 @@ function GameView() {
   const [showTour, setShowTour] = useState(() => !hasSeenOnboardingTour());
 
   useEffect(() => {
-    if (!scenario || status === "idle") {
-      router.push("/");
-    }
-  }, [scenario, status, router]);
+    // After a reload the store is empty and the game comes back from this tab's storage.
+    if (!hydrateGame()) router.push("/");
+  }, [status, hydrateGame, router]);
 
   useEffect(() => {
     if (status !== "completed" || !sessionToken) return;
     void sendCompletionTelemetryIfNeeded(useGameStore.getState());
   }, [sessionToken, status]);
 
+  // A reload sends this too, since it looks the same as closing the tab. The
+  // game can go on: a later "completed" event replaces it in the analytics.
   useEffect(() => {
     const handlePageHide = () => {
       const state = useGameStore.getState();

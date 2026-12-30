@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import HomePage from "./page";
 import { APP_VERSION } from "@/lib/release";
 import { useGameStore } from "@/stores/gameStore";
+import type { Scenario } from "@shared/types/game";
 
 const pushMock = vi.fn();
 
@@ -121,6 +122,22 @@ describe("HomePage footer release link", () => {
 
     expect(screen.queryByRole("textbox", { name: "Callsign" })).toBeNull();
     expect(useGameStore.getState().nickname).toBe("octocat");
+  });
+
+  it("offers to resume the game in progress, and only then", async () => {
+    render(<HomePage />);
+    expect(screen.queryByText("Resume your incident")).toBeNull();
+    cleanup();
+
+    useGameStore.setState({
+      status: "playing",
+      sessionToken: "token",
+      scenario: { title: "Machine loss" } as Scenario,
+    });
+    render(<HomePage />);
+
+    expect(screen.getByText("You have an incident in progress: Machine loss")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Resume your incident" }).getAttribute("href")).toBe("/game");
   });
 
   it("does not render a callsign field while authentication is loading", () => {

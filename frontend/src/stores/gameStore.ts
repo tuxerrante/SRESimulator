@@ -17,6 +17,7 @@ import {
   normalizeScoringEvent,
 } from "@shared/types/scoring";
 import { rememberScenarioTitle } from "@/lib/recent-scenarios";
+import { REPLY_CUT_OFF_MESSAGE, clearSavedGame, loadSavedGame, replyWasCut, saveGame } from "@/lib/savedGame";
 
 const NICKNAME_KEY = "sre-nickname";
 const PLATFORM_KEY = "sre-platform";
@@ -61,11 +62,15 @@ interface GameState {
   endTime: number | null;
   /** The game stopped because an AI limit was reached, not because it was solved. */
   endedByLimit: boolean;
+  /** The score was sent, which spends the session: the game is not saved any more. */
+  scoreSent: boolean;
   setSelectedPlatform: (platform: PlatformId) => void;
   hydrateSelectedPlatform: () => void;
 
   // Chat
   messages: ChatMessage[];
+  /** The player's message whose reply is missing, to offer it again. */
+  retryMessage: string | null;
   isStreaming: boolean;
 
   // Investigation phase
@@ -88,13 +93,17 @@ interface GameState {
   setScenario: (scenario: PlayerScenario) => void;
   startGame: (scenario: PlayerScenario, sessionToken: string, readyMade?: boolean) => void;
   endGame: (endedByLimit?: boolean) => void;
+  setScoreSent: () => void;
   resetGame: () => void;
+  /** Brings back the game this tab saved. False when there is no game to play. */
+  hydrateGame: () => boolean;
 
   addMessage: (message: ChatMessage) => void;
   updateLastAssistantMessage: (content: string) => void;
   setLastAssistantFeedback: (feedback: TurnFeedback) => void;
   /** Flags (or clears) the last assistant reply and the user turn before it. */
   setLastTurnFailed: (failed: boolean) => void;
+  setRetryMessage: (content: string | null) => void;
   setStreaming: (streaming: boolean) => void;
 
   setPhase: (phase: InvestigationPhase) => void;
@@ -128,7 +137,7 @@ function stopWatches(entries: TerminalEntry[], at: number, id?: string): Termina
   );
 }
 
-export const useGameStore = create<GameState>((set) => ({
+export const useGameStore = create<GameState>((set, get) => ({
   nickname: null,
   hydrateNickname: () => {
     const raw = loadNickname();
@@ -174,6 +183,7 @@ export const useGameStore = create<GameState>((set) => ({
   startTime: null,
   endTime: null,
   endedByLimit: false,
+  scoreSent: false,
   setSelectedPlatform: (platform) => {
     try {
       globalThis.localStorage?.setItem(PLATFORM_KEY, platform);
@@ -194,6 +204,7 @@ export const useGameStore = create<GameState>((set) => ({
   },
 
   messages: [],
+  retryMessage: null,
   isStreaming: false,
 
   currentPhase: "reading",
@@ -222,7 +233,9 @@ export const useGameStore = create<GameState>((set) => ({
       startTime: Date.now(),
       endTime: null,
       endedByLimit: false,
+      scoreSent: false,
       messages: [],
+      retryMessage: null,
       currentPhase: "reading",
       phaseHistory: ["reading"],
       checkedDashboard: false,
@@ -243,6 +256,8 @@ export const useGameStore = create<GameState>((set) => ({
       endedByLimit,
     }),
 
+  setScoreSent: () => set({ scoreSent: true }),
+
   resetGame: () =>
     set({
       status: "idle",
@@ -252,7 +267,9 @@ export const useGameStore = create<GameState>((set) => ({
       startTime: null,
       endTime: null,
       endedByLimit: false,
+      scoreSent: false,
       messages: [],
+      retryMessage: null,
       currentPhase: "reading",
       phaseHistory: [],
       checkedDashboard: false,
@@ -264,6 +281,18 @@ export const useGameStore = create<GameState>((set) => ({
       scoringEvents: [],
       isStreaming: false,
     }),
+
+  hydrateGame: () => {
+    if (get().status !== "idle") return true;
+    const saved = loadSavedGame();
+    if (!saved) return false;
+    set(saved);
+    if (replyWasCut(saved.messages)) {
+      get().updateLastAssistantMessage(REPLY_CUT_OFF_MESSAGE);
+      get().setLastTurnFailed(true);
+    }
+    return true;
+  },
 
   addMessage: (message) =>
     set((state) => ({ messages: [...state.messages, message] })),
@@ -300,6 +329,8 @@ export const useGameStore = create<GameState>((set) => ({
       return { messages };
     }),
 
+  setRetryMessage: (retryMessage) => set({ retryMessage }),
+
   setStreaming: (isStreaming) => set({ isStreaming }),
 
   setPhase: (phase) =>
@@ -329,10 +360,10 @@ export const useGameStore = create<GameState>((set) => ({
 
   // Only events the server will accept are kept, and none past the
   // submission bound, so the score shown here is the score the leaderboard
-  // recomputes from the submitted list.
+  // recomputes from the submitted list. A game that has ended scores nothing more.
   addScoringEvent: (event) =>
     set((state) => {
-      if (state.scoringEvents.length >= MAX_SCORING_EVENTS) return state;
+      if (state.status === "completed" || state.scoringEvents.length >= MAX_SCORING_EVENTS) return state;
       const normalized = normalizeScoringEvent(event);
       if (!normalized) return state;
       return { scoringEvents: [...state.scoringEvents, normalized] };
@@ -341,3 +372,15 @@ export const useGameStore = create<GameState>((set) => ({
   recalculateScore: () =>
     set((state) => ({ score: computeScore(state.scoringEvents) })),
 }));
+
+// Saved between requests only: half a reply is never kept, nor points from a
+// request that did not finish. A store that never had a game must not clear the
+// saved one, since the home page sets other fields before it calls hydrateGame.
+useGameStore.subscribe((state, previous) => {
+  if (!state.scenario) {
+    if (previous.scenario) clearSavedGame();
+    return;
+  }
+  if (state.scoreSent) clearSavedGame();
+  else if (!state.isStreaming && !state.isExecuting) saveGame(state);
+});

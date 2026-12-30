@@ -12,6 +12,7 @@ import {
   hashAnonymousProofUserAgent,
 } from "../../../shared/auth/anonymous-proof";
 import { createSignedClientIp } from "../../../shared/auth/client-ip";
+import { ANONYMOUS_DAILY_LIMIT_MESSAGE } from "../lib/scenario-access";
 import { toPlayerScenarioId } from "../lib/player-scenario";
 import { PLATFORM_VERSION_WINDOWS } from "../../../shared/platform-versions";
 import { buildAnonymousClaimKeys } from "../lib/anonymous-claim";
@@ -1204,7 +1205,7 @@ describe("scenario reservation before AI generation", () => {
 
     expect(response.status).toBe(429);
     expect(response.body.code).toBe("anonymous_daily_limit_reached");
-    expect(response.body.error).toBe("Anonymous Easy mode is limited to one run per day.");
+    expect(response.body.error).toBe(ANONYMOUS_DAILY_LIMIT_MESSAGE);
     expect(generateAiTextMock).not.toHaveBeenCalled();
   });
 });

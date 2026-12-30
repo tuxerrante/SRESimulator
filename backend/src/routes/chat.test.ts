@@ -105,6 +105,7 @@ import { TURN_FEEDBACK_TOOL } from "../lib/turn-feedback-tool";
 import { aiRateLimit } from "../lib/rate-limit";
 import { describeOpenShiftState } from "../lib/openshift-state-render";
 import { toPlayerScenario } from "../lib/player-scenario";
+import { SESSION_EXPIRED_MESSAGE } from "../lib/session-limits";
 import { chatRouter } from "./chat";
 import { CHAT_MESSAGE_TOO_LONG_ERROR, MAX_CHAT_MESSAGE_CHARS } from "../../../shared/types/chat";
 
@@ -1692,7 +1693,7 @@ describe("chatRouter session AI turn cap", () => {
     const { status, body } = await postChat();
 
     expect(status).toBe(403);
-    expect(JSON.parse(body)).toEqual({ error: "Invalid or expired session token" });
+    expect(JSON.parse(body)).toEqual({ error: SESSION_EXPIRED_MESSAGE });
     expect(mocks.chargeAiBudget).not.toHaveBeenCalled();
     expect(mocks.streamAiText).not.toHaveBeenCalled();
   });

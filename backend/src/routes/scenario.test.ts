@@ -13,6 +13,7 @@ import {
 } from "../../../shared/auth/anonymous-proof";
 import { createSignedClientIp } from "../../../shared/auth/client-ip";
 import { createViewerSessionToken } from "../../../shared/auth/session";
+import { ANONYMOUS_DAILY_LIMIT_MESSAGE } from "../lib/scenario-access";
 import { toPlayerScenarioId } from "../lib/player-scenario";
 
 function createApp(scenarioRouter: import("express").Router) {
@@ -389,7 +390,7 @@ describe("POST /api/scenario", () => {
 
     expect(first.status).toBe(200);
     expect(second.status).toBe(429);
-    expect(second.body.error).toBe("Anonymous Easy mode is limited to one run per day.");
+    expect(second.body.error).toBe(ANONYMOUS_DAILY_LIMIT_MESSAGE);
     expect(second.body.code).toBe("anonymous_daily_limit_reached");
   });
 

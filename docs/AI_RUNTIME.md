@@ -715,7 +715,7 @@ exit code. A reported command longer than 500 characters (the client sends at
 most 501 of them) counts as a change the
 renderer does not model, an etcdctl write run through `oc exec` or `oc rsh` is a
 state change, and a request the backend refused before running it (400, 403, 409,
-429 or 503) is not. Any state change that is not a rendered `oc delete machine` (or a
+429 or 503) or whose connection was lost is not. Any state change that is not a rendered `oc delete machine` (or a
 list the client could not send, more than 50 commands) hands the rest of the
 session to the model, which keeps its own state-continuity rule and receives the
 state after the deletions that came before it.

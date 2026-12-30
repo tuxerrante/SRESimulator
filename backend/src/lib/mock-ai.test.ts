@@ -76,6 +76,8 @@ describe("generateMockScenario", () => {
       PLATFORM_VERSION_WINDOWS.aks.sampleUpgrade.to,
     );
     expect(scenario.platformContext?.nodePoolNames).toContain("systempool");
+    const { name } = scenario.clusterContext;
+    expect(scenario.platformContext?.managedResourceGroupHint).toBe(`MC_rg-${name}_${name}_westus3`);
   });
 });
 

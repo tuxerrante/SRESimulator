@@ -213,6 +213,15 @@ describe("gameStore", () => {
   });
 
   describe("scoring", () => {
+    it("scores nothing more once the game has ended", () => {
+      useGameStore.getState().startGame(mockScenario, "token");
+      useGameStore.getState().endGame();
+      useGameStore.getState().addScoringEvent({
+        type: "penalty", dimension: "safety", points: 5, reason: "late command", timestamp: 1,
+      });
+      expect(useGameStore.getState().scoringEvents).toEqual([]);
+    });
+
     it("recalculates score from events", () => {
       const bonus: ScoringEvent = {
         type: "bonus",

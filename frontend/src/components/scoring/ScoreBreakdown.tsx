@@ -47,6 +47,8 @@ export function ScoreBreakdown() {
   const commandCount = useGameStore((s) => s.commandCount);
   const endedByLimit = useGameStore((s) => s.endedByLimit);
   const sessionToken = useGameStore((s) => s.sessionToken);
+  const scoreSent = useGameStore((s) => s.scoreSent);
+  const setScoreSent = useGameStore((s) => s.setScoreSent);
   const resetGame = useGameStore((s) => s.resetGame);
   const storedNickname = useGameStore((s) => s.nickname);
   const updateNickname = useGameStore((s) => s.setNickname);
@@ -55,7 +57,9 @@ export function ScoreBreakdown() {
   const startGame = useGameStore((s) => s.startGame);
 
   const [nickname, setNickname] = useState(storedNickname ?? "");
-  const [submitState, setSubmitState] = useState<"idle" | "submitting" | "submitted">("idle");
+  const [submitState, setSubmitState] = useState<"idle" | "submitting" | "submitted">(
+    scoreSent ? "submitted" : "idle",
+  );
   const [submitMessage, setSubmitMessage] = useState("Submitted!");
   const [scoreSaved, setScoreSaved] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -150,6 +154,7 @@ export function ScoreBreakdown() {
       );
       setScoreSaved(payload.mode !== "ephemeral");
       setSubmitState("submitted");
+      setScoreSent();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Submission failed";
       setSubmitError(message);

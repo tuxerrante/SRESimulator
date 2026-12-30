@@ -9,6 +9,7 @@ import type { Scenario } from "@shared/types/game";
 import { useGameStore } from "@/stores/gameStore";
 import { buildTelemetryHeaders } from "@/lib/telemetry/request-context";
 import { captureFrontendError } from "@/lib/telemetry/capture";
+import { chargedCommands } from "@/lib/commandCount";
 import { useCommand } from "./useCommand";
 
 vi.mock("@/lib/telemetry/request-context", () => ({
@@ -114,6 +115,41 @@ describe("useCommand", () => {
     expect(useGameStore.getState().terminalEntries.at(-1)?.output).toBe(
       "Error: Failed to simulate command execution",
     );
+  });
+
+  // A browser cuts the request this way on a reload too, and the entry is saved.
+  it("does not charge a command whose connection was lost", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    useGameStore.getState().startGame(createScenario(), "session-raw-token");
+    const { result } = renderHook(() => useCommand());
+
+    await act(async () => {
+      await result.current.executeCommand("oc delete pod api-1 -n payments", "oc");
+    });
+
+    const { terminalEntries } = useGameStore.getState();
+    expect(terminalEntries.at(-1)?.output).toBe("Error: Connection lost. Check your network and try again.");
+    expect(chargedCommands(terminalEntries)).toBe(0);
+  });
+
+  it("keeps the answer of a game the player left out of the next one", async () => {
+    let answer: (response: Response) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+    useGameStore.getState().startGame(createScenario(), "first-game");
+    const { result } = renderHook(() => useCommand());
+
+    await act(async () => {
+      const running = result.current.executeCommand("oc get pods", "oc");
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+      useGameStore.getState().startGame(createScenario(), "second-game");
+      useGameStore.getState().setExecuting(true);
+      answer(new Response(JSON.stringify({ output: "late", exitCode: 0, sessionLimitReached: true })));
+      await running;
+    });
+
+    expect(useGameStore.getState()).toMatchObject({
+      terminalEntries: [], scoringEvents: [], status: "playing", isExecuting: true,
+    });
   });
 
   it("does not leave execution locked when no session token is active", async () => {

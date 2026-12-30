@@ -7,7 +7,7 @@
     "min": "4.20",
     "max": "5.0"
   },
-  "description": "A deny-by-default NetworkPolicy in the guest cluster has cut router-to-backend traffic, surfacing as 503 responses while the hosted control plane remains healthy.",
+  "description": "Cause: a deny-all ingress NetworkPolicy in namespace payments. No other policy allows the router. The payments-ui route therefore returns 503. Pods and hosted control plane are healthy. Fix: delete the deny-all policy. Or allow ingress from namespaces labelled policy-group.network.openshift.io/ingress.",
   "incidentTicket": {
     "id": "IcM-260103",
     "severity": "Sev4",

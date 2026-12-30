@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Scenario } from "@shared/types/game";
 import { ScoreBreakdown } from "./ScoreBreakdown";
+import { SAVED_GAME_KEY } from "@/lib/savedGame";
 import { useGameStore } from "@/stores/gameStore";
 
 const { push, requestScenario } = vi.hoisted(() => ({
@@ -94,6 +95,25 @@ describe("ScoreBreakdown", () => {
     fireEvent.click(screen.getByRole("button", { name: signedIn ? "Save Best Score" : "Finish Trial Run" }));
 
     expect(await screen.findByText(message)).toBeTruthy();
+  });
+
+  it("forgets the saved game once its score is sent", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ mode: "persistent" }))));
+    useGameStore.setState({ scenario: finishedScenario, status: "completed" });
+    expect(sessionStorage.getItem(SAVED_GAME_KEY)).not.toBeNull();
+
+    render(<ScoreBreakdown />);
+    fireEvent.click(screen.getByRole("button", { name: "Save Best Score" }));
+
+    await screen.findByText("Persistent best score saved");
+    expect(sessionStorage.getItem(SAVED_GAME_KEY)).toBeNull();
+    // The home page asks who the player is, which changes the store again.
+    act(() => useGameStore.getState().setAuthConfigured(true));
+    expect(sessionStorage.getItem(SAVED_GAME_KEY)).toBeNull();
+    // Coming back to the game does not offer to send the score again.
+    cleanup();
+    render(<ScoreBreakdown />);
+    expect(screen.queryByRole("button", { name: "Save Best Score" })).toBeNull();
   });
 
   it("starts the next scenario with the finished game's platform and difficulty", async () => {

@@ -103,6 +103,12 @@ describe("buildSystemPrompt", () => {
       expect(prompt).toContain("cluster name, version, region, node count, status");
     });
 
+    it("says that commands are typed in the chat, not in the Terminal", () => {
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
+      expect(prompt).toContain("It has no input line");
+      expect(prompt).toContain("The player types a command in this chat");
+    });
+
     it("tells the AI to never question dashboard access", () => {
       const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).toContain("Never ask whether the user has dashboard access");
