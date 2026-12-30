@@ -272,7 +272,7 @@ describe("buildSystemPrompt", () => {
     const SCORE_RE = /\[SCORE:(\w+):([+-]\d+):([^\]]+)\]/g;
     const DIMENSIONS = ["efficiency", "safety", "documentation", "accuracy"];
     const BARE_CODE_RULE =
-      "A reply is never just a code block: after a command, add one sentence on what it will show.";
+      "A reply is never just a code block: after a command, add one sentence on the question it answers, never on what it will show.";
 
     const TOOL_HEADING = "## Turn Feedback (REQUIRED in every reply)";
     const MARKER_HEADING = "## Reply Markers (REQUIRED in every reply)";

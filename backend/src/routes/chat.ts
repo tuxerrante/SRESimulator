@@ -19,7 +19,7 @@ import {
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
 import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
-import { createSolutionGuard } from "../lib/solution-guard";
+import { createSolutionGuard, scenarioForCoach } from "../lib/solution-guard";
 import { needsScoreRepair, repairTurnScores } from "../lib/turn-feedback-repair";
 import { TURN_FEEDBACK_TOOL, toModelHistoryMessage } from "../lib/turn-feedback-tool";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
@@ -337,9 +337,10 @@ chatRouter.post("/", async (req: Request, res: Response) => {
         captureBackendRouteError(req, error, "Chat cluster state replay failed");
       }
     }
+    const coachScenario = scenarioForCoach(scenario, terminalHistory);
     const systemPrompt = buildSystemPrompt(
       knowledgeBase,
-      scenario,
+      coachScenario,
       currentPhase,
       profile,
       feedbackMode,
@@ -452,7 +453,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
         feedback = await repairTurnScores({
           history: compaction.messages,
           reply: replyText,
-          scenario,
+          scenario: coachScenario,
           viewerKey,
           signal: streamController.signal,
         });
