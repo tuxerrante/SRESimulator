@@ -206,6 +206,10 @@ async function proxyRequest(request: NextRequest): Promise<NextResponse> {
       body,
       redirect: "manual",
       cache: "no-store",
+      // Next cancels the upstream reply only once its headers are here; before
+      // that, a player who leaves the chat would go unnoticed. Chat only: the
+      // other routes save state and must finish.
+      signal: backendPath === "/api/chat" ? request.signal : undefined,
     });
 
     const response = new NextResponse(upstream.body, {
