@@ -344,6 +344,10 @@ rows out of the top 10 for good.
 
 - A new game opens on the Guide tab; running a command switches to the
   Terminal so its output shows.
+- Below 768 px the game shows one panel at a time, with a Chat / Tools switch at
+  the bottom; running a command switches to Tools. The `phone` CSS variant
+  (`frontend/src/app/globals.css`) also covers a phone on its side, which keeps
+  both columns but has little height.
 - A command block in the chat runs once: its button reads "Ran" afterwards.
 - The **Suggested commands** strip pinned under the chat header lists every
   runnable command the Dungeon Master suggested, once each: reads first, then

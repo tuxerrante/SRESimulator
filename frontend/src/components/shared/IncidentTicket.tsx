@@ -23,13 +23,13 @@ export function IncidentTicket({ ticket, forceOpen = false }: IncidentTicketProp
   const open = expanded || forceOpen;
 
   return (
-    <div data-tour="incident-ticket" className="border-b border-zinc-700 bg-zinc-800/50 overflow-hidden">
+    <div data-tour="incident-ticket" className="flex max-h-[45%] flex-col border-b border-zinc-700 bg-zinc-800/50 overflow-hidden">
       <button
         type="button"
         onClick={() => setExpanded(!expanded)}
         aria-expanded={open}
         className={cn(
-          "flex w-full items-center gap-2 px-3 py-2 bg-zinc-800 text-left hover:bg-zinc-700/60",
+          "flex w-full shrink-0 items-center gap-2 px-3 py-2 bg-zinc-800 text-left hover:bg-zinc-700/60",
           // Inset: the root clips anything drawn outside the button.
           "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-amber-400",
           open && "border-b border-zinc-700",
@@ -58,14 +58,14 @@ export function IncidentTicket({ ticket, forceOpen = false }: IncidentTicketProp
         <span className="shrink-0 text-xs text-zinc-500 ml-auto">{ticket.id}</span>
       </button>
       {open && (
-        <div className="px-3 py-2 space-y-2 text-sm">
+        <div className="min-h-0 overflow-y-auto px-3 py-2 space-y-2 text-sm">
           <div>
             <span className="font-semibold text-zinc-200">{ticket.title}</span>
           </div>
           <div className="text-zinc-400 text-xs leading-relaxed">
             {ticket.description}
           </div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs wrap-anywhere">
             <div>
               <span className="text-zinc-500">Customer Impact: </span>
               <span className="text-zinc-300">{ticket.customerImpact}</span>

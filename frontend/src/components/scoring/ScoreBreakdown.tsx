@@ -165,8 +165,8 @@ export function ScoreBreakdown() {
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="bg-zinc-900 border border-zinc-700 rounded-xl max-w-lg w-full max-h-[80vh] overflow-y-auto">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-700">
+      <div className="bg-zinc-900 border border-zinc-700 rounded-xl max-w-lg w-full max-h-[90dvh] flex flex-col overflow-hidden">
+        <div className="flex shrink-0 items-center justify-between px-5 py-4 border-b border-zinc-700">
           <div className="flex items-center gap-2">
             <Trophy size={20} className="text-amber-500" />
             <h2 className="font-bold text-zinc-200">{endedByLimit ? "Investigation stopped" : "Investigation Complete"}</h2>
@@ -179,7 +179,7 @@ export function ScoreBreakdown() {
           </button>
         </div>
 
-        <div className="px-5 py-4">
+        <div className="min-h-0 overflow-y-auto px-5 py-4">
           {scenario && (
             <div className="text-sm text-zinc-400 mb-4">
               Scenario: <span className="text-zinc-200">{scenario.title}</span>
@@ -272,7 +272,7 @@ export function ScoreBreakdown() {
           )}
         </div>
 
-        <div className="px-5 py-4 border-t border-zinc-700 space-y-3">
+        <div className="shrink-0 px-5 py-4 border-t border-zinc-700 space-y-3">
           {submitState !== "submitted" ? (
             <div className="space-y-2">
               <div className="flex gap-2">
@@ -288,7 +288,7 @@ export function ScoreBreakdown() {
                     placeholder="Your callsign"
                     maxLength={20}
                     disabled={submitState === "submitting"}
-                    className="flex-1 px-3 py-2 rounded-lg bg-zinc-800 border border-zinc-700 text-sm text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-amber-600 disabled:opacity-50"
+                    className="min-w-0 flex-1 px-3 py-2 rounded-lg bg-zinc-800 border border-zinc-700 text-sm text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-amber-600 disabled:opacity-50"
                   />
                 )}
                 <button

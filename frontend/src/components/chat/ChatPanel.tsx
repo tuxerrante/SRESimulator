@@ -37,7 +37,7 @@ export function ChatPanel({ onRunCommand }: ChatPanelProps) {
 
   return (
     <div data-tour="chat-panel" className="flex flex-col h-full">
-      <div className="px-4 py-2 border-b border-zinc-700 bg-zinc-800">
+      <div className="px-4 py-2 border-b border-zinc-700 bg-zinc-800 phone:hidden">
         <h2 className="text-sm font-semibold text-zinc-200">
           Investigation Chat
         </h2>
@@ -46,7 +46,7 @@ export function ChatPanel({ onRunCommand }: ChatPanelProps) {
 
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto min-h-0"
+        className="flex-1 overflow-y-auto min-h-0 phone:min-h-20 phone:portrait:min-h-[35dvh] phone:basis-[0px]"
       >
         {messages.length === 0 && (
           <div className="flex flex-col items-center justify-center gap-3 h-full text-zinc-600 text-sm px-8 text-center">
