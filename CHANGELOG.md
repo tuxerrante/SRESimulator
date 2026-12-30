@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- The incident ticket and the recent events show times in the player's zone,
+  next to the UTC time and the age, instead of a raw UTC timestamp.
+- The Dungeon Master knows when the player has opened the Dashboard and no
+  longer sends them there again.
+
 ## [0.11.0] - 2026-12-29
 
 ### Added (0.11.0)
