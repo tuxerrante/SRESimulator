@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import GamePage from "./page";
+import { SAVED_GAME_KEY } from "@/lib/savedGame";
 import { useGameStore } from "@/stores/gameStore";
 import type { Scenario } from "@shared/types/game";
 
@@ -63,10 +64,10 @@ describe("GamePage", () => {
 
   it("comes back to the game after a reload", () => {
     useGameStore.getState().startGame(scenario, "session-token");
-    const saved = sessionStorage.getItem("sre-game");
+    const saved = sessionStorage.getItem(SAVED_GAME_KEY);
     // A reload empties the store and keeps the tab's storage.
     useGameStore.getState().resetGame();
-    sessionStorage.setItem("sre-game", saved ?? "");
+    sessionStorage.setItem(SAVED_GAME_KEY, saved ?? "");
 
     render(<GamePage />);
 
