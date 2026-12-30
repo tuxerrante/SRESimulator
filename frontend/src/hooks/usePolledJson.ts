@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { fetchJsonObject } from "@/lib/api-client";
+import { fetchJsonObject, HttpStatusError } from "@/lib/api-client";
 
 interface PollOptions {
   /** Poll period while the tab is visible. */
@@ -20,9 +20,22 @@ interface PollOptions {
    * Stop polling once the visitor has given no input (pointer, key, wheel,
    * touch, scroll, or returning to the tab) for this long, and poll again on
    * the next one. For an endpoint whose read reaches the database, so an open
-   * tab nobody is using does not keep it awake.
+   * tab nobody is using does not keep it awake. An unanswered read suspends
+   * the pause, so the tab notices when the server is back.
    */
   pauseWhenIdleMs?: number;
+}
+
+interface PolledJson<T> {
+  value: T | null;
+  /** Reads about a poll period apart went unanswered, and none was answered since. */
+  serverDown: boolean;
+}
+
+/** A 4xx (the rate limit) is an answer, and a browser that is offline proves nothing. */
+function isUnanswered(error: unknown): boolean {
+  if (error instanceof HttpStatusError) return error.status >= 500;
+  return navigator.onLine;
 }
 
 const INPUT_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"] as const;
@@ -37,18 +50,28 @@ const INPUT_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchst
  * never look like the game is broken, and it is not worth an error report on
  * every visit.
  */
-export function usePolledJson<T>(
+export function usePolledJson<T>(url: string, options: PollOptions): T | null {
+  return usePolledJsonState<T>(url, options).value;
+}
+
+/** `usePolledJson` for a caller that also reports a server that stopped answering. */
+export function usePolledJsonState<T>(
   url: string,
   { intervalMs, minRefreshMs, errorMessage, keepLastOnError = false, pauseWhenIdleMs }: PollOptions,
-): T | null {
+): PolledJson<T> {
   const [value, setValue] = useState<T | null>(null);
+  const [serverDown, setServerDown] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     let lastReadAtMs = 0;
     let lastInputAtMs = Date.now();
+    // The first and the last of the unanswered reads in a row, by start time.
+    let outage: { firstMs: number; lastMs: number } | null = null;
     const isIdle = () =>
-      pauseWhenIdleMs !== undefined && Date.now() - lastInputAtMs >= pauseWhenIdleMs;
+      pauseWhenIdleMs !== undefined &&
+      outage === null &&
+      Date.now() - lastInputAtMs >= pauseWhenIdleMs;
 
     // Reads can overlap (a slow one still pending when the next poll fires), so
     // each settles only if no later-started read has settled first: a delayed
@@ -69,14 +92,27 @@ export function usePolledJson<T>(
       lastReadAtMs = nowMs;
       const read = ++startedReads;
       try {
-        const body = (await fetchJsonObject(url, { cache: "no-store" }, errorMessage)) as unknown as T;
+        // Longer than the server waits for its own database before it answers.
+        const init: RequestInit = { cache: "no-store", signal: AbortSignal.timeout(intervalMs) };
+        const body = (await fetchJsonObject(url, init, errorMessage)) as unknown as T;
         if (settles(read)) {
           setValue(body);
+          outage = null;
+          setServerDown(false);
         }
-      } catch {
-        if (settles(read) && !keepLastOnError) {
-          setValue(null);
+      } catch (error) {
+        if (!settles(read)) return;
+        if (!keepLastOnError) setValue(null);
+        if (!isUnanswered(error)) {
+          outage = null;
+          setServerDown(false);
+          return;
         }
+        // After a gap (a hidden tab, a laptop asleep) an old failure proves nothing.
+        const continues = outage !== null && nowMs - outage.lastMs <= 2 * intervalMs;
+        outage = { firstMs: continues && outage ? outage.firstMs : nowMs, lastMs: nowMs };
+        // Returning to the tab can read again at once: that is not a second proof.
+        if (nowMs - outage.firstMs >= intervalMs - minRefreshMs) setServerDown(true);
       }
     };
 
@@ -117,5 +153,5 @@ export function usePolledJson<T>(
     };
   }, [url, intervalMs, minRefreshMs, errorMessage, keepLastOnError, pauseWhenIdleMs]);
 
-  return value;
+  return { value, serverDown };
 }

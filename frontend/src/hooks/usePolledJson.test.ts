@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { usePolledJson } from "./usePolledJson";
+import { usePolledJson, usePolledJsonState } from "./usePolledJson";
 
 const OPTIONS = { intervalMs: 30_000, minRefreshMs: 10_000, errorMessage: "Failed" };
 
@@ -77,5 +77,27 @@ describe("usePolledJson", () => {
     expect(result.current).toEqual({ state: "inactive" });
     await settle(() => pending[1].resolve({ state: "active" }));
     expect(result.current).toEqual({ state: "active" });
+  });
+
+  it("gives up on a read that hangs after one poll period", async () => {
+    const hung = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(hung.signal);
+    const fetchMock = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => usePolledJsonState("/api/status", OPTIONS));
+    await act(async () => {
+      vi.advanceTimersByTime(OPTIONS.intervalMs);
+    });
+    expect(result.current.serverDown).toBe(false);
+
+    await settle(() => hung.abort(new DOMException("timed out", "TimeoutError")));
+    expect(timeout).toHaveBeenCalledWith(OPTIONS.intervalMs);
+    expect(result.current.serverDown).toBe(true);
+    timeout.mockRestore();
   });
 });

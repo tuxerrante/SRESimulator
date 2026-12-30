@@ -284,6 +284,10 @@ no backend that can show it and goes ahead without it.
 `OCI_MAINTENANCE_BANNER=0` rolls out without it. For other planned work,
 `make oci-maintenance-on MINUTES=30 MESSAGE='Database upgrade'`.
 
+A backend that goes down without a deploy needs no switch: pages in use show
+"The game server is not responding" within about a minute (90 s if it hangs
+instead of refusing) and drop it when the backend answers again.
+
 ### 6. Verify
 
 On both edges, the release, the frontend's trusted client-IP header and the
