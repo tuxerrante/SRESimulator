@@ -98,6 +98,18 @@ export default function AboutPage() {
                   They do not include your messages or commands.
                 </li>
               </ul>
+              <p>
+                To have your data deleted,{" "}
+                <a
+                  href={`${REPO_URL}/issues`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-zinc-300 underline hover:text-amber-400"
+                >
+                  open an issue on GitHub
+                </a>
+                .
+              </p>
             </section>
           </div>
         </div>

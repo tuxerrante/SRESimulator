@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import HomePage from "./page";
 import { APP_VERSION } from "@/lib/release";
@@ -148,6 +148,26 @@ describe("HomePage footer release link", () => {
     expect(screen.queryByRole("textbox", { name: "Callsign" })).toBeNull();
   });
 
+  it("shows why a game did not start above the cards and scrolls to it", async () => {
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+    fetchMock.mockImplementation(
+      async () => new Response(JSON.stringify({ viewer: null, authConfigured: false }), { status: 200 }),
+    );
+    render(<HomePage />);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Callsign" }), {
+      target: { value: "operator" },
+    });
+
+    const card = screen.getByRole("button", { name: /The Junior SRE/ });
+    fireEvent.click(card);
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("to start an anonymous Easy run.");
+    expect(alert.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(scrollIntoView.mock.contexts).toContain(alert);
+    scrollIntoView.mockRestore();
+  });
+
   it("explains when the environment callback has not been verified", async () => {
     fetchMock.mockResolvedValue(
       new Response(
@@ -228,7 +248,7 @@ describe("HomePage AI budget refresh", () => {
 
     // The budget is spent by every other player too, so the value read at
     // mount goes stale with nothing on this page happening -- including the
-    // "answers are simulated" banner, which must disappear on its own once
+    // "new games cannot start" banner, which must disappear on its own once
     // the window rolls.
     await act(async () => {
       vi.advanceTimersByTime(POLL_INTERVAL_MS);
@@ -281,5 +301,23 @@ describe("HomePage AI budget refresh", () => {
     await flushMicrotasks();
 
     expect(budgetReads()).toBe(1);
+  });
+
+  it("puts the spent-budget banner above the platform choice", async () => {
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) =>
+      url === "/api/ai/budget"
+        ? new Response(
+            JSON.stringify({ enabled: true, dailyLimit: 50, dailyRemaining: 0, degraded: true, resetAt: null, upstream: null }),
+            { status: 200 },
+          )
+        : respond(url),
+    );
+    render(<HomePage />);
+    await flushMicrotasks();
+
+    const banner = screen.getByText(/new games cannot start/);
+    const platform = screen.getAllByText(/OpenShift/)[0];
+    expect(banner.compareDocumentPosition(platform) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

@@ -248,7 +248,7 @@ describe("per-session AI turn cap", () => {
 });
 
 describe("per-viewer daily AI share", () => {
-  it("degrades the viewer whose share is spent while another viewer keeps the provider", async () => {
+  it("ends the game of the viewer whose share is spent while another viewer keeps the provider", async () => {
     const seed = Date.now();
     const alice = await createSession("medium", `alice-${seed}`);
     const bob = await createSession("medium", `bob-${seed}`);
@@ -259,13 +259,16 @@ describe("per-viewer daily AI share", () => {
     const spent = await command(alice);
     const other = await command(bob);
 
-    // The same simulated answer a spent shared day gets, at HTTP 200.
     expect(spent.status).toBe(200);
-    expect(spent.body).toMatchObject({ mode: "degraded", degradedReason: "quota_exhausted" });
+    expect(spent.body).toMatchObject({
+      output: expect.stringContaining("Your share of today's AI budget is spent"),
+      mode: "refused",
+      sessionLimitReached: true,
+    });
     expect(other.body).toMatchObject({ exitCode: 0 });
     expect(providerCalls.command).toBe(4);
 
-    // The degraded turn reached no provider, so it is not charged to the
+    // The refused turn reached no provider, so it is not charged to the
     // session: three turns spent, not four.
     const { getSessionStore } = await import("../lib/storage");
     expect((await getSessionStore().get(alice))!.aiTurns).toBe(3);
@@ -283,7 +286,11 @@ describe("per-viewer daily AI share", () => {
     }
     const rotated = await command(token, { cookie: freshAnonymousProofCookie() });
 
-    expect(rotated.body).toMatchObject({ mode: "degraded", degradedReason: "quota_exhausted" });
+    expect(rotated.body).toMatchObject({
+      output: expect.stringContaining("Your share of today's AI budget is spent"),
+      mode: "refused",
+      sessionLimitReached: true,
+    });
     expect(providerCalls.command).toBe(3);
   });
 });

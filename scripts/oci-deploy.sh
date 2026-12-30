@@ -341,6 +341,12 @@ helm_deploy_sre() {
   if [ -n "${OCI_OPENROUTER_FALLBACK_MODEL:-}" ]; then
     ai_flags+=(--set-string "ai.openrouter.fallbackModel=$OCI_OPENROUTER_FALLBACK_MODEL")
   fi
+  if [ -n "${OCI_AI_MINUTE_MAX:-}" ]; then
+    ai_flags+=(--set-string "backend.aiGlobalBudget.minuteMax=$OCI_AI_MINUTE_MAX")
+  fi
+  if [ -n "${OCI_AI_DAILY_MAX:-}" ]; then
+    ai_flags+=(--set-string "backend.aiGlobalBudget.dailyMax=$OCI_AI_DAILY_MAX")
+  fi
 
   # The chart gives the pull secret to both Deployments.
   local pull_flags=()

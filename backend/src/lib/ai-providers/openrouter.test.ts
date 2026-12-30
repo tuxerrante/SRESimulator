@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAiText, streamAiText } from "../ai-runtime";
+import { hasPaidOpenRouterFallback } from "./openrouter";
 import { AiQuotaExhaustedError, AiThrottledError } from "./types";
 import { _resetForTests } from "../token-logger";
 
@@ -155,6 +156,8 @@ describe("openrouter provider", () => {
     expect(bodies.map((body) => body.model)).toEqual(Array(3).fill("vendor/global:free"));
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain("AI_OPENROUTER_FALLBACK_MODEL=vendor/typo");
+    // Requests go without it from here on, so it no longer lifts the free limits.
+    expect(hasPaidOpenRouterFallback()).toBe(false);
   });
 
   it("still fails when the primary itself is unknown", async () => {
@@ -478,11 +481,9 @@ describe("openrouter provider", () => {
     expect((error as AiQuotaExhaustedError).scope).toBe("daily");
   });
 
-  it("yields the partial answer and then throws, so the route can mark it degraded", async () => {
+  it("yields the partial answer and then throws, so the route can end the game", async () => {
     // Swallowing this error would end a capped stream with a bare `[DONE]`,
-    // which on the wire is indistinguishable from a complete answer: the chat
-    // route writes the `quota_exhausted` marker from its catch, and it already
-    // declines to substitute a mock over text the model really produced.
+    // which looks like a complete answer.
     const fetchMock = vi.fn().mockImplementation(() =>
       streamResponse([
         { choices: [{ delta: { content: "partial" } }] },

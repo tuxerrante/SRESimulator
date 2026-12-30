@@ -10,8 +10,8 @@ const { executeCommand, push } = vi.hoisted(() => ({ executeCommand: vi.fn(), pu
 const router = { push };
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("@/components/layout/GameLayout", () => ({
-  GameLayout: ({ chatPanel, rightPanel }: { chatPanel: React.ReactNode; rightPanel: React.ReactNode }) => (
-    <div>
+  GameLayout: ({ chatPanel, rightPanel, phonePanel }: { chatPanel: React.ReactNode; rightPanel: React.ReactNode; phonePanel: string }) => (
+    <div data-testid="layout" data-phone-panel={phonePanel}>
       {chatPanel}
       {rightPanel}
     </div>
@@ -83,7 +83,9 @@ describe("GamePage", () => {
   it("switches to the Terminal when a command is run", () => {
     useGameStore.getState().startGame(scenario, "session-token");
     render(<GamePage />);
+    expect(screen.getByTestId("layout").dataset.phonePanel).toBe("chat");
     fireEvent.click(screen.getByRole("button", { name: "run" }));
+    expect(screen.getByTestId("layout").dataset.phonePanel).toBe("tools");
     expect(screen.getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Guide" }).getAttribute("aria-pressed")).toBe("false");
     expect(executeCommand).toHaveBeenCalledWith("oc get nodes", "oc");

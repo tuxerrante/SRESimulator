@@ -22,7 +22,7 @@ const COMMAND_TIMEOUT_ERROR_MESSAGE =
   "Error: Command request timed out (504). Please try running the command again.";
 
 /** Statuses the command route answers before running the command, so nothing changed. */
-const REFUSED_STATUSES = new Set([400, 403, 409, 429]);
+const REFUSED_STATUSES = new Set([400, 403, 409, 429, 503]);
 
 /** The watch schedule of a rendered `get -w`, or undefined when the answer has none. */
 function parseWatch(raw: unknown): TerminalWatch | undefined {
@@ -99,34 +99,6 @@ export function useCommand() {
 
       setExecuting(true);
 
-      // Scoring checks before execution
-      // Penalize running commands without checking dashboard first
-      if (!state.checkedDashboard && state.commandCount === 0) {
-        addScoringEvent({
-          type: "penalty",
-          dimension: "safety",
-          points: 5,
-          reason: NO_DASHBOARD_PENALTY,
-          timestamp: Date.now(),
-        });
-      }
-
-      // Penalize running commands during reading phase, once per game: the
-      // player is not told to change phase, so each further command is the
-      // same mistake.
-      if (
-        state.currentPhase === "reading" &&
-        !state.scoringEvents.some((event) => event.reason === READING_PHASE_PENALTY)
-      ) {
-        addScoringEvent({
-          type: "penalty",
-          dimension: "documentation",
-          points: 3,
-          reason: READING_PHASE_PENALTY,
-          timestamp: Date.now(),
-        });
-      }
-
       let telemetryHeaders: Record<string, string> = {};
       const buildCommandTelemetryContext = () => ({
         feature: "command",
@@ -138,6 +110,36 @@ export function useCommand() {
         gameSessionRef: telemetryHeaders[GAME_SESSION_REF_HEADER],
       });
 
+      /** The mistakes of running a command too early, judged on the game as it was before the request. */
+      const penalizeOrder = () => {
+        // Penalize running commands without checking dashboard first
+        if (!state.checkedDashboard && state.commandCount === 0) {
+          addScoringEvent({
+            type: "penalty",
+            dimension: "safety",
+            points: 5,
+            reason: NO_DASHBOARD_PENALTY,
+            timestamp: Date.now(),
+          });
+        }
+
+        // Penalize running commands during reading phase, once per game: the
+        // player is not told to change phase, so each further command is the
+        // same mistake.
+        if (
+          state.currentPhase === "reading" &&
+          !state.scoringEvents.some((event) => event.reason === READING_PHASE_PENALTY)
+        ) {
+          addScoringEvent({
+            type: "penalty",
+            dimension: "documentation",
+            points: 3,
+            reason: READING_PHASE_PENALTY,
+            timestamp: Date.now(),
+          });
+        }
+      };
+
       // The player can leave by the arrow and start another game before this
       // command ends: its result must not reach the new game.
       const gameChanged = () => useGameStore.getState().sessionToken !== activeSessionToken;
@@ -146,6 +148,8 @@ export function useCommand() {
         if (gameChanged()) return;
         const before = chargedCommands(useGameStore.getState().terminalEntries);
         addTerminalEntry(entry);
+        // A refused command never ran, so it costs nothing.
+        if (entry.mode !== "refused") penalizeOrder();
 
         // Progressive efficiency penalty for excessive commands, once per
         // charged command, so the same count is never penalized twice.
@@ -220,14 +224,6 @@ export function useCommand() {
             buildCommandTelemetryContext(),
           );
         }
-        if (data.mode === "degraded") {
-          captureFrontendError(
-            new Error(
-              `Command simulation degraded (${String(data.degradedReason || "unknown")})`,
-            ),
-            buildCommandTelemetryContext(),
-          );
-        }
 
         const entry: TerminalEntry = {
           id: crypto.randomUUID(),
@@ -246,10 +242,10 @@ export function useCommand() {
 
         recordEntry(entry);
 
-        // The session has spent its AI turns: the output above is the
-        // backend's closing message, and the game ends as on [RESOLVED].
+        // The session's AI turns or the shared AI budget are spent: the output
+        // above is the backend's closing message, and the game ends as on [RESOLVED].
         if (data.sessionLimitReached === true && !gameChanged()) {
-          useGameStore.getState().endGame();
+          useGameStore.getState().endGame(true);
         }
       } catch (error) {
         captureFrontendError(error, buildCommandTelemetryContext());

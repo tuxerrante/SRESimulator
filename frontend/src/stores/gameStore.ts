@@ -60,6 +60,8 @@ interface GameState {
   readyMade: boolean;
   startTime: number | null;
   endTime: number | null;
+  /** The game stopped because an AI limit was reached, not because it was solved. */
+  endedByLimit: boolean;
   setSelectedPlatform: (platform: PlatformId) => void;
   hydrateSelectedPlatform: () => void;
 
@@ -86,7 +88,7 @@ interface GameState {
   setStatus: (status: GameStatus) => void;
   setScenario: (scenario: PlayerScenario) => void;
   startGame: (scenario: PlayerScenario, sessionToken: string, readyMade?: boolean) => void;
-  endGame: () => void;
+  endGame: (endedByLimit?: boolean) => void;
   resetGame: () => void;
   /** Brings back the game this tab saved. False when there is no game to play. */
   hydrateGame: () => boolean;
@@ -174,6 +176,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   readyMade: false,
   startTime: null,
   endTime: null,
+  endedByLimit: false,
   setSelectedPlatform: (platform) => {
     try {
       globalThis.localStorage?.setItem(PLATFORM_KEY, platform);
@@ -221,6 +224,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       readyMade,
       startTime: Date.now(),
       endTime: null,
+      endedByLimit: false,
       messages: [],
       currentPhase: "reading",
       phaseHistory: ["reading"],
@@ -235,10 +239,11 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
   },
 
-  endGame: () =>
+  endGame: (endedByLimit = false) =>
     set({
       status: "completed",
       endTime: Date.now(),
+      endedByLimit,
     }),
 
   resetGame: () =>
@@ -249,6 +254,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       readyMade: false,
       startTime: null,
       endTime: null,
+      endedByLimit: false,
       messages: [],
       currentPhase: "reading",
       phaseHistory: [],
@@ -325,7 +331,8 @@ export const useGameStore = create<GameState>((set, get) => ({
   addTerminalEntry: (entry) =>
     set((state) => ({
       terminalEntries: [...stopWatches(state.terminalEntries, entry.timestamp), entry],
-      commandCount: state.commandCount + 1,
+      // A refused command never ran, so it is not counted.
+      commandCount: state.commandCount + (entry.mode === "refused" ? 0 : 1),
     })),
 
   stopWatch: (id, at) =>

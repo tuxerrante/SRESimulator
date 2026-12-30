@@ -141,7 +141,6 @@ const MODE_LABELS: Record<string, string> = {
   replay: "the terminal repeated its earlier answer",
   refused: "refused before it ran; changed nothing",
   mock: "simulated fallback output",
-  degraded: "simulated fallback output",
 };
 
 /**

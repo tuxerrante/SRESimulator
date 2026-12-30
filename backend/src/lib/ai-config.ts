@@ -102,10 +102,9 @@ export function getConfiguredProvider(): AiProvider {
 }
 
 /**
- * Degrading to simulated output keeps a spent free-tier budget playable, where a
- * hard error response reads as an outage. Setting this to false restores the
- * pre-OpenRouter behaviour exactly: a quota failure is an AiThrottledError like
- * any other, and every route answers it the way it always has.
+ * By default a spent budget ends a running game with a plain message and its
+ * score. Setting this to false answers chat and command with a 429 instead,
+ * like any other throttle.
  */
 export function shouldDegradeOnQuotaExhausted(): boolean {
   return parseBoolean(process.env.AI_DEGRADE_ON_QUOTA_EXHAUSTED, true);

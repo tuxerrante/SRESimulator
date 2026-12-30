@@ -25,7 +25,6 @@ vi.mock("../lib/storage", () => ({
   getSessionStore: storageMocks.getSessionStore,
 }));
 
-import { AiQuotaExhaustedError } from "../lib/ai-runtime";
 import { toPlayerScenario } from "../lib/player-scenario";
 import { commandRouter, resolveCommandHistoryPlaceholders } from "./command";
 
@@ -227,7 +226,7 @@ describe("POST /api/command", () => {
     expect(res.body.output).toContain("Dashboard: Mock Geneva View");
   });
 
-  it("answers with simulated output when the model repeats the hidden description", async () => {
+  it("answers as refused when the model repeats the hidden description", async () => {
     enableLiveAiRuntime();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     generateAiTextMock.mockResolvedValue(
@@ -242,7 +241,12 @@ describe("POST /api/command", () => {
     });
 
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ mode: "degraded", degradedReason: "withheld", exitCode: 1 });
+    expect(res.body).toEqual({
+      output: "The simulator could not answer this command and it did not run. Try a different one.",
+      exitCode: 1,
+      mode: "refused",
+      degradedReason: "withheld",
+    });
     expect(JSON.stringify(res.body)).not.toContain("has gone");
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("hidden scenario description"));
     expect(JSON.stringify(warn.mock.calls)).not.toContain("has gone");
@@ -704,7 +708,7 @@ describe("POST /api/command", () => {
       expect(system).toMatch(/Provisioned/);
     });
 
-    it("does not resurrect a deleted Machine in mock or degraded answers", async () => {
+    it("does not resurrect a deleted Machine in mock answers", async () => {
       const scenario = await openshiftEasy();
       const request = {
         sessionToken: "session-123",
@@ -734,13 +738,6 @@ describe("POST /api/command", () => {
         command: "oc describe machine -n openshift-machine-api",
       });
       expect(unnamed.body.output).not.toContain("NotFound");
-
-      enableLiveAiRuntime();
-      generateAiTextMock.mockRejectedValue(new AiQuotaExhaustedError("daily", "spent"));
-      const degraded = await postJson(createApp(), "/api/command", request);
-      expect(degraded.body.mode).toBe("degraded");
-      expect(degraded.body.output).toContain(notFound);
-      expect(degraded.body.output).not.toContain("Phase:        Failed");
     });
 
     it("ignores a malformed mutation list and trusts the flag", async () => {

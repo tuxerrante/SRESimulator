@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useGameStore } from "@/stores/gameStore";
 import type { Difficulty } from "@shared/types/game";
@@ -49,6 +49,7 @@ export default function HomePage() {
   const clearViewer = useGameStore((s) => s.clearViewer);
   const [loading, setLoading] = useState<Difficulty | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const [adminAnalyticsEnabled, setAdminAnalyticsEnabled] = useState(false);
   const authConfigured = useGameStore((s) => s.authConfigured);
   const setAuthConfigured = useGameStore((s) => s.setAuthConfigured);
@@ -134,9 +135,8 @@ export default function HomePage() {
   }, [clearViewer, hydrateGame, hydrateNickname, hydrateSelectedPlatform, setAuthConfigured, setViewer]);
 
   // The shared budget is spent by everyone, not by this tab, so a value read
-  // once at mount goes stale without anything on this page happening. The two
-  // states the banner explains -- "answers are simulated" and its
-  // disappearance when the window rolls -- are both caused elsewhere. The
+  // once at mount goes stale without anything on this page happening. The
+  // banner appears when others spend it and goes when the day rolls over. The
   // floor matters because the endpoint is rate-limited: a tab flipped to and
   // away repeatedly would spend reads describing a budget that cannot have
   // moved in the meantime.
@@ -168,6 +168,11 @@ export default function HomePage() {
       cancelled = true;
     };
   }, [sessionReady, viewer]);
+
+  // On a phone the tapped card can be far below the message.
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
 
   const handleSelect = async (difficulty: Difficulty) => {
     if (!sessionReady) {
@@ -387,10 +392,22 @@ export default function HomePage() {
           </div>
         )}
 
+        <AiBudgetBanner snapshot={aiBudget} />
+
         <PlatformSelector
           value={selectedPlatform}
           onChange={setSelectedPlatform}
         />
+
+        {error && (
+          <div
+            ref={errorRef}
+            role="alert"
+            className="mb-6 scroll-my-4 px-4 py-2 rounded-lg bg-red-950/50 border border-red-800/50 text-red-400 text-sm max-w-md text-center"
+          >
+            {error}
+          </div>
+        )}
 
         <DifficultyGrid
           platform={selectedPlatform}
@@ -415,13 +432,6 @@ export default function HomePage() {
           </div>
         )}
 
-        {error && (
-          <div className="mt-6 px-4 py-2 rounded-lg bg-red-950/50 border border-red-800/50 text-red-400 text-sm max-w-md text-center">
-            {error}
-          </div>
-        )}
-
-        <AiBudgetBanner snapshot={aiBudget} />
       </div>
 
       <footer className="flex flex-col items-center gap-4 py-6 px-6">

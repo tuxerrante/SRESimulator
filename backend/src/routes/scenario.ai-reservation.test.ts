@@ -24,18 +24,19 @@ const loadKnowledgeBaseMock = vi.fn().mockResolvedValue("");
 const chargeAiBudgetMock = vi.fn<(res: Response) => Promise<string>>(
   async () => "ok",
 );
-const markAiBudgetDegradedMock = vi.fn();
+const findSpentAiBudgetMock = vi.fn<() => Promise<"daily" | "viewer" | null>>(async () => null);
 
-vi.mock("../lib/ai-budget", () => ({
+// The refusal itself stays real, so the tests read the body a client gets.
+vi.mock("../lib/ai-budget", async () => ({
+  ...(await vi.importActual<typeof import("../lib/ai-budget")>("../lib/ai-budget")),
   chargeAiBudget: chargeAiBudgetMock,
-  markAiBudgetDegraded: markAiBudgetDegradedMock,
+  findSpentAiBudget: findSpentAiBudgetMock,
 }));
 
 vi.mock("../lib/ai-config", () => ({
   getAiReadiness() {
     return { mockMode: false, ready: true, reasons: [] };
   },
-  shouldDegradeOnQuotaExhausted: () => true,
 }));
 
 vi.mock("../lib/knowledge", () => ({
@@ -67,27 +68,9 @@ vi.mock("../lib/telemetry/capture", () => ({
   captureBackendRouteError: captureBackendRouteErrorMock,
 }));
 
-function createApp(
-  scenarioRouter: import("express").Router,
-  options: { budgetExhausted?: boolean } = {},
-) {
+function createApp(scenarioRouter: import("express").Router) {
   const app = express();
   app.use(express.json());
-  if (options.budgetExhausted) {
-    // A faithful stand-in for the real pair: chargeAiBudget records the cause
-    // it observed, markAiBudgetDegraded upgrades it to the outcome the route
-    // chose and refuses to overwrite anything else.
-    chargeAiBudgetMock.mockImplementation(async (res: Response) => {
-      res.setHeader("x-sresim-ai-budget", "daily-exhausted");
-      return "exhausted";
-    });
-    markAiBudgetDegradedMock.mockImplementation((res: Response) => {
-      if (res.getHeader("x-sresim-ai-budget") !== "daily-exhausted") {
-        return;
-      }
-      res.setHeader("x-sresim-ai-budget", "degraded");
-    });
-  }
   app.use("/api/scenario", scenarioRouter);
   return app;
 }
@@ -244,7 +227,7 @@ describe("scenario reservation before AI generation", () => {
     );
     captureBackendRouteErrorMock.mockReset();
     chargeAiBudgetMock.mockReset().mockResolvedValue("ok");
-    markAiBudgetDegradedMock.mockReset();
+    findSpentAiBudgetMock.mockReset().mockResolvedValue(null);
     vi.resetModules();
   });
 
@@ -525,71 +508,91 @@ describe("scenario reservation before AI generation", () => {
     ).toBe("openshift");
   });
 
-  it("names an exhausted budget apart from an ordinary throttle in the fallback", async () => {
-    const { AiQuotaExhaustedError } = await import("../lib/ai-runtime");
-    generateAiTextMock.mockRejectedValueOnce(
-      new AiQuotaExhaustedError("daily", "The shared budget is spent."),
-    );
-
+  it.each([
+    {
+      name: "the account's credit",
+      arrange: async () => {
+        const { AiQuotaExhaustedError } = await import("../lib/ai-runtime");
+        generateAiTextMock.mockRejectedValueOnce(
+          new AiQuotaExhaustedError("credits", "The shared account is out of credit."),
+        );
+      },
+      scope: "credits",
+      error: "The shared AI budget is spent. Please come back later.",
+      generations: 1,
+    },
+    {
+      name: "the last slot between the check and the charge",
+      arrange: async () => {
+        chargeAiBudgetMock.mockImplementationOnce(async (res: Response) => {
+          res.setHeader("x-sresim-ai-budget", "daily-exhausted");
+          return "daily";
+        });
+      },
+      scope: "daily",
+      error: "The shared AI budget for today is spent. Please try again tomorrow.",
+      generations: 0,
+    },
+  ])("refuses a new game that finds $name spent, and gives the guest's run back", async ({
+    arrange, scope, error, generations,
+  }) => {
+    await arrange();
     const storageModule = await import("../lib/storage");
     await storageModule.initStorage();
     const scenarioModule = await import("./scenario");
     const app = createApp(scenarioModule.scenarioRouter);
     const headers = {
-      cookie: createAnonymousProofCookie("fp_quota_fallback"),
+      cookie: createAnonymousProofCookie(`fp_spent_${scope}`),
       "user-agent": anonymousUserAgent,
       ...createSignedClientIpHeaders("203.0.113.46"),
     };
+    const request = { platform: "openshift", difficulty: "easy", turnstileToken: "pass" };
 
-    const response = await postJson(
-      app,
-      "/api/scenario",
-      { platform: "openshift", difficulty: "easy", turnstileToken: "pass" },
-      headers,
-    );
+    const refused = await postJson(app, "/api/scenario", request, headers);
 
-    expect(response.status).toBe(200);
-    expect(response.body.mode).toBe("degraded");
-    expect(response.body.degradedReason).toBe("quota_exhausted");
+    expect(refused.status).toBe(429);
+    expect(refused.body).toMatchObject({ code: "ai_budget_exhausted", scope, error });
+    expect(generateAiTextMock).toHaveBeenCalledTimes(generations);
+
+    generateAiTextMock.mockResolvedValueOnce(JSON.stringify(createValidAiScenario()));
+    expect((await postJson(app, "/api/scenario", request, headers)).status).toBe(200);
   });
 
-  it("labels a spent shared budget the same way a spent provider budget is labelled", async () => {
-    const storageModule = await import("../lib/storage");
-    await storageModule.initStorage();
-    const scenarioModule = await import("./scenario");
-    const app = createApp(scenarioModule.scenarioRouter, { budgetExhausted: true });
-    const headers = {
-      cookie: createAnonymousProofCookie("fp_global_budget"),
-      "user-agent": anonymousUserAgent,
-      ...createSignedClientIpHeaders("203.0.113.47"),
-    };
+  it.each(["", "catalog"])(
+    "refuses a new game before the guest's claim while the budget is spent (SCENARIO_SOURCE=%j)",
+    async (source) => {
+      process.env.SCENARIO_SOURCE = source;
+      findSpentAiBudgetMock.mockResolvedValueOnce("viewer");
+      const storageModule = await import("../lib/storage");
+      await storageModule.initStorage();
+      const reserve = vi.spyOn(storageModule.getAnonymousTrialStore(), "reserveClaimKeys");
+      const scenarioModule = await import("./scenario");
+      const app = createApp(scenarioModule.scenarioRouter);
 
-    const response = await postJson(
-      app,
-      "/api/scenario",
-      { platform: "openshift", difficulty: "easy", turnstileToken: "pass" },
-      headers,
-    );
+      const response = await postJson(
+        app,
+        "/api/scenario",
+        { platform: "openshift", difficulty: "easy", turnstileToken: "pass" },
+        {
+          cookie: createAnonymousProofCookie("fp_spent_check"),
+          "user-agent": anonymousUserAgent,
+          ...createSignedClientIpHeaders("203.0.113.47"),
+        },
+      );
 
-    expect(response.status).toBe(200);
-    expect(response.body.mode).toBe("degraded");
-    expect(response.body.degradedReason).toBe("quota_exhausted");
-    // No doomed round trip: the provider is never asked for a request the
-    // shared account already cannot afford.
-    expect(generateAiTextMock).not.toHaveBeenCalled();
-    // The prompt context *is* built first, and deliberately so. The charge
-    // sits at the provider boundary, past every `return` that answers without
-    // reaching a model, so the only requests it can spend a slot on are the
-    // ones about to call out. Reading the knowledge base first costs a
-    // `degradedReason` if that read eats the deadline -- the answer is a
-    // catalog scenario either way -- where charging first costs a real slot
-    // out of an account capped at 50 requests a day.
-    expect(loadKnowledgeBaseMock).toHaveBeenCalledTimes(1);
-    // The session below is playable and the scenario is a real one from the
-    // catalog, so the header has to stop describing the budget and start
-    // describing the response -- read off the wire, not off the mock.
-    expect(response.headers["x-sresim-ai-budget"]).toBe("degraded");
-  });
+      expect(response.status).toBe(429);
+      expect(response.body).toMatchObject({
+        code: "ai_budget_exhausted",
+        scope: "viewer",
+        error: "Your share of today's AI budget is spent. Please try again tomorrow.",
+      });
+      expect(findSpentAiBudgetMock).toHaveBeenCalledWith({
+        viewerKey: expect.stringMatching(/^anonymous-claim:/),
+      });
+      expect(reserve).not.toHaveBeenCalled();
+      expect(chargeAiBudgetMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("uses the catalog fallback when AI returns schema-invalid JSON", async () => {
     const invalidScenario = createValidAiScenario();
