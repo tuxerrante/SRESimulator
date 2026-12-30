@@ -7,6 +7,25 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.11.3] - 2026-12-30
+
+### Added (0.11.3)
+
+- The backend logs a `[chat-failure]` line, with the reason, for a chat message
+  that gets no complete reply, and a `[gameplay]` line for every game event.
+  Neither contains player text.
+- Saved games record how many replies failed, why the last one did, and whether
+  the player left with a message unanswered.
+
+### Fixed (0.11.3)
+
+- The model call stops when the player leaves the chat during a reply, instead
+  of spending AI budget on text nobody reads.
+- The hidden cause no longer influences which knowledge base sections the
+  Dungeon Master receives before the first command.
+- The Dungeon Master does not receive the simulated cluster state while every
+  command so far was refused.
+
 ## [0.11.2] - 2026-12-30
 
 ### Added (0.11.2)
