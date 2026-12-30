@@ -7,7 +7,7 @@ import {
 } from "./github";
 
 describe("GitHub auth helpers", () => {
-  it("builds a GitHub authorize URL with the expected callback and scope", () => {
+  it("builds a GitHub authorize URL with the expected callback and no scope", () => {
     const url = buildGithubAuthorizeUrl({
       clientId: "client-123",
       callbackUrl: buildGithubCallbackUrl("https://play.sresimulator.osadev.cloud"),
@@ -19,7 +19,8 @@ describe("GitHub auth helpers", () => {
     expect(url.searchParams.get("redirect_uri")).toBe(
       "https://play.sresimulator.osadev.cloud/api/auth/github/callback"
     );
-    expect(url.searchParams.get("scope")).toBe("read:user user:email");
+    // The public profile needs none, so the consent page asks for nothing more.
+    expect(url.searchParams.get("scope")).toBeNull();
     expect(url.searchParams.get("state")).toBe("csrf-state");
   });
 

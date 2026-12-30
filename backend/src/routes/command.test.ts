@@ -74,6 +74,7 @@ vi.mock("../lib/storage", () => ({
 
 import { aiRateLimit } from "../lib/rate-limit";
 import { AiQuotaExhaustedError, AiThrottledError } from "../lib/ai-runtime";
+import { SESSION_EXPIRED_MESSAGE } from "../lib/session-limits";
 import { commandRouter } from "./command";
 
 async function close(server: Server): Promise<void> {
@@ -473,7 +474,7 @@ describe("commandRouter", () => {
 
     expect(response.status).toBe(403);
     await expect(response.json()).resolves.toEqual({
-      error: "Invalid or expired session token",
+      error: SESSION_EXPIRED_MESSAGE,
     });
     expect(mocks.chargeAiBudget).not.toHaveBeenCalled();
     expect(mocks.generateAiText).not.toHaveBeenCalled();

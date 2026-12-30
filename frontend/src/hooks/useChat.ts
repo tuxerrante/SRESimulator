@@ -12,13 +12,13 @@ import {
 } from "@shared/telemetry/constants";
 import { MAX_CHAT_REQUEST_BYTES, type ChatMessage } from "@shared/types/chat";
 import { sanitizeTurnFeedback, type TurnFeedback } from "@shared/types/turn-feedback";
-import { resolutionEfficiencyBonus } from "@/lib/resolutionBonus";
+import { resolutionBonuses } from "@/lib/resolutionBonus";
+import { REPLY_CUT_OFF_MESSAGE, cutOffUserMessage } from "@/lib/savedGame";
+import { CONNECTION_LOST_MESSAGE } from "@/lib/api-client";
 import { buildTerminalContext } from "@/lib/terminalContext";
 
 const TIMEOUT_ERROR_MESSAGE =
   "The request timed out before the Dungeon Master could reply. Please try again.";
-const INCOMPLETE_STREAM_MESSAGE =
-  "The Dungeon Master's reply was cut off before it finished. Please try again.";
 const RATE_LIMITED_MESSAGE = "Too many requests right now. Please try again in a moment.";
 const CONVERSATION_TOO_LARGE_MESSAGE =
   "This conversation has grown too large to send. Please start a new incident.";
@@ -99,6 +99,9 @@ function formatGenericChatError(message: string): string {
 function toUserFacingChatError(error: unknown): ChatRequestError {
   if (error instanceof ChatRequestError) return error;
 
+  // fetch and the stream reader report a lost connection as a TypeError.
+  if (error instanceof TypeError) return new ChatRequestError(CONNECTION_LOST_MESSAGE, true);
+
   const message = error instanceof Error ? error.message : "Unknown error";
   if (isGatewayTimeout(null, message)) {
     return new ChatRequestError(TIMEOUT_ERROR_MESSAGE, true);
@@ -128,7 +131,9 @@ function getNextSseEvent(buffer: string): { data: string; rest: string } | null 
 }
 
 export function useChat() {
-  const [retryMessage, setRetryMessage] = useState<string | null>(null);
+  const [retryMessage, setRetryMessage] = useState<string | null>(() =>
+    cutOffUserMessage(useGameStore.getState().messages),
+  );
   const {
     messages,
     isStreaming,
@@ -205,6 +210,9 @@ export function useChat() {
       }
       setStreaming(true);
 
+      // The player can leave by the arrow and start another game before this
+      // reply ends: the rest of it must not reach the new game.
+      const gameChanged = () => useGameStore.getState().sessionToken !== activeSessionToken;
       let telemetryHeaders: Record<string, string> = {};
 
       try {
@@ -248,7 +256,7 @@ export function useChat() {
           if (response.status === 429) {
             throw rateLimitedError(serverError, response.headers.get("Retry-After"));
           }
-          throw new ChatRequestError(errorMessage);
+          throw new ChatRequestError(errorMessage, response.status >= 500);
         }
 
         const reader = response.body?.getReader();
@@ -307,6 +315,10 @@ export function useChat() {
 
         while (true) {
           const { done, value } = await reader.read();
+          if (gameChanged()) {
+            void reader.cancel();
+            return;
+          }
           if (done) {
             buffer += decoder.decode();
             processBufferedEvents();
@@ -321,7 +333,7 @@ export function useChat() {
         // A stream that closed before [DONE] is an unfinished turn: nothing
         // it carried, feedback included, is scored or ends the game.
         if (!streamDone) {
-          throw new ChatRequestError(INCOMPLETE_STREAM_MESSAGE, true);
+          throw new ChatRequestError(REPLY_CUT_OFF_MESSAGE, true);
         }
 
         // Post-stream processing: one verdict per reply, from its
@@ -330,14 +342,13 @@ export function useChat() {
         if (toolFeedback) setLastAssistantFeedback(toolFeedback);
         if (turn.phase) setPhase(turn.phase);
 
-        const bonus = turn.resolved
-          ? resolutionEfficiencyBonus(useGameStore.getState().terminalEntries)
-          : null;
-        const events = bonus ? [...turn.events, bonus] : turn.events;
-        for (const event of events) {
-          addScoringEvent(event);
+        for (const event of turn.events) addScoringEvent(event);
+        // Paid once: the game ends below, and a game that has ended pays nothing.
+        const game = useGameStore.getState();
+        if (turn.resolved && game.status !== "completed") {
+          resolutionBonuses(game).forEach(addScoringEvent);
         }
-        if (events.length > 0) recalculateScore();
+        recalculateScore();
 
         if (sessionLimitReached || turn.resolved) endGame();
         setRetryMessage(null);
@@ -351,6 +362,7 @@ export function useChat() {
           actorRef: telemetryHeaders[ACTOR_REF_HEADER],
           gameSessionRef: telemetryHeaders[GAME_SESSION_REF_HEADER],
         });
+        if (gameChanged()) return;
         const chatError = toUserFacingChatError(error);
         updateLastAssistantMessage(chatError.message);
         setLastTurnFailed(true);
@@ -358,7 +370,7 @@ export function useChat() {
           setRetryMessage(trimmedContent);
         }
       } finally {
-        setStreaming(false);
+        if (!gameChanged()) setStreaming(false);
       }
     },
     [

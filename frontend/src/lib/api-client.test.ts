@@ -36,6 +36,17 @@ describe("fetchJsonObject", () => {
     ).resolves.toEqual({ value: "ok" });
   });
 
+  it("explains a lost connection instead of showing the browser's text", async () => {
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      value: vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+    });
+
+    await expect(
+      fetchJsonObject("/api/test", undefined, "Failed to load payload"),
+    ).rejects.toThrow("Connection lost. Check your network and try again.");
+  });
+
   it("uses API error field for non-2xx JSON responses", async () => {
     Object.defineProperty(globalThis, "fetch", {
       configurable: true,

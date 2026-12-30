@@ -46,7 +46,8 @@ Each account is set up once; the step names where its value ends up.
   [create one](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
   with homepage `https://<host>` and authorization callback URL exactly
   `https://<host>/api/auth/github/callback`, no wildcard; leave **Enable
-  Device Flow** off. The app asks for `read:user user:email`.
+  Device Flow** off. The app asks for no scope: it reads only
+  the public profile.
 
 Deploy inputs live in `.env.oci` at the repository root: copy
 [.env.oci.example](../../../.env.oci.example), which holds the values of the

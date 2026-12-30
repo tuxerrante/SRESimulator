@@ -17,6 +17,7 @@ import {
   normalizeScoringEvent,
 } from "@shared/types/scoring";
 import { rememberScenarioTitle } from "@/lib/recent-scenarios";
+import { REPLY_CUT_OFF_MESSAGE, clearSavedGame, loadSavedGame, replyWasCut, saveGame } from "@/lib/savedGame";
 
 const NICKNAME_KEY = "sre-nickname";
 const PLATFORM_KEY = "sre-platform";
@@ -87,6 +88,8 @@ interface GameState {
   startGame: (scenario: PlayerScenario, sessionToken: string, readyMade?: boolean) => void;
   endGame: () => void;
   resetGame: () => void;
+  /** Brings back the game this tab saved. False when there is no game to play. */
+  hydrateGame: () => boolean;
 
   addMessage: (message: ChatMessage) => void;
   updateLastAssistantMessage: (content: string) => void;
@@ -126,7 +129,7 @@ function stopWatches(entries: TerminalEntry[], at: number, id?: string): Termina
   );
 }
 
-export const useGameStore = create<GameState>((set) => ({
+export const useGameStore = create<GameState>((set, get) => ({
   nickname: null,
   hydrateNickname: () => {
     const raw = loadNickname();
@@ -259,6 +262,18 @@ export const useGameStore = create<GameState>((set) => ({
       isStreaming: false,
     }),
 
+  hydrateGame: () => {
+    if (get().status !== "idle") return true;
+    const saved = loadSavedGame();
+    if (!saved) return false;
+    set(saved);
+    if (replyWasCut(saved.messages)) {
+      get().updateLastAssistantMessage(REPLY_CUT_OFF_MESSAGE);
+      get().setLastTurnFailed(true);
+    }
+    return true;
+  },
+
   addMessage: (message) =>
     set((state) => ({ messages: [...state.messages, message] })),
 
@@ -334,3 +349,15 @@ export const useGameStore = create<GameState>((set) => ({
   recalculateScore: () =>
     set((state) => ({ score: computeScore(state.scoringEvents) })),
 }));
+
+// Saved between requests only: half a reply is never kept, nor points from a
+// request that did not finish. A store that never had a game must not clear the
+// saved one, since the home page sets other fields before it calls hydrateGame.
+useGameStore.subscribe((state, previous) => {
+  if (!state.scenario) {
+    if (previous.scenario) clearSavedGame();
+    return;
+  }
+  if (state.isStreaming || state.isExecuting) return;
+  saveGame(state);
+});

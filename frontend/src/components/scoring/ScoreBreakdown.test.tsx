@@ -88,6 +88,18 @@ describe("ScoreBreakdown", () => {
     expect(await screen.findByText(message)).toBeTruthy();
   });
 
+  it("forgets the saved game once its score is sent", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ mode: "persistent" }))));
+    useGameStore.setState({ scenario: finishedScenario, status: "completed" });
+    expect(sessionStorage.getItem("sre-game")).not.toBeNull();
+
+    render(<ScoreBreakdown />);
+    fireEvent.click(screen.getByRole("button", { name: "Save Best Score" }));
+
+    await screen.findByText("Persistent best score saved");
+    expect(sessionStorage.getItem("sre-game")).toBeNull();
+  });
+
   it("starts the next scenario with the finished game's platform and difficulty", async () => {
     const nextScenario = { ...finishedScenario, id: "next", title: "Next one" } as Scenario;
     requestScenario.mockResolvedValue({ scenario: nextScenario, sessionToken: "next-token", mode: "degraded" });

@@ -4,9 +4,21 @@ import { withSentryConfig } from "@sentry/nextjs/config";
 const nextConfig: NextConfig = {
   devIndicators: false,
   output: "standalone",
+  poweredByHeader: false,
   experimental: {
     externalDir: true,
   },
+  // Pages only: the backend sets its own headers on the /api answers it sends.
+  headers: async () => [
+    {
+      source: "/((?!api/).*)",
+      headers: [
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+      ],
+    },
+  ],
 };
 
 const hasSentrySourceMapUploadConfig = Boolean(

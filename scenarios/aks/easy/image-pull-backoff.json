@@ -7,7 +7,7 @@
     "min": "1.35",
     "max": "1.37"
   },
-  "description": "A workload in AKS is failing to start because its image can no longer be pulled, producing obvious pod and event clues.",
+  "description": "Cause: image tag 2026.07.31 was never pushed. The payments-api rollout names it anyway. New pods get 'not found' from the registry. Registry, credentials and nodes are healthy. Tag 2026.07.30 exists and works. Fix: `kubectl rollout undo deployment/payments-api -n payments`. Setting the image back to 2026.07.30 works too.",
   "incidentTicket": {
     "id": "IcM-260106",
     "severity": "Sev4",
@@ -51,7 +51,7 @@
       "systempool",
       "userpool"
     ],
-    "managedResourceGroupHint": "MC_aks-prod-westus3-01_rg_westus3",
+    "managedResourceGroupHint": "MC_rg-aks-prod-westus3-01_aks-prod-westus3-01_westus3",
     "addonContext": [
       "azure-cni",
       "coredns",

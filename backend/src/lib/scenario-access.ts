@@ -1,6 +1,12 @@
 import type { GithubViewer } from "../../../shared/auth/viewer";
 import type { Difficulty } from "../../../shared/types/game";
 
+// One of the claim keys is the network address alone, so the player may be
+// refused for a game someone else played.
+export const ANONYMOUS_DAILY_LIMIT_MESSAGE =
+  "This browser or network already played today's guest game. " +
+  "Sign in with GitHub to keep playing, or come back in 24 hours.";
+
 interface EvaluateScenarioAccessInput {
   difficulty: Difficulty;
   viewer: GithubViewer | null;
@@ -53,7 +59,7 @@ export function evaluateScenarioAccess(
     return {
       allowed: false,
       code: "anonymous_daily_limit_reached",
-      message: "Anonymous Easy mode is limited to one run per day.",
+      message: ANONYMOUS_DAILY_LIMIT_MESSAGE,
     };
   }
 

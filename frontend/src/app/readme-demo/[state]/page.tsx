@@ -239,7 +239,7 @@ function TerminalEmpty() {
       <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-sm text-zinc-700">
         <Terminal size={32} />
         <span>Command output will appear here</span>
-        <span className="text-xs">Click &quot;Run&quot; on commands in the chat panel</span>
+        <span className="text-xs text-center">Type a command in the chat, then click Run on it</span>
       </div>
     </div>
   );

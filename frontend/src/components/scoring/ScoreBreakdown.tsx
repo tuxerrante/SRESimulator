@@ -10,6 +10,7 @@ import {
   sendCompletionTelemetryIfNeeded,
 } from "@/lib/gameplayTelemetry";
 import { requestScenario } from "@/lib/scenario-start";
+import { clearSavedGame } from "@/lib/savedGame";
 import { Github } from "@/components/icons/Github";
 import { Trophy, Target, Shield, FileText, Crosshair, X, Check, Loader2, ArrowRight } from "lucide-react";
 
@@ -149,6 +150,8 @@ export function ScoreBreakdown() {
       );
       setScoreSaved(payload.mode !== "ephemeral");
       setSubmitState("submitted");
+      // The session is spent: a reload must not offer to submit it again.
+      clearSavedGame();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Submission failed";
       setSubmitError(message);

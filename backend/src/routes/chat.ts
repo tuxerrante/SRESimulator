@@ -26,7 +26,11 @@ import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
 import { validateSessionScenario } from "../lib/session-scenario";
-import { buildSessionLimitMessage, getSessionAiTurnCap } from "../lib/session-limits";
+import {
+  SESSION_EXPIRED_MESSAGE,
+  buildSessionLimitMessage,
+  getSessionAiTurnCap,
+} from "../lib/session-limits";
 import {
   markSessionLimitReached,
   reserveSessionAiTurn,
@@ -220,7 +224,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
 
     const session = await getRequestSession(req, body.sessionToken);
     if (!session || session.used) {
-      res.status(403).json({ error: "Invalid or expired session token" });
+      res.status(403).json({ error: SESSION_EXPIRED_MESSAGE });
       return;
     }
     const scenarioResult = validateSessionScenario(session, rawScenario);
@@ -268,7 +272,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     if (!turn.allowed && turn.reason === "not-live") {
       // Consumed or expired since the read above: the same answer as any
       // invalid session, and no provider call.
-      res.status(403).json({ error: "Invalid or expired session token" });
+      res.status(403).json({ error: SESSION_EXPIRED_MESSAGE });
       return;
     }
     if (!turn.allowed) {

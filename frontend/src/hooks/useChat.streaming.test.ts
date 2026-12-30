@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useGameStore } from "@/stores/gameStore";
+import type { PlayerScenario } from "@shared/types/game";
 import { useChat } from "./useChat";
 
 const originalFetch = globalThis.fetch;
@@ -68,6 +69,38 @@ describe("useChat streaming", () => {
       "Session limit reached: this Easy investigation is over.",
     );
     expect(state.status).toBe("completed");
+  });
+
+  it("keeps a reply of a game the player left out of the next one", async () => {
+    const cancel = vi.fn();
+    const late = new TextEncoder().encode(
+      'data: {"text":"Late answer [SCORE:safety:+5:late] [RESOLVED]"}\n\ndata: [DONE]\n\n',
+    );
+    let release: (chunk: { done: boolean; value: Uint8Array }) => void = () => {};
+    const read = vi.fn(() => new Promise((resolve) => { release = resolve; }));
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      value: vi.fn().mockResolvedValue({ ok: true, body: { getReader: () => ({ read, cancel }) } }),
+    });
+    const store = useGameStore.getState();
+    const scenario = { id: "s", platform: "openshift", title: "One" } as PlayerScenario;
+    store.startGame(scenario, "first-game");
+    const { result } = renderHook(() => useChat());
+
+    await act(async () => {
+      const reply = result.current.sendMessage("Question in the first game");
+      await vi.waitFor(() => expect(read).toHaveBeenCalled());
+      store.startGame(scenario, "second-game");
+      store.addMessage({ id: "a", role: "assistant", content: "New game", timestamp: 1 });
+      store.setStreaming(true);
+      release({ done: false, value: late });
+      await reply;
+    });
+
+    const state = useGameStore.getState();
+    expect(state).toMatchObject({ status: "playing", scoringEvents: [], isStreaming: true });
+    expect(state.messages.map(({ content }) => content)).toEqual(["New game"]);
+    expect(cancel).toHaveBeenCalled();
   });
 
   it("reassembles SSE events split across chunk boundaries", async () => {
@@ -264,8 +297,30 @@ describe("useChat streaming", () => {
       });
 
       expect(useGameStore.getState().scoringEvents).toContainEqual(
-        expect.objectContaining({ dimension: "efficiency", points: 10, reason: "Resolved with 2 commands" }),
+        expect.objectContaining({ dimension: "efficiency", points: 10, reason: expect.stringContaining("Resolved with 2 commands") }),
       );
+    });
+
+    it("pays the resolution bonuses once, even if a later reply resolves again", async () => {
+      useGameStore.getState().addTerminalEntry({
+        id: "f", command: "oc delete machine m-2 -n openshift-machine-api", output: "", timestamp: 1, exitCode: 0, type: "oc",
+      });
+      const resolved = [
+        'data: {"text":"Well done."}\n\n',
+        `data: ${JSON.stringify({ feedback: { ...feedback, resolved: true } })}\n\n`,
+        "data: [DONE]\n\n",
+      ];
+      stubFetch(resolved, resolved);
+
+      const { result } = renderHook(() => useChat());
+      for (const message of ["Recreated the machine", "And again"]) {
+        await act(async () => {
+          await result.current.sendMessage(message);
+        });
+      }
+
+      const paid = useGameStore.getState().scoringEvents.filter(({ reason }) => reason === "Found the cause and fixed it");
+      expect(paid).toHaveLength(1);
     });
 
     it("gives no efficiency bonus when the terminal only read state", async () => {

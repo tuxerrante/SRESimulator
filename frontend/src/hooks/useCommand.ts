@@ -2,7 +2,7 @@
 
 import { useCallback } from "react";
 import { useGameStore } from "@/stores/gameStore";
-import { parseJsonObject } from "@/lib/api-client";
+import { CONNECTION_LOST_MESSAGE, parseJsonObject } from "@/lib/api-client";
 import { buildTelemetryHeaders } from "@/lib/telemetry/request-context";
 import { captureFrontendError } from "@/lib/telemetry/capture";
 import {
@@ -137,7 +137,12 @@ export function useCommand() {
         gameSessionRef: telemetryHeaders[GAME_SESSION_REF_HEADER],
       });
 
+      // The player can leave by the arrow and start another game before this
+      // command ends: its result must not reach the new game.
+      const gameChanged = () => useGameStore.getState().sessionToken !== activeSessionToken;
+
       const recordEntry = (entry: TerminalEntry) => {
+        if (gameChanged()) return;
         const before = chargedCommands(useGameStore.getState().terminalEntries);
         addTerminalEntry(entry);
 
@@ -242,14 +247,18 @@ export function useCommand() {
 
         // The session has spent its AI turns: the output above is the
         // backend's closing message, and the game ends as on [RESOLVED].
-        if (data.sessionLimitReached === true) {
+        if (data.sessionLimitReached === true && !gameChanged()) {
           useGameStore.getState().endGame();
         }
       } catch (error) {
         captureFrontendError(error, buildCommandTelemetryContext());
+        // fetch reports a lost connection as a TypeError, also when a reload
+        // cuts the command. No output came back, so it counts as never run.
+        const connectionLost = error instanceof TypeError;
         const errorMessage = error instanceof Error ? error.message : String(error ?? "");
-        const output =
-          isGatewayTimeout(null, errorMessage)
+        const output = connectionLost
+          ? `Error: ${CONNECTION_LOST_MESSAGE}`
+          : isGatewayTimeout(null, errorMessage)
             ? COMMAND_TIMEOUT_ERROR_MESSAGE
             : "Error: Failed to simulate command execution";
         recordEntry({
@@ -259,9 +268,10 @@ export function useCommand() {
           timestamp: Date.now(),
           exitCode: 1,
           type,
+          mode: connectionLost ? "refused" : undefined,
         });
       } finally {
-        setExecuting(false);
+        if (!gameChanged()) setExecuting(false);
       }
     },
     [scenario, addTerminalEntry, addScoringEvent, recalculateScore, setExecuting]

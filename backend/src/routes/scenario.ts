@@ -40,7 +40,7 @@ import {
   readViewerFromCookieHeader,
 } from "../lib/viewer-auth";
 import { buildAnonymousClaimKeys } from "../lib/anonymous-claim";
-import { evaluateScenarioAccess } from "../lib/scenario-access";
+import { ANONYMOUS_DAILY_LIMIT_MESSAGE, evaluateScenarioAccess } from "../lib/scenario-access";
 import { matchesSharedSecret } from "../lib/shared-secret";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { isSentryEnabled } from "../lib/telemetry/sentry";
@@ -625,7 +625,7 @@ scenarioRouter.post("/", async (req: Request, res: Response) => {
       });
       if (!reserved) {
         res.status(429).json({
-          error: "Anonymous Easy mode is limited to one run per day.",
+          error: ANONYMOUS_DAILY_LIMIT_MESSAGE,
           code: "anonymous_daily_limit_reached",
         });
         throw new Error("anonymous_claim_conflict");
