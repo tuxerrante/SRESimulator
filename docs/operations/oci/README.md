@@ -36,7 +36,9 @@ Each account is set up once; the step names where its value ends up.
 - **OpenRouter**: an [API key](https://openrouter.ai/settings/keys) with a
   credit limit set on the key, and a base model id for `OCI_OPENROUTER_MODEL`
   ([per-route models](../../AI_RUNTIME.md#openrouter-per-route-models)). The
-  key goes into Secret `openrouter` in step 4.
+  key goes into Secret `openrouter` in step 4. Prefer a limit that resets
+  daily: once it is reached, running games end and no new ones are played until
+  the reset.
 - **Cloudflare Turnstile**: a
   [widget](https://developers.cloudflare.com/turnstile/get-started/) whose
   hostname is `<host>`. It gives a site key and a secret key for step 4.
@@ -45,11 +47,12 @@ Each account is set up once; the step names where its value ends up.
   [create one](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
   with homepage `https://<host>` and authorization callback URL exactly
   `https://<host>/api/auth/github/callback`, no wildcard; leave **Enable
-  Device Flow** off. The app asks for `read:user user:email`.
+  Device Flow** off. The app asks for no scope: it reads only
+  the public profile.
 
 Deploy inputs live in `.env.oci` at the repository root: copy
-[.env.oci.example](../../../.env.oci.example) and fill in `OCI_INGRESS_HOST`,
-`OCI_OPENROUTER_MODEL` and, for the direct edge, `OCI_EDGE=direct`. It holds
+[.env.oci.example](../../../.env.oci.example), which holds the values of the
+running deployment except its host, and set your own `OCI_INGRESS_HOST`, `OCI_EDGE` and models. It holds
 names, hosts and model ids only ([Inputs](#inputs)). Secret values (the Neon
 URL, the OpenRouter key, the Turnstile and OAuth keys) are kept in a password
 manager and typed into `make oci-secrets`; they never go into a file in the
@@ -296,8 +299,8 @@ curl -s https://<host>/api/ai/budget
 The header must be `x-real-ip` on the direct edge and `cf-connecting-ip` on
 the Cloudflare edge ([why](#client-ip-headers)). The budget response is
 described in [`GET /api/ai/budget`](../../AI_RUNTIME.md#get-apiaibudget);
-`"degraded": true` means answers are simulated
-([quota exhaustion](../../AI_RUNTIME.md#openrouter-quota-exhaustion)).
+`"degraded": true` means today's budget is spent and no new game can start
+([quota exhaustion](../../AI_RUNTIME.md#when-the-budget-is-spent)).
 
 On the direct edge, also check DNS, the redirect and the certificate:
 
@@ -913,6 +916,9 @@ answer 403 `github_required`.
 | `OCI_OPENROUTER_MODEL` | yes | Base model every route falls back to; backend readiness requires it |
 | `OCI_AUTH_SECRET_NAME` | no | Runtime-auth Secret, default `sre-simulator-auth` |
 | `OCI_OPENROUTER_MODEL_{CHAT,COMMAND,SCENARIO,PROBE}` | no | Per-route overrides |
+| `OCI_OPENROUTER_FALLBACK_MODEL` | no | Model OpenRouter tries when the chat, command or scenario model fails; a paid slug is billed for the requests it answers |
+| `OCI_AI_MINUTE_MAX` | no | AI requests a minute for all players together, default 20 |
+| `OCI_AI_DAILY_MAX` | no | AI requests a UTC day for all players together; default is the account's free-model limit, and only a paid fallback model lets it go higher ([global AI budget](../../AI_RUNTIME.md#global-ai-budget)). The spending limit on the OpenRouter key is what stops the cost |
 | `OCI_NAMESPACE` | no | Default `sre-simulator` |
 | `TAG` / `OCI_IMAGE_TAG` | no | Released image tag; default `latest` |
 | `OCI_BACKEND_IMAGE_REPOSITORY` | no | Another backend image, full repository without a tag; see [Backend image from another registry](#backend-image-from-another-registry) |
@@ -1058,12 +1064,12 @@ order.
 | `make oci-ssh` | Opens a shell on the box |
 | `make oci-kubeconfig` | Writes `~/.kube/sre-simulator-free` for the SSH tunnel |
 | `make oci-secrets` | Checks the context, creates the DB, OpenRouter and auth Secrets that do not exist yet from prompts, replaces those in `OCI_SECRETS_REPLACE` keeping their other keys, restarts the Deployments that read a written Secret, prints the key names |
-| `make oci-deploy` | Checks the context, the `linux/arm64` manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values.yaml` + `values-oci.yaml` (+ `values-oci-direct.yaml` when `OCI_EDGE=direct`); waits for rollout and the public probe; records the deployment in `data/oci-route.env`. Shows the maintenance banner from just before Helm until the probe passes |
+| `make oci-deploy` | Checks the context, the `linux/arm64` manifests of both images at `TAG`, the three Secrets and their required keys, and the base model; turns GitHub login on when the auth Secret holds both OAuth keys; pins both images to the digest `TAG` resolves to now, so a moved `latest` rolls out; runs `helm upgrade --install` with `values-oci.yaml` (+ `values-oci-direct.yaml` when `OCI_EDGE=direct`); waits for rollout and the public probe; records the deployment in `data/oci-route.env`. Shows the maintenance banner from just before Helm until the probe passes. Both Deployments get the source repository, commit and build run of their image as `org.opencontainers.image.*` annotations, when the image has these labels. Ends with a list of the workloads in the namespace that no `make` target installed, if there are any |
 | `make oci-refresh` | Same, defaulting `TAG` and `OCI_EDGE` to the recorded ones |
 | `make oci-maintenance-on` | Checks the context and shows the red maintenance banner on every page for `MINUTES` (default 15, at most 240), with an optional one-line `MESSAGE`; a message containing `$` goes through the environment, since make expands it on the command line |
 | `make oci-maintenance-off` | Checks the context and hides the banner now |
 | `make oci-dns-check` | Direct edge only (skips on the Cloudflare edge, recorded or default). Resolves the A record of `OCI_INGRESS_HOST` and fails unless it is exactly the box's public IP, naming the address to set |
-| `make oci-status` | Lists pods, the Ingress, Traefik middlewares and the recorded deployment |
+| `make oci-status` | Lists pods, the Ingress, Traefik middlewares, workloads that no `make` target installed, and the recorded deployment |
 | `make oci-down` | Asks for the namespace name, then deletes it. Neon and OpenRouter are external and untouched |
 | `make oci-observability-secret` | Reads the Grafana Cloud write token from stdin (or a no-echo prompt), refuses an empty or multi-line one before touching the cluster, then checks the context and creates or replaces Secret `grafana-cloud-write` in `monitoring`; prints the key names |
 | `make oci-observability-deploy` | Checks the endpoints, the context and the Secret, then installs or upgrades `grafana/k8s-monitoring` at the `versions.env` pin with `helm/k8s-monitoring/values-oci.yaml` and waits for the Alloy DaemonSet |

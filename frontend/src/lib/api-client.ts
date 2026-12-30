@@ -1,3 +1,6 @@
+export const CONNECTION_LOST_MESSAGE =
+  "Connection lost. Check your network and try again.";
+
 function serverErrorFromRaw(status: number, raw: string): Error {
   return new Error(`Server error (${status}): ${raw.slice(0, 120)}`);
 }
@@ -19,8 +22,16 @@ export async function fetchJsonObject(
   init: RequestInit | undefined,
   fallbackErrorMessage: string,
 ): Promise<Record<string, unknown>> {
-  const response = await fetch(input, init);
-  const raw = await response.text();
+  let response: Response;
+  let raw: string;
+  try {
+    response = await fetch(input, init);
+    raw = await response.text();
+  } catch (error) {
+    // The browser's own text ("Failed to fetch") means nothing to a player.
+    if (error instanceof TypeError) throw new Error(CONNECTION_LOST_MESSAGE, { cause: error });
+    throw error;
+  }
   let parsed: Record<string, unknown>;
   try {
     parsed = parseJsonObject(raw);

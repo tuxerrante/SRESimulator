@@ -12,8 +12,9 @@ import {
   type PlatformId,
 } from "../../../shared/types/platform";
 import type { TurnFeedback } from "../../../shared/types/turn-feedback";
-import { utcOffsetMinutes, utcDaysAgo } from "./sim-clock";
+import { utcOffsetMinutes } from "./sim-clock";
 import type { MachineState } from "./openshift-machine-lifecycle";
+import { nameSuffix } from "./stable-hash";
 
 const REGION = "westus3";
 
@@ -117,7 +118,7 @@ export function completeMachineInventory(
   const target = Math.min(total ?? 0, MAX_INVENTORY);
   for (let i = 0; masters.length + workers.length < target; i++) {
     const zone = (workers.length % 3) + 1;
-    const name = `${infraId}-worker-${region}${zone}-${i.toString(36).padStart(5, "w")}`;
+    const name = `${infraId}-worker-${region}${zone}-${nameSuffix(`${infraId}-worker-${i}`, 5)}`;
     if (!workers.includes(name)) workers.push(name);
   }
   return [...masters.sort(), ...workers];
@@ -159,7 +160,7 @@ export function generateMockScenario(
           }
         : {
             nodePoolNames: ["systempool", "userpool"],
-            managedResourceGroupHint: `MC_${clusterName}_westus3`,
+            managedResourceGroupHint: `MC_rg-${clusterName}_${clusterName}_westus3`,
             addonContext: ["coredns", "metrics-server", "azure-cni"],
           };
   return {
@@ -177,7 +178,7 @@ export function generateMockScenario(
         `This ticket is generated in AI mock mode to validate ${platform} end-to-end plumbing.`,
       customerImpact:
         "No customer impact. This is a non-production mock validation scenario.",
-      reportedTime: utcDaysAgo(),
+      reportedTime: utcOffsetMinutes(-20),
       clusterName,
       region: REGION,
     },

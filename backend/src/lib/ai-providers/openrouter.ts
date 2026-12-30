@@ -72,24 +72,89 @@ function isDayScopedRateLimit(body: string): boolean {
   }
 }
 
+const SPENDING_LIMIT_SOURCES = new Set([
+  "openrouter_key_limit",
+  "openrouter_guardrail_budget",
+  "openrouter_workspace_budget",
+]);
+
+/**
+ * OpenRouter answers 403 once the key's own spending limit is used up, and also
+ * for moderation, permissions and regions. Only the error's message and
+ * `limit_source` count: a moderation error quotes the player's text elsewhere in
+ * the body (https://openrouter.ai/docs/api_reference/errors-and-debugging).
+ */
+function isSpendingLimit(body: string): boolean {
+  try {
+    const error = (JSON.parse(body) as {
+      error?: { message?: unknown; metadata?: { limit_source?: unknown } | null };
+    } | null)?.error;
+    return /^key limit exceeded/i.test(String(error?.message ?? "")) ||
+      SPENDING_LIMIT_SOURCES.has(String(error?.metadata?.limit_source ?? ""));
+  } catch {
+    return false;
+  }
+}
+
+let lastSpentRefusal: { scope: AiQuotaExhaustedError["scope"]; atMs: number } | null = null;
+
+/**
+ * What OpenRouter itself last refused as spent, for AI_OPENROUTER_QUOTA_TTL_MS.
+ * GET /key does not report spent credit, so this is the only way to know it
+ * before the next request.
+ */
+export function readRecentOpenRouterRefusal(): AiQuotaExhaustedError["scope"] | null {
+  return lastSpentRefusal && Date.now() - lastSpentRefusal.atMs < getQuotaTtlMs()
+    ? lastSpentRefusal.scope
+    : null;
+}
+
+function spentAccountError(scope: AiQuotaExhaustedError["scope"], message: string): Error {
+  lastSpentRefusal = { scope, atMs: Date.now() };
+  return new AiQuotaExhaustedError(scope, message);
+}
+
 function classifyOpenRouterFailure(status: number, body: string): Error | null {
   if (status === 402) {
-    return new AiQuotaExhaustedError(
+    return spentAccountError(
       "credits",
-      "The shared OpenRouter account is out of credit. Responses are simulated until it is topped up.",
+      "The shared OpenRouter account is out of credit.",
+    );
+  }
+  if (status === 403 && isSpendingLimit(body)) {
+    return spentAccountError(
+      "credits",
+      "The shared OpenRouter key reached its spending limit.",
     );
   }
   if (status === 429 && isDayScopedRateLimit(body)) {
-    return new AiQuotaExhaustedError(
+    return spentAccountError(
       "daily",
-      "The shared OpenRouter daily request budget is spent. Responses are simulated until it resets.",
+      "The shared OpenRouter daily request budget is spent.",
     );
   }
   return null;
 }
 
+/** OpenRouter refused the request because of the fallback slug. */
+class InvalidFallbackModelError extends Error {}
+
+/** Fallback slugs OpenRouter does not know; left out until the process restarts. */
+const invalidFallbackModels = new Set<string>();
+
 /** Slugs whose upstream rejected `reasoning`; see buildOpenRouterTarget. */
 const modelsRejectingReasoning = new Set<string>();
+
+/**
+ * Whether a paid model stands behind the gameplay routes, so the account's
+ * free-model limits do not end their requests. False once OpenRouter has said
+ * that it does not know the slug, because requests then go without it.
+ */
+export function hasPaidOpenRouterFallback(): boolean {
+  const model = process.env.AI_OPENROUTER_FALLBACK_MODEL?.trim();
+  // `openrouter/free` picks among the free models, so it is as limited as they are.
+  return Boolean(model && !/[:/]free$/.test(model) && !invalidFallbackModels.has(model));
+}
 
 export function buildOpenRouterTarget(request: AiTextRequest): OpenAiCompatibleTarget {
   const key = process.env.AI_OPENROUTER_API_KEY!;
@@ -103,7 +168,15 @@ export function buildOpenRouterTarget(request: AiTextRequest): OpenAiCompatibleT
   const appTitle = readOptionalHeaderValue("AI_OPENROUTER_APP_TITLE");
   if (appTitle) headers["x-title"] = appTitle;
 
-  return {
+  // One fallback for the gameplay routes. OpenRouter tries it on any error from
+  // the primary and bills the model that answered
+  // (https://openrouter.ai/docs/guides/routing/model-fallbacks). The probe goes
+  // without: it has to fail when the model it checks is dead.
+  const fallbackModel = request.route === "probe"
+    ? undefined
+    : process.env.AI_OPENROUTER_FALLBACK_MODEL?.trim();
+
+  const target: OpenAiCompatibleTarget = {
     providerLabel: "OpenRouter",
     url: `${getOpenRouterBaseUrl()}/chat/completions`,
     headers,
@@ -131,6 +204,26 @@ export function buildOpenRouterTarget(request: AiTextRequest): OpenAiCompatibleT
     supportsPromptCacheKey: false,
     classifyFailure: classifyOpenRouterFailure,
     inspectThrottleBody: true,
+  };
+  if (!fallbackModel || fallbackModel === model || invalidFallbackModels.has(fallbackModel)) {
+    return target;
+  }
+
+  // OpenRouter answers 400 to the whole request when it does not know a slug in
+  // `models`, even with a healthy primary, so that one is sent again without it.
+  return {
+    ...target,
+    providerFallbackModels: [fallbackModel],
+    classifyFailure: (status, body) => {
+      if (status === 400 && body.includes(`${fallbackModel} is not a valid model ID`)) {
+        invalidFallbackModels.add(fallbackModel);
+        return new InvalidFallbackModelError(`OpenRouter does not know ${fallbackModel}`);
+      }
+      return classifyOpenRouterFailure(status, body);
+    },
+    fallbackTarget: target,
+    isFallbackTrigger: (error) => error instanceof InvalidFallbackModelError,
+    fallbackNotice: `[ai-runtime] OpenRouter does not know AI_OPENROUTER_FALLBACK_MODEL=${fallbackModel}; continuing without a fallback until restart`,
   };
 }
 

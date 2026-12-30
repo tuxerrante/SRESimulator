@@ -19,11 +19,10 @@ const mocks = vi.hoisted(() => ({
   releaseAiTurn: vi.fn(),
   touch: vi.fn(),
   chargeAiBudget: vi.fn(),
-  markAiBudgetDegraded: vi.fn(),
 }));
 
-// The two stubs are the seams this suite drives; everything else stays real.
-// `rejectWithAiDailyBudgetExhausted` in particular writes the refusal body the
+// The stub is the seam this suite drives; everything else stays real.
+// `rejectWithAiBudgetRefusal` in particular writes the refusal body the
 // tests below read off the wire -- stubbing it would assert the route calls
 // something, which is a weaker claim than the client getting a usable answer.
 vi.mock("../lib/ai-budget", async () => {
@@ -33,7 +32,6 @@ vi.mock("../lib/ai-budget", async () => {
   return {
     ...actual,
     chargeAiBudget: mocks.chargeAiBudget,
-    markAiBudgetDegraded: mocks.markAiBudgetDegraded,
   };
 });
 
@@ -74,6 +72,7 @@ vi.mock("../lib/storage", () => ({
 
 import { aiRateLimit } from "../lib/rate-limit";
 import { AiQuotaExhaustedError, AiThrottledError } from "../lib/ai-runtime";
+import { SESSION_EXPIRED_MESSAGE } from "../lib/session-limits";
 import { commandRouter } from "./command";
 
 async function close(server: Server): Promise<void> {
@@ -216,7 +215,7 @@ describe("commandRouter", () => {
     vi.restoreAllMocks();
   });
 
-  it("captures degraded fallback errors before returning mock command output", async () => {
+  it("reports a missing answer and asks the player to run the command again", async () => {
     const degradedError = new Error("model did not include text content");
     mocks.generateAiText.mockRejectedValue(degradedError);
 
@@ -243,9 +242,9 @@ describe("commandRouter", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toEqual({
-        output: "fallback output\nError: missing_output",
+        output: "The simulator gave no answer and the command did not run. Run it again.",
         exitCode: 1,
-        mode: "degraded",
+        mode: "refused",
         degradedReason: "missing_output",
       });
       expect(mocks.captureBackendRouteError).toHaveBeenCalledTimes(1);
@@ -355,28 +354,15 @@ describe("commandRouter", () => {
     const app = express();
     app.use(express.json());
     if (options.budgetStoreUnavailable) {
-      // The other way `chargeAiBudget` answers `exhausted`: the window store
-      // could not be read, so under `degrade` mode the request is meant to get
-      // a simulated answer rather than a provider call. The header is the only
-      // thing that tells this apart from a real cap.
       mocks.chargeAiBudget.mockImplementation(async (res: express.Response) => {
         res.setHeader("x-sresim-ai-budget", "store-unavailable");
-        return "exhausted";
+        return "unavailable";
       });
     }
     if (options.budgetExhausted) {
-      // A faithful stand-in for the real pair: chargeAiBudget records the
-      // cause it observed, markAiBudgetDegraded upgrades it to the outcome the
-      // route chose and refuses to overwrite anything else.
       mocks.chargeAiBudget.mockImplementation(async (res: express.Response) => {
         res.setHeader("x-sresim-ai-budget", "daily-exhausted");
-        return "exhausted";
-      });
-      mocks.markAiBudgetDegraded.mockImplementation((res: express.Response) => {
-        if (res.getHeader("x-sresim-ai-budget") !== "daily-exhausted") {
-          return;
-        }
-        res.setHeader("x-sresim-ai-budget", "degraded");
+        return "daily";
       });
     }
     app.use("/api/command", commandRouter);
@@ -402,7 +388,7 @@ describe("commandRouter", () => {
     }
   }
 
-  it("returns simulated output instead of 429 when the AI budget is exhausted", async () => {
+  it("ends the game as a refused command when the provider's budget is spent", async () => {
     mocks.generateAiText.mockRejectedValue(
       new AiQuotaExhaustedError("daily", "The shared budget is spent."),
     );
@@ -411,10 +397,12 @@ describe("commandRouter", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
-      output: "fallback output\nError: quota_exhausted",
+      output:
+        "The shared AI budget for today is spent, so this investigation ends here with your score so far. The budget resets at midnight UTC.",
       exitCode: 1,
-      mode: "degraded",
+      mode: "refused",
       degradedReason: "quota_exhausted",
+      sessionLimitReached: true,
     });
   });
 
@@ -440,8 +428,10 @@ describe("commandRouter", () => {
     const response = await postCommand();
 
     expect(response.status).toBe(429);
-    await expect(response.json()).resolves.toEqual({
-      error: "The shared account is out of credit.",
+    await expect(response.json()).resolves.toMatchObject({
+      error: "The shared AI budget is spent. Please come back later.",
+      code: "ai_budget_exhausted",
+      scope: "credits",
     });
   });
 
@@ -473,7 +463,7 @@ describe("commandRouter", () => {
 
     expect(response.status).toBe(403);
     await expect(response.json()).resolves.toEqual({
-      error: "Invalid or expired session token",
+      error: SESSION_EXPIRED_MESSAGE,
     });
     expect(mocks.chargeAiBudget).not.toHaveBeenCalled();
     expect(mocks.generateAiText).not.toHaveBeenCalled();
@@ -486,7 +476,7 @@ describe("commandRouter", () => {
     expect(mocks.releaseAiTurn).toHaveBeenCalledTimes(1);
   }
 
-  it("hands the turn back when the shared budget answers with simulated output", async () => {
+  it("hands the turn back when the shared budget is spent", async () => {
     await postCommand({ budgetExhausted: true });
 
     expect(mocks.reserveAiTurn).toHaveBeenCalledTimes(1);
@@ -502,16 +492,16 @@ describe("commandRouter", () => {
     await expectTurnReleased();
   });
 
-  it("hands the turn back when a provider quota error is answered with simulated output", async () => {
+  it("hands the turn back when a provider quota error ends the game", async () => {
     mocks.generateAiText.mockRejectedValue(new AiQuotaExhaustedError("daily", "spent"));
 
     const response = await postCommand();
 
-    expect(((await response.json()) as { mode: string }).mode).toBe("degraded");
+    expect(((await response.json()) as { mode: string }).mode).toBe("refused");
     await expectTurnReleased();
   });
 
-  it("hands the turn back when the model returns no output and the fallback answers", async () => {
+  it("hands the turn back when the model returns no output", async () => {
     mocks.generateAiText.mockRejectedValue(new Error("Response finished without output text"));
 
     const response = await postCommand();
@@ -526,6 +516,8 @@ describe("commandRouter", () => {
     ["an empty string", ""],
     ["whitespace only", "  \n\t "],
     ["an empty code fence", "```\n```"],
+    ["a refusal", "I'm not going to simulate that output. The command is a live fix."],
+    ["a refusal after a comment", "This is an Azure command.\n\nI can’t reproduce its output here."],
   ])(
     "treats a provider answer of %s as missing output and hands the turn back",
     async (_label, responseText) => {
@@ -537,14 +529,24 @@ describe("commandRouter", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toEqual({
-        output: "fallback output\nError: missing_output",
+        output: "The simulator gave no answer and the command did not run. Run it again.",
         exitCode: 1,
-        mode: "degraded",
+        mode: "refused",
         degradedReason: "missing_output",
       });
       await expectTurnReleased();
     },
   );
+
+  it.each([
+    ["(no output)", "(no output)"],
+    ["The redirect sends the YAML to a file.\n\n(no output)", "(no output)"],
+    ["log: worker can't continue: I/O error", "log: worker can't continue: I/O error"],
+  ])("answers %j with %j", async (responseText, output) => {
+    mocks.generateAiText.mockResolvedValue(responseText);
+
+    await expect((await postCommand()).json()).resolves.toEqual({ output, exitCode: 0 });
+  });
 
   it("keeps the turn when the provider answered, and charges its retries to the same viewer", async () => {
     mocks.generateAiText.mockResolvedValue("NAME STATUS");
@@ -578,25 +580,18 @@ describe("commandRouter", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
-      output: "fallback output\nError: quota_exhausted",
+      output:
+        "The shared AI budget for today is spent, so this investigation ends here with your score so far. The budget resets at midnight UTC.",
       exitCode: 1,
-      mode: "degraded",
+      mode: "refused",
       degradedReason: "quota_exhausted",
+      sessionLimitReached: true,
     });
     // The point of checking the budget in the route: the request that the
     // shared account cannot afford never leaves the process.
     expect(mocks.generateAiText).not.toHaveBeenCalled();
-  });
-
-  it("labels the simulated answer as degraded rather than as a refusal", async () => {
-    const response = await postCommand({ budgetExhausted: true });
-
-    // Read off the wire, not off the mock. `chargeAiBudget` can only report
-    // the cause it observed; whether the client got a refusal or a complete
-    // simulated answer is the route's decision, and this is the only thing
-    // that tells the two apart on a 200.
-    expect(response.headers.get("x-sresim-ai-budget")).toBe("degraded");
-    await response.json();
+    expect(mocks.generateMockCommandOutput).not.toHaveBeenCalled();
+    expect(response.headers.get("x-sresim-session-limit")).toBe("reached");
   });
 
   it("leaves the header on the cause when a spent budget is answered with 429", async () => {
@@ -618,13 +613,12 @@ describe("commandRouter", () => {
     expect(mocks.generateAiText).not.toHaveBeenCalled();
   });
 
-  it("answers an unreadable budget store with 503, not 'come back tomorrow'", async () => {
-    mocks.shouldDegradeOnQuotaExhausted.mockReturnValue(false);
+  it.each([true, false])("answers an unreadable budget store with 503 and keeps the game (degrade=%s)", async (degrade) => {
+    mocks.shouldDegradeOnQuotaExhausted.mockReturnValue(degrade);
 
     const response = await postCommand({ budgetStoreUnavailable: true });
 
-    // Same `exhausted` verdict as the case above and a different refusal:
-    // nothing was observed and nothing spent, so the client is asked back in a
+    // Not the refusal of the case above: nothing was observed and nothing spent, so the client is asked back in a
     // minute rather than at midnight UTC.
     await expectBudgetUnavailableRefusal(response);
     expect(mocks.generateAiText).not.toHaveBeenCalled();

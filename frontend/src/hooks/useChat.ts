@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { useGameStore } from "@/stores/gameStore";
 import { scoreTurn } from "@/lib/chat-markers";
 import { buildTelemetryHeaders } from "@/lib/telemetry/request-context";
@@ -12,13 +12,13 @@ import {
 } from "@shared/telemetry/constants";
 import { MAX_CHAT_REQUEST_BYTES, type ChatMessage } from "@shared/types/chat";
 import { sanitizeTurnFeedback, type TurnFeedback } from "@shared/types/turn-feedback";
-import { resolutionEfficiencyBonus } from "@/lib/resolutionBonus";
+import { resolutionBonuses } from "@/lib/resolutionBonus";
+import { REPLY_CUT_OFF_MESSAGE } from "@/lib/savedGame";
+import { CONNECTION_LOST_MESSAGE } from "@/lib/api-client";
 import { buildTerminalContext } from "@/lib/terminalContext";
 
 const TIMEOUT_ERROR_MESSAGE =
   "The request timed out before the Dungeon Master could reply. Please try again.";
-const INCOMPLETE_STREAM_MESSAGE =
-  "The Dungeon Master's reply was cut off before it finished. Please try again.";
 const RATE_LIMITED_MESSAGE = "Too many requests right now. Please try again in a moment.";
 const CONVERSATION_TOO_LARGE_MESSAGE =
   "This conversation has grown too large to send. Please start a new incident.";
@@ -72,7 +72,7 @@ function isGatewayTimeout(status: number | null, message: string): boolean {
 }
 
 /**
- * A 429 shows the server's own text. A wait under an hour is quoted and
+ * A refusal with a wait shows the server's own text. A wait under an hour is quoted and
  * offered as a retry; a longer one is a spent daily or per-viewer budget,
  * whose text already says "tomorrow", so no retry is offered.
  */
@@ -99,12 +99,15 @@ function formatGenericChatError(message: string): string {
 function toUserFacingChatError(error: unknown): ChatRequestError {
   if (error instanceof ChatRequestError) return error;
 
+  // fetch and the stream reader report a lost connection as a TypeError.
+  if (error instanceof TypeError) return new ChatRequestError(CONNECTION_LOST_MESSAGE, true);
+
   const message = error instanceof Error ? error.message : "Unknown error";
   if (isGatewayTimeout(null, message)) {
     return new ChatRequestError(TIMEOUT_ERROR_MESSAGE, true);
   }
 
-  return new ChatRequestError(formatGenericChatError(message));
+  return new ChatRequestError(formatGenericChatError(message), true);
 }
 
 function getNextSseEvent(buffer: string): { data: string; rest: string } | null {
@@ -128,9 +131,9 @@ function getNextSseEvent(buffer: string): { data: string; rest: string } | null 
 }
 
 export function useChat() {
-  const [retryMessage, setRetryMessage] = useState<string | null>(null);
   const {
     messages,
+    retryMessage,
     isStreaming,
     scenario,
     sessionToken: activeSessionToken,
@@ -139,6 +142,7 @@ export function useChat() {
     updateLastAssistantMessage,
     setLastAssistantFeedback,
     setLastTurnFailed,
+    setRetryMessage,
     setStreaming,
     setPhase,
     addScoringEvent,
@@ -151,7 +155,8 @@ export function useChat() {
       const trimmedContent = content.trim();
       if (isStreaming || !trimmedContent) return;
 
-      setRetryMessage(null);
+      // Kept until the reply is complete, so a reload can offer it again.
+      setRetryMessage(trimmedContent);
 
       const shouldReuseFailedTurn =
         options?.retry === true &&
@@ -205,6 +210,9 @@ export function useChat() {
       }
       setStreaming(true);
 
+      // The player can leave by the arrow and start another game before this
+      // reply ends: the rest of it must not reach the new game.
+      const gameChanged = () => useGameStore.getState().sessionToken !== activeSessionToken;
       let telemetryHeaders: Record<string, string> = {};
 
       try {
@@ -213,6 +221,7 @@ export function useChat() {
           sessionToken: activeSessionToken,
           scenario,
           currentPhase,
+          dashboardOpened: useGameStore.getState().checkedDashboard,
           // The coach sees what the terminal shows and the state it changed.
           ...buildTerminalContext(useGameStore.getState().terminalEntries),
         };
@@ -245,10 +254,11 @@ export function useChat() {
           if (response.status === 413) {
             throw new ChatRequestError(CONVERSATION_TOO_LARGE_MESSAGE);
           }
-          if (response.status === 429) {
+          // A 503 with a wait is an outage the server expects to be short.
+          if (response.status === 429 || response.headers.has("Retry-After")) {
             throw rateLimitedError(serverError, response.headers.get("Retry-After"));
           }
-          throw new ChatRequestError(errorMessage);
+          throw new ChatRequestError(errorMessage, response.status >= 500);
         }
 
         const reader = response.body?.getReader();
@@ -258,8 +268,8 @@ export function useChat() {
         let accumulated = "";
         let buffer = "";
         let streamDone = false;
-        // The backend ends a session that has spent its AI turns with a fixed
-        // closing message and this flag; the game ends exactly as on [RESOLVED].
+        // The backend ends a session that has spent its AI turns, or the shared
+        // AI budget, with a fixed closing message and this flag; the game ends exactly as on [RESOLVED].
         let sessionLimitReached = false;
         // The reply's turn_feedback call, from its single `feedback` frame.
         // Applied only once the stream has finished cleanly, like inline
@@ -307,6 +317,10 @@ export function useChat() {
 
         while (true) {
           const { done, value } = await reader.read();
+          if (gameChanged()) {
+            void reader.cancel();
+            return;
+          }
           if (done) {
             buffer += decoder.decode();
             processBufferedEvents();
@@ -321,7 +335,7 @@ export function useChat() {
         // A stream that closed before [DONE] is an unfinished turn: nothing
         // it carried, feedback included, is scored or ends the game.
         if (!streamDone) {
-          throw new ChatRequestError(INCOMPLETE_STREAM_MESSAGE, true);
+          throw new ChatRequestError(REPLY_CUT_OFF_MESSAGE, true);
         }
 
         // Post-stream processing: one verdict per reply, from its
@@ -330,16 +344,12 @@ export function useChat() {
         if (toolFeedback) setLastAssistantFeedback(toolFeedback);
         if (turn.phase) setPhase(turn.phase);
 
-        const bonus = turn.resolved
-          ? resolutionEfficiencyBonus(useGameStore.getState().terminalEntries)
-          : null;
-        const events = bonus ? [...turn.events, bonus] : turn.events;
-        for (const event of events) {
-          addScoringEvent(event);
-        }
-        if (events.length > 0) recalculateScore();
+        for (const event of turn.events) addScoringEvent(event);
+        // Paid once: the game ends below, and a game that has ended pays nothing.
+        if (turn.resolved) resolutionBonuses(useGameStore.getState()).forEach(addScoringEvent);
+        recalculateScore();
 
-        if (sessionLimitReached || turn.resolved) endGame();
+        if (sessionLimitReached || turn.resolved) endGame(!turn.resolved);
         setRetryMessage(null);
       } catch (error) {
         captureFrontendError(error, {
@@ -351,14 +361,13 @@ export function useChat() {
           actorRef: telemetryHeaders[ACTOR_REF_HEADER],
           gameSessionRef: telemetryHeaders[GAME_SESSION_REF_HEADER],
         });
+        if (gameChanged()) return;
         const chatError = toUserFacingChatError(error);
         updateLastAssistantMessage(chatError.message);
         setLastTurnFailed(true);
-        if (chatError.retryable) {
-          setRetryMessage(trimmedContent);
-        }
+        if (!chatError.retryable) setRetryMessage(null);
       } finally {
-        setStreaming(false);
+        if (!gameChanged()) setStreaming(false);
       }
     },
     [
@@ -371,6 +380,7 @@ export function useChat() {
       updateLastAssistantMessage,
       setLastAssistantFeedback,
       setLastTurnFailed,
+      setRetryMessage,
       setStreaming,
       setPhase,
       addScoringEvent,

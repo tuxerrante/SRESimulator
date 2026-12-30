@@ -5,6 +5,10 @@ metadata:
   labels:
     {{- include "sre-simulator.labels" . | nindent 4 }}
     {{- include "sre-simulator.backend.selectorLabels" . | nindent 4 }}
+  {{- with .Values.backend.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   {{- if not (and .Values.backend.autoscaling.enabled .Values.database.enabled) }}
   replicas: {{ .Values.backend.replicas }}

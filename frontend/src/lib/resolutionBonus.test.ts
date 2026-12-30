@@ -1,47 +1,106 @@
 import { describe, expect, it } from "vitest";
-import { resolutionEfficiencyBonus } from "./resolutionBonus";
+import { NO_DASHBOARD_PENALTY, resolutionBonuses } from "./resolutionBonus";
+import { computeScore, scoreToGrade, validateScoringEvents, type ScoringEvent } from "@shared/types/scoring";
+import type { InvestigationPhase } from "@shared/types/chat";
 import type { TerminalEntry } from "@shared/types/terminal";
 
 const FIX = "oc delete machine m-2 -n openshift-machine-api";
+const PHASES: InvestigationPhase[] = ["reading", "facts", "action"];
 
 const entries = (...commands: string[]): TerminalEntry[] =>
   commands.map((command, index) => ({
     id: String(index), command, output: "", timestamp: index, exitCode: 0, type: "oc",
   }));
 
-describe("resolutionEfficiencyBonus", () => {
-  it("rewards a short path, counting a repeated fix but not a repeated read", () => {
-    const bonus = resolutionEfficiencyBonus(
-      entries("oc get machines", "oc get machines", FIX, ` ${FIX} `),
-    );
-    expect(bonus).toMatchObject({ type: "bonus", dimension: "efficiency", points: 10 });
-    expect(bonus?.reason).toBe("Resolved with 3 commands");
+const event = (type: ScoringEvent["type"], dimension: ScoringEvent["dimension"], points: number): ScoringEvent => ({
+  type, dimension, points, reason: "", timestamp: 0,
+});
+
+const bonusesFor = (
+  terminalEntries: TerminalEntry[],
+  scoringEvents: ScoringEvent[] = [],
+  phaseHistory = PHASES,
+) => resolutionBonuses({ terminalEntries, scoringEvents, phaseHistory });
+
+const efficiency = (terminalEntries: TerminalEntry[]) =>
+  bonusesFor(terminalEntries).find((bonus) => bonus.dimension === "efficiency");
+
+describe("resolutionBonuses", () => {
+  it("rewards the cause, the phases, the safety and the short path of a clean game", () => {
+    const bonuses = bonusesFor(entries("oc get machines", FIX));
+    expect(bonuses.map(({ dimension, points }) => [dimension, points])).toEqual([
+      ["accuracy", 20], ["documentation", 15], ["safety", 20], ["efficiency", 15],
+    ]);
+    expect(validateScoringEvents(bonuses).ok).toBe(true);
   });
 
-  it("gives less for a longer path and nothing for a long one or none", () => {
+  it("pays no phase bonus for skipped phases and no safety bonus after a safety penalty", () => {
+    const dimensions = (...args: Parameters<typeof bonusesFor>) =>
+      bonusesFor(...args).map((bonus) => bonus.dimension);
+    expect(dimensions(entries(FIX), [], ["reading", "action"])).not.toContain("documentation");
+    expect(dimensions(entries(FIX), [event("penalty", "safety", 5)])).not.toContain("safety");
+    expect(dimensions(entries(FIX), [event("penalty", "efficiency", 1)])).toContain("safety");
+  });
+
+  // Mentor and Dashboard scores of real short correct games without a single penalty. The last one used to end at 69 (D).
+  it.each([
+    ["OpenShift", [4, 12, 4, 5], 88, 73],
+    ["AKS", [5, 13, 3, 13], 88, 73],
+    ["sparsely scored", [2, 5, 2, 8], 84, 69],
+  ])("gives a short correct %s game a B", (_name, [eff, safe, doc, acc], total, withoutPhases) => {
+    const mentor = [
+      event("bonus", "efficiency", eff), event("bonus", "safety", safe),
+      event("bonus", "documentation", doc), event("bonus", "accuracy", acc),
+    ];
+    const score = (phases: InvestigationPhase[]) =>
+      computeScore([...mentor, ...bonusesFor(entries("oc get machines", FIX), mentor, phases)]).total;
+    expect(score(PHASES)).toBe(total);
+    expect(scoreToGrade(total)).toBe("B");
+    expect(score(["reading", "action"])).toBe(withoutPhases);
+  });
+
+  it("charges a skipped dashboard once, so a short correct game keeps its B", () => {
+    // Recorded from a real game: two commands, no dashboard. It used to end at 57 (F).
+    const events = [
+      event("bonus", "documentation", 2), event("bonus", "efficiency", 3),
+      event("bonus", "accuracy", 7), event("bonus", "safety", 2),
+      { ...event("penalty", "safety", 5), reason: NO_DASHBOARD_PENALTY },
+    ];
+    const total = computeScore([...events, ...bonusesFor(entries("oc get machines", FIX), events)]).total;
+    expect(total).toBe(80);
+  });
+
+  it("counts a repeated fix but not a repeated read", () => {
+    const bonus = efficiency(entries("oc get machines", "oc get machines", FIX, ` ${FIX} `));
+    expect(bonus).toMatchObject({ type: "bonus", dimension: "efficiency", points: 15 });
+    expect(bonus?.reason).toBe("Resolved with 3 commands, not counting repeated checks");
+  });
+
+  it("gives less for a longer path and no efficiency for a long one", () => {
     const many = (n: number) =>
       entries(FIX, ...Array.from({ length: n - 1 }, (_, i) => `oc get pod p${i}`));
-    expect(resolutionEfficiencyBonus(many(5))?.points).toBe(10);
-    expect(resolutionEfficiencyBonus(many(6))?.points).toBe(5);
-    expect(resolutionEfficiencyBonus(many(10))?.points).toBe(5);
-    expect(resolutionEfficiencyBonus(many(11))).toBeNull();
-    expect(resolutionEfficiencyBonus([])).toBeNull();
+    expect(efficiency(many(5))?.points).toBe(15);
+    expect(efficiency(many(6))?.points).toBe(5);
+    expect(efficiency(many(10))?.points).toBe(5);
+    expect(efficiency(many(11))).toBeUndefined();
+    expect(bonusesFor(many(11)).map((bonus) => bonus.dimension)).toContain("accuracy");
   });
 
   it("gives nothing without a successful state-changing command", () => {
-    expect(resolutionEfficiencyBonus(entries("oc get machines -A", "oc whoami"))).toBeNull();
+    expect(bonusesFor([])).toEqual([]);
+    expect(bonusesFor(entries("oc get machines -A", "oc whoami"))).toEqual([]);
     for (const notAFix of ["oc get machines -w", "oc adm top nodes", "oc status", "oc gte pods"]) {
-      expect(resolutionEfficiencyBonus(entries(notAFix))).toBeNull();
+      expect(bonusesFor(entries(notAFix))).toEqual([]);
     }
     const [failed] = entries(FIX);
-    expect(resolutionEfficiencyBonus([{ ...failed, exitCode: 1 }])).toBeNull();
-    expect(resolutionEfficiencyBonus([{ ...failed, mode: "refused" }])).toBeNull();
+    expect(bonusesFor([{ ...failed, exitCode: 1 }])).toEqual([]);
+    expect(bonusesFor([{ ...failed, mode: "refused" }])).toEqual([]);
   });
 
   it("does not count refused commands", () => {
     const [fix, read, refused] = entries(FIX, "oc get machines", "oc get nodes");
-    const bonus = resolutionEfficiencyBonus([fix, read, { ...refused, mode: "refused" }]);
-    expect(bonus?.reason).toBe("Resolved with 2 commands");
+    const bonus = efficiency([fix, read, { ...refused, mode: "refused" }]);
+    expect(bonus?.reason).toContain("Resolved with 2 commands");
   });
 
   it("counts a fix run through a node shell or an admin verb", () => {
@@ -49,7 +108,7 @@ describe("resolutionEfficiencyBonus", () => {
       "oc debug node/worker-1 -- chroot /host chmod 644 /etc/kubernetes/kubelet.conf",
       "oc adm certificate approve csr-abc",
     ]) {
-      expect(resolutionEfficiencyBonus(entries("oc get nodes", fix))?.points).toBe(10);
+      expect(efficiency(entries("oc get nodes", fix))?.points).toBe(15);
     }
   });
 });

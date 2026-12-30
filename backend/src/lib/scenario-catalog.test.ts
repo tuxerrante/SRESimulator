@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readdirSync, readFileSync } from "fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { PLATFORM_VERSION_WINDOWS, formatVersionRange } from "../../../shared/platform-versions";
-import type { Difficulty } from "../../../shared/types/game";
+import type { Difficulty, Scenario } from "../../../shared/types/game";
 import { PLATFORM_IDS, type PlatformId } from "../../../shared/types/platform";
 
 function validScenario(platform: PlatformId = "aks", difficulty: Difficulty = "easy") {
@@ -94,6 +95,23 @@ describe("easy scenario titles", () => {
   });
 });
 
+describe("catalog ticket times", () => {
+  const minutesAgo = (stamp: string) => Number(/^\{\{minutesAgo:(\d+)\}\}$/.exec(stamp)?.[1]);
+  const files = readdirSync(SCENARIO_ROOT, { recursive: true, encoding: "utf8" }).filter((file) =>
+    file.endsWith(".json"),
+  );
+
+  it.each(files)("reports %s within 30 minutes of an alert", (file) => {
+    const { incidentTicket, clusterContext } = JSON.parse(
+      readFileSync(join(SCENARIO_ROOT, file), "utf8"),
+    ) as Scenario;
+    const reported = minutesAgo(incidentTicket.reportedTime);
+    const delays = clusterContext.alerts.map((alert) => minutesAgo(alert.firingTime) - reported);
+    const lastBefore = Math.min(...delays.filter((delay) => delay > 0));
+    expect(lastBefore).toBeLessThanOrEqual(30);
+  });
+});
+
 describe("scenario catalog", () => {
   let tmpDir: string;
 
@@ -130,6 +148,26 @@ describe("scenario catalog", () => {
       platform: "aks",
       difficulty: "easy",
     });
+  });
+
+  it("repeats a recent scenario only when nothing else is left, the oldest first", async () => {
+    await mkdir(join(tmpDir, "aks", "easy"), { recursive: true });
+    for (const title of ["One", "Two", "Three"]) {
+      await writeFile(
+        join(tmpDir, "aks", "easy", `${title}.json`),
+        JSON.stringify({ ...validScenario("aks"), id: `scenario_${title}`, title }),
+      );
+    }
+    const { getCatalogScenario } = await import("./scenario-catalog");
+    const pick = async (...recentTitles: string[]) =>
+      (await getCatalogScenario({ platform: "aks", difficulty: "easy", recentTitles })).title;
+
+    for (const random of [0, 0.999]) {
+      vi.spyOn(Math, "random").mockReturnValue(random);
+      expect(await pick("Two", "Three")).toBe("One");
+      expect(await pick("Two", "One", "Three")).toBe("Three");
+    }
+    vi.mocked(Math.random).mockRestore();
   });
 
   it("fails startup validation when any supported platform/difficulty pair has zero scenarios", async () => {

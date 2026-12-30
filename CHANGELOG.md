@@ -20,6 +20,69 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   scenarios; `docs/CONTENT_BOUNDARY.md` says what is public and how to use an
   external catalog.
 
+## [0.11.2] - 2026-12-30
+
+### Added (0.11.2)
+
+- Both images are labelled with the repository, commit and build run they come
+  from. `make oci-deploy` and `oci-refresh` copy these labels to the Deployments
+  as annotations.
+- `oci-deploy`, `oci-refresh` and `oci-status` list the workloads in the
+  namespace that no `make` target installed. They do not touch them.
+- The chart accepts `frontend.annotations` and `backend.annotations`.
+
+### Changed (0.11.2)
+
+- A game without penalties scores higher: the safety bonus goes from 10 to 20
+  points, and the bonus for at most 5 commands from 10 to 15. Grade thresholds
+  stay the same.
+- `helm get values` no longer lists every chart default as a chosen value.
+- Next.js, Sentry, Helmet and other dependencies are updated.
+
+### Fixed (0.11.2)
+
+- The Dungeon Master no longer gives the cause away at the start: it does not
+  receive the hidden description until a command has run in the Terminal.
+
+## [0.11.1] - 2026-12-30
+
+### Added (0.11.1)
+
+- The game is kept in the browser tab: after a reload or the back arrow the home
+  page offers to resume it, and a reply that was cut off can be retried.
+- A Privacy section on the About page, a link preview, an icon, a 404 page, and
+  links to the source and to report a problem.
+- `OCI_AI_MINUTE_MAX` and `OCI_AI_DAILY_MAX` set the shared AI limits. A daily
+  limit above the free-model allowance holds only with a paid fallback model.
+
+### Changed (0.11.1)
+
+- When the shared AI budget is spent, the game ends with a plain message and the
+  score so far, instead of simulated answers. New games are refused before they
+  use a guest's daily run, and no longer fall back to the catalog.
+- `GET /api/ai/budget` no longer returns `exhaustedBehaviour`.
+- Resolving the incident earns bonuses for the cause, the method and safety, so a
+  short, correct game no longer ends with an F.
+- GitHub sign-in no longer asks for the email address, which was never used.
+
+### Fixed (0.11.1)
+
+- The game can be played on a phone: one full-width panel at a time, with a Chat /
+  Tools switch. The score dialog keeps its buttons on screen.
+- The incident ticket and the recent events show times in the player's zone,
+  next to the UTC time and the age, instead of a raw UTC timestamp.
+- The Dungeon Master knows when the player has opened the Dashboard and no
+  longer sends them there again.
+- A command that never ran costs no points, and a skipped Dashboard costs its
+  points only once.
+- An unreadable budget store answers 503 with a retry and never ends a game.
+- The easy AKS and ARO HCP scenarios state their cause and fix, so the Dungeon
+  Master can judge an answer.
+
+### Security (0.11.1)
+
+- Pages send three more security headers and no longer send `X-Powered-By`.
+
 ## [0.11.0] - 2026-12-29
 
 ### Added (0.11.0)
@@ -27,12 +90,41 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - `make oci-deploy` and `oci-refresh` can use another backend image
   (`OCI_BACKEND_IMAGE_REPOSITORY`) and a pull secret for a private one
   (`OCI_IMAGE_PULL_SECRET`).
+- `AI_OPENROUTER_FALLBACK_MODEL` (`OCI_OPENROUTER_FALLBACK_MODEL` on OCI) names a
+  backup model that answers when a route's own OpenRouter model is down or rate
+  limited.
 - A weekly bot opens a pull request that moves OpenShift and ARO HCP scenarios
   to the newest patches of the same minor, and reports support windows that a
   person has to update.
+- The incident ticket collapses to its header, like the suggested commands, to
+  leave more room for the chat.
 
 ### Fixed (0.11.0)
 
+- An incident ticket is dated minutes after an alert of its scenario,
+  not days before the failure it reports. In two catalog scenarios the recent
+  events no longer show the symptom before its cause.
+- Generated scenarios get 16 seconds and, on OCI, simulated commands 20 before
+  the simulator falls back, and the backend logs why it rejects a scenario.
+- When a scenario cannot be generated, the catalog avoids the ones the player had
+  last, and the chat says that the incident is ready-made.
+- Opening the Dashboard after the first command no longer earns the bonus for
+  checking it before any command.
+- The simulated terminal contradicts itself less between commands. It rereads
+  its earlier outputs up to 4,000 characters instead of 800, gets the age of
+  every scenario event, remembers the changes made with `az` and `helm`, and
+  keeps names from a fallback cluster out. When the
+  model does not answer, the terminal asks to run the command again instead of
+  printing another cluster, and that attempt costs nothing.
+- When the OpenRouter key reaches its spending limit, players get simulated
+  answers, as when the account is out of credit, instead of an error.
+- Two quick clicks on Next no longer close the tour.
+- The spoiler filter no longer cuts a reply that suggests a command in a code
+  block without repeating the tool name.
+- The Dungeon Master no longer scores the Dashboard check a second time, and
+  explains a check that exits non-zero because it found a problem.
+- The OCI profile saves the scores of players signed in with GitHub to the
+  leaderboard, and the score screen says when and why a score was not saved.
 - Chat messages are limited to 4,000 characters. The chat input shows a
   counter near the limit and will not send a longer message, and the backend
   answers one, or an empty one, with a 400. History is bounded instead of
@@ -62,6 +154,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   and its replacement with the phases `oc get machines` shows. A Failed
   Machine's `-o wide` STATE is `Unknown`, and it keeps the name of its deleted
   Node. A deleted worker is replaced at once, not after it is gone.
+- The backend and the maintenance command no longer print the `pg` warning about
+  `sslmode=require`. They ask for `verify-full`, which is what `pg` already did.
 - The backend no longer crashes when a chat reply is aborted between two
   chunks of the provider stream, for example when the player closes the page.
 - A game can be finished. The coach answers for people outside the chat when the

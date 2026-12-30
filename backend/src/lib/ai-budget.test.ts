@@ -17,6 +17,8 @@ const TEST_ENV_KEYS = [
   "AI_RATE_LIMIT_REDIS_URL",
   "AI_OPENROUTER_API_KEY",
   "AI_OPENROUTER_BASE_URL",
+  "AI_OPENROUTER_FALLBACK_MODEL",
+  "AI_OPENROUTER_MODEL",
   "AI_OPENROUTER_QUOTA_TTL_MS",
   "AI_VIEWER_DAILY_SHARE_PERCENT",
   "AI_VIEWER_DAILY_MIN",
@@ -321,14 +323,9 @@ describe("chargeAiBudget", () => {
     await charge(chargeAiBudget);
     const { res, outcome } = await charge(chargeAiBudget);
 
-    expect(outcome).toBe("exhausted");
+    expect(outcome).toBe("daily");
     expect(res.statusCode).toBeNull();
-    // The header states what was observed, not how the route will answer:
-    // chat and command turn AI_DEGRADE_ON_QUOTA_EXHAUSTED=false into a 429
-    // while scenario still returns a playable catalog session, so a header
-    // promising `degraded` here would be wrong on two routes out of three --
-    // and it is written before the answer exists. The route that does answer
-    // with simulated output calls `markAiBudgetDegraded` (below).
+    // The header states what was observed, not how the route will answer.
     expect(res.headers["x-sresim-ai-budget"]).toBe("daily-exhausted");
   });
 
@@ -399,11 +396,8 @@ describe("chargeAiBudget", () => {
   });
 
   it("does not let AI_DEGRADE_ON_QUOTA_EXHAUSTED decide this limiter's answer", async () => {
-    // The two switches are about different things and were briefly conflated.
-    // `AI_GLOBAL_DAILY_EXHAUSTED_MODE` is this limiter's: reject, or hand
-    // back. `AI_DEGRADE_ON_QUOTA_EXHAUSTED` is the routes', and scenario
-    // reads it as a relabel rather than a refusal -- so reading it here would
-    // have turned a playable catalog session into a 429.
+    // `AI_GLOBAL_DAILY_EXHAUSTED_MODE` is this limiter's switch;
+    // `AI_DEGRADE_ON_QUOTA_EXHAUSTED` belongs to chat and command.
     process.env.AI_GLOBAL_DAILY_MAX = "1";
     process.env.AI_DEGRADE_ON_QUOTA_EXHAUSTED = "false";
     const { chargeAiBudget } = await loadBudget();
@@ -411,7 +405,7 @@ describe("chargeAiBudget", () => {
     await charge(chargeAiBudget);
     const { res, outcome } = await charge(chargeAiBudget);
 
-    expect(outcome).toBe("exhausted");
+    expect(outcome).toBe("daily");
     expect(res.statusCode).toBeNull();
   });
 
@@ -422,7 +416,7 @@ describe("chargeAiBudget", () => {
 
     // Closed, not open: an unreadable counter must never authorise spending on
     // a shared account. It is affordable only because the route degrades.
-    expect(outcome).toBe("exhausted");
+    expect(outcome).toBe("unavailable");
     // Not `daily-exhausted`: nothing was observed here, let alone spent, and
     // an operator reading headers during an incident needs the outage to be
     // distinguishable from a real cap.
@@ -456,7 +450,7 @@ describe("chargeAiBudget", () => {
 
     failDayWindow(true);
     const refused = await charge(budget.chargeAiBudget);
-    expect(refused.outcome).toBe("exhausted");
+    expect(refused.outcome).toBe("unavailable");
     expect(refused.res.headers["x-sresim-ai-budget"]).toBe("store-unavailable");
 
     failDayWindow(false);
@@ -472,9 +466,9 @@ describe("chargeAiBudget", () => {
     expect(afterRecovery.res.headers["x-sresim-ai-budget"]).toBe("ok");
   });
 
-  it("hands the minute slot back when a spent day is answered with simulated output", async () => {
+  it("hands the minute slot back when a spent day is answered by the route", async () => {
     // Two slots a minute, one for the whole day. Every request after the first
-    // is answered from the simulated path and reaches no provider, so five of
+    // is answered by the route and reaches no provider, so five of
     // them must not be able to fill a window that holds two.
     process.env.AI_GLOBAL_MINUTE_MAX = "2";
     process.env.AI_GLOBAL_DAILY_MAX = "1";
@@ -484,7 +478,7 @@ describe("chargeAiBudget", () => {
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const degraded = await charge(budget.chargeAiBudget);
-      expect(degraded.outcome, `attempt ${attempt + 1}`).toBe("exhausted");
+      expect(degraded.outcome, `attempt ${attempt + 1}`).toBe("daily");
       expect(degraded.res.headers["x-sresim-ai-budget"]).toBe("daily-exhausted");
       expect(degraded.res.statusCode).toBeNull();
     }
@@ -522,7 +516,7 @@ describe("chargeAiBudget", () => {
     await expect(getAiBudgetSnapshot()).resolves.toMatchObject({ minuteRemaining: 4 });
 
     const degraded = await charge(chargeAiBudget);
-    expect(degraded.outcome).toBe("exhausted");
+    expect(degraded.outcome).toBe("daily");
     await expect(getAiBudgetSnapshot()).resolves.toMatchObject({ minuteRemaining: 4 });
   });
 
@@ -590,9 +584,7 @@ describe("chargeAiBudget per-viewer daily share", () => {
     const spent = await chargeAs(budget, "viewer:alice");
     const other = await chargeAs(budget, "viewer:bob");
 
-    // `exhausted` is the same verdict a spent shared day gives, so the routes
-    // answer it with the same simulated output.
-    expect(spent.outcome).toBe("exhausted");
+    expect(spent.outcome).toBe("viewer");
     expect(spent.res.headers["x-sresim-ai-budget"]).toBe("viewer-exhausted");
     expect(spent.res.statusCode).toBeNull();
     expect(other.outcome).toBe("ok");
@@ -652,7 +644,7 @@ describe("chargeAiBudget per-viewer daily share", () => {
     await chargeAs(budget, "viewer:bob");
     const refused = await chargeAs(budget, "viewer:alice");
 
-    expect(refused.outcome).toBe("exhausted");
+    expect(refused.outcome).toBe("daily");
     expect(refused.res.headers["x-sresim-ai-budget"]).toBe("daily-exhausted");
     expect(releasedKeys.filter((key) => key.startsWith("global:ai:viewer-day:"))).toHaveLength(1);
     expect(releasedKeys).toContain("global:ai:minute");
@@ -712,7 +704,7 @@ describe("chargeAiBudget per-viewer daily share", () => {
     await budget.chargeAiProviderRetry({ viewerKey: "viewer:alice" });
 
     const next = await chargeAs(budget, "viewer:alice");
-    expect(next.outcome).toBe("exhausted");
+    expect(next.outcome).toBe("viewer");
     expect(next.res.headers["x-sresim-ai-budget"]).toBe("viewer-exhausted");
     expect((await chargeAs(budget, "viewer:bob")).outcome).toBe("ok");
   });
@@ -894,9 +886,8 @@ describe("chargeAiProviderRetry", () => {
 
       expect(first.outcome).toBe("ok");
       expect(second.outcome).toBe("ok");
-      // `answered`, not `exhausted`: a minute overrun is a 429 the middleware
-      // writes itself, because the window rolls in under a minute and a retry
-      // genuinely helps. `exhausted` is the daily scope's degrade signal.
+      // A minute overrun is a 429 the middleware writes itself, because the
+      // window rolls in under a minute and a retry genuinely helps.
       expect(afterRollover.outcome).toBe("answered");
       expect(afterRollover.res.statusCode).toBe(429);
       expect(afterRollover.res.headers["x-sresim-ai-budget"]).toBe("minute-exhausted");
@@ -916,61 +907,8 @@ describe("chargeAiProviderRetry", () => {
     const third = await charge(chargeAiBudget);
 
     expect(first.outcome).toBe("ok");
-    expect(third.outcome).toBe("exhausted");
+    expect(third.outcome).toBe("daily");
     expect(third.res.headers["x-sresim-ai-budget"]).toBe("daily-exhausted");
-  });
-});
-
-describe("markAiBudgetDegraded", () => {
-  beforeEach(() => {
-    restoreTestEnv();
-    vi.doUnmock("./rate-limit");
-    process.env.AI_PROVIDER = "openrouter";
-    delete process.env.AI_MOCK_MODE;
-  });
-
-  afterEach(() => {
-    restoreTestEnv();
-  });
-
-  it("lets the route say the answer it sent is simulated", async () => {
-    process.env.AI_GLOBAL_DAILY_MAX = "1";
-    const { chargeAiBudget, markAiBudgetDegraded } = await loadBudget();
-
-    await charge(chargeAiBudget);
-    const { res, outcome } = await charge(chargeAiBudget);
-    markAiBudgetDegraded(res as unknown as Response);
-
-    // `degraded` is a claim about the response body, so only the route that
-    // wrote one may make it -- and the documented header contract has to name
-    // a value the code actually emits.
-    expect(outcome).toBe("exhausted");
-    expect(res.headers["x-sresim-ai-budget"]).toBe("degraded");
-  });
-
-  it("keeps a store outage distinguishable from a spent account", async () => {
-    const { chargeAiBudget, markAiBudgetDegraded } = await loadBudgetWithBrokenStore();
-
-    const { res, outcome } = await charge(chargeAiBudget);
-    markAiBudgetDegraded(res as unknown as Response);
-
-    // The answer is equally simulated either way, but this header is the only
-    // signal that the window store, not the account, is what degraded the
-    // deployment -- which is what an operator reads during an incident.
-    expect(outcome).toBe("exhausted");
-    expect(res.headers["x-sresim-ai-budget"]).toBe("store-unavailable");
-  });
-
-  it("says nothing about a response the budget never intervened in", async () => {
-    const { chargeAiBudget, markAiBudgetDegraded } = await loadBudget();
-
-    const { res, outcome } = await charge(chargeAiBudget);
-    markAiBudgetDegraded(res as unknown as Response);
-
-    // The command route calls this from a catch that also handles a provider
-    // -side quota exhaustion, where the shared budget was affordable.
-    expect(outcome).toBe("ok");
-    expect(res.headers["x-sresim-ai-budget"]).toBe("ok");
   });
 });
 
@@ -1021,29 +959,8 @@ describe("getAiBudgetSnapshot", () => {
       minuteLimit: 7,
       minuteRemaining: 7,
       degraded: false,
-      exhaustedBehaviour: "simulated",
       resetAt: null,
       upstream: null,
-    });
-  });
-
-  it("reports that a spent budget is answered 429, not simulated", async () => {
-    // The banner cannot tell which exhaustion the next request will hit, so a
-    // deployment that rejects on either path must not be described as playable.
-    process.env.AI_GLOBAL_DAILY_EXHAUSTED_MODE = "reject";
-    const { getAiBudgetSnapshot } = await loadBudget();
-
-    await expect(getAiBudgetSnapshot()).resolves.toMatchObject({
-      exhaustedBehaviour: "rejected",
-    });
-  });
-
-  it("reports rejected when provider quota failures are not degraded", async () => {
-    process.env.AI_DEGRADE_ON_QUOTA_EXHAUSTED = "false";
-    const { getAiBudgetSnapshot } = await loadBudget();
-
-    await expect(getAiBudgetSnapshot()).resolves.toMatchObject({
-      exhaustedBehaviour: "rejected",
     });
   });
 
@@ -1332,7 +1249,7 @@ describe("the daily cap against the account's own limit", () => {
       expect((await charge(chargeAiBudget)).outcome).toBe("ok");
     }
 
-    expect((await charge(chargeAiBudget)).outcome).toBe("exhausted");
+    expect((await charge(chargeAiBudget)).outcome).toBe("daily");
   });
 
   it("asks the provider for the account's limit without waiting for the answer", async () => {
@@ -1391,7 +1308,7 @@ describe("the daily cap against the account's own limit", () => {
       expect((await charge(chargeAiBudget)).outcome).toBe("ok");
     }
 
-    expect((await charge(chargeAiBudget)).outcome).toBe("exhausted");
+    expect((await charge(chargeAiBudget)).outcome).toBe("daily");
   });
 
   it("refuses at the clamped cap, not at the configured one", async () => {
@@ -1405,7 +1322,7 @@ describe("the daily cap against the account's own limit", () => {
 
     // Reporting the tighter number and then charging against the looser one
     // would make the banner a decoration rather than a description.
-    expect(third.outcome).toBe("exhausted");
+    expect(third.outcome).toBe("daily");
   });
 
   it("never reports more slots left than the clamped cap allows", async () => {
@@ -1438,7 +1355,7 @@ describe("the daily cap against the account's own limit", () => {
 
     // A charge never fetches, so a TTL-honouring read would find nothing here
     // and fall back to the 1000-request default.
-    expect(third.outcome).toBe("exhausted");
+    expect(third.outcome).toBe("daily");
   });
 
   it("does not clamp a deployment that is not on openrouter", async () => {
@@ -1455,6 +1372,132 @@ describe("the daily cap against the account's own limit", () => {
 
     expect(snapshot.upstream).toBeNull();
     expect(snapshot.dailyLimit).toBe(1000);
+  });
+
+  it("lets the operator's own figure pass the free limit when a paid model stands behind it", async () => {
+    process.env.AI_GLOBAL_DAILY_MAX = "3000";
+    process.env.AI_OPENROUTER_FALLBACK_MODEL = "vendor/backup";
+    stubKeyStatus(1000, 0);
+    const { getAiBudgetSnapshot } = await loadBudget();
+
+    // The spent free quota is not this deployment's limit, so the banner and
+    // the new-game check must not read it as a spent day.
+    await expect(getAiBudgetSnapshot()).resolves.toMatchObject({
+      dailyLimit: 3000,
+      dailyRemaining: 3000,
+      degraded: false,
+      upstream: null,
+    });
+  });
+
+  it.each([
+    ["the fallback is a free model too", "3000", "vendor/backup:free"],
+    ["the fallback is the free-model router", "3000", "openrouter/free"],
+    ["there is no fallback", "3000", undefined],
+    ["the operator stated no figure", undefined, "vendor/backup"],
+  ])("keeps the clamp when %s", async (_label, dailyMax, fallback) => {
+    if (dailyMax) process.env.AI_GLOBAL_DAILY_MAX = dailyMax;
+    if (fallback) process.env.AI_OPENROUTER_FALLBACK_MODEL = fallback;
+    stubKeyStatus(50, 0);
+    const { getAiBudgetSnapshot } = await loadBudget();
+
+    await expect(getAiBudgetSnapshot()).resolves.toMatchObject({ dailyLimit: 50, degraded: true });
+  });
+
+  it("reopens the day when the account turns out to allow more than was assumed", async () => {
+    process.env.AI_GLOBAL_MINUTE_MAX = "500";
+    const { chargeAiBudget, findSpentAiBudget, getAiBudgetSnapshot } = await loadBudget();
+    for (let sent = 0; sent <= 50; sent += 1) await charge(chargeAiBudget);
+    await expect(findSpentAiBudget()).resolves.toBe("daily");
+
+    stubKeyStatus(1000, 950);
+
+    await expect(getAiBudgetSnapshot()).resolves.toMatchObject({ dailyRemaining: 950 });
+    await expect(findSpentAiBudget()).resolves.toBeNull();
+  });
+});
+
+describe("findSpentAiBudget", () => {
+  beforeEach(() => {
+    restoreTestEnv();
+    vi.doUnmock("./rate-limit");
+    process.env.AI_PROVIDER = "openrouter";
+    delete process.env.AI_RATE_LIMIT_REDIS_URL;
+    delete process.env.AI_OPENROUTER_API_KEY;
+    delete process.env.AI_MOCK_MODE;
+  });
+
+  afterEach(() => {
+    restoreTestEnv();
+  });
+
+  it("tells a spent share from a spent day, and charges neither", async () => {
+    process.env.AI_GLOBAL_DAILY_MAX = "3";
+    process.env.AI_VIEWER_DAILY_MIN = "2";
+    const { chargeAiBudget, findSpentAiBudget, getAiBudgetSnapshot } = await loadBudget();
+    const alice = { viewerKey: "viewer:alice" };
+    const chargeAlice = () => charge((res) => chargeAiBudget(res, alice));
+
+    await chargeAlice();
+    await expect(findSpentAiBudget(alice)).resolves.toBeNull();
+    await chargeAlice();
+    await expect(findSpentAiBudget(alice)).resolves.toBe("viewer");
+    await expect(findSpentAiBudget({ viewerKey: "viewer:bob" })).resolves.toBeNull();
+    expect((await getAiBudgetSnapshot()).dailyRemaining).toBe(1);
+
+    await charge(chargeAiBudget);
+    await expect(findSpentAiBudget({ viewerKey: "viewer:bob" })).resolves.toBe("daily");
+  });
+
+  it("sees a day that another replica spent", async () => {
+    process.env.AI_GLOBAL_DAILY_MAX = "1";
+    const { findSpentAiBudget } = await loadBudget();
+    // Charged past this module, which therefore remembers nothing of it.
+    const { consumeSharedWindow } = await import("./rate-limit");
+    const day = new Date().toISOString().slice(0, 10);
+    await consumeSharedWindow(`global:ai:day:${day}`, 24 * 60 * 60 * 1000, 1);
+
+    await expect(findSpentAiBudget()).resolves.toBe("daily");
+  });
+
+  it.each(["true", "false"])(
+    "refuses for a while after the provider said the credit is spent (local budget enabled=%s)",
+    async (enabled) => {
+      process.env.AI_GLOBAL_BUDGET_ENABLED = enabled;
+      process.env.AI_OPENROUTER_API_KEY = "test-key";
+      process.env.AI_OPENROUTER_MODEL = "vendor/model";
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 402 })));
+      const { findSpentAiBudget, getAiBudgetSnapshot } = await loadBudget();
+      const { generateAiText } = await import("./ai-runtime");
+      await expect(findSpentAiBudget()).resolves.toBeNull();
+
+      const now = vi.spyOn(Date, "now");
+      try {
+        await expect(
+          generateAiText({ maxTokens: 1, route: "chat", system: "", messages: [{ role: "user", content: "hi" }] }),
+        ).rejects.toThrow(/out of credit/);
+
+        await expect(findSpentAiBudget()).resolves.toBe("credits");
+        await expect(getAiBudgetSnapshot()).resolves.toMatchObject({
+          degraded: enabled === "true",
+          resetAt: null,
+        });
+
+        // A topped-up account must not stay closed.
+        now.mockReturnValue(performance.timeOrigin + performance.now() + 61_000);
+        await expect(findSpentAiBudget()).resolves.toBeNull();
+      } finally {
+        now.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it("finds nothing spent in mock mode", async () => {
+    process.env.AI_MOCK_MODE = "true";
+    const { findSpentAiBudget } = await loadBudget();
+
+    await expect(findSpentAiBudget({ viewerKey: "viewer:alice" })).resolves.toBeNull();
   });
 });
 
@@ -1538,9 +1581,8 @@ describe("the charge contract's own documentation", () => {
   });
 
   // Fourth instance of the same drift, and the one a consumer pays for: the
-  // documented response example omitted `exhaustedBehaviour`, so anyone
-  // building against the published shape rendered the wrong exhaustion
-  // message. An inventory again rather than a string match -- the example is
+  // documented response example omitted a field, so anyone building against
+  // the published shape rendered the wrong message. An inventory again rather than a string match -- the example is
   // parsed and its keys compared against the interface, so the next field
   // added to the snapshot is caught here instead of needing its own case.
   it("documents every field the budget response carries", () => {
@@ -1568,58 +1610,20 @@ describe("the charge contract's own documentation", () => {
     expect(extra, "fields the example shows but the response does not carry").toEqual([]);
   });
 
-  // Fifth instance, and the one a consumer acts on: `exhaustedBehaviour` is a
-  // single deployment-wide field, and two of the four charging routes diverge
-  // from it -- `/api/scenario` still serves a catalog scenario at 200 under
-  // `degrade` with `AI_DEGRADE_ON_QUOTA_EXHAUSTED=false`, and the live probe
-  // refuses even when the field reads `simulated`. Documented as if it
-  // described every route, it tells a client to expect a 429 it will not get.
-  // An inventory again rather than a string match: the routes are read out of
-  // `src/routes/`, so a fifth charging route cannot be added without the
-  // field's own prose accounting for it.
-  it("scopes exhaustedBehaviour to every route that charges", () => {
-    const charging = readdirSync(routesDir)
-      .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
-      .filter((name) =>
-        readFileSync(resolve(routesDir, name), "utf8").includes("chargeAiBudget(res"),
-      )
-      .map((name) => name.replace(/\.ts$/, ""));
-    expect(charging.length, "no routes call chargeAiBudget(res)").toBeGreaterThan(0);
-
-    const runtimeDoc = readFileSync(resolve(process.cwd(), "../docs/AI_RUNTIME.md"), "utf8");
-    const section = runtimeDoc.split("### `GET /api/ai/budget`")[1]?.split("\n### ")[0];
-    expect(section, "no GET /api/ai/budget section in docs/AI_RUNTIME.md").toBeDefined();
-
-    // Scoped to the field's own prose, not the whole section: the section is
-    // about `GET /api/ai/budget`, so `/api/ai` appears in it whatever the
-    // paragraph says, and a section-wide search would pass on the very
-    // omission this case exists for.
-    const prose = (section ?? "")
-      .split("`exhaustedBehaviour` says")[1]
-      ?.split("`degraded` is true")[0];
-    expect(prose, "no `exhaustedBehaviour` prose in the budget section").toBeDefined();
-
-    const unaccounted = charging.filter((name) => !(prose ?? "").includes(`/api/${name}`));
-    expect(
-      unaccounted,
-      "routes that charge the budget but are absent from the exhaustedBehaviour prose",
-    ).toEqual([]);
-  });
-
   it("names every route that answers a store outage with 503", () => {
-    // Sixth inventory in this file, for the same reason as the other five: the
+    // Fifth inventory in this file, for the same reason as the other four: the
     // doc sentence is the only place a client learns that a route declining to
     // degrade answers an outage differently from a spent day, and a route
     // added to the helper without a mention would make it quietly wrong.
     const refusing = readdirSync(routesDir)
       .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
       .filter((name) =>
-        readFileSync(resolve(routesDir, name), "utf8").includes("rejectWithAiBudgetRefusal(res)"),
+        readFileSync(resolve(routesDir, name), "utf8").includes("rejectWithAiBudgetRefusal(res, budget)"),
       )
       .map((name) => name.replace(/\.ts$/, ""));
     expect(
       refusing.length,
-      "no routes call rejectWithAiBudgetRefusal(res)",
+      "no routes call rejectWithAiBudgetRefusal(res, budget)",
     ).toBeGreaterThan(0);
 
     const runtimeDoc = readFileSync(resolve(process.cwd(), "../docs/AI_RUNTIME.md"), "utf8");

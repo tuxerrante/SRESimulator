@@ -12,6 +12,7 @@ import {
   hashAnonymousProofUserAgent,
 } from "../../../shared/auth/anonymous-proof";
 import { createSignedClientIp } from "../../../shared/auth/client-ip";
+import { ANONYMOUS_DAILY_LIMIT_MESSAGE } from "../lib/scenario-access";
 import { toPlayerScenarioId } from "../lib/player-scenario";
 import { PLATFORM_VERSION_WINDOWS } from "../../../shared/platform-versions";
 import { buildAnonymousClaimKeys } from "../lib/anonymous-claim";
@@ -23,18 +24,19 @@ const loadKnowledgeBaseMock = vi.fn().mockResolvedValue("");
 const chargeAiBudgetMock = vi.fn<(res: Response) => Promise<string>>(
   async () => "ok",
 );
-const markAiBudgetDegradedMock = vi.fn();
+const findSpentAiBudgetMock = vi.fn<() => Promise<"daily" | "viewer" | null>>(async () => null);
 
-vi.mock("../lib/ai-budget", () => ({
+// The refusal itself stays real, so the tests read the body a client gets.
+vi.mock("../lib/ai-budget", async () => ({
+  ...(await vi.importActual<typeof import("../lib/ai-budget")>("../lib/ai-budget")),
   chargeAiBudget: chargeAiBudgetMock,
-  markAiBudgetDegraded: markAiBudgetDegradedMock,
+  findSpentAiBudget: findSpentAiBudgetMock,
 }));
 
 vi.mock("../lib/ai-config", () => ({
   getAiReadiness() {
     return { mockMode: false, ready: true, reasons: [] };
   },
-  shouldDegradeOnQuotaExhausted: () => true,
 }));
 
 vi.mock("../lib/knowledge", () => ({
@@ -66,27 +68,9 @@ vi.mock("../lib/telemetry/capture", () => ({
   captureBackendRouteError: captureBackendRouteErrorMock,
 }));
 
-function createApp(
-  scenarioRouter: import("express").Router,
-  options: { budgetExhausted?: boolean } = {},
-) {
+function createApp(scenarioRouter: import("express").Router) {
   const app = express();
   app.use(express.json());
-  if (options.budgetExhausted) {
-    // A faithful stand-in for the real pair: chargeAiBudget records the cause
-    // it observed, markAiBudgetDegraded upgrades it to the outcome the route
-    // chose and refuses to overwrite anything else.
-    chargeAiBudgetMock.mockImplementation(async (res: Response) => {
-      res.setHeader("x-sresim-ai-budget", "daily-exhausted");
-      return "exhausted";
-    });
-    markAiBudgetDegradedMock.mockImplementation((res: Response) => {
-      if (res.getHeader("x-sresim-ai-budget") !== "daily-exhausted") {
-        return;
-      }
-      res.setHeader("x-sresim-ai-budget", "degraded");
-    });
-  }
   app.use("/api/scenario", scenarioRouter);
   return app;
 }
@@ -243,7 +227,7 @@ describe("scenario reservation before AI generation", () => {
     );
     captureBackendRouteErrorMock.mockReset();
     chargeAiBudgetMock.mockReset().mockResolvedValue("ok");
-    markAiBudgetDegradedMock.mockReset();
+    findSpentAiBudgetMock.mockReset().mockResolvedValue(null);
     vi.resetModules();
   });
 
@@ -407,6 +391,63 @@ describe("scenario reservation before AI generation", () => {
     expect(request.system).toContain("Variation for this scenario");
   });
 
+  it("gives generation its whole default timeout inside the request budget", async () => {
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    generateAiTextMock.mockResolvedValueOnce(JSON.stringify(createValidAiScenario()));
+
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    const response = await postJson(
+      createApp(scenarioModule.scenarioRouter),
+      "/api/scenario",
+      { difficulty: "easy", turnstileToken: "pass" },
+      {
+        cookie: createAnonymousProofCookie("fp_generation_budget"),
+        "user-agent": anonymousUserAgent,
+        ...createSignedClientIpHeaders("203.0.113.45"),
+      },
+    );
+    const delays = setTimeoutSpy.mock.calls.map(([, delay]) => delay);
+    setTimeoutSpy.mockRestore();
+
+    expect(response.body.mode).toBeUndefined();
+    expect(delays).toContain(16_000);
+    expect(generateAiTextMock).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 1536 }));
+  });
+
+  it("names the alert, not the ticket, when an alert is too old", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const base = createValidAiScenario();
+    generateAiTextMock.mockResolvedValueOnce(
+      JSON.stringify({
+        ...base,
+        clusterContext: {
+          ...base.clusterContext,
+          alerts: [{ name: "Old", severity: "warning", message: "m", firingTime: "2025-01-01T00:00:00Z" }],
+        },
+      }),
+    );
+
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    const response = await postJson(
+      createApp(scenarioModule.scenarioRouter),
+      "/api/scenario",
+      { difficulty: "easy", turnstileToken: "pass" },
+      {
+        cookie: createAnonymousProofCookie("fp_old_alert"),
+        "user-agent": anonymousUserAgent,
+        ...createSignedClientIpHeaders("203.0.113.46"),
+      },
+    );
+
+    expectCatalogFallback(response);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("clusterContext.alerts[0].firingTime must be within"));
+    warn.mockRestore();
+  });
+
   it("falls back to the platform catalog when live generation times out", async () => {
     process.env.AI_SCENARIO_TIMEOUT_MS = "20";
     generateAiTextMock.mockImplementation(() => new Promise<string>(() => {}));
@@ -467,32 +508,54 @@ describe("scenario reservation before AI generation", () => {
     ).toBe("openshift");
   });
 
-  it("names an exhausted budget apart from an ordinary throttle in the fallback", async () => {
-    const { AiQuotaExhaustedError } = await import("../lib/ai-runtime");
-    generateAiTextMock.mockRejectedValueOnce(
-      new AiQuotaExhaustedError("daily", "The shared budget is spent."),
-    );
-
+  it.each([
+    {
+      name: "the account's credit",
+      arrange: async () => {
+        const { AiQuotaExhaustedError } = await import("../lib/ai-runtime");
+        generateAiTextMock.mockRejectedValueOnce(
+          new AiQuotaExhaustedError("credits", "The shared account is out of credit."),
+        );
+      },
+      scope: "credits",
+      error: "The shared AI budget is spent. Please come back later.",
+      generations: 1,
+    },
+    {
+      name: "the last slot between the check and the charge",
+      arrange: async () => {
+        chargeAiBudgetMock.mockImplementationOnce(async (res: Response) => {
+          res.setHeader("x-sresim-ai-budget", "daily-exhausted");
+          return "daily";
+        });
+      },
+      scope: "daily",
+      error: "The shared AI budget for today is spent. Please try again tomorrow.",
+      generations: 0,
+    },
+  ])("refuses a new game that finds $name spent, and gives the guest's run back", async ({
+    arrange, scope, error, generations,
+  }) => {
+    await arrange();
     const storageModule = await import("../lib/storage");
     await storageModule.initStorage();
     const scenarioModule = await import("./scenario");
     const app = createApp(scenarioModule.scenarioRouter);
     const headers = {
-      cookie: createAnonymousProofCookie("fp_quota_fallback"),
+      cookie: createAnonymousProofCookie(`fp_spent_${scope}`),
       "user-agent": anonymousUserAgent,
       ...createSignedClientIpHeaders("203.0.113.46"),
     };
+    const request = { platform: "openshift", difficulty: "easy", turnstileToken: "pass" };
 
-    const response = await postJson(
-      app,
-      "/api/scenario",
-      { platform: "openshift", difficulty: "easy", turnstileToken: "pass" },
-      headers,
-    );
+    const refused = await postJson(app, "/api/scenario", request, headers);
 
-    expect(response.status).toBe(200);
-    expect(response.body.mode).toBe("degraded");
-    expect(response.body.degradedReason).toBe("quota_exhausted");
+    expect(refused.status).toBe(429);
+    expect(refused.body).toMatchObject({ code: "ai_budget_exhausted", scope, error });
+    expect(generateAiTextMock).toHaveBeenCalledTimes(generations);
+
+    generateAiTextMock.mockResolvedValueOnce(JSON.stringify(createValidAiScenario()));
+    expect((await postJson(app, "/api/scenario", request, headers)).status).toBe(200);
   });
 
   it("answers a failed generation with a retry message when the catalog slot is empty", async () => {
@@ -520,43 +583,41 @@ describe("scenario reservation before AI generation", () => {
     expect(response.body.error).toContain("Try again later");
   });
 
-  it("labels a spent shared budget the same way a spent provider budget is labelled", async () => {
-    const storageModule = await import("../lib/storage");
-    await storageModule.initStorage();
-    const scenarioModule = await import("./scenario");
-    const app = createApp(scenarioModule.scenarioRouter, { budgetExhausted: true });
-    const headers = {
-      cookie: createAnonymousProofCookie("fp_global_budget"),
-      "user-agent": anonymousUserAgent,
-      ...createSignedClientIpHeaders("203.0.113.47"),
-    };
+  it.each(["", "catalog"])(
+    "refuses a new game before the guest's claim while the budget is spent (SCENARIO_SOURCE=%j)",
+    async (source) => {
+      process.env.SCENARIO_SOURCE = source;
+      findSpentAiBudgetMock.mockResolvedValueOnce("viewer");
+      const storageModule = await import("../lib/storage");
+      await storageModule.initStorage();
+      const reserve = vi.spyOn(storageModule.getAnonymousTrialStore(), "reserveClaimKeys");
+      const scenarioModule = await import("./scenario");
+      const app = createApp(scenarioModule.scenarioRouter);
 
-    const response = await postJson(
-      app,
-      "/api/scenario",
-      { platform: "openshift", difficulty: "easy", turnstileToken: "pass" },
-      headers,
-    );
+      const response = await postJson(
+        app,
+        "/api/scenario",
+        { platform: "openshift", difficulty: "easy", turnstileToken: "pass" },
+        {
+          cookie: createAnonymousProofCookie("fp_spent_check"),
+          "user-agent": anonymousUserAgent,
+          ...createSignedClientIpHeaders("203.0.113.47"),
+        },
+      );
 
-    expect(response.status).toBe(200);
-    expect(response.body.mode).toBe("degraded");
-    expect(response.body.degradedReason).toBe("quota_exhausted");
-    // No doomed round trip: the provider is never asked for a request the
-    // shared account already cannot afford.
-    expect(generateAiTextMock).not.toHaveBeenCalled();
-    // The prompt context *is* built first, and deliberately so. The charge
-    // sits at the provider boundary, past every `return` that answers without
-    // reaching a model, so the only requests it can spend a slot on are the
-    // ones about to call out. Reading the knowledge base first costs a
-    // `degradedReason` if that read eats the deadline -- the answer is a
-    // catalog scenario either way -- where charging first costs a real slot
-    // out of an account capped at 50 requests a day.
-    expect(loadKnowledgeBaseMock).toHaveBeenCalledTimes(1);
-    // The session below is playable and the scenario is a real one from the
-    // catalog, so the header has to stop describing the budget and start
-    // describing the response -- read off the wire, not off the mock.
-    expect(response.headers["x-sresim-ai-budget"]).toBe("degraded");
-  });
+      expect(response.status).toBe(429);
+      expect(response.body).toMatchObject({
+        code: "ai_budget_exhausted",
+        scope: "viewer",
+        error: "Your share of today's AI budget is spent. Please try again tomorrow.",
+      });
+      expect(findSpentAiBudgetMock).toHaveBeenCalledWith({
+        viewerKey: expect.stringMatching(/^anonymous-claim:/),
+      });
+      expect(reserve).not.toHaveBeenCalled();
+      expect(chargeAiBudgetMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("uses the catalog fallback when AI returns schema-invalid JSON", async () => {
     const invalidScenario = createValidAiScenario();
@@ -818,7 +879,50 @@ describe("scenario reservation before AI generation", () => {
     expectCatalogFallback(response);
   });
 
+  it.each([
+    { firedMinutesAgo: 60, reportedMinutesAgo: 50 },
+    { firedMinutesAgo: 4, reportedMinutesAgo: 0 },
+    { firedMinutesAgo: null, reportedMinutesAgo: 10 },
+  ])("dates the ticket after an alert $firedMinutesAgo minutes old, never in the future", async ({ firedMinutesAgo, reportedMinutesAgo }) => {
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const base = createValidAiScenario();
+    const scenario = {
+      ...base,
+      incidentTicket: { ...base.incidentTicket, reportedTime: minutesAgo(firedMinutesAgo === null ? 4320 : -30) },
+      clusterContext: {
+        ...base.clusterContext,
+        alerts: firedMinutesAgo === null ? [] : [
+          { name: "Later", severity: "warning", message: "m", firingTime: minutesAgo(2) },
+          { name: "First", severity: "warning", message: "m", firingTime: minutesAgo(firedMinutesAgo) },
+        ],
+      },
+    };
+    generateAiTextMock.mockResolvedValueOnce(JSON.stringify(scenario));
+
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    const response = await postJson(
+      createApp(scenarioModule.scenarioRouter),
+      "/api/scenario",
+      { difficulty: "easy", turnstileToken: "pass" },
+      {
+        cookie: createAnonymousProofCookie(`fp_recent_ticket_${firedMinutesAgo}`),
+        "user-agent": anonymousUserAgent,
+        ...createSignedClientIpHeaders("203.0.113.96"),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body.mode).toBeUndefined();
+    const ticket = (response.body.scenario as { incidentTicket: { reportedTime: string } }).incidentTicket;
+    const age = Date.now() - Date.parse(ticket.reportedTime);
+    expect(age).toBeGreaterThanOrEqual(reportedMinutesAgo * 60_000 - 1_000);
+    expect(age).toBeLessThan(reportedMinutesAgo * 60_000 + 30_000);
+  });
+
   it("falls back when timestamps are parseable but not strict ISO 8601", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const invalidScenario = createValidAiScenario();
     invalidScenario.incidentTicket.reportedTime = "03/07/2026 12:34:56";
     generateAiTextMock.mockResolvedValueOnce(JSON.stringify(invalidScenario));
@@ -841,6 +945,10 @@ describe("scenario reservation before AI generation", () => {
     );
 
     expectCatalogFallback(response);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('{"reason":"AI scenario field incidentTicket.reportedTime must be an ISO 8601 timestamp"}'),
+    );
+    warn.mockRestore();
   });
 
   it("falls back when AI scenarios contain impossible calendar dates", async () => {
@@ -1124,7 +1232,7 @@ describe("scenario reservation before AI generation", () => {
 
     expect(response.status).toBe(429);
     expect(response.body.code).toBe("anonymous_daily_limit_reached");
-    expect(response.body.error).toBe("Anonymous Easy mode is limited to one run per day.");
+    expect(response.body.error).toBe(ANONYMOUS_DAILY_LIMIT_MESSAGE);
     expect(generateAiTextMock).not.toHaveBeenCalled();
   });
 });

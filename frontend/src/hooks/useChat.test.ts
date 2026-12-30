@@ -169,6 +169,19 @@ describe("useChat", () => {
     expect(useGameStore.getState().messages.at(-1)?.content).toBe("Back on track.");
   });
 
+  it("offers a retry on a 503 that names a wait", async () => {
+    const outage = { error: "The shared AI budget could not be read." };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(503, outage, { "Retry-After": "60" })));
+    useGameStore.getState().startGame(createScenario(), "session-raw-token");
+    const { result } = renderHook(() => useChat());
+
+    await act(async () => {
+      await result.current.sendMessage("check the nodes");
+    });
+    expect(result.current.canRetryLastMessage).toBe(true);
+    expect(useGameStore.getState().status).toBe("playing");
+  });
+
   it("offers a retry on 429 with the wait Retry-After asks for, and clears the failure on success", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(
@@ -292,6 +305,7 @@ describe("useChat", () => {
     const body = String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body);
     const sent = JSON.parse(body).messages as Array<{ role: string; content: string }>;
     expect(JSON.parse(body).commandHistory).toHaveLength(24);
+    expect(JSON.parse(body).dashboardOpened).toBe(useGameStore.getState().checkedDashboard);
     expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(MAX_CHAT_REQUEST_BYTES * 0.75);
     expect(sent.length).toBeLessThan(21);
     expect(sent[0].role).toBe("user");

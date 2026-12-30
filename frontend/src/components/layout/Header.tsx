@@ -6,6 +6,7 @@ import { PhaseTracker } from "@/components/scoring/PhaseTracker";
 import { Shield, ArrowLeft, ChevronDown, Target, FileText, Crosshair, HelpCircle, User } from "lucide-react";
 import { Github } from "@/components/icons/Github";
 import Link from "next/link";
+import { REPO_URL } from "@/lib/release";
 
 interface ScorePopup {
   id: number;
@@ -71,15 +72,17 @@ export function Header({ onTourRestart }: HeaderProps) {
   }, [scoreOpen]);
 
   return (
-    <header className="relative z-20 flex items-center gap-4 border-b border-zinc-700 bg-zinc-900 px-4 py-2">
-      <div data-testid="header-left-cluster" className="flex min-w-0 flex-1 items-center gap-3">
+    <header className="relative z-20 flex items-center gap-2 border-b border-zinc-700 bg-zinc-900 px-2 py-2 md:gap-4 md:px-4">
+      <div data-testid="header-left-cluster" className="flex min-w-0 flex-1 items-center gap-3 max-md:min-w-fit">
         <Link
           href="/"
-          className="flex items-center gap-1 text-zinc-500 hover:text-zinc-300 transition-colors"
+          title="Home page (your game stays open)"
+          aria-label="Back to the home page, your game stays open"
+          className="flex items-center gap-1 text-zinc-500 hover:text-zinc-300 transition-colors max-md:p-2"
         >
           <ArrowLeft size={16} />
         </Link>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 max-md:hidden">
           <Shield size={18} className="text-amber-500" />
           <span className="font-bold text-sm text-zinc-200">
             SRE Simulator
@@ -87,16 +90,16 @@ export function Header({ onTourRestart }: HeaderProps) {
         </div>
         {scenario && (
           <>
-            <div className="h-5 w-px shrink-0 bg-zinc-700" />
+            <div className="h-5 w-px shrink-0 bg-zinc-700 max-md:hidden" />
             <span
               data-testid="header-scenario-title"
-              className="min-w-0 max-w-[22rem] truncate text-sm text-zinc-400"
+              className="min-w-0 max-w-[22rem] truncate text-sm text-zinc-400 max-md:hidden"
             >
               {scenario.title}
             </span>
             <span
               className={cn(
-                "shrink-0 rounded px-1.5 py-0.5 text-xs font-medium",
+                "shrink-0 rounded px-1.5 py-0.5 text-xs font-medium max-md:hidden",
                 scenario.difficulty === "easy" && "bg-emerald-600/20 text-emerald-400",
                 scenario.difficulty === "medium" && "bg-amber-600/20 text-amber-400",
                 scenario.difficulty === "hard" && "bg-red-600/20 text-red-400"
@@ -108,16 +111,16 @@ export function Header({ onTourRestart }: HeaderProps) {
         )}
       </div>
 
-      <div data-testid="header-right-cluster" className="flex shrink-0 items-center gap-4 pl-2">
+      <div data-testid="header-right-cluster" className="flex min-w-0 items-center gap-2 md:shrink-0 md:gap-4 md:pl-2">
         {status === "playing" && (
           <>
             <PhaseTracker />
             {onTourRestart && (
               <>
-                <div className="w-px h-5 bg-zinc-700" />
+                <div className="w-px h-5 bg-zinc-700 max-md:hidden" />
                 <button
                   onClick={onTourRestart}
-                  className="flex items-center justify-center w-7 h-7 rounded-lg text-zinc-500 hover:text-amber-400 hover:bg-zinc-800 transition-colors"
+                  className="flex shrink-0 items-center justify-center w-7 h-7 rounded-lg text-zinc-500 hover:text-amber-400 hover:bg-zinc-800 transition-colors"
                   aria-label="Show UI tour"
                   title="Show UI tour"
                 >
@@ -125,8 +128,8 @@ export function Header({ onTourRestart }: HeaderProps) {
                 </button>
               </>
             )}
-            <div className="w-px h-5 bg-zinc-700" />
-            <div className="relative" ref={dropdownRef}>
+            <div className="w-px h-5 bg-zinc-700 max-md:hidden" />
+            <div className="relative shrink-0" ref={dropdownRef}>
               <button
                 onClick={() => setShowScore(!showScore)}
                 data-testid="score-toggle"
@@ -163,7 +166,7 @@ export function Header({ onTourRestart }: HeaderProps) {
               {scoreOpen && (
                 <div
                   id="score-dropdown-panel"
-                  className="absolute right-0 top-full mt-2 bg-zinc-900 border border-zinc-700 rounded-lg p-3 shadow-xl min-w-[240px]"
+                  className="absolute right-0 top-full mt-2 bg-zinc-900 border border-zinc-700 rounded-lg p-3 shadow-xl min-w-[240px] max-w-[calc(100vw-1rem)]"
                 >
                   {nickname && (
                     <div
@@ -235,16 +238,16 @@ export function Header({ onTourRestart }: HeaderProps) {
                 </div>
               )}
             </div>
-            <div className="w-px h-5 bg-zinc-700" />
+            <div className="w-px h-5 bg-zinc-700 max-md:hidden" />
           </>
         )}
         <a
-          href="https://github.com/tuxerrante"
+          href={REPO_URL}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-zinc-600 hover:text-zinc-300 transition-colors p-2 rounded hover:bg-zinc-800"
-          title="tuxerrante on GitHub"
-          aria-label="Visit tuxerrante on GitHub"
+          className="text-zinc-600 hover:text-zinc-300 transition-colors p-2 rounded hover:bg-zinc-800 max-md:hidden"
+          title="Source on GitHub"
+          aria-label="Source on GitHub"
         >
           <Github size={16} />
         </a>

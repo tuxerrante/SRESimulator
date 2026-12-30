@@ -1436,8 +1436,8 @@ export function renderOpenShiftMutation(
 }
 
 /**
- * The modelled Machines after the session's deletions, for the mock and
- * degraded answers, or null when the state is not modelled. Like
+ * The modelled Machines after the session's deletions, for the mock
+ * answers, or null when the state is not modelled. Like
  * `describeOpenShiftState`, it covers the deletions before the first change
  * the renderer does not model.
  */

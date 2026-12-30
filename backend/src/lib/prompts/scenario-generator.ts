@@ -222,7 +222,7 @@ Platform guidance:
 - The player sees title and incidentTicket.title during the whole game. Both MUST name the visible symptom, never the cause, the component to fix or the solution. Put the cause in the top-level description instead, not in incidentTicket.description.
 - The scenario MUST declare platform="${platform}" and difficulty="${difficulty}".${getMachineLossGuidance(platform, difficulty)}${getVariationGuidance(input.variation)}${getRecentTitlesGuidance(input.recentTitles)}
 
-IMPORTANT — timestamps: The current date/time is ${currentDate}. Generate realistic ISO 8601 timestamps — incident reportedTime should be within the past 1-7 days, while recentEvents and alert firingTimes should be more recent (minutes to hours ago) to feel like a live incident. Upgrade history timestamps can be older. Do NOT use placeholders or obviously fake dates.
+IMPORTANT — timestamps: The current date/time is ${currentDate}. Generate realistic ISO 8601 timestamps for a live incident: recentEvents and alert firingTimes are minutes to a few hours before the current date/time, never after it. Set incidentTicket.reportedTime to the earliest alert firingTime. Upgrade history timestamps can be older. Do NOT use placeholders or obviously fake dates.
 
 IMPORTANT: Respond with ONLY valid JSON matching this exact structure (no markdown, no code fences):
 {
@@ -237,7 +237,7 @@ IMPORTANT: Respond with ONLY valid JSON matching this exact structure (no markdo
     "title": "Customer-facing symptom, never the cause, the component to fix or the solution",
     "description": "What the customer or monitoring reported",
     "customerImpact": "Description of impact",
-    "reportedTime": "ISO 8601 timestamp within the past 1-7 days",
+    "reportedTime": "the earliest alert firingTime",
     "clusterName": "realistic-cluster-name",
     "region": "azure-region"
   },

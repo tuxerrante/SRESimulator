@@ -1,5 +1,8 @@
 ---
 frontend:
+  # Annotations of the Deployment, not of its pods: a change restarts nothing.
+  # make oci-deploy and oci-refresh put the commit and build run of the image here.
+  annotations: {}
   image:
     repository: ghcr.io/tuxerrante/sre-simulator-frontend
     tag: latest
@@ -97,6 +100,8 @@ frontend:
         - ALL
 
 backend:
+  # As for the frontend.
+  annotations: {}
   image:
     repository: ghcr.io/tuxerrante/sre-simulator-backend
     tag: latest
@@ -152,8 +157,10 @@ backend:
   persistentLeaderboardEnabled: false
   allowDeployedJsonStorageForTests: false
   aiChatTimeoutMs: 30000
+  # Below Envoy Gateway's default 15s request timeout; values-oci.yaml raises
+  # it, because Traefik has none.
   aiCommandTimeoutMs: 12000
-  aiScenarioTimeoutMs: 12000
+  aiScenarioTimeoutMs: 16000
   # End-to-end application deadline for POST /api/scenario, including failure
   # cleanup. The backend clamps this to 24000 ms so it always answers before
   # the 30s Envoy Gateway timeout on the same route.
@@ -168,9 +175,15 @@ backend:
       easy: 40
       medium: 60
       hard: 80
+  # Provider requests allowed across all players, per minute and per UTC day.
+  # Empty keeps the backend's defaults (AI_GLOBAL_MINUTE_MAX and
+  # AI_GLOBAL_DAILY_MAX in docs/AI_RUNTIME.md).
+  aiGlobalBudget:
+    minuteMax: ""
+    dailyMax: ""
   # One viewer's share of the effective shared daily AI cap (only enforced when
   # the global budget is, i.e. on OpenRouter by default): percent of the cap,
-  # raised to minPerViewer. Past it, that viewer gets simulated answers.
+  # raised to minPerViewer. Past it, that viewer's game ends with its score.
   aiViewerShare:
     percent: 10
     minPerViewer: 10
@@ -252,6 +265,10 @@ ai:
     baseUrl: ""
     # Fallback model for any route that names none below.
     model: ""
+    # Tried by OpenRouter when the chat, command or scenario model fails; empty
+    # for no fallback.
+    # A paid slug is billed only for the requests it answers.
+    fallbackModel: ""
     # Free slugs churn, so the split lives in configuration rather than code.
     # scenario and probe fall back to command, then to model, in the backend.
     routeModels:
@@ -328,7 +345,7 @@ ingress:
 gateway:
   className: eg
   # Envoy Gateway defaults requests to 15s. Scenario creation needs enough
-  # headroom for the backend's 12s AI fallback plus verification and storage.
+  # headroom for the backend's 16s AI fallback plus verification and storage.
   scenarioRequestTimeout: 30s
   tls:
     secretName: sre-simulator-gateway-tls

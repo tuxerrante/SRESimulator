@@ -9,6 +9,7 @@ export function useScoring() {
     currentPhase,
     checkedDashboard,
     commandCount,
+    isExecuting,
     addScoringEvent,
     recalculateScore,
     setCheckedDashboard,
@@ -17,6 +18,8 @@ export function useScoring() {
   const checkDashboardAccess = useCallback(() => {
     if (!checkedDashboard) {
       setCheckedDashboard(true);
+      // The first command, even while it runs, has already cost points for this.
+      if (commandCount > 0 || isExecuting) return;
       addScoringEvent({
         type: "bonus",
         dimension: "safety",
@@ -26,7 +29,7 @@ export function useScoring() {
       });
       recalculateScore();
     }
-  }, [checkedDashboard, setCheckedDashboard, addScoringEvent, recalculateScore]);
+  }, [checkedDashboard, commandCount, isExecuting, setCheckedDashboard, addScoringEvent, recalculateScore]);
 
   const penalizePhaseSkip = useCallback(
     (attemptedPhase: InvestigationPhase) => {

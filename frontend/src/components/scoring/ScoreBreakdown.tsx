@@ -20,13 +20,35 @@ const DIMENSIONS = [
   { key: "accuracy" as const, label: "Accuracy", icon: Crosshair, color: "amber", description: "Correctly identified root cause" },
 ];
 
+function notSavedMessage(
+  reason: "anonymous" | "leaderboard_off" | "not_ranked" | undefined,
+  signedIn: boolean,
+  authConfigured: boolean,
+): string {
+  switch (reason) {
+    case "leaderboard_off":
+      return "Score not saved: the leaderboard is off";
+    case "not_ranked":
+      return "Not on the leaderboard: it keeps your best score, among the top 10";
+    case "anonymous":
+      if (signedIn) return "Score not saved: this game started before you signed in";
+      if (authConfigured) return "Score not saved: sign in with GitHub to enter the leaderboard";
+      return "Score not saved: anonymous games do not enter the leaderboard";
+    default:
+      return "Score not saved";
+  }
+}
+
 export function ScoreBreakdown() {
   const router = useRouter();
   const score = useGameStore((s) => s.score);
   const scoringEvents = useGameStore((s) => s.scoringEvents);
   const scenario = useGameStore((s) => s.scenario);
   const commandCount = useGameStore((s) => s.commandCount);
+  const endedByLimit = useGameStore((s) => s.endedByLimit);
   const sessionToken = useGameStore((s) => s.sessionToken);
+  const scoreSent = useGameStore((s) => s.scoreSent);
+  const setScoreSent = useGameStore((s) => s.setScoreSent);
   const resetGame = useGameStore((s) => s.resetGame);
   const storedNickname = useGameStore((s) => s.nickname);
   const updateNickname = useGameStore((s) => s.setNickname);
@@ -35,8 +57,11 @@ export function ScoreBreakdown() {
   const startGame = useGameStore((s) => s.startGame);
 
   const [nickname, setNickname] = useState(storedNickname ?? "");
-  const [submitState, setSubmitState] = useState<"idle" | "submitting" | "submitted">("idle");
+  const [submitState, setSubmitState] = useState<"idle" | "submitting" | "submitted">(
+    scoreSent ? "submitted" : "idle",
+  );
   const [submitMessage, setSubmitMessage] = useState("Submitted!");
+  const [scoreSaved, setScoreSaved] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [startingNext, setStartingNext] = useState(false);
   const [nextError, setNextError] = useState<string | null>(null);
@@ -65,7 +90,7 @@ export function ScoreBreakdown() {
         },
         sessionToken,
       );
-      startGame(next.scenario, next.sessionToken);
+      startGame(next.scenario, next.sessionToken, next.mode === "degraded");
       router.push("/game");
     } catch (error) {
       setNextError(error instanceof Error ? error.message : "Something went wrong");
@@ -115,16 +140,21 @@ export function ScoreBreakdown() {
         throw new Error(payload.error ?? "Submission failed");
       }
 
-      const payload = (await response.json()) as { mode?: "ephemeral" | "persistent" };
+      const payload = (await response.json()) as {
+        mode?: "ephemeral" | "persistent";
+        notSavedReason?: "anonymous" | "leaderboard_off" | "not_ranked";
+      };
       if (!viewer) {
         updateNickname(callsign);
       }
       setSubmitMessage(
-        payload.mode === "ephemeral"
-          ? "Trial run saved locally only"
-          : "Persistent best score saved"
+        payload.mode !== "ephemeral"
+          ? "Persistent best score saved"
+          : notSavedMessage(payload.notSavedReason, Boolean(viewer), authConfigured)
       );
+      setScoreSaved(payload.mode !== "ephemeral");
       setSubmitState("submitted");
+      setScoreSent();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Submission failed";
       setSubmitError(message);
@@ -140,11 +170,11 @@ export function ScoreBreakdown() {
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="bg-zinc-900 border border-zinc-700 rounded-xl max-w-lg w-full max-h-[80vh] overflow-y-auto">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-700">
+      <div className="bg-zinc-900 border border-zinc-700 rounded-xl max-w-lg w-full max-h-[90dvh] flex flex-col overflow-hidden">
+        <div className="flex shrink-0 items-center justify-between px-5 py-4 border-b border-zinc-700">
           <div className="flex items-center gap-2">
             <Trophy size={20} className="text-amber-500" />
-            <h2 className="font-bold text-zinc-200">Investigation Complete</h2>
+            <h2 className="font-bold text-zinc-200">{endedByLimit ? "Investigation stopped" : "Investigation Complete"}</h2>
           </div>
           <button
             onClick={handleClose}
@@ -154,11 +184,16 @@ export function ScoreBreakdown() {
           </button>
         </div>
 
-        <div className="px-5 py-4">
+        <div className="min-h-0 overflow-y-auto px-5 py-4">
           {scenario && (
             <div className="text-sm text-zinc-400 mb-4">
               Scenario: <span className="text-zinc-200">{scenario.title}</span>
             </div>
+          )}
+          {endedByLimit && (
+            <p className="text-sm text-amber-300 mb-4">
+              An AI limit was reached, so the game stopped here. This is your score so far.
+            </p>
           )}
 
           <div className="flex items-center justify-center gap-4 mb-6">
@@ -242,7 +277,7 @@ export function ScoreBreakdown() {
           )}
         </div>
 
-        <div className="px-5 py-4 border-t border-zinc-700 space-y-3">
+        <div className="shrink-0 px-5 py-4 border-t border-zinc-700 space-y-3">
           {submitState !== "submitted" ? (
             <div className="space-y-2">
               <div className="flex gap-2">
@@ -258,7 +293,7 @@ export function ScoreBreakdown() {
                     placeholder="Your callsign"
                     maxLength={20}
                     disabled={submitState === "submitting"}
-                    className="flex-1 px-3 py-2 rounded-lg bg-zinc-800 border border-zinc-700 text-sm text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-amber-600 disabled:opacity-50"
+                    className="min-w-0 flex-1 px-3 py-2 rounded-lg bg-zinc-800 border border-zinc-700 text-sm text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-amber-600 disabled:opacity-50"
                   />
                 )}
                 <button
@@ -278,8 +313,13 @@ export function ScoreBreakdown() {
               ) : null}
             </div>
           ) : (
-            <div className="flex items-center gap-2 text-emerald-400 text-sm justify-center py-2">
-              <Check size={16} />
+            <div
+              className={cn(
+                "flex items-center gap-2 text-sm justify-center py-2",
+                scoreSaved ? "text-emerald-400" : "text-zinc-400",
+              )}
+            >
+              {scoreSaved && <Check size={16} />}
               {submitMessage}
             </div>
           )}

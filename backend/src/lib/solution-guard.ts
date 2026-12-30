@@ -1,5 +1,6 @@
 import type { Scenario } from "../../../shared/types/game";
 import type { TurnFeedback } from "../../../shared/types/turn-feedback";
+import type { TerminalHistoryEntry } from "./reported-terminal";
 
 /** Description words in a row that count as a leak; a shorter description leaks when quoted whole. */
 const LEAK_WORDS = 10;
@@ -16,7 +17,8 @@ const REDACTED_REASON = "Reason withheld to avoid a spoiler";
 // Parts the player does not see as text. A score reason is shown, so only its prefix is hidden.
 const HIDDEN = /\[(?:PHASE:\w+|RESOLVED)\]|\[SCORE:\w+:[+-]?\d+:|\]\([^\s)\]]*\)/g;
 // The coach may suggest any command, also one the description names as evidence.
-const COMMAND = /(?:^[ \t]*|`)(?:oc|kubectl|az) [^`\n]*/gm;
+// A code block may name the tool only as its language.
+const COMMAND = /(?:(?:^[ \t]*|`)(?:oc|kubectl|az) |```(?:oc|kubectl|az)\n)[^`\n]*/gm;
 const WORD = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu;
 
 function words(text: string): string[] {
@@ -51,6 +53,23 @@ function findSecret(scenario: Scenario | null, playerTexts: string[] = [], leakW
   );
   visible.forEach((gram) => hidden.delete(gram));
   return { size, isIn: (text: string) => grams(words(text), size).some((gram) => hidden.has(gram)) };
+}
+
+const WITHHELD_DESCRIPTION =
+  "Not given to you yet, because the player has run no command. You do not know the cause: do not guess it, and neither confirm nor reject a theory. Nobody the player asks knows more than the ticket says. Help the player read the ticket and the Dashboard, then suggest the first check.";
+
+/**
+ * The scenario as the coach may know it. Before the first command nothing the
+ * player saw can back a finding, so the hidden description stays out of the
+ * prompt: the guard below cannot see a paraphrase, and a model cannot give
+ * away what it was not told.
+ */
+export function scenarioForCoach(
+  scenario: Scenario | null,
+  history: readonly TerminalHistoryEntry[],
+): Scenario | null {
+  if (!scenario || history.some(({ mode }) => mode !== "refused")) return scenario;
+  return { ...scenario, description: WITHHELD_DESCRIPTION };
 }
 
 /** Whether a complete model text repeats the hidden scenario description. */

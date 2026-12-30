@@ -101,6 +101,9 @@ OCI_OPENROUTER_MODEL_CHAT ?=
 OCI_OPENROUTER_MODEL_COMMAND ?=
 OCI_OPENROUTER_MODEL_SCENARIO ?=
 OCI_OPENROUTER_MODEL_PROBE ?=
+OCI_OPENROUTER_FALLBACK_MODEL ?=
+OCI_AI_MINUTE_MAX ?=
+OCI_AI_DAILY_MAX ?=
 OCI_REQUIRED_VARS := OCI_INGRESS_HOST DB_SECRET_NAME OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_MODEL
 # Recursive (=), so a recipe reads it with the per-goal .env.oci values.
 OCI_MISSING_VARS = $(strip \
@@ -147,7 +150,8 @@ export OCI_NAMESPACE OCI_INGRESS_HOST OCI_IMAGE_REGISTRY OCI_IMAGE_OWNER OCI_REQ
 export OCI_BACKEND_IMAGE_REPOSITORY OCI_IMAGE_PULL_SECRET
 export OCI_GRAFANA_PROM_URL OCI_GRAFANA_PROM_USER OCI_GRAFANA_LOKI_URL OCI_GRAFANA_LOKI_USER
 export OCI_USAGE_GITHUB_USER
-export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_SECRET_KEY OCI_OPENROUTER_MODEL OCI_AUTH_SECRET_NAME OCI_OPENROUTER_MODEL_CHAT OCI_OPENROUTER_MODEL_COMMAND OCI_OPENROUTER_MODEL_SCENARIO OCI_OPENROUTER_MODEL_PROBE
+export OCI_OPENROUTER_SECRET_NAME OCI_OPENROUTER_SECRET_KEY OCI_OPENROUTER_MODEL OCI_AUTH_SECRET_NAME OCI_OPENROUTER_MODEL_CHAT OCI_OPENROUTER_MODEL_COMMAND OCI_OPENROUTER_MODEL_SCENARIO OCI_OPENROUTER_MODEL_PROBE OCI_OPENROUTER_FALLBACK_MODEL
+export OCI_AI_MINUTE_MAX OCI_AI_DAILY_MAX
 
 .PHONY: oci-secrets oci-deploy oci-refresh oci-down oci-dns-check oci-status oci-maintenance-on \
         oci-maintenance-off $(OCI_OBSERVABILITY_GOALS) $(OCI_BACKUP_GOALS) $(OCI_USAGE_EXPORTER_GOALS) \
@@ -184,6 +188,7 @@ oci-deploy: ## Deploy released GHCR images to the OCI k3s box and print the publ
 	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nEDGE=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$$OCI_EDGE" "oci" > "$(OCI_METADATA_FILE)"; \
 	oci_public_probe "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
 	oci_maintenance_end "$$NS"; \
+	list_foreign_workloads "$$NS"; \
 	echo "OCI deployment is ready."; \
 	echo "URL: $$DEPLOY_SCHEME://$$DEPLOY_HOST"; \
 	echo "Metadata saved to $(OCI_METADATA_FILE)"
@@ -217,6 +222,7 @@ oci-refresh: ## Redeploy the OCI namespace at TAG=... (defaults to the recorded 
 	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nEDGE=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$$OCI_EDGE" "oci" > "$(OCI_METADATA_FILE)"; \
 	oci_public_probe "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
 	oci_maintenance_end "$$NS"; \
+	list_foreign_workloads "$$NS"; \
 	echo "OCI deployment refreshed."; \
 	echo "URL: $$DEPLOY_SCHEME://$$DEPLOY_HOST"; \
 	echo "Metadata saved to $(OCI_METADATA_FILE)"
@@ -306,6 +312,7 @@ oci-status: ## Show OCI namespace status (pods, ingress, Traefik middlewares)
 	echo "Traefik middlewares:"; \
 	"$$KUBE_CLI" -n "$$NS" get middlewares.traefik.io 2>/dev/null || echo "  (none)"; \
 	echo ""; \
+	list_foreign_workloads "$$NS"; \
 	if [ -f "$(OCI_METADATA_FILE)" ]; then \
 		echo "Last recorded deployment ($(OCI_METADATA_FILE)):"; \
 		cat "$(OCI_METADATA_FILE)"; \

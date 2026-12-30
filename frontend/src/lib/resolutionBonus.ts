@@ -1,25 +1,64 @@
+import type { InvestigationPhase } from "@shared/types/chat";
 import type { ScoringEvent } from "@shared/types/scoring";
 import type { TerminalEntry } from "@shared/types/terminal";
 import { actsOnCluster, chargedCommands } from "@/lib/commandCount";
 
 /**
- * The efficiency bonus for resolving the incident with few commands: the
- * mentor scores single turns, so nothing else rewards a short path. The
- * terminal must back the resolution with a command that ran, succeeded and
- * acts on the cluster. It counts commands the way the efficiency penalty does.
+ * The mentor reports one phase per reply and a short game has few replies, so
+ * even a careful one skips some: ticket, evidence and fix are enough.
  */
-export function resolutionEfficiencyBonus(entries: readonly TerminalEntry[]): ScoringEvent | null {
-  const fixed = entries.some(
+const MIN_PHASES = 3;
+
+/** Costs its own points only: the step was early, not unsafe, so the safety bonus stays. */
+export const NO_DASHBOARD_PENALTY = "Ran commands without checking dashboard first";
+
+interface ResolvedGame {
+  terminalEntries: readonly TerminalEntry[];
+  scoringEvents: readonly ScoringEvent[];
+  phaseHistory: readonly InvestigationPhase[];
+}
+
+/**
+ * The bonuses for resolving the incident. The mentor scores single turns, a
+ * few points each, so without them a short correct game would score less than
+ * a long one. A clean game of at most 5 commands gets 70 points here: with the
+ * mentor's points for a few turns that is a B, and an A takes better turns. The terminal must back the resolution with a command that ran,
+ * succeeded and acts on the cluster. Commands are counted the way the
+ * efficiency penalty does.
+ */
+export function resolutionBonuses(game: ResolvedGame): ScoringEvent[] {
+  const { terminalEntries, scoringEvents, phaseHistory } = game;
+  const fixed = terminalEntries.some(
     (entry) => entry.mode !== "refused" && entry.exitCode === 0 && actsOnCluster(entry.command),
   );
-  if (!fixed) return null;
-  const count = chargedCommands(entries);
-  if (count > 10) return null;
-  return {
-    type: "bonus",
-    dimension: "efficiency",
-    points: count <= 5 ? 10 : 5,
-    reason: `Resolved with ${count} command${count === 1 ? "" : "s"}`,
-    timestamp: Date.now(),
-  };
+  if (!fixed) return [];
+
+  const bonus = (
+    dimension: ScoringEvent["dimension"],
+    points: number,
+    reason: string,
+  ): ScoringEvent => ({ type: "bonus", dimension, points, reason, timestamp: Date.now() });
+
+  const bonuses = [bonus("accuracy", 20, "Found the cause and fixed it")];
+  if (phaseHistory.length >= MIN_PHASES) {
+    bonuses.push(bonus("documentation", 15, "Investigated step by step"));
+  }
+  const unsafe = scoringEvents.some(
+    ({ type, dimension, reason }) =>
+      type === "penalty" && dimension === "safety" && reason !== NO_DASHBOARD_PENALTY,
+  );
+  if (!unsafe) {
+    bonuses.push(bonus("safety", 20, "No unsafe step"));
+  }
+  const count = chargedCommands(terminalEntries);
+  if (count <= 10) {
+    bonuses.push(
+      bonus(
+        "efficiency",
+        count <= 5 ? 15 : 5,
+        `Resolved with ${count} command${count === 1 ? "" : "s"}, not counting repeated checks`,
+      ),
+    );
+  }
+  return bonuses;
 }

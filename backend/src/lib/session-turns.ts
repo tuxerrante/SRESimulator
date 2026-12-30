@@ -6,9 +6,9 @@ import { getSessionStore, type GameSession } from "./storage";
 /**
  * A reserved turn is kept only once the model has actually answered. Every
  * other way the request can end -- the shared budget refusing it, a provider
- * throttle or quota error, a timeout or failure before any model content, a
- * simulated fallback -- hands it back in `settle`, so a player is charged
- * for answers they got and nothing else.
+ * throttle or quota error, a timeout or failure before any model content --
+ * hands it back in `settle`, so a player is charged for answers they got and
+ * nothing else.
  */
 export interface ReservedAiTurn {
   allowed: true;

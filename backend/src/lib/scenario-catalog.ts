@@ -389,6 +389,8 @@ export async function getCatalogScenario(input: {
   platform: PlatformId;
   difficulty: Difficulty;
   scenarioId?: string;
+  /** Titles the player had last, newest first: one of these is picked only when nothing else is left. */
+  recentTitles?: readonly string[];
 }): Promise<Scenario> {
   const catalog = await getCachedCatalog();
   const candidates = catalog[input.platform][input.difficulty];
@@ -406,7 +408,13 @@ export async function getCatalogScenario(input: {
     return hydrateScenarioTemplate(exact);
   }
 
-  const picked = candidates[Math.floor(Math.random() * candidates.length)];
+  const gamesAgo = ({ title }: Scenario) => {
+    const index = input.recentTitles?.indexOf(title) ?? -1;
+    return index === -1 ? Infinity : index;
+  };
+  const longestAgo = Math.max(...candidates.map(gamesAgo));
+  const pool = candidates.filter((scenario) => gamesAgo(scenario) === longestAgo);
+  const picked = pool[Math.floor(Math.random() * pool.length)];
   return hydrateScenarioTemplate(picked);
 }
 

@@ -72,6 +72,8 @@ interface SlidingWindowStore {
    * the caller no worse off than doing nothing.
    */
   release(key: string, releaseToken: string): Promise<void>;
+  /** Entries in the window now, without adding one. */
+  count(key: string, nowMs: number, windowMs: number): Promise<number>;
 }
 
 const DEFAULT_AI_RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -558,6 +560,10 @@ export class InMemorySlidingWindowStore implements SlidingWindowStore {
     };
   }
 
+  async count(key: string, nowMs: number, windowMs: number): Promise<number> {
+    return this.readActiveBucket(key, nowMs - windowMs).length;
+  }
+
   /**
    * The token is the entry's own id, so this removes the charge the caller was
    * granted even when several were granted in the same millisecond. An earlier
@@ -719,6 +725,16 @@ class RedisSlidingWindowStore implements SlidingWindowStore {
     return { remaining: decision.remaining, resetAtMs: decision.resetAtMs };
   }
 
+  async count(key: string, nowMs: number, windowMs: number): Promise<number> {
+    const client = await this.getClient();
+    return Number(await client.sendCommand([
+      "ZCOUNT",
+      `${REDIS_KEY_PREFIX}:${key}`,
+      `(${nowMs - windowMs}`,
+      "+inf",
+    ]));
+  }
+
   /**
    * Members are unique per process and per call, so this removes the one entry
    * this process added and nothing else. The key keeps its PEXPIRE from the
@@ -823,6 +839,15 @@ export async function recordSharedWindow(
   const store = getSlidingWindowStore();
   const record = await store.record(key, nowMs, windowMs, limit);
   return { record, distributed: store.distributed };
+}
+
+/** How many entries a window holds now. Adds none, so it is safe before a decision to refuse. */
+export async function countSharedWindow(
+  key: string,
+  windowMs: number,
+  nowMs: number = Date.now(),
+): Promise<number> {
+  return getSlidingWindowStore().count(key, nowMs, windowMs);
 }
 
 export async function releaseSharedWindow(key: string, releaseToken: string): Promise<void> {
@@ -1007,8 +1032,8 @@ export const aiBudgetReadRateLimit: RequestHandler = createSlidingWindowRateLimi
  * (`NODE_ENV=production` plus `AI_LIVE_PROBE_TOKEN`), and outside production
  * the cost of an abused probe fell on whoever deployed it. It stopped being
  * defensible when the probe was wired into the shared budget, because a
- * looped probe now spends the *players'* day and degrades everyone to
- * simulated answers -- a denial of service against the game from an endpoint
+ * looped probe now spends the *players'* day and ends everyone's
+ * game -- a denial of service against the game from an endpoint
  * that needs no session, no scenario and no credential.
  *
  * Sized for a monitor, not a player: this is an operator check, so five a

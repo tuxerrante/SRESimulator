@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Scenario } from "@shared/types/game";
 import { ScoreBreakdown } from "./ScoreBreakdown";
+import { SAVED_GAME_KEY } from "@/lib/savedGame";
 import { useGameStore } from "@/stores/gameStore";
 
 const { push, requestScenario } = vi.hoisted(() => ({
@@ -14,6 +15,11 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/lib/scenario-start", () => ({ requestScenario }));
+
+vi.mock("@/lib/gameplayTelemetry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/gameplayTelemetry")>()),
+  sendCompletionTelemetryIfNeeded: vi.fn().mockResolvedValue(true),
+}));
 
 const finishedScenario = {
   id: "finished",
@@ -43,6 +49,15 @@ describe("ScoreBreakdown", () => {
     useGameStore.setState({ nickname: null, viewer: null, authConfigured: false });
     useGameStore.getState().resetGame();
     vi.clearAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([true, false])("says that an AI limit stopped the game only when it did (%s)", (byLimit) => {
+    useGameStore.getState().endGame(byLimit);
+    render(<ScoreBreakdown />);
+
+    expect(Boolean(screen.queryByText(/An AI limit was reached/))).toBe(byLimit);
+    expect(Boolean(screen.queryByText("Investigation Complete"))).toBe(!byLimit);
   });
 
   it("displays the GitHub login instead of an editable callsign", () => {
@@ -52,9 +67,58 @@ describe("ScoreBreakdown", () => {
     expect(screen.queryByPlaceholderText("Your callsign")).toBeNull();
   });
 
+  it.each([
+    [{ mode: "persistent" }, true, true, "Persistent best score saved"],
+    [{ mode: "ephemeral" }, true, true, "Score not saved"],
+    [{ mode: "ephemeral", notSavedReason: "leaderboard_off" }, true, true, "Score not saved: the leaderboard is off"],
+    [
+      { mode: "ephemeral", notSavedReason: "not_ranked" }, true, true,
+      "Not on the leaderboard: it keeps your best score, among the top 10",
+    ],
+    [
+      { mode: "ephemeral", notSavedReason: "anonymous" }, true, true,
+      "Score not saved: this game started before you signed in",
+    ],
+    [
+      { mode: "ephemeral", notSavedReason: "anonymous" }, false, true,
+      "Score not saved: sign in with GitHub to enter the leaderboard",
+    ],
+    [
+      { mode: "ephemeral", notSavedReason: "anonymous" }, false, false,
+      "Score not saved: anonymous games do not enter the leaderboard",
+    ],
+  ])("for %j (signed in %s, login on %s) says: %s", async (payload, signedIn, authConfigured, message) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(payload))));
+    useGameStore.setState({ authConfigured, ...(signedIn ? {} : { viewer: null }) });
+
+    render(<ScoreBreakdown />);
+    fireEvent.click(screen.getByRole("button", { name: signedIn ? "Save Best Score" : "Finish Trial Run" }));
+
+    expect(await screen.findByText(message)).toBeTruthy();
+  });
+
+  it("forgets the saved game once its score is sent", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ mode: "persistent" }))));
+    useGameStore.setState({ scenario: finishedScenario, status: "completed" });
+    expect(sessionStorage.getItem(SAVED_GAME_KEY)).not.toBeNull();
+
+    render(<ScoreBreakdown />);
+    fireEvent.click(screen.getByRole("button", { name: "Save Best Score" }));
+
+    await screen.findByText("Persistent best score saved");
+    expect(sessionStorage.getItem(SAVED_GAME_KEY)).toBeNull();
+    // The home page asks who the player is, which changes the store again.
+    act(() => useGameStore.getState().setAuthConfigured(true));
+    expect(sessionStorage.getItem(SAVED_GAME_KEY)).toBeNull();
+    // Coming back to the game does not offer to send the score again.
+    cleanup();
+    render(<ScoreBreakdown />);
+    expect(screen.queryByRole("button", { name: "Save Best Score" })).toBeNull();
+  });
+
   it("starts the next scenario with the finished game's platform and difficulty", async () => {
     const nextScenario = { ...finishedScenario, id: "next", title: "Next one" } as Scenario;
-    requestScenario.mockResolvedValue({ scenario: nextScenario, sessionToken: "next-token" });
+    requestScenario.mockResolvedValue({ scenario: nextScenario, sessionToken: "next-token", mode: "degraded" });
     useGameStore.setState({ scenario: finishedScenario, status: "completed" });
 
     render(<ScoreBreakdown />);
@@ -67,6 +131,7 @@ describe("ScoreBreakdown", () => {
     );
     expect(useGameStore.getState().scenario?.id).toBe("next");
     expect(useGameStore.getState().sessionToken).toBe("next-token");
+    expect(useGameStore.getState().readyMade).toBe(true);
   });
 
   it("shows the error in the modal when the next scenario cannot start", async () => {

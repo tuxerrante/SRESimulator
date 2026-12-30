@@ -8,8 +8,8 @@ import {
 } from "../lib/platform-profiles";
 import { generateAiText, AiQuotaExhaustedError, AiThrottledError } from "../lib/ai-runtime";
 import {
+  buildAiBudgetEndMessage,
   chargeAiBudget,
-  markAiBudgetDegraded,
   rejectWithAiBudgetRefusal,
 } from "../lib/ai-budget";
 import {
@@ -33,7 +33,7 @@ import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
 import { validateSessionScenario } from "../lib/session-scenario";
-import { buildSessionLimitMessage } from "../lib/session-limits";
+import { SESSION_EXPIRED_MESSAGE, buildSessionLimitMessage } from "../lib/session-limits";
 import {
   markSessionLimitReached,
   reserveSessionAiTurn,
@@ -97,10 +97,17 @@ class CommandGenerationTimeoutError extends Error {
   }
 }
 
+/** The model declining to play the terminal, in its own voice: no real tool prints this. */
+const REFUSAL =
+  /\bI(?:['’]m not (?:going|able) to| can['’]?t| cannot| won['’]t)(?: \w+){0,2} (?:produce|simulate|generate|reproduce|continue|carry on)\b/;
+
+/** The answer the prompt asks for when a command prints nothing, whatever the model wrote before it. */
+const NO_OUTPUT = /(?:^|\n)\(no output\)\s*$/;
+
 /** The provider answered, but with nothing a terminal could show. */
 class CommandMissingOutputError extends Error {
   constructor() {
-    super("Command generation returned empty output");
+    super("Command generation returned no usable output");
     this.name = "CommandMissingOutputError";
   }
 }
@@ -108,43 +115,42 @@ class CommandMissingOutputError extends Error {
 function buildMockCommandResponse(
   command: string,
   type: CompatibleCommandType,
-  options?: {
-    degradedReason?: string;
-    platform?: PlatformId;
-    scenario?: Scenario | null;
+  { platform, scenario, renderOptions }: {
+    platform: PlatformId;
+    scenario: Scenario | null;
     /** The session's replayed state, so the answer cannot show a deleted Machine. */
-    renderOptions?: RenderOptions;
+    renderOptions: RenderOptions;
   },
 ) {
-  const degradedReason = options?.degradedReason;
-  const scenario = options?.scenario;
   const machineNames = scenario?.platformContext?.machineNames;
-  const session = options?.platform
-    ? {
-        platform: options.platform,
-        clusterVersion: scenario?.clusterContext.version,
-        region: scenario?.clusterContext.region,
-        machineNames,
-        failedMachineNames: machineNames && failedMachineNamesOf(scenario),
-        machines:
-          options?.platform === "openshift" && options.renderOptions
-            ? (modeledMachineInventory(scenario ?? null, options.renderOptions) ?? undefined)
-            : undefined,
-      }
-    : undefined;
-  let output = stripTerminalCommandEcho(
-    generateMockCommandOutput(command, type, session),
+  const output = stripTerminalCommandEcho(
+    generateMockCommandOutput(command, type, {
+      platform,
+      clusterVersion: scenario?.clusterContext.version,
+      region: scenario?.clusterContext.region,
+      machineNames,
+      failedMachineNames: machineNames && failedMachineNamesOf(scenario),
+      machines:
+        platform === "openshift"
+          ? (modeledMachineInventory(scenario, renderOptions) ?? undefined)
+          : undefined,
+    }),
     command,
   );
-  if (degradedReason) {
-    output += `\nError: ${degradedReason}`;
-  }
   return {
     output,
-    exitCode: degradedReason || /^Error from server \(/m.test(output) ? 1 : 0,
-    mode: degradedReason ? "degraded" : "mock",
-    degradedReason,
+    exitCode: /^Error from server \(/m.test(output) ? 1 : 0,
+    mode: "mock",
   };
+}
+
+/**
+ * A command that never ran. "refused" is the client's word for it, so it costs
+ * nothing and changed nothing. Never mock output here: its names contradict
+ * everything the terminal printed before.
+ */
+function buildRefusedResponse(output: string, degradedReason: string) {
+  return { output, exitCode: 1, mode: "refused", degradedReason };
 }
 
 export function resolveCommandHistoryPlaceholders(
@@ -171,12 +177,17 @@ export function resolveCommandHistoryPlaceholders(
 }
 
 commandRouter.post("/", async (req: Request, res: Response) => {
-  let requestScenario: Scenario | null = null;
-  let requestPlatform: PlatformId | null = null;
-  let requestType: CompatibleCommandType | null = null;
-  let requestRenderOptions: RenderOptions | undefined;
   // Settled in the outer `finally`: kept only once the model returned text.
   let aiTurn: ReservedAiTurn | null = null;
+  // The game ends with its score, as at the session's turn cap.
+  const endSpentGame = (spent: Parameters<typeof buildAiBudgetEndMessage>[0]) => {
+    console.warn("[command] AI budget exhausted; ending the session");
+    markSessionLimitReached(res);
+    res.json({
+      ...buildRefusedResponse(buildAiBudgetEndMessage(spent), "quota_exhausted"),
+      sessionLimitReached: true,
+    });
+  };
   try {
     if (!isRecord(req.body)) {
       res.status(400).json({ error: "Invalid request body" });
@@ -204,21 +215,18 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       });
       return;
     }
-    requestType = type;
 
     const session = await getRequestSession(req, body.sessionToken);
     if (!session || session.used) {
-      res.status(403).json({ error: "Invalid or expired session token" });
+      res.status(403).json({ error: SESSION_EXPIRED_MESSAGE });
       return;
     }
-    requestPlatform = session.platform;
     const scenarioResult = validateSessionScenario(session, rawScenario);
     if (!scenarioResult.ok) {
       res.status(409).json({ error: scenarioResult.error });
       return;
     }
     const scenario = scenarioResult.scenario;
-    requestScenario = scenario;
     const profile = getRuntimePlatformProfile(session.platform);
 
     if (!isCommandTypeAllowedForPlatform(session.platform, type)) {
@@ -245,7 +253,6 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     // Key OpenShift diagnostics come from scenario state, not the model, so
     // etcd pods, members and nodes agree across commands. No AI turn is spent.
     const renderOptions = reportedRenderOptions(body, commandHistoryResolved, scenario, Date.now());
-    requestRenderOptions = renderOptions;
     const rendered =
       session.platform === "openshift" && type === "oc"
         ? (renderOpenShiftMutation(commandResolved, scenario, renderOptions) ??
@@ -279,8 +286,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
 
     // Charged here, after mock mode and the readiness check have returned:
     // middleware would have charged the shared day for requests that never
-    // reach a provider. A spent budget can only come back 429, so raising the
-    // error the provider would have raised keeps one degraded path, not two.
+    // reach a provider.
     //
     // The session's own turn cap comes first: a session past its cap ends
     // here with a fixed closing answer, without touching the shared budget.
@@ -288,7 +294,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     if (!turn.allowed && turn.reason === "not-live") {
       // Consumed or expired since the read above: the same answer as any
       // invalid session, and no provider call.
-      res.status(403).json({ error: "Invalid or expired session token" });
+      res.status(403).json({ error: SESSION_EXPIRED_MESSAGE });
       return;
     }
     if (!turn.allowed) {
@@ -309,28 +315,13 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     if (budget === "answered") {
       return;
     }
-    if (budget === "exhausted") {
-      if (!shouldDegradeOnQuotaExhausted()) {
-        // Refusing rather than degrading, so the throw below would reach the
-        // generic `AiThrottledError` handler and answer `{ error }` alone --
-        // dropping `Retry-After`, `code`, `scope` and `resetAt`, and leaving
-        // a spent shared day indistinguishable from the per-identity 429 that
-        // clears in a minute. Answered here because only this site knows the
-        // refusal came from the budget rather than from a provider.
-        //
-        // And only the header knows which refusal this is: a window store
-        // that could not be read comes back `exhausted` too, and answering it
-        // "come back tomorrow" would outlast the blip by most of a day.
-        rejectWithAiBudgetRefusal(res);
-        return;
-      }
-      // The existing catch applies `AI_DEGRADE_ON_QUOTA_EXHAUSTED`, so this
-      // route answers a spent shared budget exactly as it answers a spent
-      // provider quota -- one degraded path, not two.
-      throw new AiQuotaExhaustedError(
-        "daily",
-        "The shared AI request budget for today is spent.",
-      );
+    if (budget === "unavailable" || (budget !== "ok" && !shouldDegradeOnQuotaExhausted())) {
+      rejectWithAiBudgetRefusal(res, budget);
+      return;
+    }
+    if (budget !== "ok") {
+      endSpentGame(budget);
+      return;
     }
 
     const replayedState =
@@ -357,7 +348,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
           messages: [
             {
               role: "user",
-              content: `Simulate the output for this ${type} command:\n\n${commandResolved}`,
+              content: `Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\nStart with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`,
             },
           ],
           route: "command",
@@ -373,24 +364,23 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     output = output.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
     output = stripTerminalCommandEcho(output, commandResolved);
     output = clampFutureTimestamps(output, Date.now());
+    if (NO_OUTPUT.test(output)) output = "(no output)";
 
     // Checked here rather than per provider: some adapters (Vertex) return an
     // empty string after trimming instead of throwing, and an empty fence or
-    // a bare echo of the command cleans down to nothing too. None of that is
-    // an answer, so it takes the refundable missing-output fallback below.
-    if (output.trim() === "") {
+    // a bare echo of the command cleans down to nothing too. A refusal is worse:
+    // in the history it brings more refusals. None of that is an answer, so it takes the refundable missing-output fallback below.
+    if (output.trim() === "" || REFUSAL.test(output)) {
       throw new CommandMissingOutputError();
     }
     aiTurn.markAnswered();
     if (leaksSolution(output, scenario, [], TERMINAL_LEAK_WORDS)) {
-      console.warn("[command] output repeated the hidden scenario description; returning simulated output");
+      console.warn("[command] output repeated the hidden scenario description; withheld it");
       res.json(
-        buildMockCommandResponse(commandResolved, type, {
-          degradedReason: "withheld",
-          platform: session.platform,
-          scenario,
-          renderOptions,
-        }),
+        buildRefusedResponse(
+          "The simulator could not answer this command and it did not run. Try a different one.",
+          "withheld",
+        ),
       );
       return;
     }
@@ -399,31 +389,6 @@ commandRouter.post("/", async (req: Request, res: Response) => {
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Command simulation failed";
-
-    // Shared by every degraded path: the request body is re-read because the
-    // failure can predate the point where the validated locals were assigned.
-    const requestBody = isRecord(req.body) ? req.body : {};
-    const fallbackType = typeof requestBody.type === "string" &&
-        VALID_COMMAND_TYPES.includes(requestBody.type as (typeof VALID_COMMAND_TYPES)[number])
-      ? (requestBody.type as (typeof VALID_COMMAND_TYPES)[number])
-      : requestType ??
-        (requestPlatform
-          ? getRuntimePlatformProfile(requestPlatform).primaryCli
-          : "oc");
-
-    const buildFallbackFromRequest = (degradedReason: string) => {
-      const fallbackCommandRaw = typeof requestBody.command === "string" ? requestBody.command : "";
-      const fallbackCommand = resolveAngleBracketPlaceholders(
-        fallbackCommandRaw,
-        requestScenario,
-      );
-      return buildMockCommandResponse(fallbackCommand, fallbackType, {
-        degradedReason,
-        platform: requestPlatform ?? undefined,
-        scenario: requestScenario,
-        renderOptions: requestRenderOptions,
-      });
-    };
 
     if (
       error instanceof CommandGenerationTimeoutError ||
@@ -434,32 +399,23 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       captureBackendRouteError(req, error);
       if (error instanceof CommandGenerationTimeoutError) {
         console.warn(
-          `[command] timed out after ${getCommandTimeoutMs()}ms; returning mock fallback for ${fallbackType} command`,
+          `[command] timed out after ${getCommandTimeoutMs()}ms; the player can run the command again`,
         );
       }
       res.json(
-        buildFallbackFromRequest(
-          error instanceof CommandGenerationTimeoutError
-            ? "timeout"
-            : "missing_output",
+        buildRefusedResponse(
+          "The simulator gave no answer and the command did not run. Run it again.",
+          error instanceof CommandGenerationTimeoutError ? "timeout" : "missing_output",
         ),
       );
       return;
     }
 
-    // A spent budget is not transient: the caller retrying cannot fix it, and a
-    // 429 here reads as an outage for the rest of the day. Simulated output at
-    // HTTP 200 keeps the session playable, labelled so the UI can say why.
-    if (error instanceof AiQuotaExhaustedError && shouldDegradeOnQuotaExhausted()) {
+    // A spent budget is not transient, so a retry cannot help.
+    if (error instanceof AiQuotaExhaustedError) {
       captureBackendRouteError(req, error);
-      console.warn(
-        `[command] AI budget exhausted (${error.scope}); returning simulated output`,
-      );
-      // Inert when the provider raised the quota error rather than the shared
-      // budget: the header is `ok` on that path and only a spent day or viewer
-      // share (`daily-exhausted`, `viewer-exhausted`) is overwritten.
-      markAiBudgetDegraded(res);
-      res.json(buildFallbackFromRequest("quota_exhausted"));
+      if (shouldDegradeOnQuotaExhausted()) endSpentGame(error.scope);
+      else rejectWithAiBudgetRefusal(res, error.scope);
       return;
     }
 
@@ -472,8 +428,8 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     res.status(500).json({ error: "Command simulation failed" });
   } finally {
     // Every path that ends without model text -- a budget refusal, a
-    // throttle, a quota error, a timeout or missing output answered with the
-    // simulated fallback, an unexpected failure -- hands the turn back here.
+    // throttle, a quota error, a timeout, missing output, an unexpected
+    // failure -- hands the turn back here.
     await aiTurn?.settle();
   }
 });

@@ -11,7 +11,7 @@
 - **Framework:** Next.js 16 (App Router, TypeScript)
 - **API Backend:** Node.js + Express
 - **Styling:** Tailwind CSS v4
-- **State:** Zustand
+- **State:** Zustand; the running game is also kept in the tab's `sessionStorage` (`frontend/src/lib/savedGame.ts`), so a reload or a visit to the home page does not lose it
 - **AI Providers:** Vertex AI (Anthropic SDK) + Azure OpenAI/Foundry (chat completions REST)
 - **AI Runtime:** Provider-agnostic adapter in `backend/src/lib/ai-runtime.ts`
 - **NLP:** compromise (sentence-level fact/hypothesis extraction for context compaction)
@@ -200,7 +200,7 @@ inside the cluster**.
   traffic to the frontend `ClusterIP` service.
 - The `/api/scenario` rule has an explicit 30-second edge timeout. This leaves
   headroom for anonymous verification and session persistence around the
-  backend's 12-second AI timeout and catalog fallback; other paths retain the
+  backend's 16-second AI timeout and catalog fallback; other paths retain the
   Envoy default.
 - The backend additionally enforces an end-to-end application deadline on
   `POST /api/scenario` (`SCENARIO_REQUEST_BUDGET_MS`, default and hard maximum
@@ -328,14 +328,31 @@ You start at **0/100** and earn points through good investigation practices.
   6th, 9th, 12th, …). A refused command and a repeated read are not charged;
   a repeated state-changing command is.
 - Resolving the incident after a successful command that acts on the cluster
-  (a state change, or `oc debug`, `exec`, `rsh` or `adm` except `adm top`) →
-  +10 efficiency for 1-5 charged commands, +5 for 6-10. The count is the one
-  behind the command-count penalty (`frontend/src/lib/commandCount.ts`).
+  (a state change, or `oc debug`, `exec`, `rsh` or `adm` except `adm top`)
+  pays these bonuses, once per game (`frontend/src/lib/resolutionBonus.ts`):
+  - +20 accuracy.
+  - +15 documentation when the game went through at least three phases.
+  - +20 safety when no step was unsafe. Skipping the dashboard costs its own 5
+    points, not this bonus.
+  - +15 efficiency for 1-5 charged commands, +5 for 6-10. The count is the one
+    behind the command-count penalty (`frontend/src/lib/commandCount.ts`).
+
+**Saving scores:** the leaderboard keeps the best score of each player signed in
+with GitHub, among the top 10 per platform and difficulty, and only when `PERSISTENT_LEADERBOARD_ENABLED` is `true` (chart value
+`backend.persistentLeaderboardEnabled`, off by default, on in `values-oci.yaml`).
+Otherwise the score screen says that the score was not saved, and why. The
+backend computes the total from scoring events the browser reports, so a
+signed-in player can forge a score, and enough forged ones push other players'
+rows out of the top 10 for good.
 
 ### Running commands
 
 - A new game opens on the Guide tab; running a command switches to the
   Terminal so its output shows.
+- Below 768 px the game shows one panel at a time, with a Chat / Tools switch at
+  the bottom; running a command switches to Tools. The `phone` CSS variant
+  (`frontend/src/app/globals.css`) also covers a phone on its side, which keeps
+  both columns but has little height.
 - A command block in the chat runs once: its button reads "Ran" afterwards.
 - The **Suggested commands** strip pinned under the chat header lists every
   runnable command the Dungeon Master suggested, once each: reads first, then
@@ -387,8 +404,8 @@ Key design highlights:
   maximize Azure OpenAI cache hits across players.
 - **Per-route deployments** — separate Azure OpenAI deployments per route
   for independent rate-limit pools.
-- **Graceful degradation** — retries with reduced reasoning effort, then
-  falls back to mock output if the model exhausts its budget.
+- **Graceful degradation** — retries with reduced reasoning effort; a command
+  that still has no answer says that it did not run.
 
 ---
 

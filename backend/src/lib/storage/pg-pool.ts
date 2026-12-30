@@ -29,6 +29,17 @@ function readPositiveInt(name: string, fallback: number): number {
   return Math.floor(parsed);
 }
 
+/**
+ * pg 8 verifies the certificate and hostname for all of these modes, but warns
+ * that pg 9 will not. Naming that behavior keeps it. Only this process rewrites
+ * the URL: the backup reads the same Secret, and pg_dump needs a CA file for
+ * verify-full.
+ */
+function pinSslMode(databaseUrl: string): string {
+  if (/[?&]uselibpqcompat=true(?=&|$)/.test(databaseUrl)) return databaseUrl;
+  return databaseUrl.replace(/([?&]sslmode=)(?:prefer|require|verify-ca)(?=&|$)/g, "$1verify-full");
+}
+
 export function buildPgPoolConfig(databaseUrl: string): PoolConfig {
   const statementTimeoutMs = readPositiveInt(
     "PG_STATEMENT_TIMEOUT_MS",
@@ -36,7 +47,7 @@ export function buildPgPoolConfig(databaseUrl: string): PoolConfig {
   );
 
   return {
-    connectionString: databaseUrl,
+    connectionString: pinSslMode(databaseUrl),
     // Enforced by the client, not sent as a `statement_timeout` startup
     // option: Neon's pooled endpoint is PgBouncer, which refuses the
     // connection with "unsupported startup parameter in options", and a

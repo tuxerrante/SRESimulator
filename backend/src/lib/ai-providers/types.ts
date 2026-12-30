@@ -105,8 +105,8 @@ export class AiThrottledError extends Error {
  * correct without an edit, and the sites that want the richer behaviour opt in
  * by testing for this class first.
  *
- * - `credits` — HTTP 402. The account is out of credit; nothing resets it on
- *   its own.
+ * - `credits` — HTTP 402, or a 403 for a spending limit. The account is out of
+ *   credit, or its key reached the limit set on it.
  * - `daily`  — HTTP 429 carrying a day-scoped cap. Retrying inside the request
  *   is pointless, so the transport must not spend its backoff budget on it.
  */
@@ -156,11 +156,17 @@ export interface OpenAiCompatibleTarget {
   headers: Record<string, string>;
   /**
    * Model identity. Sent in the body under `modelField` when that is set, and
-   * always reported as the `deployment` tag in token telemetry.
+   * reported as the `deployment` tag in token telemetry, unless
+   * `providerFallbackModels` is set: then the model that answered is.
    */
   modelValue: string;
   /** Body key carrying `modelValue`, or null when the URL already names it. */
   modelField: string | null;
+  /**
+   * Models the provider itself tries, in order, when `modelValue` fails. Sent
+   * as `models` in the same request, so a fallback costs no second send.
+   */
+  providerFallbackModels?: string[];
   /** What `modelValue` is called in operator-facing warnings. */
   modelNoun?: string;
   maxTokensField: "max_tokens" | "max_completion_tokens";
@@ -197,4 +203,6 @@ export interface OpenAiCompatibleTarget {
   /** Retried once with this target when `isFallbackTrigger` matches. */
   fallbackTarget?: OpenAiCompatibleTarget;
   isFallbackTrigger?: (error: unknown) => boolean;
+  /** Warning logged on that retry, when the default "not found" one does not fit. */
+  fallbackNotice?: string;
 }

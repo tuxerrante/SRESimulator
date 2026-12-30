@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useGameStore } from "@/stores/gameStore";
 import type { Difficulty } from "@shared/types/game";
@@ -16,7 +16,7 @@ import {
 } from "@/components/home/AiBudgetBanner";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { APP_RELEASE_URL, APP_VERSION } from "@/lib/release";
+import { APP_RELEASE_URL, APP_VERSION, REPO_URL } from "@/lib/release";
 import { getAnonymousVerificationMessage } from "@/lib/auth/anonymous-verification";
 import { collectBrowserFingerprintHash } from "@/lib/auth/fingerprint";
 import { requestScenario } from "@/lib/scenario-start";
@@ -36,6 +36,8 @@ const AI_BUDGET_MIN_REFRESH_MS = 15_000;
 export default function HomePage() {
   const router = useRouter();
   const startGame = useGameStore((s) => s.startGame);
+  const hydrateGame = useGameStore((s) => s.hydrateGame);
+  const openIncident = useGameStore((s) => (s.status === "playing" ? s.scenario : null));
   const nickname = useGameStore((s) => s.nickname);
   const setNickname = useGameStore((s) => s.setNickname);
   const hydrateNickname = useGameStore((s) => s.hydrateNickname);
@@ -47,6 +49,7 @@ export default function HomePage() {
   const clearViewer = useGameStore((s) => s.clearViewer);
   const [loading, setLoading] = useState<Difficulty | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const [adminAnalyticsEnabled, setAdminAnalyticsEnabled] = useState(false);
   const authConfigured = useGameStore((s) => s.authConfigured);
   const setAuthConfigured = useGameStore((s) => s.setAuthConfigured);
@@ -67,6 +70,7 @@ export default function HomePage() {
   });
 
   useEffect(() => {
+    hydrateGame();
     hydrateNickname();
     hydrateSelectedPlatform();
 
@@ -128,12 +132,11 @@ export default function HomePage() {
       window.history.replaceState({}, "", "/");
       return () => window.clearTimeout(timeoutId);
     }
-  }, [clearViewer, hydrateNickname, hydrateSelectedPlatform, setAuthConfigured, setViewer]);
+  }, [clearViewer, hydrateGame, hydrateNickname, hydrateSelectedPlatform, setAuthConfigured, setViewer]);
 
   // The shared budget is spent by everyone, not by this tab, so a value read
-  // once at mount goes stale without anything on this page happening. The two
-  // states the banner explains -- "answers are simulated" and its
-  // disappearance when the window rolls -- are both caused elsewhere. The
+  // once at mount goes stale without anything on this page happening. The
+  // banner appears when others spend it and goes when the day rolls over. The
   // floor matters because the endpoint is rate-limited: a tab flipped to and
   // away repeatedly would spend reads describing a budget that cannot have
   // moved in the meantime.
@@ -166,6 +169,11 @@ export default function HomePage() {
     };
   }, [sessionReady, viewer]);
 
+  // On a phone the tapped card can be far below the message.
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
+
   const handleSelect = async (difficulty: Difficulty) => {
     if (!sessionReady) {
       setError("Still loading access options. Please wait a moment.");
@@ -190,7 +198,7 @@ export default function HomePage() {
     setError(null);
 
     try {
-      const { scenario, sessionToken } = await requestScenario(
+      const { scenario, sessionToken, mode } = await requestScenario(
         {
           platform: selectedPlatform,
           difficulty,
@@ -200,7 +208,7 @@ export default function HomePage() {
         },
         useGameStore.getState().sessionToken,
       );
-      startGame(scenario, sessionToken);
+      startGame(scenario, sessionToken, mode === "degraded");
       router.push("/game");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
@@ -239,6 +247,25 @@ export default function HomePage() {
           the session, and your job is to investigate and fix it using the
           proper SRE methodology.
         </p>
+
+        {openIncident && (
+          <div className="mb-8 flex w-full max-w-3xl flex-col gap-3 rounded-xl border border-amber-700/50 bg-amber-950/20 p-4 md:flex-row md:items-center md:justify-between">
+            <div>
+              <div className="text-sm font-semibold text-zinc-100">
+                You have an incident in progress: {openIncident.title}
+              </div>
+              <div className="text-xs text-zinc-400">
+                Starting a new one ends it.
+              </div>
+            </div>
+            <Link
+              href="/game"
+              className="shrink-0 rounded-lg bg-amber-600 px-3 py-2 text-center text-sm font-medium text-white transition-colors hover:bg-amber-500"
+            >
+              Resume your incident
+            </Link>
+          </div>
+        )}
 
         {sessionReady && !viewer && (
           <div className="flex items-center gap-2 mb-8 w-full max-w-xs">
@@ -293,7 +320,7 @@ export default function HomePage() {
                   Anonymous trial mode
                 </div>
                 <div className="text-xs text-zinc-400">
-                  Guests can play one Easy scenario per day. GitHub login unlocks Medium, Hard, and persistent best scores.
+                  Guests can play one Easy scenario per day, shared by everyone on the same network. GitHub login unlocks Medium, Hard, and persistent best scores.
                 </div>
               </div>
               {authConfigured ? (
@@ -365,10 +392,22 @@ export default function HomePage() {
           </div>
         )}
 
+        <AiBudgetBanner snapshot={aiBudget} />
+
         <PlatformSelector
           value={selectedPlatform}
           onChange={setSelectedPlatform}
         />
+
+        {error && (
+          <div
+            ref={errorRef}
+            role="alert"
+            className="mb-6 scroll-my-4 px-4 py-2 rounded-lg bg-red-950/50 border border-red-800/50 text-red-400 text-sm max-w-md text-center"
+          >
+            {error}
+          </div>
+        )}
 
         <DifficultyGrid
           platform={selectedPlatform}
@@ -393,13 +432,6 @@ export default function HomePage() {
           </div>
         )}
 
-        {error && (
-          <div className="mt-6 px-4 py-2 rounded-lg bg-red-950/50 border border-red-800/50 text-red-400 text-sm max-w-md text-center">
-            {error}
-          </div>
-        )}
-
-        <AiBudgetBanner snapshot={aiBudget} />
       </div>
 
       <footer className="flex flex-col items-center gap-4 py-6 px-6">
@@ -447,6 +479,19 @@ export default function HomePage() {
           <Link href="/about" className="hover:text-zinc-200 transition-colors">
             About
           </Link>
+          <span className="mx-2">&middot;</span>
+          <Link href="/about#privacy" className="hover:text-zinc-200 transition-colors">
+            Privacy
+          </Link>
+          <span className="mx-2">&middot;</span>
+          <a
+            href={REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-zinc-200 transition-colors"
+          >
+            Source on GitHub
+          </a>
         </div>
       </footer>
     </div>

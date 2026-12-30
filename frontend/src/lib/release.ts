@@ -1,9 +1,9 @@
-export const APP_VERSION = "v0.11.0";
+export const APP_VERSION = "v0.11.2";
 
-const GITHUB_RELEASES_URL = "https://github.com/tuxerrante/SRESimulator/releases";
+export const REPO_URL = "https://github.com/tuxerrante/SRESimulator";
 
 export function getReleaseUrl(version: string): string {
-  return `${GITHUB_RELEASES_URL}/tag/${encodeURIComponent(version)}`;
+  return `${REPO_URL}/releases/tag/${encodeURIComponent(version)}`;
 }
 
 export const APP_RELEASE_URL = getReleaseUrl(APP_VERSION);

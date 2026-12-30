@@ -1,3 +1,4 @@
+import type { NextConfig } from "next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sentryMocks = vi.hoisted(() => ({
@@ -43,6 +44,20 @@ describe("frontend next config", () => {
       }),
     });
     expect(sentryMocks.withSentryConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the page security headers and hides the framework name", async () => {
+    const { nextConfig } = (await import("../next.config")).default as unknown as {
+      nextConfig: NextConfig;
+    };
+
+    expect(nextConfig.poweredByHeader).toBe(false);
+    const [pages] = (await nextConfig.headers?.()) ?? [];
+    expect(pages.headers.map(({ key }) => key)).toEqual([
+      "Content-Security-Policy",
+      "X-Content-Type-Options",
+      "Referrer-Policy",
+    ]);
   });
 
   it("enables source map upload settings when build credentials are present", async () => {

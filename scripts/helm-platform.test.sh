@@ -37,8 +37,12 @@ fail() {
 }
 
 helm template sre-simulator "${CHART_DIR}" \
+  --set-json 'backend.annotations={"org.opencontainers.image.revision":"0123abc"}' \
   --set exposure.mode=route \
   --set exposure.host=route.example.com >"${route_render}"
+
+[ "$(grep -c '^    org\.opencontainers\.image\.revision: 0123abc$' "${route_render}")" -eq 1 ] || \
+  fail "backend.annotations should land once, on the backend Deployment itself."
 
 grep -Eq '^kind: Route$' "${route_render}" || \
   fail "Route mode should render an OpenShift Route."
@@ -58,11 +62,14 @@ grep -Eq 'value: "https://route\.example\.com"' "${route_render}" || \
 grep -Eq 'AI_COMMAND_TIMEOUT_MS: "12000"' "${route_render}" || \
   fail "Backend command timeout should remain below the public edge request budget."
 
-grep -Eq 'AI_SCENARIO_TIMEOUT_MS: "12000"' "${route_render}" || \
+grep -Eq 'AI_SCENARIO_TIMEOUT_MS: "16000"' "${route_render}" || \
   fail "Backend scenario timeout should remain below the public edge request budget."
 
 grep -Eq 'ALLOW_DEPLOYED_JSON_STORAGE_FOR_TESTS: "false"' "${route_render}" || \
   fail "Deployed JSON storage test mode must default to false."
+
+grep -Eq 'PERSISTENT_LEADERBOARD_ENABLED: "false"' "${route_render}" || \
+  fail "The persistent leaderboard must stay opt-in in the chart defaults."
 
 helm template sre-simulator "${CHART_DIR}" \
   --set exposure.mode=route \
@@ -542,6 +549,8 @@ helm template sre-simulator "${CHART_DIR}" \
 header_count="$(grep -Ec '^      requestHeaderName: "CF-Connecting-IP"$' "${traefik_mw_oci_render}" || true)"
 [ "${header_count}" -eq 2 ] || \
   fail "The OCI profile must key both Middlewares on CF-Connecting-IP, got ${header_count}."
+grep -Eq 'PERSISTENT_LEADERBOARD_ENABLED: "true"' "${traefik_mw_oci_render}" || \
+  fail "The OCI profile must save signed-in players' scores."
 if grep -Fq 'ipStrategy' "${traefik_mw_oci_render}"; then
   fail "A Middleware keyed on a header must not also carry an ipStrategy."
 fi
@@ -652,12 +661,19 @@ if grep -Fq 'AI_OPENROUTER' "${route_render}"; then
   fail "Every ai.openrouter field is empty by default; no AI_OPENROUTER_* variable may render."
 fi
 
+if grep -Fq 'AI_GLOBAL_' "${route_render}"; then
+  fail "The shared AI limits are empty by default; no AI_GLOBAL_* variable may render."
+fi
+
 helm template sre-simulator "${CHART_DIR}" \
   --set exposure.mode=ingress \
   --set exposure.host=ingress.example.com \
   --set exposure.scheme=https \
+  --set-string backend.aiGlobalBudget.minuteMax=30 \
+  --set backend.aiGlobalBudget.dailyMax=2000000 \
   --set-string ai.openrouter.baseUrl=https://openrouter.example/api/v1 \
   --set-string ai.openrouter.model=vendor/base:free \
+  --set-string ai.openrouter.fallbackModel=vendor/backup \
   --set-string ai.openrouter.routeModels.chat=vendor/chat:free \
   --set-string ai.openrouter.routeModels.command=vendor/command:free \
   --set-string ai.openrouter.siteUrl=https://sre.example \
@@ -668,6 +684,9 @@ helm template sre-simulator "${CHART_DIR}" \
 for entry in \
   'AI_OPENROUTER_BASE_URL: "https://openrouter.example/api/v1"' \
   'AI_OPENROUTER_MODEL: "vendor/base:free"' \
+  'AI_OPENROUTER_FALLBACK_MODEL: "vendor/backup"' \
+  'AI_GLOBAL_MINUTE_MAX: "30"' \
+  'AI_GLOBAL_DAILY_MAX: "2000000"' \
   'AI_OPENROUTER_MODEL_CHAT: "vendor/chat:free"' \
   'AI_OPENROUTER_MODEL_COMMAND: "vendor/command:free"' \
   'AI_OPENROUTER_SITE_URL: "https://sre.example"' \

@@ -58,6 +58,8 @@ case "$*" in
       *" $name "*) ;;
       *) echo "Error from server (NotFound): secrets \"$name\" not found" >&2; exit 1 ;;
     esac ;;
+  *" get deployments,statefulsets,daemonsets,cronjobs "*)
+    printf '%b' "${FAKE_FOREIGN:-}"; exit "${FAKE_FOREIGN_RC:-0}" ;;
   "wait --for=delete "*)
     [ "${FAKE_WAIT_OK:-true}" = true ] || exit 1 ;;
   # The maintenance banner: `get deployment` answers FAKE_BACKEND_DEPLOYED;
@@ -81,13 +83,16 @@ case "$*" in
 esac
 EOF
 
-# docker: only `buildx imagetools inspect --format {{json .Manifest}}`, which
-# prints FAKE_MANIFEST_<component>, and logs the image it was asked for.
+# docker: only `buildx imagetools inspect`, and logs the image it was asked for.
+# {{json .Manifest}} prints FAKE_MANIFEST_<component>, {{json .Image}} prints
+# FAKE_IMAGE_<component>.
 cat >"$BIN/docker" <<'EOF'
 #!/usr/bin/env bash
 printf 'docker %s\n' "$*" >>"${FAKE_LOG:?}"
 [ "${FAKE_INSPECT_OK:-true}" = true ] || exit 1
 case "$*" in
+  *frontend*.Image*) printf '%s\n' "${FAKE_IMAGE_frontend:-}" ;;
+  *backend*.Image*) printf '%s\n' "${FAKE_IMAGE_backend:-}" ;;
   *frontend*) printf '%s\n' "${FAKE_MANIFEST_frontend:-}" ;;
   *backend*) printf '%s\n' "${FAKE_MANIFEST_backend:-}" ;;
 esac
@@ -249,6 +254,41 @@ FAKE_MANIFEST_frontend="$(index_json "$FE" linux/arm64)" FAKE_MANIFEST_backend="
 [ "$CASE_RC" -ne 0 ] || fail "an unresolvable digest must stop the deploy"
 assert_contains "Cannot resolve a digest" "$TMP_DIR/out"
 
+# --- image origin -----------------------------------------------------------
+
+REV=0123456789abcdef0123456789abcdef01234567
+image_json() { # <source> <revision> <run url>
+  printf '{"linux/amd64":{"config":{}},"linux/arm64":{"os":"linux","config":{"Labels":{"maintainer":"x","org.opencontainers.image.source":"%s","org.opencontainers.image.revision":"%s","org.opencontainers.image.url":"%s"}}}}' "$@"
+}
+SRC=https://github.com/O/sim
+ORIGIN="{\"org.opencontainers.image.source\":\"$SRC\",\"org.opencontainers.image.revision\":\"$REV\""
+
+origin_is() { # <expected> <message> <image json>
+  FAKE_IMAGE_backend="$3" run_case "$TMP_DIR/out" "release_image_annotations ghcr.io/o/sre-simulator-backend@$BE"
+  [ "$CASE_RC$(cat "$TMP_DIR/out")" = "0$1" ] || fail "$2, got: $(cat "$TMP_DIR/out")"
+}
+origin_is "$ORIGIN,\"org.opencontainers.image.url\":\"$SRC/actions/runs/42\"}" "commit and run must be read" \
+  "$(image_json "$SRC" "$REV" "$SRC/actions/runs/42")"
+origin_is "$ORIGIN}" "a run inherited from another repository must be dropped" \
+  "$(image_json "$SRC" "$REV" https://github.com/O/base/actions/runs/42)"
+origin_is '{}' "labels of a base image of another owner must be dropped" \
+  "$(image_json https://github.com/nodejs/docker-node "$REV" "")"
+origin_is '{}' "a value that is no commit must be dropped" "$(image_json "$SRC" main "")"
+origin_is '{}' "an image without labels must not fail" '{"os":"linux","config":{}}'
+origin_is '{}' "an empty answer must not fail" ''
+FAKE_INSPECT_OK=false origin_is '{}' "an unreadable image must not fail" ''
+
+# --- workloads left behind --------------------------------------------------
+
+FAKE_FOREIGN='deployment.apps/old-test\n' run_case "$TMP_DIR/out" 'list_foreign_workloads sre-simulator'
+[ "$CASE_RC" -eq 0 ] || fail "listing foreign workloads must not fail"
+assert_contains "  deployment.apps/old-test" "$TMP_DIR/out"
+assert_contains "managed-by!=Helm,app.kubernetes.io/part-of!=sre-simulator" "$FAKE_LOG"
+run_case "$TMP_DIR/out" 'list_foreign_workloads sre-simulator'
+[ "$CASE_RC$(cat "$TMP_DIR/out")" = 0 ] || fail "a clean namespace must print nothing"
+FAKE_FOREIGN_RC=1 run_case "$TMP_DIR/out" 'list_foreign_workloads sre-simulator'
+[ "$CASE_RC$(cat "$TMP_DIR/out")" = 0 ] || fail "a failed listing must not fail the deploy"
+
 # --- helm_deploy_sre --------------------------------------------------------
 
 export E2E_RELEASE=sre-simulator OCI_INGRESS_HOST=sre.example.org DB_SECRET_NAME=neon-db
@@ -323,7 +363,7 @@ for arg in \
 done
 assert_contains "https://sre.example.org/api/auth/github/callback" "$TMP_DIR/out"
 
-OCI_OPENROUTER_MODEL_CHAT=vendor/chat:free FAKE_SECRETS="$ALL_SECRETS" \
+OCI_OPENROUTER_MODEL_CHAT=vendor/chat:free OCI_OPENROUTER_FALLBACK_MODEL=vendor/backup OCI_AI_MINUTE_MAX=30 OCI_AI_DAILY_MAX=2000 FAKE_SECRETS="$ALL_SECRETS" \
   run_case "$TMP_DIR/out" "$DEPLOY"
 [ "$CASE_RC" -eq 0 ] || fail "the happy path must deploy: $(cat "$TMP_DIR/out")"
 for arg in \
@@ -332,6 +372,9 @@ for arg in \
   "ai.openrouter.credentials.existingSecretName=openrouter" \
   "ai.openrouter.credentials.key=api-key" \
   "ai.openrouter.routeModels.chat=vendor/chat:free" \
+  "ai.openrouter.fallbackModel=vendor/backup" \
+  "backend.aiGlobalBudget.minuteMax=30" \
+  "backend.aiGlobalBudget.dailyMax=2000" \
   "database.existingSecretName=neon-db" \
   "sre-simulator-oci" \
   "ai.liveProbeToken=probe-token" \
@@ -370,12 +413,14 @@ assert_contains "Image pull secret 'ghcr-pull' was not found" "$TMP_DIR/out"
 
 # direct layers the overlay after the profile and before the per-deploy values
 # file, so the overlay overrides the profile and the digests still win.
-OCI_EDGE=direct FAKE_SECRETS="$ALL_SECRETS" run_case "$TMP_DIR/out" "$DEPLOY"
+OCI_BACKEND_ANNOTATIONS="$ORIGIN}" OCI_EDGE=direct FAKE_SECRETS="$ALL_SECRETS" run_case "$TMP_DIR/out" "$DEPLOY"
 [ "$CASE_RC" -eq 0 ] || fail "OCI_EDGE=direct must deploy: $(cat "$TMP_DIR/out")"
 assert_contains "Edge: direct" "$TMP_DIR/out"
-values_order="$(awk 'prev == "--values" { print } { prev = $0 }' "$FAKE_HELM_ARGS" | sed -n '1,3p' | tr '\n' ' ')"
+assert_contains "annotations: $ORIGIN}" "$FAKE_HELM_VALUES"
+assert_contains "annotations: {}" "$FAKE_HELM_VALUES"
+values_order="$(awk 'prev == "--values" { print } { prev = $0 }' "$FAKE_HELM_ARGS" | sed -n '1,2p' | tr '\n' ' ')"
 case "$values_order" in
-  "./helm/sre-simulator/values.yaml ./helm/sre-simulator/values-oci.yaml ./helm/sre-simulator/values-oci-direct.yaml ") ;;
+  "./helm/sre-simulator/values-oci.yaml ./helm/sre-simulator/values-oci-direct.yaml ") ;;
   *) fail "OCI_EDGE=direct must layer values-oci-direct.yaml right after values-oci.yaml, got: $values_order" ;;
 esac
 direct_count="$(grep -Fc "values-oci-direct.yaml" "$FAKE_HELM_ARGS" || true)"
@@ -654,12 +699,16 @@ assert_contains "DNS OK" "$TMP_DIR/out"
 
 FE_INDEX="$(index_json "$FE" linux/arm64)"
 BE_INDEX="$(index_json "$BE" linux/arm64)"
+OWN_SRC=https://github.com/tuxerrante/SRESimulator
+FE_REV=89abcdef0123456789abcdef0123456789abcdef
 refresh_direct() { # <OCI_SKIP_PUBLIC_PROBE value>
   : >"$FAKE_CURL_LOG"
   : >"$FAKE_HELM_ARGS"
+  : >"$FAKE_HELM_VALUES"
   FAKE_SERVER="https://127.0.0.1:6443" FAKE_SECRETS="$ALL_SECRETS" \
     FAKE_MANIFEST_frontend="$FE_INDEX" FAKE_MANIFEST_backend="$BE_INDEX" \
-    OCI_SKIP_PUBLIC_PROBE="$1" \
+    FAKE_IMAGE_frontend="$(image_json "$OWN_SRC" "$FE_REV" "")" FAKE_IMAGE_backend="$(image_json "$OWN_SRC" "$REV" "")" \
+    FAKE_FOREIGN='deployment.apps/old-test\n' OCI_SKIP_PUBLIC_PROBE="$1" \
     run_make "$TMP_DIR/out" "" oci-refresh OCI_EDGE=direct TAG=v0.6.0
 }
 
@@ -670,6 +719,12 @@ assert_contains "rerun make oci-refresh" "$TMP_DIR/out"
 assert_not_contains "Probe status: 200" "$TMP_DIR/out"
 [ ! -s "$FAKE_CURL_LOG" ] || fail "a skipped public probe must not call curl"
 assert_contains "EDGE=direct" "$TMP_DIR/oci-route.env"
+# Each Deployment gets the commit of its own image, and leftovers are named.
+grep -A1 '^frontend:' "$FAKE_HELM_VALUES" | grep -q "annotations: .*$FE_REV" || fail "the frontend must carry its own commit"
+grep -A1 '^backend:' "$FAKE_HELM_VALUES" | grep -q "annotations: .*$REV" || fail "the backend must carry its own commit"
+assert_contains "  deployment.apps/old-test" "$TMP_DIR/out"
+FAKE_SERVER="https://127.0.0.1:6443" FAKE_FOREIGN='deployment.apps/old-test\n' run_make "$TMP_DIR/out" "" oci-status
+assert_contains "  deployment.apps/old-test" "$TMP_DIR/out"
 
 # Without the flag the same refresh probes the public hostname.
 refresh_direct ""
@@ -758,6 +813,7 @@ oci_env_make() { # <output-file> <make args...>
   env -u OCI_EDGE -u OCI_INGRESS_HOST -u OCI_PUBLIC_IP -u DB_SECRET_NAME \
     -u OCI_OPENROUTER_SECRET_NAME -u OCI_OPENROUTER_MODEL -u OCI_NAMESPACE \
     -u OCI_BACKEND_IMAGE_REPOSITORY -u OCI_IMAGE_PULL_SECRET \
+    -u OCI_OPENROUTER_FALLBACK_MODEL -u OCI_AI_MINUTE_MAX -u OCI_AI_DAILY_MAX \
     ${OCI_VAR_ENV[@]+"${OCI_VAR_ENV[@]}"} \
     make -s -C "$ROOT_DIR" --no-print-directory "$@" \
     OCI_METADATA_FILE="$TMP_DIR/no-route.env" >"$out" 2>&1
@@ -791,11 +847,12 @@ oci_env_make "$TMP_DIR/out" -n oci-deploy \
   OCI_ENV_FILE="$OCI_ENV_FIXTURE" E2E_ENV_FILE="$NO_BACKEND_ENV"
 assert_contains 'if [ -n "" ]; then' "$TMP_DIR/out"
 
-# The backend image and its pull secret go from the file to Helm. The image is
+# The backend image, its pull secret, the fallback model and the daily AI limit
+# go from the file to Helm; an unset limit passes nothing. The image is
 # checked and pinned like the released one; the frontend does not change.
 {
   cat "$OCI_ENV_FIXTURE"
-  printf 'OCI_BACKEND_IMAGE_REPOSITORY=ghcr.io/example/custom-backend\nOCI_IMAGE_PULL_SECRET=ghcr-pull\n'
+  printf 'OCI_BACKEND_IMAGE_REPOSITORY=ghcr.io/example/custom-backend\nOCI_IMAGE_PULL_SECRET=ghcr-pull\nOCI_OPENROUTER_FALLBACK_MODEL=vendor/file-backup\nOCI_AI_DAILY_MAX=1500\n'
 } >"$TMP_DIR/custom.oci"
 : >"$FAKE_HELM_VALUES"
 FAKE_SERVER="https://127.0.0.1:6443" FAKE_SECRETS="$ALL_SECRETS ghcr-pull" \
@@ -808,6 +865,11 @@ assert_contains 'repository: "ghcr.io/example/custom-backend"' "$FAKE_HELM_VALUE
 assert_contains "tag: \"v0.6.0@$BE\"" "$FAKE_HELM_VALUES"
 assert_contains 'repository: "ghcr.io/tuxerrante/sre-simulator-frontend"' "$FAKE_HELM_VALUES"
 assert_contains "imagePullSecrets[0]=ghcr-pull" "$FAKE_HELM_ARGS"
+assert_contains "ai.openrouter.fallbackModel=vendor/file-backup" "$FAKE_HELM_ARGS"
+assert_contains "backend.aiGlobalBudget.dailyMax=1500" "$FAKE_HELM_ARGS"
+if grep -Fq "aiGlobalBudget.minuteMax" "$FAKE_HELM_ARGS"; then
+  fail "an unset OCI_AI_MINUTE_MAX must pass no value"
+fi
 rm -f "$TMP_DIR/no-route.env"
 
 # The environment wins over the file ...

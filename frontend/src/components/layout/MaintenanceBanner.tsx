@@ -22,8 +22,8 @@ const STATUS_MIN_REFRESH_MS = 10_000;
 const MAX_TIMER_MS = 2_147_483_647;
 
 /**
- * Not "your game is saved": game state lives in this tab, and reloading /game
- * sends the player home. Keeping the tab open is what preserves it.
+ * Not "your game is saved": the game lives in this tab, reloads included, and
+ * closing the tab loses it.
  */
 export const MAINTENANCE_DEFAULT_COPY =
   "Maintenance in progress — the site is being updated. Keep this tab open: your game continues, and anything that fails can be retried in a minute.";

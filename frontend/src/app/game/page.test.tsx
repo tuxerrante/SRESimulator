@@ -1,15 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import GamePage from "./page";
+import { SAVED_GAME_KEY } from "@/lib/savedGame";
 import { useGameStore } from "@/stores/gameStore";
 import type { Scenario } from "@shared/types/game";
 
-const { executeCommand } = vi.hoisted(() => ({ executeCommand: vi.fn() }));
+const { executeCommand, push } = vi.hoisted(() => ({ executeCommand: vi.fn(), push: vi.fn() }));
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+// One router for every render, as in Next.
+const router = { push };
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("@/components/layout/GameLayout", () => ({
-  GameLayout: ({ chatPanel, rightPanel }: { chatPanel: React.ReactNode; rightPanel: React.ReactNode }) => (
-    <div>
+  GameLayout: ({ chatPanel, rightPanel, phonePanel }: { chatPanel: React.ReactNode; rightPanel: React.ReactNode; phonePanel: string }) => (
+    <div data-testid="layout" data-phone-panel={phonePanel}>
       {chatPanel}
       {rightPanel}
     </div>
@@ -48,6 +51,7 @@ describe("GamePage", () => {
   afterEach(() => {
     cleanup();
     executeCommand.mockClear();
+    push.mockClear();
     useGameStore.getState().resetGame();
   });
 
@@ -58,10 +62,31 @@ describe("GamePage", () => {
     expect(screen.getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("comes back to the game after a reload", () => {
+    useGameStore.getState().startGame(scenario, "session-token");
+    const saved = sessionStorage.getItem(SAVED_GAME_KEY);
+    // A reload empties the store and keeps the tab's storage.
+    useGameStore.getState().resetGame();
+    sessionStorage.setItem(SAVED_GAME_KEY, saved ?? "");
+
+    render(<GamePage />);
+
+    expect(screen.getByRole("button", { name: "run" })).toBeTruthy();
+    expect(useGameStore.getState().sessionToken).toBe("session-token");
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("goes home when no game was saved", () => {
+    render(<GamePage />);
+    expect(push).toHaveBeenCalledWith("/");
+  });
+
   it("switches to the Terminal when a command is run", () => {
     useGameStore.getState().startGame(scenario, "session-token");
     render(<GamePage />);
+    expect(screen.getByTestId("layout").dataset.phonePanel).toBe("chat");
     fireEvent.click(screen.getByRole("button", { name: "run" }));
+    expect(screen.getByTestId("layout").dataset.phonePanel).toBe("tools");
     expect(screen.getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Guide" }).getAttribute("aria-pressed")).toBe("false");
     expect(executeCommand).toHaveBeenCalledWith("oc get nodes", "oc");

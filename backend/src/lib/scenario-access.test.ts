@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateScenarioAccess } from "./scenario-access";
+import { ANONYMOUS_DAILY_LIMIT_MESSAGE, evaluateScenarioAccess } from "./scenario-access";
 
 describe("evaluateScenarioAccess", () => {
   it("allows GitHub players to access hard scenarios", () => {
@@ -67,7 +67,7 @@ describe("evaluateScenarioAccess", () => {
     ).toEqual({
       allowed: false,
       code: "anonymous_daily_limit_reached",
-      message: "Anonymous Easy mode is limited to one run per day.",
+      message: ANONYMOUS_DAILY_LIMIT_MESSAGE,
     });
   });
 

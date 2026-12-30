@@ -227,7 +227,7 @@ describe("MssqlLeaderboardStore", () => {
 
   it("getLeaderboard() maps rows to LeaderboardEntry", async () => {
     const row = {
-      id: "entry-1",
+      id: "ENTRY-1",
       nickname: "tester",
       platform: "openshift" as const,
       difficulty: "easy" as const,

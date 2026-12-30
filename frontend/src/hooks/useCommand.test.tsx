@@ -201,6 +201,24 @@ describe("useCommand state-change reporting", () => {
     expect(body.stateMutated).toBe(false);
   });
 
+  it("sends an earlier output long enough to repeat its names", async () => {
+    const long = `${"x".repeat(1_900)} orders-api-7c9d5f6b8-x2k4p ${"x".repeat(1_900)}`;
+    const base = { timestamp: 1000, exitCode: 0, type: "oc" as const };
+    useGameStore.getState().addTerminalEntry({ ...base, id: "a", command: "oc get pods", output: long });
+    useGameStore.getState().addTerminalEntry({ ...base, id: "b", command: "oc logs a", output: "y".repeat(9_000) });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => '{"output":"ok","exitCode":0}' });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    const [pods, logs] = JSON.parse(fetchMock.mock.calls[0][1].body as string).commandHistory;
+    expect(pods.output).toBe(long);
+    expect(logs.output.length).toBeLessThanOrEqual(4_000);
+    expect(logs.output).toContain("...(truncated)");
+  });
+
   it("cuts a long reported command just past the backend's limit", async () => {
     const patch = `oc patch machine a -n openshift-machine-api --type merge -p '${"x".repeat(5000)}'`;
     useGameStore.getState().addTerminalEntry({
@@ -449,12 +467,40 @@ describe("useCommand repeated reads", () => {
     expect(reading).toHaveLength(1);
   });
 
-  it("asks again when the earlier answer was rendered, degraded or failed", async () => {
+  it("charges a command that never ran nothing, and the next one that does run in full", async () => {
+    const refusal = (status: number) =>
+      ({ ok: false, status, text: async () => '{"error":"Please retry later."}' }) as Response;
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(answer({ output: "It did not run.", exitCode: 1, mode: "refused", degradedReason: "withheld" }))
+        .mockResolvedValueOnce(refusal(429))
+        .mockResolvedValueOnce(refusal(503))
+        .mockResolvedValueOnce(answer({ output: "ok", exitCode: 0, mode: "live" })),
+    );
+    const reads = ["oc get machines -A", "oc get nodes", "oc get co", "oc get pods -A"];
+
+    render(<CommandHarness commands={reads} />);
+    let entries = 0;
+    for (const read of reads.slice(0, 3)) await run(read, ++entries);
+    expect(useGameStore.getState().scoringEvents).toEqual([]);
+    expect(useGameStore.getState().commandCount).toBe(0);
+
+    await run(reads[3], ++entries);
+    expect(useGameStore.getState().scoringEvents.map((event) => event.reason)).toEqual([
+      "Ran commands without checking dashboard first",
+      "Ran commands during Reading phase",
+    ]);
+    expect(useGameStore.getState().commandCount).toBe(1);
+  });
+
+  it("asks again when the earlier answer was rendered, mocked or failed", async () => {
     const read = "oc get nodes";
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(answer({ output: "rendered", exitCode: 0, mode: "scenario-state" }))
-      .mockResolvedValueOnce(answer({ output: "fallback", exitCode: 0, mode: "degraded" }))
+      .mockResolvedValueOnce(answer({ output: "fallback", exitCode: 0, mode: "mock" }))
       .mockResolvedValueOnce({ ok: false, status: 502, text: async () => "bad gateway" } as Response)
       .mockResolvedValue(answer({ output: "model", exitCode: 0 }));
     vi.stubGlobal("fetch", fetchMock);

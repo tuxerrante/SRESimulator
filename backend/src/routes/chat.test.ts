@@ -23,13 +23,12 @@ const mocks = vi.hoisted(() => ({
   releaseAiTurn: vi.fn(),
   touch: vi.fn(),
   chargeAiBudget: vi.fn(),
-  markAiBudgetDegraded: vi.fn(),
   reserveOptionalAiRequest: vi.fn(),
   generateAiToolCall: vi.fn(),
 }));
 
 // The two stubs are the seams this suite drives; everything else stays real.
-// `rejectWithAiDailyBudgetExhausted` in particular writes the refusal body the
+// `rejectWithAiBudgetRefusal` in particular writes the refusal body the
 // tests below read off the wire -- stubbing it would assert the route calls
 // something, which is a weaker claim than the client getting a usable answer.
 vi.mock("../lib/ai-budget", async () => {
@@ -39,7 +38,6 @@ vi.mock("../lib/ai-budget", async () => {
   return {
     ...actual,
     chargeAiBudget: mocks.chargeAiBudget,
-    markAiBudgetDegraded: mocks.markAiBudgetDegraded,
     reserveOptionalAiRequest: mocks.reserveOptionalAiRequest,
   };
 });
@@ -107,6 +105,7 @@ import { TURN_FEEDBACK_TOOL } from "../lib/turn-feedback-tool";
 import { aiRateLimit } from "../lib/rate-limit";
 import { describeOpenShiftState } from "../lib/openshift-state-render";
 import { toPlayerScenario } from "../lib/player-scenario";
+import { SESSION_EXPIRED_MESSAGE } from "../lib/session-limits";
 import { chatRouter } from "./chat";
 import { CHAT_MESSAGE_TOO_LONG_ERROR, MAX_CHAT_MESSAGE_CHARS } from "../../../shared/types/chat";
 
@@ -193,28 +192,15 @@ async function withChatServer(
   const app = express();
   app.use(express.json());
   if (options.budgetStoreUnavailable) {
-    // The other way `chargeAiBudget` answers `exhausted`: the window store
-    // could not be read, so under `degrade` mode the request is meant to get
-    // a simulated answer rather than a provider call. The header is the only
-    // thing that tells this apart from a real cap.
     mocks.chargeAiBudget.mockImplementation(async (res: express.Response) => {
       res.setHeader("x-sresim-ai-budget", "store-unavailable");
-      return "exhausted";
+      return "unavailable";
     });
   }
   if (options.budgetExhausted) {
-    // A faithful stand-in for the real pair: chargeAiBudget records the cause
-    // it observed, markAiBudgetDegraded upgrades it to the outcome the route
-    // chose and refuses to overwrite anything else.
     mocks.chargeAiBudget.mockImplementation(async (res: express.Response) => {
       res.setHeader("x-sresim-ai-budget", "daily-exhausted");
-      return "exhausted";
-    });
-    mocks.markAiBudgetDegraded.mockImplementation((res: express.Response) => {
-      if (res.getHeader("x-sresim-ai-budget") !== "daily-exhausted") {
-        return;
-      }
-      res.setHeader("x-sresim-ai-budget", "degraded");
+      return "daily";
     });
   }
   app.use("/api/chat", chatRouter);
@@ -230,6 +216,18 @@ async function withChatServer(
     await close(server);
   }
 }
+
+/** The two frames that end the game with its score, and nothing after them but `[DONE]`. */
+function endFrames(text: string): string {
+  return [
+    `data: ${JSON.stringify({ text })}\n\n`,
+    'data: {"sessionLimitReached":true,"degradedReason":"quota_exhausted"}\n\n',
+    "data: [DONE]\n\n",
+  ].join("");
+}
+
+const DAY_SPENT_MESSAGE =
+  "The shared AI budget for today is spent, so this investigation ends here with your score so far. The budget resets at midnight UTC.";
 
 function defaultChatBody() {
   return {
@@ -505,26 +503,6 @@ describe("chatRouter", () => {
         expect(response.status).toBe(400);
       });
       expect(mocks.streamAiText).not.toHaveBeenCalled();
-    });
-
-    it("marks a kept partial answer when the budget runs out mid-stream", async () => {
-      mocks.generateMockChatResponse.mockReturnValue("simulated mentor reply");
-      mocks.streamAiText.mockImplementation(async function* () {
-        yield "Partial answer";
-        throw new AiQuotaExhaustedError("daily", "spent");
-      });
-      let body = "";
-      await withChatServer(async (url) => {
-        const response = await fetch(url, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(defaultChatBody()),
-        });
-        body = await response.text();
-      });
-      expect(body).toContain(`data: ${JSON.stringify({ text: "\n[PHASE:reading]" })}\n\n`);
-      expect(body).not.toContain("simulated mentor reply");
-      expect(body).toContain('data: {"degraded":true,"degradedReason":"quota_exhausted"}');
     });
   });
 
@@ -869,7 +847,7 @@ describe("chatRouter", () => {
       expect(failed.frames[failed.frames.length - 1]).toContain("Chat stream failed");
 
       const spent = await post(["Someone"], new AiQuotaExhaustedError("daily", "spent"));
-      expect(spent.text).toBe("Someone\n[PHASE:reading]");
+      expect(spent.text).toBe(`Someone\n\n${DAY_SPENT_MESSAGE}`);
       expect(spent.frames[spent.frames.length - 1]).toBe("[DONE]");
     });
   });
@@ -1279,6 +1257,16 @@ describe("chatRouter", () => {
       }
     });
 
+    it.each([
+      [true, true],
+      [false, false],
+      ["yes", false],
+      [undefined, false],
+    ])("tells the coach whether the Dashboard was opened (%s)", async (dashboardOpened, expected) => {
+      await postChat({ dashboardOpened });
+      expect(mocks.buildSystemPrompt.mock.calls[0]?.[6]).toBe(expected);
+    });
+
     it("gives the coach the replayed cluster state after the player's deletion", async () => {
       const scenario = await machineLossSession();
       const failed = "ocp-prod-eastus2-04-x7k2p-master-2";
@@ -1368,7 +1356,11 @@ describe("chatRouter", () => {
     });
   });
 
-  it("answers the player view with the stored description in the prompt", async () => {
+  it.each([
+    ["before the first command", [], false],
+    ["after a command that was refused", [{ type: "oc", command: "oc get nodes", output: "refused", exitCode: 1, mode: "refused" }], false],
+    ["after a command that ran", [{ type: "oc", command: "oc get nodes", output: "node-1 Ready", exitCode: 0 }], true],
+  ])("puts the stored description in the prompt only once a command ran: %s", async (_when, commandHistory, told) => {
     const actual = await vi.importActual<typeof import("../lib/prompts/system")>(
       "../lib/prompts/system",
     );
@@ -1382,11 +1374,13 @@ describe("chatRouter", () => {
       const response = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...defaultChatBody(), scenario }),
+        body: JSON.stringify({ ...defaultChatBody(), scenario, commandHistory }),
       });
       expect(response.status).toBe(200);
       await response.text();
-      expect(mocks.streamAiText.mock.calls[0]?.[0].system).toContain("Test scenario description");
+      const system = mocks.streamAiText.mock.calls[0]?.[0].system;
+      expect(system.includes("Test scenario description")).toBe(told);
+      expect(system.includes("the player has run no command. You do not know the cause")).toBe(!told);
     });
   });
 
@@ -1422,13 +1416,16 @@ describe("chatRouter", () => {
     });
   });
 
-  it("answers an exhausted budget in SSE frames, because the 200 is already sent", async () => {
-    mocks.generateMockChatResponse.mockReturnValue("simulated mentor reply");
-    // Yields nothing on purpose: this is the case where the budget is spent
-    // before the model produced a single chunk.
+  it.each([
+    ["daily", DAY_SPENT_MESSAGE],
+    [
+      "credits",
+      "The shared AI budget is spent, so this investigation ends here with your score so far. Please come back later.",
+    ],
+  ] as const)("ends the game when the provider refuses for a spent budget (%s)", async (scope, message) => {
     // eslint-disable-next-line require-yield
     mocks.streamAiText.mockImplementation(async function* () {
-      throw new AiQuotaExhaustedError("daily", "The shared budget is spent.");
+      throw new AiQuotaExhaustedError(scope, "The shared account is spent.");
     });
 
     await withChatServer(async (url) => {
@@ -1439,20 +1436,12 @@ describe("chatRouter", () => {
       });
 
       expect(response.status).toBe(200);
-      const body = await response.text();
-      expect(body).toContain('data: {"text":"simulated mentor reply"}');
-      // No model judged this turn, so the stand-in reports no feedback and
-      // awards nothing.
-      expect(body).not.toContain('"feedback"');
-      expect(body).not.toContain("[SCORE:");
-      expect(body).toContain('data: {"degraded":true,"degradedReason":"quota_exhausted"}');
-      expect(body).toContain("data: [DONE]");
-      expect(body).not.toContain('"error"');
+      expect(await response.text()).toBe(endFrames(message));
     });
+    expect(mocks.generateMockChatResponse).not.toHaveBeenCalled();
   });
 
-  it("keeps a partial answer and does not substitute a simulated one over it", async () => {
-    mocks.generateMockChatResponse.mockReturnValue("simulated mentor reply");
+  it("keeps a partial answer and ends the game below it", async () => {
     mocks.streamAiText.mockImplementation(async function* () {
       yield "the first half of a real answer";
       throw new AiQuotaExhaustedError("daily", "The shared budget is spent.");
@@ -1467,8 +1456,7 @@ describe("chatRouter", () => {
 
       const body = await response.text();
       expect(body).toContain('data: {"text":"the first half of a real answer"}');
-      expect(body).not.toContain("simulated mentor reply");
-      expect(body).toContain('data: {"degraded":true,"degradedReason":"quota_exhausted"}');
+      expect(body.endsWith(endFrames(`\n\n${DAY_SPENT_MESSAGE}`))).toBe(true);
     });
   });
 
@@ -1489,9 +1477,7 @@ describe("chatRouter", () => {
       await expect(response.text()).resolves.toContain('data: {"error":"Chat stream failed"}');
     });
   });
-  it("answers a spent shared budget in frames without opening a stream", async () => {
-    mocks.generateMockChatResponse.mockReturnValue("simulated mentor reply");
-
+  it("ends the game when the shared budget is spent, without opening a stream", async () => {
     await withChatServer(async (url) => {
       const response = await fetch(url, {
         method: "POST",
@@ -1500,34 +1486,12 @@ describe("chatRouter", () => {
       });
 
       expect(response.status).toBe(200);
-      const body = await response.text();
-      // Byte-for-byte the frames the mid-stream quota path emits, so the
-      // client cannot tell which side of the call ran out.
-      expect(body).toContain('data: {"text":"simulated mentor reply"}');
-      expect(body).toContain('data: {"degraded":true,"degradedReason":"quota_exhausted"}');
-      expect(body).toContain("data: [DONE]");
+      expect(response.headers.get("x-sresim-session-limit")).toBe("reached");
+      expect(await response.text()).toBe(endFrames(DAY_SPENT_MESSAGE));
     }, { budgetExhausted: true });
 
     expect(mocks.streamAiText).not.toHaveBeenCalled();
-  });
-
-  it("tells a streaming client its answer is simulated, not that it was refused", async () => {
-    mocks.generateMockChatResponse.mockReturnValue("simulated mentor reply");
-
-    await withChatServer(async (url) => {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(defaultChatBody()),
-      });
-
-      // Read off the wire rather than off the mock: the header has to be set
-      // before flushHeaders, and an SSE client gets exactly one look at it.
-      // `daily-exhausted` here would tell the client the budget turned it
-      // away, when it is about to receive a complete simulated answer.
-      expect(response.headers.get("x-sresim-ai-budget")).toBe("degraded");
-      await response.text();
-    }, { budgetExhausted: true });
+    expect(mocks.generateMockChatResponse).not.toHaveBeenCalled();
   });
 
   it("answers a spent shared budget with 429 when degradation is switched off", async () => {
@@ -1549,8 +1513,8 @@ describe("chatRouter", () => {
     expect(mocks.streamAiText).not.toHaveBeenCalled();
   });
 
-  it("answers an unreadable budget store with 503, not 'come back tomorrow'", async () => {
-    mocks.shouldDegradeOnQuotaExhausted.mockReturnValue(false);
+  it.each([true, false])("answers an unreadable budget store with 503 and keeps the game (degrade=%s)", async (degrade) => {
+    mocks.shouldDegradeOnQuotaExhausted.mockReturnValue(degrade);
 
     await withChatServer(async (url) => {
       const response = await fetch(url, {
@@ -1559,8 +1523,7 @@ describe("chatRouter", () => {
         body: JSON.stringify(defaultChatBody()),
       });
 
-      // Same `exhausted` verdict as the case above and a different refusal:
-      // nothing was observed and nothing spent, so the client is asked back in
+      // Not the refusal of the case above: nothing was observed and nothing spent, so the client is asked back in
       // a minute rather than at midnight UTC.
       await expectBudgetUnavailableRefusal(response);
     }, { budgetStoreUnavailable: true });
@@ -1736,7 +1699,7 @@ describe("chatRouter session AI turn cap", () => {
     const { status, body } = await postChat();
 
     expect(status).toBe(403);
-    expect(JSON.parse(body)).toEqual({ error: "Invalid or expired session token" });
+    expect(JSON.parse(body)).toEqual({ error: SESSION_EXPIRED_MESSAGE });
     expect(mocks.chargeAiBudget).not.toHaveBeenCalled();
     expect(mocks.streamAiText).not.toHaveBeenCalled();
   });
@@ -1750,9 +1713,7 @@ describe("chatRouter session AI turn cap", () => {
     await expectTurnKept();
   });
 
-  it("hands the turn back when the shared budget answers with simulated output", async () => {
-    mocks.generateMockChatResponse.mockReturnValue("simulated mentor reply");
-
+  it("hands the turn back when the shared budget is spent", async () => {
     await postChat({ budgetExhausted: true });
 
     await expectTurnReleased();
@@ -1776,15 +1737,14 @@ describe("chatRouter session AI turn cap", () => {
     await expectTurnReleased();
   });
 
-  it("hands the turn back when a provider quota error is answered with simulated text", async () => {
-    mocks.generateMockChatResponse.mockReturnValue("simulated mentor reply");
+  it("hands the turn back when a provider quota error ends the game", async () => {
     mocks.streamAiText.mockReturnValue(
       streamThatFails(new AiQuotaExhaustedError("daily", "spent")),
     );
 
     const { body } = await postChat();
 
-    expect(body).toContain("simulated mentor reply");
+    expect(body).toContain('"sessionLimitReached":true');
     await expectTurnReleased();
   });
 

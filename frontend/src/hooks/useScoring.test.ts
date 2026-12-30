@@ -39,6 +39,21 @@ describe("useScoring hook", () => {
     });
   });
 
+  it.each([{ commandCount: 1 }, { isExecuting: true }])(
+    "gives no bonus for a dashboard check after a command (%o)",
+    (state) => {
+      useGameStore.setState(state);
+      const { result } = renderHook(() => useScoring());
+
+      act(() => {
+        result.current.checkDashboardAccess();
+      });
+
+      expect(useGameStore.getState().checkedDashboard).toBe(true);
+      expect(useGameStore.getState().scoringEvents).toEqual([]);
+    },
+  );
+
   describe("penalizePhaseSkip", () => {
     it("penalizes skipping from reading to action", () => {
       const { result } = renderHook(() => useScoring());

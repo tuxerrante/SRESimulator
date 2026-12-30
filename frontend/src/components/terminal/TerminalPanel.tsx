@@ -31,7 +31,7 @@ export function TerminalPanel() {
           <div className="flex flex-col items-center justify-center h-full text-zinc-700 text-sm gap-2">
             <Terminal size={32} />
             <span>Command output will appear here</span>
-            <span className="text-xs">Click &quot;Run&quot; on commands in the chat panel</span>
+            <span className="text-xs text-center">Type a command in the chat, then click Run on it</span>
           </div>
         )}
         {terminalEntries.map((entry) => (

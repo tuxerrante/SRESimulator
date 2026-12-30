@@ -338,11 +338,14 @@ async function runPlatform(browser, platform) {
       .getByText(new RegExp(`live incident on ${platform.label}`))
       .waitFor({ timeout: 30_000 });
     await page.getByRole("button", { name: /^Next/ }).click();
-    await page.getByRole("button", { name: /^Next/ }).click();
+    // From here the card slides to each target just after its text changes, so
+    // a click can land where the button was. The keyboard does not aim.
+    await page.getByText(/^This is your incident ticket/).waitFor();
+    await page.getByRole("button", { name: /^Next/ }).press("Enter");
     await page
       .getByText(new RegExp(`${platform.cli}/KQL commands`))
       .waitFor();
-    await page.getByRole("button", { name: "Close tour" }).click();
+    await page.getByRole("button", { name: "Close tour" }).press("Enter");
 
     await page.getByRole("button", { name: "Dashboard" }).click();
     const dashboardText = (await page.locator("body").innerText())
