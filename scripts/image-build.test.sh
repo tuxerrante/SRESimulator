@@ -117,6 +117,11 @@ run_multi_arch_release_check() {
   assert_contains "push-by-digest=true" "$workflow"
   assert_contains "docker buildx imagetools create" "$workflow"
 
+  # oci-deploy.sh reads the origin of an image from these labels. In a
+  # workflow_run event github.sha is the default branch, not the release.
+  assert_contains "org.opencontainers.image.revision=\${{ env.REVISION }}" "$workflow"
+  assert_contains "REVISION: \${{ github.event.workflow_run.head_sha }}" "$workflow"
+
   # The registry owner is lowercased exactly once, in resolve-release-tag, and
   # both jobs consume that output. GHCR rejects an uppercase path component,
   # and a digest pushed under one spelling cannot be assembled under another --

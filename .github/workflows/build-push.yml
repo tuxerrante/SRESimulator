@@ -151,6 +151,11 @@ jobs:
       IMAGE_REF: >-
         ghcr.io/${{ needs.resolve-release-tag.outputs.owner
         }}/sre-simulator-${{ matrix.component }}
+      SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+      REVISION: ${{ github.event.workflow_run.head_sha }}
+      RUN_URL: >-
+        ${{ github.server_url }}/${{ github.repository
+        }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Harden runner
         # v2.21.0
@@ -223,6 +228,14 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: ${{ matrix.platform }}
           build-args: BUN_VERSION=${{ steps.bun.outputs.version }}
+          # scripts/oci-deploy.sh copies these to the Deployments, so the
+          # cluster names the commit and the run each image comes from. The
+          # commit is the one checked out above, not github.sha, which in a
+          # workflow_run event is the head of the default branch.
+          labels: |
+            org.opencontainers.image.source=${{ env.SOURCE_URL }}
+            org.opencontainers.image.revision=${{ env.REVISION }}
+            org.opencontainers.image.url=${{ env.RUN_URL }}
           # Double-quoted with a trailing backslash, not a folded `>-`
           # scalar: folding joins the lines with a SPACE, which would land in
           # the middle of this comma-separated list and produce a

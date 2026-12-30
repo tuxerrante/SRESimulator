@@ -1,5 +1,8 @@
 ---
 frontend:
+  # Annotations of the Deployment, not of its pods: a change restarts nothing.
+  # make oci-deploy and oci-refresh put the commit and build run of the image here.
+  annotations: {}
   image:
     repository: ghcr.io/tuxerrante/sre-simulator-frontend
     tag: latest
@@ -97,6 +100,8 @@ frontend:
         - ALL
 
 backend:
+  # As for the frontend.
+  annotations: {}
   image:
     repository: ghcr.io/tuxerrante/sre-simulator-backend
     tag: latest
