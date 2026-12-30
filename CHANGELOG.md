@@ -7,12 +7,44 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Fixed
+## [0.11.1] - 2026-12-30
 
+### Added (0.11.1)
+
+- The game is kept in the browser tab: after a reload or the back arrow the home
+  page offers to resume it, and a reply that was cut off can be retried.
+- A Privacy section on the About page, a link preview, an icon, a 404 page, and
+  links to the source and to report a problem.
+- `OCI_AI_MINUTE_MAX` and `OCI_AI_DAILY_MAX` set the shared AI limits. A daily
+  limit above the free-model allowance holds only with a paid fallback model.
+
+### Changed (0.11.1)
+
+- When the shared AI budget is spent, the game ends with a plain message and the
+  score so far, instead of simulated answers. New games are refused before they
+  use a guest's daily run, and no longer fall back to the catalog.
+- `GET /api/ai/budget` no longer returns `exhaustedBehaviour`.
+- Resolving the incident earns bonuses for the cause, the method and safety, so a
+  short, correct game no longer ends with an F.
+- GitHub sign-in no longer asks for the email address, which was never used.
+
+### Fixed (0.11.1)
+
+- The game can be played on a phone: one full-width panel at a time, with a Chat /
+  Tools switch. The score dialog keeps its buttons on screen.
 - The incident ticket and the recent events show times in the player's zone,
   next to the UTC time and the age, instead of a raw UTC timestamp.
 - The Dungeon Master knows when the player has opened the Dashboard and no
   longer sends them there again.
+- A command that never ran costs no points, and a skipped Dashboard costs its
+  points only once.
+- An unreadable budget store answers 503 with a retry and never ends a game.
+- The easy AKS and ARO HCP scenarios state their cause and fix, so the Dungeon
+  Master can judge an answer.
+
+### Security (0.11.1)
+
+- Pages send three more security headers and no longer send `X-Powered-By`.
 
 ## [0.11.0] - 2026-12-29
 
