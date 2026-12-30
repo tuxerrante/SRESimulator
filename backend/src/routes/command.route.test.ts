@@ -272,6 +272,20 @@ describe("POST /api/command", () => {
     expect(generateAiTextMock.mock.calls[0]?.[0].system).toContain(makeScenario().description);
   });
 
+  it("prints YAML fields in the order of the real tool", async () => {
+    enableLiveAiRuntime();
+    generateAiTextMock.mockResolvedValue("status: {}\nkind: Route\napiVersion: v1");
+
+    const res = await postJson(createApp(), "/api/command", {
+      sessionToken: "session-123",
+      command: "oc get route shop -n web -o yaml",
+      type: "oc",
+      scenario: toPlayerScenario(makeScenario()),
+    });
+
+    expect(res.body.output).toBe("apiVersion: v1\nkind: Route\nstatus: {}");
+  });
+
   it("rejects invalid command type", async () => {
     const app = createApp();
     const res = await postJson(app, "/api/command", {

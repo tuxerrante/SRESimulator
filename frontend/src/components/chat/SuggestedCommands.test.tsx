@@ -58,6 +58,12 @@ describe("SuggestedCommands", () => {
     expect(onRun).toHaveBeenCalledWith("oc get nodes", "oc");
   });
 
+  it("lists a command written inside a sentence", () => {
+    reply("1", "What does `oc get route -n web` show?");
+    render(<SuggestedCommands onRunCommand={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Run oc get route -n web" })).toBeTruthy();
+  });
+
   it("groups reads before actions, each in the order first suggested", () => {
     const delete2 = "oc delete machine m-2 -n openshift-machine-api";
     const etcd = "oc debug node/m-0 -- chroot /host etcdctl endpoint health --cluster";

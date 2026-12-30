@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { OPENSHIFT_DOCS_URL } from "@shared/platform-versions";
 import type { PlatformId } from "@shared/types/platform";
@@ -42,6 +42,30 @@ describe("ChatMessage platform boundaries", () => {
     expect(
       screen.getByRole("button", { name: /^run$/i }).hasAttribute("disabled"),
     ).toBe(false);
+  });
+
+  it("runs a read command the coach wrote inside a sentence", () => {
+    const onRun = vi.fn();
+    const message = { ...baseMessage, content: "What does `oc get route -n web` show?" };
+    const name = "Run oc get route -n web";
+    const { rerender } = render(<ChatMessage message={message} platform="openshift" onRunCommand={onRun} />);
+
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(onRun).toHaveBeenCalledWith("oc get route -n web", "oc");
+
+    rerender(<ChatMessage message={message} platform="aks" onRunCommand={onRun} />);
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    rerender(<ChatMessage message={{ ...message, role: "user" }} platform="openshift" onRunCommand={onRun} />);
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+
+  it.each(["", "sh", "text"])("offers no Run button on a %s block", (language) => {
+    const content = `\`\`\`${language}\noc get pods -A\noc delete pod web-1 -n web\n\`\`\`\n\n\`\`\`${language}\noc get pods -A\n\`\`\``;
+    const { container } = render(
+      <ChatMessage message={{ ...baseMessage, content }} platform="openshift" onRunCommand={vi.fn()} />,
+    );
+    expect(container.textContent).toContain("oc delete pod web-1");
+    expect(container.querySelector("button")).toBeNull();
   });
 
   it("suppresses Classic-only references in HCP responses", () => {

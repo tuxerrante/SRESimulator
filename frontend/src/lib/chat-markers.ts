@@ -22,3 +22,12 @@ export function scoreTurn(content: string, feedback: TurnFeedback | null): TurnS
   const now = Date.now();
   return { ...verdict, events: scores.map((score) => toScoringEvent(score, now)) };
 }
+
+/** A reply as the player sees it, without the control markers. */
+export function visibleReply(content: string): string {
+  return content
+    .replace(/\[PHASE:\w+\]/g, "")
+    .replace(/\[SCORE:\w+:[+-]\d+:[^\]]+\]/g, "")
+    .replace(/\[RESOLVED\]/g, "")
+    .trim();
+}
