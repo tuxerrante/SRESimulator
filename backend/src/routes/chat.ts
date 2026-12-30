@@ -87,6 +87,8 @@ interface ChatRequestBody extends ReportedTerminal {
   currentPhase: InvestigationPhase;
   /** The player's last terminal entries; see parseTerminalHistory. */
   commandHistory?: unknown;
+  /** Whether the player has opened the Dashboard tab in this game. */
+  dashboardOpened?: unknown;
 }
 
 type ChatHistoryMessage = ChatRequestBody["messages"][number];
@@ -342,6 +344,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       profile,
       feedbackMode,
       { history: terminalHistory, clusterState },
+      body.dashboardOpened === true,
     );
     const systemPromptTokens = estimateTokens(systemPrompt);
 

@@ -1257,6 +1257,16 @@ describe("chatRouter", () => {
       }
     });
 
+    it.each([
+      [true, true],
+      [false, false],
+      ["yes", false],
+      [undefined, false],
+    ])("tells the coach whether the Dashboard was opened (%s)", async (dashboardOpened, expected) => {
+      await postChat({ dashboardOpened });
+      expect(mocks.buildSystemPrompt.mock.calls[0]?.[6]).toBe(expected);
+    });
+
     it("gives the coach the replayed cluster state after the player's deletion", async () => {
       const scenario = await machineLossSession();
       const failed = "ocp-prod-eastus2-04-x7k2p-master-2";
