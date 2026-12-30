@@ -1,8 +1,8 @@
 "use client";
 
 import type { IncidentTicket as IncidentTicketType } from "@shared/types/game";
-import { useState } from "react";
-import { cn } from "@/lib/utils";
+import { useEffect, useReducer, useState } from "react";
+import { cn, formatIncidentTime } from "@/lib/utils";
 import { AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
 
 interface IncidentTicketProps {
@@ -21,6 +21,13 @@ const SEV_COLORS: Record<string, string> = {
 export function IncidentTicket({ ticket, forceOpen = false }: IncidentTicketProps) {
   const [expanded, setExpanded] = useState(true);
   const open = expanded || forceOpen;
+
+  // The ticket stays on screen for the whole game, so its age has to move.
+  const [, refreshAge] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    const timer = setInterval(refreshAge, 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   return (
     <div data-tour="incident-ticket" className="border-b border-zinc-700 bg-zinc-800/50 overflow-hidden">
@@ -72,7 +79,9 @@ export function IncidentTicket({ ticket, forceOpen = false }: IncidentTicketProp
             </div>
             <div>
               <span className="text-zinc-500">Reported: </span>
-              <span className="text-zinc-300">{ticket.reportedTime}</span>
+              <span className="text-zinc-300" title={ticket.reportedTime}>
+                {formatIncidentTime(ticket.reportedTime)}
+              </span>
             </div>
             <div>
               <span className="text-zinc-500">Cluster: </span>

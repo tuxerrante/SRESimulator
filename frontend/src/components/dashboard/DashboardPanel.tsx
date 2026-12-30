@@ -1,7 +1,7 @@
 "use client";
 
 import { useGameStore } from "@/stores/gameStore";
-import { cn, formatRelativeTime, formatShortDateTime } from "@/lib/utils";
+import { cn, formatIncidentTimesIn, formatRelativeTime, formatShortDateTime } from "@/lib/utils";
 import {
   Activity,
   AlertCircle,
@@ -157,12 +157,13 @@ export function DashboardPanel() {
           {clusterContext.recentEvents.map((event, i) => (
             <div
               key={i}
+              title={event}
               className={cn(
                 "text-xs px-3 py-1.5 rounded bg-zinc-900 border border-zinc-800",
                 eventColor(event),
               )}
             >
-              {event}
+              {formatIncidentTimesIn(event)}
             </div>
           ))}
         </div>
