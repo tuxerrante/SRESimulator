@@ -166,6 +166,49 @@ inspect_release_image() {
   esac
 }
 
+# Usage: release_image_annotations <repository>@<digest>
+# Prints, as one-line JSON, the source repository, commit and build run that the
+# release workflow wrote into the image labels. An image built from a public one
+# inherits its labels, so a value counts only when it fits: the repository must
+# belong to the owner of the image, and the run to that repository. Prints {}
+# otherwise. A base image of the same owner cannot be told apart: an image built
+# from one must set its own labels. Never fails: a missing origin is no reason to
+# stop a deploy.
+release_image_annotations() {
+  local ref=$1 owner image
+  owner="${ref#*/}"
+  owner="${owner%%/*}"
+  image=$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}' 2>/dev/null) || image=""
+  jq -ce --arg platform "$OCI_REQUIRED_PLATFORM" --arg owner "$owner" '
+    "org.opencontainers.image." as $key
+    | (if has("config") then . else .[$platform] end).config.Labels
+    | (.[$key + "source"] // "") as $source
+    | (.[$key + "revision"] // "") as $revision
+    | (.[$key + "url"] // "") as $run
+    | if ($source | test("^https://github\\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"))
+        and ($source | ascii_downcase | startswith("https://github.com/\($owner | ascii_downcase)/"))
+        and ($revision | test("^[0-9a-f]{40}$"))
+      then {($key + "source"): $source, ($key + "revision"): $revision}
+        + (if ($run | startswith($source + "/actions/runs/"))
+             and ($run | ltrimstr($source + "/actions/runs/") | test("^[0-9]+$"))
+           then {($key + "url"): $run} else {} end)
+      else {} end' <<<"$image" 2>/dev/null || echo '{}'
+}
+
+# Usage: list_foreign_workloads <namespace>
+# Names the workloads in the namespace that neither Helm nor `make
+# oci-backup-deploy` installed. No deploy updates or removes those, so an old
+# test left behind keeps running, unpatched, next to the release.
+list_foreign_workloads() {
+  local ns=$1 found
+  found=$("$KUBE_CLI" -n "$ns" get deployments,statefulsets,daemonsets,cronjobs \
+    -l 'app.kubernetes.io/managed-by!=Helm,app.kubernetes.io/part-of!=sre-simulator' \
+    -o name 2>/dev/null) || return 0
+  [ -n "$found" ] || return 0
+  echo "Not part of this deployment, still in namespace '$ns' (created by hand?):"
+  printf '%s\n' "$found" | sed 's/^/  /'
+}
+
 # Usage: prepare_release_images <namespace> <tag>
 # Nothing is built: the box pulls released multi-arch images from GHCR. The
 # namespace is still ensured so later steps can create secrets in it.
@@ -182,6 +225,10 @@ prepare_release_images() {
   OCI_BACKEND_DIGEST="$(inspect_release_image "$(oci_image_repository backend)" "$tag")" || return 1
   echo "Verified ${OCI_REQUIRED_PLATFORM} manifests for frontend and backend at tag $tag."
   echo "Pinned frontend@${OCI_FRONTEND_DIGEST} backend@${OCI_BACKEND_DIGEST}"
+
+  OCI_FRONTEND_ANNOTATIONS="$(release_image_annotations "$(oci_image_repository frontend)@${OCI_FRONTEND_DIGEST}")"
+  OCI_BACKEND_ANNOTATIONS="$(release_image_annotations "$(oci_image_repository backend)@${OCI_BACKEND_DIGEST}")"
+  echo "Built from: frontend ${OCI_FRONTEND_ANNOTATIONS} backend ${OCI_BACKEND_ANNOTATIONS}"
 }
 
 # Usage: write_oci_exposure_values
@@ -193,6 +240,7 @@ write_oci_exposure_values() {
     echo "Image digests are not resolved; run prepare_release_images first." >&2
     return 1
   fi
+  local none='{}'
   values_file="$(mktemp "${TMPDIR:-/tmp}/sre-oci-exposure.XXXXXX")"
   if ! cat >"$values_file" <<EOF
 exposure:
@@ -200,11 +248,13 @@ exposure:
   host: "${DEPLOY_HOST}"
   scheme: "${DEPLOY_SCHEME}"
 frontend:
+  annotations: ${OCI_FRONTEND_ANNOTATIONS:-$none}
   image:
     repository: "$(oci_image_repository frontend)"
     tag: "${OCI_IMAGE_TAG}@${OCI_FRONTEND_DIGEST}"
     pullPolicy: "IfNotPresent"
 backend:
+  annotations: ${OCI_BACKEND_ANNOTATIONS:-$none}
   image:
     repository: "$(oci_image_repository backend)"
     tag: "${OCI_IMAGE_TAG}@${OCI_BACKEND_DIGEST}"
@@ -368,7 +418,6 @@ helm_deploy_sre() {
   # still reaches the cleanup below.
   if helm upgrade --install "$E2E_RELEASE" ./helm/sre-simulator -n "$ns" \
       --kube-context "$OCI_KUBE_CONTEXT" \
-      --values ./helm/sre-simulator/values.yaml \
       --values ./helm/sre-simulator/values-oci.yaml \
       ${edge_values[@]+"${edge_values[@]}"} \
       --values "$values_file" \

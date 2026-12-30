@@ -188,6 +188,7 @@ oci-deploy: ## Deploy released GHCR images to the OCI k3s box and print the publ
 	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nEDGE=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$$OCI_EDGE" "oci" > "$(OCI_METADATA_FILE)"; \
 	oci_public_probe "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
 	oci_maintenance_end "$$NS"; \
+	list_foreign_workloads "$$NS"; \
 	echo "OCI deployment is ready."; \
 	echo "URL: $$DEPLOY_SCHEME://$$DEPLOY_HOST"; \
 	echo "Metadata saved to $(OCI_METADATA_FILE)"
@@ -221,6 +222,7 @@ oci-refresh: ## Redeploy the OCI namespace at TAG=... (defaults to the recorded 
 	printf 'NS=%s\nRELEASE=%s\nURL=%s\nTAG=%s\nEDGE=%s\nCLUSTER_FLAVOR=%s\n' "$$NS" "$(E2E_RELEASE)" "$$DEPLOY_SCHEME://$$DEPLOY_HOST" "$$TAG" "$$OCI_EDGE" "oci" > "$(OCI_METADATA_FILE)"; \
 	oci_public_probe "$$DEPLOY_SCHEME" "$$DEPLOY_HOST" "$$PROBE_TOKEN"; \
 	oci_maintenance_end "$$NS"; \
+	list_foreign_workloads "$$NS"; \
 	echo "OCI deployment refreshed."; \
 	echo "URL: $$DEPLOY_SCHEME://$$DEPLOY_HOST"; \
 	echo "Metadata saved to $(OCI_METADATA_FILE)"
@@ -310,6 +312,7 @@ oci-status: ## Show OCI namespace status (pods, ingress, Traefik middlewares)
 	echo "Traefik middlewares:"; \
 	"$$KUBE_CLI" -n "$$NS" get middlewares.traefik.io 2>/dev/null || echo "  (none)"; \
 	echo ""; \
+	list_foreign_workloads "$$NS"; \
 	if [ -f "$(OCI_METADATA_FILE)" ]; then \
 		echo "Last recorded deployment ($(OCI_METADATA_FILE)):"; \
 		cat "$(OCI_METADATA_FILE)"; \

@@ -37,8 +37,12 @@ fail() {
 }
 
 helm template sre-simulator "${CHART_DIR}" \
+  --set-json 'backend.annotations={"org.opencontainers.image.revision":"0123abc"}' \
   --set exposure.mode=route \
   --set exposure.host=route.example.com >"${route_render}"
+
+[ "$(grep -c '^    org\.opencontainers\.image\.revision: 0123abc$' "${route_render}")" -eq 1 ] || \
+  fail "backend.annotations should land once, on the backend Deployment itself."
 
 grep -Eq '^kind: Route$' "${route_render}" || \
   fail "Route mode should render an OpenShift Route."
