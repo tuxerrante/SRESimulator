@@ -93,7 +93,7 @@ const OFF_TRACK_RULE = `## Off-Track Requests
 When the player asks for something wrong, unsafe or out of place for this incident (a fix before any evidence, a destructive or irreversible step, a tool or resource this platform does not have, or an unrelated topic), push back in one sentence and end the visible reply with exactly one Markdown link, the one closest to the request, copied unchanged from the Documentation References above or from a knowledge base **References:** list. The player can open no other link.`;
 
 const NO_BARE_CODE_RULE =
-  "A reply is never just a code block: after a command, add one sentence on what it will show.";
+  "A reply is never just a code block: after a command, add one sentence on the question it answers, never on what it will show.";
 
 // Both closing rules are last in the prompt on purpose: the prompt's
 // short-reply rules compete with them, and a late, high-recency rule is what

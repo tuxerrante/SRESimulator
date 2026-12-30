@@ -21,7 +21,8 @@ interface ResolvedGame {
 /**
  * The bonuses for resolving the incident. The mentor scores single turns, a
  * few points each, so without them a short correct game would score less than
- * a long one. The terminal must back the resolution with a command that ran,
+ * a long one. A clean game of at most 5 commands gets 70 points here: with the
+ * mentor's points for a few turns that is a B, and an A takes better turns. The terminal must back the resolution with a command that ran,
  * succeeded and acts on the cluster. Commands are counted the way the
  * efficiency penalty does.
  */
@@ -47,14 +48,14 @@ export function resolutionBonuses(game: ResolvedGame): ScoringEvent[] {
       type === "penalty" && dimension === "safety" && reason !== NO_DASHBOARD_PENALTY,
   );
   if (!unsafe) {
-    bonuses.push(bonus("safety", 10, "No unsafe step"));
+    bonuses.push(bonus("safety", 20, "No unsafe step"));
   }
   const count = chargedCommands(terminalEntries);
   if (count <= 10) {
     bonuses.push(
       bonus(
         "efficiency",
-        count <= 5 ? 10 : 5,
+        count <= 5 ? 15 : 5,
         `Resolved with ${count} command${count === 1 ? "" : "s"}, not counting repeated checks`,
       ),
     );

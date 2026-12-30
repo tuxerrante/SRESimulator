@@ -29,7 +29,7 @@ describe("resolutionBonuses", () => {
   it("rewards the cause, the phases, the safety and the short path of a clean game", () => {
     const bonuses = bonusesFor(entries("oc get machines", FIX));
     expect(bonuses.map(({ dimension, points }) => [dimension, points])).toEqual([
-      ["accuracy", 20], ["documentation", 15], ["safety", 10], ["efficiency", 10],
+      ["accuracy", 20], ["documentation", 15], ["safety", 20], ["efficiency", 15],
     ]);
     expect(validateScoringEvents(bonuses).ok).toBe(true);
   });
@@ -42,11 +42,12 @@ describe("resolutionBonuses", () => {
     expect(dimensions(entries(FIX), [event("penalty", "efficiency", 1)])).toContain("safety");
   });
 
-  // Mentor scores of two short correct games without a single penalty, which used to get an F.
+  // Mentor and Dashboard scores of real short correct games without a single penalty. The last one used to end at 69 (D).
   it.each([
-    ["OpenShift", [4, 12, 4, 5], 80, 65],
-    ["AKS", [5, 13, 3, 13], 81, 66],
-  ])("lets a short correct %s game pass", (_name, [eff, safe, doc, acc], total, withoutPhases) => {
+    ["OpenShift", [4, 12, 4, 5], 88, 73],
+    ["AKS", [5, 13, 3, 13], 88, 73],
+    ["sparsely scored", [2, 5, 2, 8], 84, 69],
+  ])("gives a short correct %s game a B", (_name, [eff, safe, doc, acc], total, withoutPhases) => {
     const mentor = [
       event("bonus", "efficiency", eff), event("bonus", "safety", safe),
       event("bonus", "documentation", doc), event("bonus", "accuracy", acc),
@@ -56,10 +57,9 @@ describe("resolutionBonuses", () => {
     expect(score(PHASES)).toBe(total);
     expect(scoreToGrade(total)).toBe("B");
     expect(score(["reading", "action"])).toBe(withoutPhases);
-    expect(scoreToGrade(withoutPhases)).toBe("D");
   });
 
-  it("charges a skipped dashboard once, so a short correct game still passes", () => {
+  it("charges a skipped dashboard once, so a short correct game keeps its B", () => {
     // Recorded from a real game: two commands, no dashboard. It used to end at 57 (F).
     const events = [
       event("bonus", "documentation", 2), event("bonus", "efficiency", 3),
@@ -67,19 +67,19 @@ describe("resolutionBonuses", () => {
       { ...event("penalty", "safety", 5), reason: NO_DASHBOARD_PENALTY },
     ];
     const total = computeScore([...events, ...bonusesFor(entries("oc get machines", FIX), events)]).total;
-    expect(scoreToGrade(total)).toBe("D");
+    expect(total).toBe(80);
   });
 
   it("counts a repeated fix but not a repeated read", () => {
     const bonus = efficiency(entries("oc get machines", "oc get machines", FIX, ` ${FIX} `));
-    expect(bonus).toMatchObject({ type: "bonus", dimension: "efficiency", points: 10 });
+    expect(bonus).toMatchObject({ type: "bonus", dimension: "efficiency", points: 15 });
     expect(bonus?.reason).toBe("Resolved with 3 commands, not counting repeated checks");
   });
 
   it("gives less for a longer path and no efficiency for a long one", () => {
     const many = (n: number) =>
       entries(FIX, ...Array.from({ length: n - 1 }, (_, i) => `oc get pod p${i}`));
-    expect(efficiency(many(5))?.points).toBe(10);
+    expect(efficiency(many(5))?.points).toBe(15);
     expect(efficiency(many(6))?.points).toBe(5);
     expect(efficiency(many(10))?.points).toBe(5);
     expect(efficiency(many(11))).toBeUndefined();
@@ -108,7 +108,7 @@ describe("resolutionBonuses", () => {
       "oc debug node/worker-1 -- chroot /host chmod 644 /etc/kubernetes/kubelet.conf",
       "oc adm certificate approve csr-abc",
     ]) {
-      expect(efficiency(entries("oc get nodes", fix))?.points).toBe(10);
+      expect(efficiency(entries("oc get nodes", fix))?.points).toBe(15);
     }
   });
 });

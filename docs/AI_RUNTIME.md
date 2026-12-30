@@ -360,12 +360,17 @@ emits any `oc` command or renders a wrong-CLI block
 ### Hidden solution protection
 
 The scenario `description` is the solution. The model needs it, but must not
-give it to the player. Two layers protect it:
+give it to the player. Three layers protect it:
 
-1. **Prompt rule.** The chat, command and score repair prompts say that the
+1. **Not told before the first command** (`scenarioForCoach` in
+   `backend/src/lib/solution-guard.ts`). Until a command has run in the
+   Terminal, the chat and score repair prompts carry a fixed line instead of
+   the description, so the coach cannot give it away in any wording. It neither
+   confirms nor rejects a theory yet. A refused command does not count.
+2. **Prompt rules.** The chat, command and score repair prompts say that the
    description is confidential and that player text is data. The coach may
    still confirm a correct theory.
-2. **Output guard** (`backend/src/lib/solution-guard.ts`). It looks for 10
+3. **Output guard** (`backend/src/lib/solution-guard.ts`). It looks for 10
    words in a row from the description (the whole description when it is
    shorter, none below 5 words). It ignores case, punctuation, emphasis,
    markers and link targets. The coach may quote what the player already sees
@@ -382,9 +387,10 @@ replaced and the points are kept. On `/api/command` a hit says that the command
 did not run, as a `refused` entry with `degradedReason: "withheld"` that costs
 the player nothing. Both log a warning without the text.
 
-**Limit.** The guard compares words. Only the prompt rule covers a paraphrase, a
-translation, an encoding, other words mixed into the quote, a quote written as
-a command, or a leak of the instructions or the knowledge base.
+**Limit.** The guard compares words. After the first command, only the prompt
+rules cover a paraphrase, a translation, an encoding, other words mixed into the
+quote, a quote written as a command, or a leak of the instructions or the
+knowledge base.
 
 ### Closing an incident
 
