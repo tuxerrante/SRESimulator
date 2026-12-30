@@ -1264,6 +1264,84 @@ describe("chatRouter", () => {
     });
   });
 
+  it.each([
+    ["before the first word", [], 1],
+    ["halfway through", ["Half an "], 0],
+  ])("cancels the model call when the player leaves %s, and reports no error", async (_when, chunks, refunds) => {
+    let signal: AbortSignal | undefined;
+    mocks.streamAiText.mockImplementation(async function* (request: { signal: AbortSignal }) {
+      signal = request.signal;
+      yield* chunks;
+      await new Promise((_, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+      });
+    });
+
+    await withChatServer(async (url) => {
+      const leave = new AbortController();
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(defaultChatBody()),
+        signal: leave.signal,
+      });
+      expect(response.status).toBe(200);
+      await vi.waitFor(() => expect(signal).toBeDefined());
+      expect(signal?.aborted).toBe(false);
+
+      leave.abort();
+
+      await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+    });
+    expect(mocks.captureBackendRouteError).not.toHaveBeenCalled();
+    expect(mocks.releaseAiTurn).toHaveBeenCalledTimes(refunds);
+  });
+
+  it("starts the model call already cancelled when the player left before it", async () => {
+    const leave = new AbortController();
+    mocks.reserveAiTurn.mockImplementation(async () => {
+      leave.abort();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return "reserved";
+    });
+    let abortedAtStart: boolean | undefined;
+    mocks.streamAiText.mockImplementation(async function* (request: { signal: AbortSignal }) {
+      abortedAtStart = request.signal.aborted;
+      yield* [];
+      request.signal.throwIfAborted();
+    });
+
+    await withChatServer(async (url) => {
+      await expect(
+        fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(defaultChatBody()),
+          signal: leave.signal,
+        }),
+      ).rejects.toThrow();
+      await vi.waitFor(() => expect(abortedAtStart).toBe(true));
+    });
+    expect(mocks.captureBackendRouteError).not.toHaveBeenCalled();
+  });
+
+  it("does not cancel a call that finished normally", async () => {
+    let signal: AbortSignal | undefined;
+    mocks.streamAiText.mockImplementation(async function* (request: { signal: AbortSignal }) {
+      signal = request.signal;
+      yield "Hello";
+    });
+    await withChatServer(async (url) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(defaultChatBody()),
+      });
+      await response.text();
+    });
+    expect(signal?.aborted).toBe(false);
+  });
+
   describe("the player's terminal", () => {
     async function postChat(extra: Record<string, unknown>, scenario: unknown = null) {
       mocks.streamAiText.mockImplementation(async function* () {

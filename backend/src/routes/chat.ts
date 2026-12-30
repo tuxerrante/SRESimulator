@@ -366,10 +366,15 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       timedOut = true;
       streamController.abort(new ChatStreamTimeoutError(streamTimeoutMs));
     }, streamTimeoutMs);
+    // `res`, not `req`: a request closes as soon as its body is read, so its
+    // "close" has already fired here and says nothing about the player.
+    let clientGone = false;
     const onClientClose = () => {
+      clientGone = true;
       streamController.abort(new Error("Chat client disconnected"));
     };
-    req.on("close", onClientClose);
+    res.on("close", onClientClose);
+    if (res.destroyed) onClientClose();
 
     const stream = streamAiText({
       maxTokens: MAX_CHAT_TOKENS,
@@ -470,6 +475,8 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       res.write("data: [DONE]\n\n");
       res.end();
     } catch (error) {
+      // Nobody is left to answer, and a player who leaves is not an error.
+      if (clientGone) return;
       captureBackendRouteError(req, error, "Chat stream failed");
       if (res.writableEnded || res.destroyed) {
         return;
@@ -499,7 +506,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       res.end();
     } finally {
       clearTimeout(streamTimeout);
-      req.off("close", onClientClose);
+      res.off("close", onClientClose);
     }
   } catch (error) {
     const timedOut =
