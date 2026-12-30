@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { IncidentTicket } from "./IncidentTicket";
 
 const ticket = {
@@ -31,6 +31,19 @@ describe("IncidentTicket", () => {
 
     fireEvent.click(toggle);
     expect(screen.getByText(ticket.description)).toBeTruthy();
+  });
+
+  it("shows when it was reported with its UTC time and an age that moves", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-22T10:52:00Z") });
+    try {
+      render(<IncidentTicket ticket={ticket} />);
+      const reported = screen.getByTitle(ticket.reportedTime);
+      expect(reported.textContent).toContain("(10:00 UTC, 52m ago)");
+      act(() => vi.advanceTimersByTime(60_000));
+      expect(reported.textContent).toContain("53m ago");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens a collapsed ticket for the UI tour and collapses it again after", () => {

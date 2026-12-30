@@ -41,7 +41,23 @@ export function formatShortDateTime(iso: string): string {
 
   const month = date.toLocaleString("en-US", { month: "short" });
   const day = date.getDate();
-  const hours = String(date.getHours()).padStart(2, "0");
-  const mins = String(date.getMinutes()).padStart(2, "0");
-  return `${month} ${day}, ${hours}:${mins}`;
+  return `${month} ${day}, ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+/**
+ * An incident time in the player's zone, with the UTC time that the terminal
+ * and the mentor use, and the age (e.g. "Dec 30, 11:17 (10:17 UTC, 52m ago)").
+ */
+export function formatIncidentTime(iso: string): string {
+  const date = new Date(iso);
+  if (isNaN(date.getTime())) return iso;
+  const utc = `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())} UTC`;
+  return `${formatShortDateTime(iso)} (${utc}, ${formatRelativeTime(iso)})`;
+}
+
+/** Replaces every full UTC timestamp in a text, such as a cluster event. */
+export function formatIncidentTimesIn(text: string): string {
+  return text.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, formatIncidentTime);
 }

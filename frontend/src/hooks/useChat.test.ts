@@ -305,6 +305,7 @@ describe("useChat", () => {
     const body = String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body);
     const sent = JSON.parse(body).messages as Array<{ role: string; content: string }>;
     expect(JSON.parse(body).commandHistory).toHaveLength(24);
+    expect(JSON.parse(body).dashboardOpened).toBe(useGameStore.getState().checkedDashboard);
     expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(MAX_CHAT_REQUEST_BYTES * 0.75);
     expect(sent.length).toBeLessThan(21);
     expect(sent[0].role).toBe("user");

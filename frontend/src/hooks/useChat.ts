@@ -221,6 +221,7 @@ export function useChat() {
           sessionToken: activeSessionToken,
           scenario,
           currentPhase,
+          dashboardOpened: useGameStore.getState().checkedDashboard,
           // The coach sees what the terminal shows and the state it changed.
           ...buildTerminalContext(useGameStore.getState().terminalEntries),
         };
