@@ -40,6 +40,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   keeps names from a fallback cluster out. When the
   model does not answer, the terminal asks to run the command again instead of
   printing another cluster, and that attempt costs nothing.
+- When the OpenRouter key reaches its spending limit, players get simulated
+  answers, as when the account is out of credit, instead of an error.
 - Two quick clicks on Next no longer close the tour.
 - The spoiler filter no longer cuts a reply that suggests a command in a code
   block without repeating the tool name.

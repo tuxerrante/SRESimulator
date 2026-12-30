@@ -105,8 +105,8 @@ export class AiThrottledError extends Error {
  * correct without an edit, and the sites that want the richer behaviour opt in
  * by testing for this class first.
  *
- * - `credits` — HTTP 402. The account is out of credit; nothing resets it on
- *   its own.
+ * - `credits` — HTTP 402, or a 403 for a spending limit. The account is out of
+ *   credit, or its key reached the limit set on it.
  * - `daily`  — HTTP 429 carrying a day-scoped cap. Retrying inside the request
  *   is pointless, so the transport must not spend its backoff budget on it.
  */
