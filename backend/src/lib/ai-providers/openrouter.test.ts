@@ -355,6 +355,32 @@ describe("openrouter provider", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["the message", { message: "Key limit exceeded (daily limit). Manage it using https://openrouter.ai/settings/keys", code: 403 }],
+    ["limit_source", { message: "Forbidden", code: 403, metadata: { limit_source: "openrouter_key_limit" } }],
+  ])("classifies a 403 for a spent key limit, told by %s, as exhausted without retrying", async (_name, body) => {
+    const fetchMock = vi.fn().mockResolvedValue(errorResponse(403, { error: body }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const error = await generateAiText({ ...BASIC_REQUEST, route: "command" }).catch((e) => e);
+
+    expect(error).toBeInstanceOf(AiQuotaExhaustedError);
+    expect((error as AiQuotaExhaustedError).scope).toBe("credits");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["moderation that quotes the player", { message: "Input was flagged", code: 403, metadata: { reasons: ["x"], flagged_input: "Key limit exceeded" } }],
+    ["a missing permission", { message: "Forbidden", code: 403, metadata: null }],
+  ])("keeps a 403 for %s an ordinary error", async (_name, body) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(errorResponse(403, { error: body })));
+
+    const error = await generateAiText({ ...BASIC_REQUEST, route: "command" }).catch((e) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(AiQuotaExhaustedError);
+  });
+
   it("classifies a day-scoped 429 as exhausted and skips the retry budget", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       errorResponse(

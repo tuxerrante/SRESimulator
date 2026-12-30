@@ -36,7 +36,8 @@ Each account is set up once; the step names where its value ends up.
 - **OpenRouter**: an [API key](https://openrouter.ai/settings/keys) with a
   credit limit set on the key, and a base model id for `OCI_OPENROUTER_MODEL`
   ([per-route models](../../AI_RUNTIME.md#openrouter-per-route-models)). The
-  key goes into Secret `openrouter` in step 4.
+  key goes into Secret `openrouter` in step 4. Prefer a limit that resets
+  daily: once it is reached, players get simulated answers until the reset.
 - **Cloudflare Turnstile**: a
   [widget](https://developers.cloudflare.com/turnstile/get-started/) whose
   hostname is `<host>`. It gives a site key and a secret key for step 4.

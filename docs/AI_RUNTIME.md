@@ -899,13 +899,15 @@ message.
 
 ### OpenRouter quota exhaustion
 
-OpenRouter reports two failures the caller cannot wait out inside one request.
+OpenRouter reports failures the caller cannot wait out inside one request.
 They must not enter the backoff loop above: retrying a cap that resets
 tomorrow burns the whole command budget before the route can answer.
 
 | Signal | Classified as | Retried |
 | --------------------------------- | ----------------------------------- | ------------------------------- |
 | HTTP 402 | `AiQuotaExhaustedError("credits")` | no |
+| HTTP 403 for the key's spending limit | `AiQuotaExhaustedError("credits")` | no |
+| HTTP 403 otherwise (moderation, permissions, region) | plain error | no |
 | HTTP 429 naming a per-day cap | `AiQuotaExhaustedError("daily")` | no |
 | HTTP 429 otherwise (the per-minute cap) | `AiThrottledError` | yes, honouring `Retry-After` |
 | `finish_reason: "error"` mid-stream naming a cap | `AiQuotaExhaustedError` | no — HTTP 200 is already sent |

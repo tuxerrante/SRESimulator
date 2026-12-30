@@ -72,11 +72,41 @@ function isDayScopedRateLimit(body: string): boolean {
   }
 }
 
+const SPENDING_LIMIT_SOURCES = new Set([
+  "openrouter_key_limit",
+  "openrouter_guardrail_budget",
+  "openrouter_workspace_budget",
+]);
+
+/**
+ * OpenRouter answers 403 once the key's own spending limit is used up, and also
+ * for moderation, permissions and regions. Only the error's message and
+ * `limit_source` count: a moderation error quotes the player's text elsewhere in
+ * the body (https://openrouter.ai/docs/api_reference/errors-and-debugging).
+ */
+function isSpendingLimit(body: string): boolean {
+  try {
+    const error = (JSON.parse(body) as {
+      error?: { message?: unknown; metadata?: { limit_source?: unknown } | null };
+    } | null)?.error;
+    return /^key limit exceeded/i.test(String(error?.message ?? "")) ||
+      SPENDING_LIMIT_SOURCES.has(String(error?.metadata?.limit_source ?? ""));
+  } catch {
+    return false;
+  }
+}
+
 function classifyOpenRouterFailure(status: number, body: string): Error | null {
   if (status === 402) {
     return new AiQuotaExhaustedError(
       "credits",
       "The shared OpenRouter account is out of credit. Responses are simulated until it is topped up.",
+    );
+  }
+  if (status === 403 && isSpendingLimit(body)) {
+    return new AiQuotaExhaustedError(
+      "credits",
+      "The shared OpenRouter key reached its spending limit. Responses are simulated until the limit resets or is raised.",
     );
   }
   if (status === 429 && isDayScopedRateLimit(body)) {
