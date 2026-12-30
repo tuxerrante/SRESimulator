@@ -44,7 +44,7 @@ export function PhaseTracker() {
   }, [isOpen]);
 
   return (
-    <div ref={trackerRef} data-testid="phase-tracker" className="relative shrink-0">
+    <div ref={trackerRef} data-testid="phase-tracker" className="relative min-w-0 md:shrink-0">
       <button
         type="button"
         data-testid="phase-tracker-button"
@@ -52,7 +52,7 @@ export function PhaseTracker() {
         aria-haspopup="true"
         aria-expanded={isOpen}
         aria-controls={isOpen ? menuId : undefined}
-        className="flex max-w-32 items-center gap-1 rounded bg-amber-600/20 px-2 py-0.5 text-xs font-medium text-amber-400 ring-1 ring-amber-600/50"
+        className="flex w-full max-w-32 items-center gap-1 rounded bg-amber-600/20 px-2 py-0.5 text-xs font-medium text-amber-400 ring-1 ring-amber-600/50"
       >
         <span className="truncate">{currentLabel}</span>
         <ChevronDown
@@ -65,7 +65,7 @@ export function PhaseTracker() {
           id={menuId}
           aria-label="Investigation phases"
           data-testid="phase-tracker-menu"
-          className="absolute right-0 top-full z-30 mt-2 min-w-[13rem] rounded-md border border-zinc-700 bg-zinc-900 p-1.5 shadow-xl"
+          className="absolute left-0 md:left-auto md:right-0 top-full z-30 mt-2 min-w-[13rem] rounded-md border border-zinc-700 bg-zinc-900 p-1.5 shadow-xl"
         >
           {PHASE_ORDER.map((phase, idx) => {
             const isActive = phase === currentPhase;

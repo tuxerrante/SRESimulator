@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useGameStore } from "@/stores/gameStore";
 import type { Difficulty } from "@shared/types/game";
@@ -47,6 +47,7 @@ export default function HomePage() {
   const clearViewer = useGameStore((s) => s.clearViewer);
   const [loading, setLoading] = useState<Difficulty | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const [adminAnalyticsEnabled, setAdminAnalyticsEnabled] = useState(false);
   const authConfigured = useGameStore((s) => s.authConfigured);
   const setAuthConfigured = useGameStore((s) => s.setAuthConfigured);
@@ -165,6 +166,11 @@ export default function HomePage() {
       cancelled = true;
     };
   }, [sessionReady, viewer]);
+
+  // On a phone the tapped card can be far below the message.
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
 
   const handleSelect = async (difficulty: Difficulty) => {
     if (!sessionReady) {
@@ -370,6 +376,16 @@ export default function HomePage() {
           onChange={setSelectedPlatform}
         />
 
+        {error && (
+          <div
+            ref={errorRef}
+            role="alert"
+            className="mb-6 scroll-my-4 px-4 py-2 rounded-lg bg-red-950/50 border border-red-800/50 text-red-400 text-sm max-w-md text-center"
+          >
+            {error}
+          </div>
+        )}
+
         <DifficultyGrid
           platform={selectedPlatform}
           viewer={viewer}
@@ -390,12 +406,6 @@ export default function HomePage() {
           <div className="mt-6 flex items-center gap-2 text-zinc-500 text-sm">
             <Loader2 size={14} className="animate-spin" />
             Generating {PLATFORM_PROFILES[selectedPlatform].label} scenario...
-          </div>
-        )}
-
-        {error && (
-          <div className="mt-6 px-4 py-2 rounded-lg bg-red-950/50 border border-red-800/50 text-red-400 text-sm max-w-md text-center">
-            {error}
           </div>
         )}
 

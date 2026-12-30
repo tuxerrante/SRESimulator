@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useGameStore } from "@/stores/gameStore";
-import { GameLayout } from "@/components/layout/GameLayout";
+import { GameLayout, type PhonePanel } from "@/components/layout/GameLayout";
 import { ChatPanel } from "@/components/chat/ChatPanel";
 import { RightPanel, type RightPanelTab } from "@/components/layout/RightPanel";
 import { ScoreBreakdown } from "@/components/scoring/ScoreBreakdown";
@@ -36,6 +36,7 @@ function GameView() {
   const { executeCommand } = useCommand();
 
   const [activeTab, setActiveTab] = useState<RightPanelTab>("guide");
+  const [phonePanel, setPhonePanel] = useState<PhonePanel>("chat");
   const [showTour, setShowTour] = useState(() => !hasSeenOnboardingTour());
 
   useEffect(() => {
@@ -67,6 +68,7 @@ function GameView() {
 
   const handleTourComplete = useCallback(({ completed }: { completed: boolean }) => {
     setShowTour(false);
+    setPhonePanel("chat");
     if (completed) setActiveTab("guide");
   }, []);
 
@@ -80,17 +82,21 @@ function GameView() {
   // A game opens on the Guide; running a command shows its output.
   const handleRunCommand = (command: string, type: CompatibleCommandType) => {
     setActiveTab("terminal");
+    setPhonePanel("tools");
     executeCommand(command, type);
   };
 
   return (
     <>
       <GameLayout
+        phonePanel={phonePanel}
+        onPhonePanelChange={setPhonePanel}
         onTourRestart={handleTourRestart}
         chatPanel={
           <div className="flex flex-col h-full bg-zinc-900 border-r border-zinc-700">
             <IncidentTicket ticket={scenario.incidentTicket} forceOpen={showTour} />
-            <div className="flex-1 min-h-0">
+            {/* On a short screen the ticket shrinks before the messages or the input do. */}
+            <div className="flex-1 min-h-0 phone:min-h-fit">
               <ChatPanel onRunCommand={handleRunCommand} />
             </div>
           </div>
@@ -100,7 +106,9 @@ function GameView() {
         }
       />
       {status === "completed" && <ScoreBreakdown />}
-      {showTour && <OnboardingTour onComplete={handleTourComplete} />}
+      {showTour && (
+        <OnboardingTour onComplete={handleTourComplete} onPhonePanelChange={setPhonePanel} />
+      )}
     </>
   );
 }

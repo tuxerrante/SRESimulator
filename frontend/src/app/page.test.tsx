@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import HomePage from "./page";
 import { APP_VERSION } from "@/lib/release";
@@ -129,6 +129,26 @@ describe("HomePage footer release link", () => {
     render(<HomePage />);
 
     expect(screen.queryByRole("textbox", { name: "Callsign" })).toBeNull();
+  });
+
+  it("shows why a game did not start above the cards and scrolls to it", async () => {
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+    fetchMock.mockImplementation(
+      async () => new Response(JSON.stringify({ viewer: null, authConfigured: false }), { status: 200 }),
+    );
+    render(<HomePage />);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Callsign" }), {
+      target: { value: "operator" },
+    });
+
+    const card = screen.getByRole("button", { name: /The Junior SRE/ });
+    fireEvent.click(card);
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("to start an anonymous Easy run.");
+    expect(alert.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(scrollIntoView.mock.contexts).toContain(alert);
+    scrollIntoView.mockRestore();
   });
 
   it("explains when the environment callback has not been verified", async () => {

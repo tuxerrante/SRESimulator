@@ -77,7 +77,7 @@ export function SuggestedCommands({ onRunCommand }: SuggestedCommandsProps) {
         Suggested commands ({total})
       </button>
       {open && (
-        <div className="max-h-32 overflow-y-auto px-2 pb-2">
+        <div className="max-h-32 overflow-y-auto px-2 pb-2 phone:max-h-[min(8rem,20dvh)]">
           {groups.map((group) => (
             <section key={group.label} aria-labelledby={`suggested-${group.label}`}>
               <h3
@@ -93,11 +93,11 @@ export function SuggestedCommands({ onRunCommand }: SuggestedCommandsProps) {
                   return (
                     <li
                       key={key}
-                      className="flex items-center gap-2 rounded px-2 py-1 hover:bg-zinc-800"
+                      className="flex items-center gap-2 rounded px-2 py-1 hover:bg-zinc-800 phone:flex-wrap"
                     >
-                      <span className="text-[10px] font-bold uppercase text-zinc-500">{type}</span>
+                      <span className="text-[10px] font-bold uppercase text-zinc-500 phone:mr-auto">{type}</span>
                       <code
-                        className="flex-1 truncate font-mono text-xs text-emerald-400"
+                        className="flex-1 truncate font-mono text-xs text-emerald-400 phone:order-last phone:basis-full phone:whitespace-pre-wrap phone:break-words"
                         title={command}
                       >
                         {command}
