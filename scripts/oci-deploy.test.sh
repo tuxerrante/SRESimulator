@@ -273,7 +273,7 @@ origin_is "$ORIGIN}" "a run inherited from another repository must be dropped" \
   "$(image_json "$SRC" "$REV" https://github.com/O/base/actions/runs/42)"
 origin_is '{}' "labels of a base image of another owner must be dropped" \
   "$(image_json https://github.com/nodejs/docker-node "$REV" "")"
-origin_is '{}' "a value that is no commit must be dropped" "$(image_json "$SRC" 'main" }' "")"
+origin_is '{}' "a value that is no commit must be dropped" "$(image_json "$SRC" main "")"
 origin_is '{}' "an image without labels must not fail" '{"os":"linux","config":{}}'
 origin_is '{}' "an empty answer must not fail" ''
 FAKE_INSPECT_OK=false origin_is '{}' "an unreadable image must not fail" ''
@@ -699,12 +699,16 @@ assert_contains "DNS OK" "$TMP_DIR/out"
 
 FE_INDEX="$(index_json "$FE" linux/arm64)"
 BE_INDEX="$(index_json "$BE" linux/arm64)"
+OWN_SRC=https://github.com/tuxerrante/SRESimulator
+FE_REV=89abcdef0123456789abcdef0123456789abcdef
 refresh_direct() { # <OCI_SKIP_PUBLIC_PROBE value>
   : >"$FAKE_CURL_LOG"
   : >"$FAKE_HELM_ARGS"
+  : >"$FAKE_HELM_VALUES"
   FAKE_SERVER="https://127.0.0.1:6443" FAKE_SECRETS="$ALL_SECRETS" \
     FAKE_MANIFEST_frontend="$FE_INDEX" FAKE_MANIFEST_backend="$BE_INDEX" \
-    OCI_SKIP_PUBLIC_PROBE="$1" \
+    FAKE_IMAGE_frontend="$(image_json "$OWN_SRC" "$FE_REV" "")" FAKE_IMAGE_backend="$(image_json "$OWN_SRC" "$REV" "")" \
+    FAKE_FOREIGN='deployment.apps/old-test\n' OCI_SKIP_PUBLIC_PROBE="$1" \
     run_make "$TMP_DIR/out" "" oci-refresh OCI_EDGE=direct TAG=v0.6.0
 }
 
@@ -715,6 +719,12 @@ assert_contains "rerun make oci-refresh" "$TMP_DIR/out"
 assert_not_contains "Probe status: 200" "$TMP_DIR/out"
 [ ! -s "$FAKE_CURL_LOG" ] || fail "a skipped public probe must not call curl"
 assert_contains "EDGE=direct" "$TMP_DIR/oci-route.env"
+# Each Deployment gets the commit of its own image, and leftovers are named.
+grep -A1 '^frontend:' "$FAKE_HELM_VALUES" | grep -q "annotations: .*$FE_REV" || fail "the frontend must carry its own commit"
+grep -A1 '^backend:' "$FAKE_HELM_VALUES" | grep -q "annotations: .*$REV" || fail "the backend must carry its own commit"
+assert_contains "  deployment.apps/old-test" "$TMP_DIR/out"
+FAKE_SERVER="https://127.0.0.1:6443" FAKE_FOREIGN='deployment.apps/old-test\n' run_make "$TMP_DIR/out" "" oci-status
+assert_contains "  deployment.apps/old-test" "$TMP_DIR/out"
 
 # Without the flag the same refresh probes the public hostname.
 refresh_direct ""

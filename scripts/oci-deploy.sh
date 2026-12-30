@@ -171,7 +171,9 @@ inspect_release_image() {
 # release workflow wrote into the image labels. An image built from a public one
 # inherits its labels, so a value counts only when it fits: the repository must
 # belong to the owner of the image, and the run to that repository. Prints {}
-# otherwise, and never fails: a missing origin is no reason to stop a deploy.
+# otherwise. A base image of the same owner cannot be told apart: an image built
+# from one must set its own labels. Never fails: a missing origin is no reason to
+# stop a deploy.
 release_image_annotations() {
   local ref=$1 owner image
   owner="${ref#*/}"
