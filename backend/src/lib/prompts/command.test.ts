@@ -80,8 +80,25 @@ describe("buildScenarioContext", () => {
 
   it("includes alert names with firing times", () => {
     const ctx = buildScenarioContext(makeScenario());
-    expect(ctx).toContain("KubeNodeNotReady (firing since 2026-03-27T12:44:30Z)");
-    expect(ctx).toContain("NodeDiskPressure (firing since 2026-03-27T12:41:00Z)");
+    expect(ctx).toContain("KubeNodeNotReady (firing since 2026-03-27T12:44:30Z");
+    expect(ctx).toContain("NodeDiskPressure (firing since 2026-03-27T12:41:00Z");
+  });
+
+  it("gives the age of every past time, and leaves a future one alone", () => {
+    vi.useFakeTimers({ now: Date.parse("2026-03-27T14:33:30Z") });
+    try {
+      const scenario = makeScenario();
+      scenario.clusterContext.recentEvents = [
+        "2026-03-25T13:33:30Z - deployment/api: scaled up",
+        "certificate valid until 2027-03-27T14:33:30Z",
+      ];
+      const ctx = buildScenarioContext(scenario);
+      expect(ctx).toContain("KubeNodeNotReady (firing since 2026-03-27T12:44:30Z (109m ago))");
+      expect(ctx).toContain("2026-03-25T13:33:30Z (2d1h ago) - deployment/api");
+      expect(ctx).toContain("2027-03-27T14:33:30Z\n");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("includes alert messages", () => {
@@ -286,7 +303,7 @@ describe("buildCommandSystemPrompt", () => {
   it("preserves the newest commands when history overflows the prompt budget", () => {
     const history = Array.from({ length: 24 }, (_, index) => ({
       command: `oc get machines -n openshift-machine-api batch-${index}`,
-      output: `machine-${index} ${"x".repeat(780)}`,
+      output: `machine-${index} ${"x".repeat(1_900)}`,
       type: "oc" as const,
     }));
 
@@ -302,6 +319,22 @@ describe("buildCommandSystemPrompt", () => {
     expect(prompt).not.toContain("$ oc get machines -n openshift-machine-api batch-0");
   });
 
+  it("keeps the middle of a long output, where a list has most of its names", () => {
+    const rows = Array.from({ length: 40 }, (_, index) => `orders-api-7c9d5f6b8-${index}x2k   1/1   Running   0   3h   10.244.3.${index}`);
+    const prompt = buildCommandSystemPrompt("oc", "ctx", "now", [
+      { command: "oc get pods -A -o wide", output: rows.join("\n"), type: "oc" },
+    ]);
+    for (const row of rows) expect(prompt).toContain(row);
+  });
+
+  it("leaves out answers that did not come from the simulator", () => {
+    const prompt = buildCommandSystemPrompt("oc", "ctx", "now", [
+      { command: "oc get nodes", output: "ocp-mock-x7k2p-master-0 Ready", type: "oc", mode: "degraded" },
+      { command: "oc get pods", output: "did not run", type: "oc", mode: "refused" },
+    ]);
+    expect(prompt).not.toContain("Previously Executed Commands");
+  });
+
   it("repeats only the changes that worked after the history", () => {
     const run = (command: string, output: string, exitCode = 0) => ({ command, output, type: "oc" as const, exitCode });
     const prompt = buildCommandSystemPrompt("oc", "ctx", "now", [
@@ -311,9 +344,15 @@ describe("buildCommandSystemPrompt", () => {
       run("oc scale deploy/a --replicas=x", "The Deployment \"a\" is invalid: spec.replicas: Invalid value"),
       run("oc delete pod b --dry-run=server", 'pod "b" deleted (server dry run)'),
       run("oc delete pod c", "timed out", 1),
+      run("az aks nodepool update -g rg -n apps --max-count 8", '{"provisioningState": "Succeeded"}'),
+      run("az aks nodepool list -g rg --query \"[?name=='update']\"", "[]"),
+      run("helm -n web rollback storefront 3", "Rollback was a success! Happy Helming!"),
+      run("helm history storefront -n web", "REVISION STATUS"),
     ]);
     const applied = prompt.split("The player already made these changes and they worked:\n")[1];
-    expect(applied.split("\nPrint the state after them")[0]).toBe("$ oc delete route storefront -n webshop");
+    expect(applied.split("\nPrint the state after them")[0]).toBe(
+      "$ oc delete route storefront -n webshop\n$ az aks nodepool update -g rg -n apps --max-count 8\n$ helm -n web rollback storefront 3",
+    );
     expect(buildCommandSystemPrompt("oc", "ctx", "now")).not.toContain("already made these changes");
     // Player text stays bounded, and before the rule that calls it data.
     const long = buildCommandSystemPrompt("oc", "ctx", "now", [run(`oc label pod a x=${"y".repeat(50_000)}`, "pod/a labeled")]);

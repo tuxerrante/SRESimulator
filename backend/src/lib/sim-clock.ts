@@ -14,7 +14,7 @@ export function utcOffsetMinutes(offsetMinutes: number): string {
   return new Date(Date.now() + offsetMinutes * 60 * 1000).toISOString();
 }
 
-const ISO_TIMESTAMP = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g;
+export const ISO_TIMESTAMP = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g;
 
 /** How far past now a timestamp may be and still count as the model's rounding. */
 const MAX_OVERSHOOT_MS = 60 * 60_000;

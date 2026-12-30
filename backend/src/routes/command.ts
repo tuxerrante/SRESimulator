@@ -97,10 +97,17 @@ class CommandGenerationTimeoutError extends Error {
   }
 }
 
+/** The model declining to play the terminal, in its own voice: no real tool prints this. */
+const REFUSAL =
+  /\bI(?:['’]m not (?:going|able) to| can['’]?t| cannot| won['’]t)(?: \w+){0,2} (?:produce|simulate|generate|reproduce|continue|carry on)\b/;
+
+/** The answer the prompt asks for when a command prints nothing, whatever the model wrote before it. */
+const NO_OUTPUT = /(?:^|\n)\(no output\)\s*$/;
+
 /** The provider answered, but with nothing a terminal could show. */
 class CommandMissingOutputError extends Error {
   constructor() {
-    super("Command generation returned empty output");
+    super("Command generation returned no usable output");
     this.name = "CommandMissingOutputError";
   }
 }
@@ -357,7 +364,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
           messages: [
             {
               role: "user",
-              content: `Simulate the output for this ${type} command:\n\n${commandResolved}`,
+              content: `Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\nStart with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`,
             },
           ],
           route: "command",
@@ -373,12 +380,13 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     output = output.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
     output = stripTerminalCommandEcho(output, commandResolved);
     output = clampFutureTimestamps(output, Date.now());
+    if (NO_OUTPUT.test(output)) output = "(no output)";
 
     // Checked here rather than per provider: some adapters (Vertex) return an
     // empty string after trimming instead of throwing, and an empty fence or
-    // a bare echo of the command cleans down to nothing too. None of that is
-    // an answer, so it takes the refundable missing-output fallback below.
-    if (output.trim() === "") {
+    // a bare echo of the command cleans down to nothing too. A refusal is worse:
+    // in the history it brings more refusals. None of that is an answer, so it takes the refundable missing-output fallback below.
+    if (output.trim() === "" || REFUSAL.test(output)) {
       throw new CommandMissingOutputError();
     }
     aiTurn.markAnswered();
@@ -434,16 +442,19 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       captureBackendRouteError(req, error);
       if (error instanceof CommandGenerationTimeoutError) {
         console.warn(
-          `[command] timed out after ${getCommandTimeoutMs()}ms; returning mock fallback for ${fallbackType} command`,
+          `[command] timed out after ${getCommandTimeoutMs()}ms; the player can run the command again`,
         );
       }
-      res.json(
-        buildFallbackFromRequest(
-          error instanceof CommandGenerationTimeoutError
-            ? "timeout"
-            : "missing_output",
-        ),
-      );
+      // Not the mock cluster: its names contradict everything printed before.
+      // "refused" is the client's word for a command that never ran, so it
+      // costs nothing and changed nothing.
+      res.json({
+        output: "The simulator gave no answer and the command did not run. Run it again.",
+        exitCode: 1,
+        mode: "refused",
+        degradedReason:
+          error instanceof CommandGenerationTimeoutError ? "timeout" : "missing_output",
+      });
       return;
     }
 

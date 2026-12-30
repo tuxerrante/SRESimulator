@@ -14,6 +14,7 @@ import type { CompatibleCommandType } from "@shared/types/platform";
 import type { TerminalEntry, TerminalWatch } from "@shared/types/terminal";
 import { chargedCommands, isKnownRead } from "@/lib/commandCount";
 import { buildTerminalContext, changedState } from "@/lib/terminalContext";
+import { MAX_COMMAND_ENTRY_OUTPUT_CHARS } from "@shared/terminalHistory";
 
 const READING_PHASE_PENALTY = "Ran commands during Reading phase";
 const COMMAND_TIMEOUT_ERROR_MESSAGE =
@@ -184,7 +185,7 @@ export function useCommand() {
             command,
             type,
             scenario,
-            ...buildTerminalContext(entries),
+            ...buildTerminalContext(entries, MAX_COMMAND_ENTRY_OUTPUT_CHARS),
           }),
         });
 

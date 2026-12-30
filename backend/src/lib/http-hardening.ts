@@ -8,7 +8,7 @@ import { MAX_CHAT_REQUEST_BYTES } from "../../../shared/types/chat";
 
 const JSON_BODY_LIMITS = {
   chat: MAX_CHAT_REQUEST_BYTES,
-  command: "128kb",
+  command: "256kb",
   scenario: "64kb",
   scores: "64kb",
   gameplay: "64kb",

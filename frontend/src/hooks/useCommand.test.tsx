@@ -201,6 +201,24 @@ describe("useCommand state-change reporting", () => {
     expect(body.stateMutated).toBe(false);
   });
 
+  it("sends an earlier output long enough to repeat its names", async () => {
+    const long = `${"x".repeat(1_900)} orders-api-7c9d5f6b8-x2k4p ${"x".repeat(1_900)}`;
+    const base = { timestamp: 1000, exitCode: 0, type: "oc" as const };
+    useGameStore.getState().addTerminalEntry({ ...base, id: "a", command: "oc get pods", output: long });
+    useGameStore.getState().addTerminalEntry({ ...base, id: "b", command: "oc logs a", output: "y".repeat(9_000) });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => '{"output":"ok","exitCode":0}' });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    const [pods, logs] = JSON.parse(fetchMock.mock.calls[0][1].body as string).commandHistory;
+    expect(pods.output).toBe(long);
+    expect(logs.output.length).toBeLessThanOrEqual(4_000);
+    expect(logs.output).toContain("...(truncated)");
+  });
+
   it("cuts a long reported command just past the backend's limit", async () => {
     const patch = `oc patch machine a -n openshift-machine-api --type merge -p '${"x".repeat(5000)}'`;
     useGameStore.getState().addTerminalEntry({
