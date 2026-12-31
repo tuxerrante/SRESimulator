@@ -12,7 +12,7 @@ import {
 } from "@shared/telemetry/constants";
 import { MAX_CHAT_REQUEST_BYTES, type ChatMessage } from "@shared/types/chat";
 import { sanitizeTurnFeedback, type TurnFeedback } from "@shared/types/turn-feedback";
-import { resolutionBonuses } from "@/lib/resolutionBonus";
+import { closesTooEarly, resolutionBonuses } from "@/lib/resolutionBonus";
 import { REPLY_CUT_OFF_MESSAGE } from "@/lib/savedGame";
 import { CONNECTION_LOST_MESSAGE } from "@/lib/api-client";
 import { buildTerminalContext } from "@/lib/terminalContext";
@@ -343,15 +343,20 @@ export function useChat() {
         // Post-stream processing: one verdict per reply, from its
         // turn_feedback call or else from inline markers, never both.
         const turn = scoreTurn(accumulated, toolFeedback);
-        if (toolFeedback) setLastAssistantFeedback(toolFeedback);
+        const resolved = turn.resolved && !closesTooEarly(accumulated, useGameStore.getState());
+        // Taken out of the history too, or the mentor would read that the game is over.
+        if (turn.resolved && !resolved) updateLastAssistantMessage(accumulated.replaceAll("[RESOLVED]", "").trimEnd());
+        // The callback above assigns it, which the compiler does not see.
+        const feedback = toolFeedback as TurnFeedback | null;
+        if (feedback) setLastAssistantFeedback({ ...feedback, resolved: feedback.resolved && resolved });
         if (turn.phase) setPhase(turn.phase);
 
         for (const event of turn.events) addScoringEvent(event);
         // Paid once: the game ends below, and a game that has ended pays nothing.
-        if (turn.resolved) resolutionBonuses(useGameStore.getState()).forEach(addScoringEvent);
+        if (resolved) resolutionBonuses(useGameStore.getState()).forEach(addScoringEvent);
         recalculateScore();
 
-        if (sessionLimitReached || turn.resolved) endGame(!turn.resolved);
+        if (sessionLimitReached || resolved) endGame(!resolved);
         setRetryMessage(null);
       } catch (error) {
         captureFrontendError(error, {

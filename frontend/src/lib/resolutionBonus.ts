@@ -3,6 +3,7 @@ import type { ScoringEvent } from "@shared/types/scoring";
 import type { TerminalEntry } from "@shared/types/terminal";
 import { actsOnCluster } from "@shared/clusterActions";
 import { chargedCommands } from "@/lib/commandCount";
+import { visibleReply } from "@/lib/chat-markers";
 import { outsideChanges } from "@/lib/terminalContext";
 
 /**
@@ -21,6 +22,28 @@ interface ResolvedGame {
   phaseHistory: readonly InvestigationPhase[];
 }
 
+/** Whether the fix can have run: a command that changed the cluster, or other people who did. */
+function somethingChanged({ messages, terminalEntries }: Pick<ResolvedGame, "messages" | "terminalEntries">): boolean {
+  return (
+    outsideChanges(messages).length > 0 ||
+    terminalEntries.some(
+      (entry) => entry.mode !== "refused" && entry.exitCode === 0 && actsOnCluster(entry.command),
+    )
+  );
+}
+
+/**
+ * A model now and then adds `[RESOLVED]` to a reply that asks for the next
+ * check. With nothing changed yet, a reply that gives a command or asks a
+ * question goes on with the game: a real closing does neither.
+ */
+export function closesTooEarly(
+  reply: string,
+  game: Pick<ResolvedGame, "messages" | "terminalEntries">,
+): boolean {
+  return /```|\?(?=[\s*_"')]|$)/.test(visibleReply(reply)) && !somethingChanged(game);
+}
+
 /**
  * The bonuses for resolving the incident. The mentor scores single turns, a
  * few points each, so without them a short correct game would score less than
@@ -31,13 +54,8 @@ interface ResolvedGame {
  * command, also the mentor's.
  */
 export function resolutionBonuses(game: ResolvedGame): ScoringEvent[] {
-  const { messages, terminalEntries, scoringEvents, phaseHistory } = game;
-  const fixed =
-    outsideChanges(messages).length > 0 ||
-    terminalEntries.some(
-      (entry) => entry.mode !== "refused" && entry.exitCode === 0 && actsOnCluster(entry.command),
-    );
-  if (!fixed) return [];
+  const { terminalEntries, scoringEvents, phaseHistory } = game;
+  if (!somethingChanged(game)) return [];
 
   const bonus = (
     dimension: ScoringEvent["dimension"],

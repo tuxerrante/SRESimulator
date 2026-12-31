@@ -343,6 +343,8 @@ You start at **0/100** and earn points through good investigation practices.
   - +15 efficiency for 1-5 charged commands, +5 for 6-10. The count follows the
     same rules as the penalty (`frontend/src/lib/commandCount.ts`), but takes in
     every command, also the Dungeon Master's.
+- While nothing was changed, a reply that still gives a command or asks a
+  question does not end the game, even when it is marked as resolved.
 
 **Saving scores:** the leaderboard keeps the best score of each player signed in
 with GitHub, among the top 10 per platform and difficulty, and only when `PERSISTENT_LEADERBOARD_ENABLED` is `true` (chart value

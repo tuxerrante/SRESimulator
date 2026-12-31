@@ -161,6 +161,33 @@ describe("useChat streaming", () => {
     expect(state.isStreaming).toBe(false);
   });
 
+  it.each([
+    ["gives the next command", "Test it first:\n```oc\noc get pods\n```\nThis shows the pods.", false],
+    ["asks a question", "Good read. Which **alert** came first?", false],
+    ["confirms the fix", "The fix is in place. See [the docs](https://docs.example.com/?q=1).", true],
+  ])("with nothing changed, a [RESOLVED] reply that %s ends the game: %s", async (_what, text, ends) => {
+    const feedback = { phase: "facts", scores: [], resolved: true };
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      value: vi.fn().mockResolvedValue(
+        createStreamResponse([
+          `data: ${JSON.stringify({ text: `${text}\n[RESOLVED]` })}\n\n`,
+          `data: ${JSON.stringify({ feedback })}\n\n`,
+          "data: [DONE]\n\n",
+        ]),
+      ),
+    });
+    const { result } = renderHook(() => useChat());
+    await act(async () => {
+      await result.current.sendMessage("It is the DNS");
+    });
+
+    const { status, messages } = useGameStore.getState();
+    expect(status === "completed").toBe(ends);
+    expect(messages[1]?.content).toBe(ends ? `${text}\n[RESOLVED]` : text);
+    expect(messages[1]?.feedback?.resolved).toBe(ends);
+  });
+
   describe("turn_feedback frames", () => {
     const feedback = {
       phase: "facts",
