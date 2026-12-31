@@ -649,15 +649,15 @@ describe("scores routes", () => {
     }
   });
 
-  it("POST /api/scores says when a lower score leaves the player's best in place", async () => {
-    const play = async (points: number) => {
+  it("POST /api/scores says why a score is not on the leaderboard", async () => {
+    const play = async (points: number, player = "replaycat") => {
       const token = await getSessionStore().create({
         platform: "openshift",
         difficulty: "hard",
         scenarioTitle: "Replay",
         identityKind: "github",
-        githubUserId: "replayer",
-        githubLogin: "replaycat",
+        githubUserId: `id-${player}`,
+        githubLogin: player,
         anonymousClaimKey: null,
         persistentScoreEligible: true,
       });
@@ -672,7 +672,7 @@ describe("scores routes", () => {
     expect((await play(20)).body).toMatchObject({ saved: true, mode: "persistent" });
     const lower = await play(10);
     expect(lower.status).toBe(200);
-    expect(lower.body).toMatchObject({ saved: false, mode: "ephemeral", notSavedReason: "not_ranked" });
+    expect(lower.body).toMatchObject({ saved: false, mode: "ephemeral", notSavedReason: "not_ranked", bestScore: 20 });
 
     const { body } = await httpRequest(createApp(), "GET", "/api/scores?platform=openshift&difficulty=hard");
     const entry = (body.entries as Array<Record<string, unknown>>).find((e) => e.nickname === "replaycat");
@@ -680,6 +680,11 @@ describe("scores routes", () => {
     for (const key of ["githubUserId", "githubLogin", "identityKind", "trafficSource"]) {
       expect(entry).not.toHaveProperty(key);
     }
+
+    for (let i = 0; i < 10; i++) await play(20, `better-${i}`);
+    const outside = await play(10, "eleventh");
+    expect(outside.body).toMatchObject({ saved: false, notSavedReason: "not_ranked" });
+    expect(outside.body).not.toHaveProperty("bestScore");
   });
 
   it("GET /api/scores excludes automated GitHub-backed runs from the public leaderboard", async () => {
