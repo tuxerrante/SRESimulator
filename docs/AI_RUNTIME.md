@@ -408,8 +408,9 @@ Two prompt rules let a game end; no code checks them:
   also when the player wants one more check. A stated plan is not enough.
   `TURN_NOTE`, added to the player's last message for the model only, repeats
   both rules, and the rule to score only the player's part: models follow them
-  there more often than in the system prompt. It also asks the coach to correct
-  a fact that the Dashboard or the Terminal contradicts.
+  there more often than in the system prompt. `FACT_CHECK_NOTE`
+  follows it until something was changed on the cluster: it asks the coach to
+  correct a fact that the Dashboard or the Terminal contradicts.
 - **Terminal** (`formatAppliedChanges` in `command.ts`): the player's `oc`,
   `kubectl`, `az` and `helm` changes that worked are repeated at the end of the
   prompt, so the next outputs show the new state. Dry runs and failed commands

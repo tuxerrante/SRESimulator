@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { loadKnowledgeSections, queryKnowledgeSections } from "../lib/knowledge";
 import { getRuntimePlatformProfile } from "../lib/platform-profiles";
-import { buildSystemPrompt, TURN_NOTE } from "../lib/prompts/system";
+import { buildSystemPrompt, FACT_CHECK_NOTE, TURN_NOTE } from "../lib/prompts/system";
 import { getAiReadiness, shouldDegradeOnQuotaExhausted } from "../lib/ai-config";
 import {
   AI_BUDGET_HEADER,
@@ -378,12 +378,17 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     res.on("close", onClientClose);
     if (res.destroyed) onClientClose();
 
+    // After a change that worked, in the Terminal or outside it, the coach may have a fix to confirm.
+    const changed =
+      terminalHistory.some(({ command, exitCode }) => !exitCode && actsOnCluster(command)) ||
+      history.some(({ role, content }) => role === "assistant" && extractOutsideChanges(content).length > 0);
+
     const stream = streamAiText({
       maxTokens: MAX_CHAT_TOKENS,
       system: systemPrompt,
       messages: compaction.messages.map((message, at, all) =>
         at === all.length - 1 && message.role === "user"
-          ? { ...message, content: message.content + TURN_NOTE }
+          ? { ...message, content: message.content + TURN_NOTE + (changed ? "" : FACT_CHECK_NOTE) }
           : message,
       ),
       route: "chat",
@@ -427,10 +432,6 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       ...history.filter((message) => message.role === "user").map((message) => message.content),
       ...terminalHistory.flatMap(({ output, watchRows = [] }) => [output, ...watchRows]),
     ];
-    // After a change that worked, in the Terminal or outside it, the coach may have a fix to confirm.
-    const changed =
-      terminalHistory.some(({ command, exitCode }) => !exitCode && actsOnCluster(command)) ||
-      history.some(({ role, content }) => role === "assistant" && extractOutsideChanges(content).length > 0);
     const guard = createSolutionGuard(scenario, playerTexts, changed ? LONG_LEAK_WORDS : undefined);
     // Markers and score repair work on the sent text, not the model's.
     const writeGuarded = ({ text, leaked }: { text: string; leaked: boolean }): void => {

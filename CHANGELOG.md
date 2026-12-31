@@ -11,9 +11,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - The Dungeon Master is told to correct a fact the player misread, knows
   everything the Dashboard shows, and gives a command for the rest.
-- The Terminal no longer writes last year in the `describe` dates of the last
-  day, and is told to keep an OpenShift operator's configuration in line with
-  its ClusterOperator.
+- The Terminal no longer writes last year in the `describe` dates of a Pod, a
+  Node or another built-in object, and is told to keep an OpenShift operator's
+  configuration in line with its ClusterOperator.
 
 ## [0.11.5] - 2026-12-31
 

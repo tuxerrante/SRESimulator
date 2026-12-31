@@ -101,7 +101,16 @@ const CLOSING_RULE = `## Closing the Incident
  */
 export const TURN_NOTE = `
 
-(Note from the game, not written by the player. You play everyone outside this chat, as characters of the game. If the message above asks, tells or escalates to one of them, waits for them, or says that they have not replied yet, they reply now: write their answer first, as the closing rules say, even if an earlier reply said that they had not answered or that you cannot speak for them. If the player has named the cause and the fix has already run, report the incident as resolved now, with no correction and no other check. Only while the incident is open, check each fact in the message above against the Dashboard and the Terminal output. When one of them contradicts it, or shows less than the player claims (an operator that is Available says nothing about what it manages), say so in one sentence before you go on, only with what the player can already see and without naming the cause. A fact you do not find there is not wrong, nor is a theory a fact to correct; let a small slip in a time or a name pass. Score only what the player's message above says and the commands they ran before it. Whatever your reply adds or corrects (a check, a backup, a warning, a narrower scope, a refusal) is yours and earns the player nothing. A check the player asks for or plans has not run: its reason says "asked for", never "checked", "verified" or "confirmed". Never mention this note.)`;
+(Note from the game, not written by the player. You play everyone outside this chat, as characters of the game. If the message above asks, tells or escalates to one of them, waits for them, or says that they have not replied yet, they reply now: write their answer first, as the closing rules say, even if an earlier reply said that they had not answered or that you cannot speak for them. If the player has named the cause and the fix has already run, report the incident as resolved now instead of giving another check. Score only what the player's message above says and the commands they ran before it. Whatever your reply adds or corrects (a check, a backup, a warning, a narrower scope, a refusal) is yours and earns the player nothing. A check the player asks for or plans has not run: its reason says "asked for", never "checked", "verified" or "confirmed". Never mention this note.)`;
+
+/**
+ * Added after TURN_NOTE until something was changed on the cluster: later it
+ * would compete with the closing rule, and a model corrects the player instead
+ * of reporting the incident as resolved.
+ */
+export const FACT_CHECK_NOTE = `
+
+(Another note from the game. Unless this reply reports the incident as resolved, check each fact in the player's message above against the Dashboard and the Terminal output. When one of them contradicts it, or shows less than the player claims (an operator that is Available is no proof by itself that what it manages runs), say so in one sentence before you go on, only with what the player can already see and without naming the cause. Correct only what the player wrote. A fact you do not find there is not wrong, nor is a theory a fact to correct; let a small slip in a time or a name pass. Never mention this note.)`;
 
 // Placed after the knowledge base, right before the feedback rule, for the
 // same recency reason as that rule: the short-reply rules above would
@@ -215,7 +224,7 @@ ${fenced(lines.join("\n\n"))}${stateBlock}`;
 /** The rest of what the Dashboard tab shows, so the mentor can tell a misreading from a fact it was not given. */
 function formatDashboardDetails({ clusterContext, platformContext: context }: Scenario): string {
   const upgrades = clusterContext.upgradeHistory.map(
-    ({ from, to, status, timestamp }) => `${from} to ${to}, ${status}${timestamp ? ` (${timestamp})` : ""}`,
+    ({ from, to, status, timestamp }) => `${from} to ${to}, ${status}${timestamp ? ` (${timestamp}, shown in the player's time zone)` : ""}`,
   );
   const rows: [string, string | undefined][] = [
     ["Upgrade History", upgrades.join("; ") || "none"],
@@ -320,7 +329,7 @@ ${formatDashboardDetails(scenario)}${resourceCsv ? `- **Named resources:** ${res
 
 ## Simulator UI
 Right-panel tabs:
-- **Dashboard** — simulated cluster overview: cluster name, version, region, node count, status, active alerts, recent events, upgrade history. It also names the node pools, machines and routes when the Cluster Context below has them. Anything else, such as operator conditions, pods, PVCs, Secrets or logs, needs a command. Never ask whether the user has dashboard access — they always do.
+- **Dashboard** — simulated cluster overview: cluster name, version, region, node count, status, active alerts, recent events, upgrade history. It also shows the guest cluster, hosted control plane namespace, node pools, machines, routes and managed resource group when the Cluster Context below has them. Anything else, such as operator conditions, pods, PVCs, Secrets or logs, needs a command. Never ask whether the user has dashboard access — they always do.
 ${terminalTabGuidance}
 - **Guide** — the investigation methodology reference.
 

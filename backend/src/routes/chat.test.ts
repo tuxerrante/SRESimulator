@@ -50,6 +50,7 @@ vi.mock("../lib/knowledge", () => ({
 vi.mock("../lib/prompts/system", () => ({
   buildSystemPrompt: mocks.buildSystemPrompt,
   TURN_NOTE: " (note)",
+  FACT_CHECK_NOTE: " (check)",
   buildScoreRepairPrompt: () => "repair prompt",
 }));
 
@@ -878,13 +879,13 @@ describe("chatRouter", () => {
   });
 
   describe("message limits", () => {
-    async function post(messages: unknown[]): Promise<Response> {
+    async function post(messages: unknown[], extra: object = {}): Promise<Response> {
       let response!: Response;
       await withChatServer(async (url) => {
         response = await fetch(url, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...defaultChatBody(), messages }),
+          body: JSON.stringify({ ...defaultChatBody(), messages, ...extra }),
         });
         await response.clone().text();
       });
@@ -906,7 +907,22 @@ describe("chatRouter", () => {
       mocks.compactHistory.mockReturnValue({ compacted: false, messages });
       await post(messages);
       const sent = mocks.streamAiText.mock.calls[0][0].messages as { content: string }[];
-      expect(sent.map(({ content }) => content)).toEqual(["I asked the owner", "Wait for them.", "Any news? (note)"]);
+      expect(sent.map(({ content }) => content)).toEqual(["I asked the owner", "Wait for them.", "Any news? (note) (check)"]);
+    });
+
+    it.each([
+      ["the player ran", { commandHistory: [{ command: "oc delete pod web-0", output: "deleted", type: "oc", exitCode: 0 }] }, "Done."],
+      ["somebody else made", {}, "Done. [CHANGED:the proxy allows the registry]"],
+    ])("stops checking facts after a change that %s, so the coach can close", async (_who, extra, reply) => {
+      const messages = [
+        { role: "user", content: "fix it" },
+        { role: "assistant", content: reply },
+        { role: "user", content: "It works" },
+      ];
+      mocks.compactHistory.mockReturnValue({ compacted: false, messages });
+      await post(messages, extra);
+      const sent = mocks.streamAiText.mock.calls[0][0].messages as { content: string }[];
+      expect(sent[sent.length - 1].content).toBe("It works (note)");
     });
 
     it.each([

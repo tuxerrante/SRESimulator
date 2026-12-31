@@ -8,7 +8,7 @@ import { estimateTokens } from "../context-compactor";
 import { loadKnowledgeSections, queryKnowledgeSections } from "../knowledge";
 import { describeOpenShiftState } from "../openshift-state-render";
 import { parseTerminalHistory } from "../reported-terminal";
-import { TURN_NOTE, buildScoreRepairPrompt, buildSystemPrompt } from "./system";
+import { FACT_CHECK_NOTE, buildScoreRepairPrompt, buildSystemPrompt } from "./system";
 
 const FIXED_NOW = new Date("2026-03-27T14:00:00.000Z");
 
@@ -123,7 +123,7 @@ describe("buildSystemPrompt", () => {
       clusterOperatorHints: ["hidden-hint"],
     };
     const prompt = buildSystemPrompt("kb", scenario, "context", openshiftProfile);
-    expect(prompt).toContain("- **Upgrade History:** 1.36.5 to 1.36.6, failed (2026-03-20T10:00:00Z)\n");
+    expect(prompt).toContain("- **Upgrade History:** 1.36.5 to 1.36.6, failed (2026-03-20T10:00:00Z, shown in the player's time zone)\n");
     for (const shown of ["guest-1", "hcp-1", "systempool, batch", "m-0", "console", "mc-1"]) {
       expect(prompt).toContain(`:** ${shown}\n`);
     }
@@ -132,10 +132,9 @@ describe("buildSystemPrompt", () => {
   });
 
   it("checks what the player reports before agreeing with it", () => {
-    expect(TURN_NOTE).toContain("check each fact in the message above");
-    expect(TURN_NOTE).toContain("as resolved now, with no correction and no other check");
-    expect(TURN_NOTE).toContain("A fact you do not find there is not wrong");
-    expect(TURN_NOTE).toContain("without naming the cause");
+    expect(FACT_CHECK_NOTE).toContain("check each fact in the player's message");
+    expect(FACT_CHECK_NOTE).toContain("A fact you do not find there is not wrong");
+    expect(FACT_CHECK_NOTE).toContain("without naming the cause");
   });
 
   describe("simulator UI awareness", () => {
