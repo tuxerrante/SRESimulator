@@ -81,6 +81,29 @@ function changesAzureOrHelm(segment: string): boolean {
   return !parts.every((part) => segmentsOf(part).every(isRemoteRead));
 }
 
+/** The subcommands of `oc adm` that only print; the ones that change something are too many to list. */
+const ADM_READ = new RegExp(
+  "^(?:" +
+    [
+      "$|top|node-logs|inspect|must-gather|release|wait-for|node-image monitor|policy (?:who-can|scc-)",
+      "upgrade\\b(?!.*(?:--(?:to|clear|allow)|\\schannel\\b))",
+      // Without --confirm these print what they would do.
+      "(?:prune|groups (?:sync|prune))\\b(?!.*--confirm)",
+    ].join("|") +
+    ")",
+);
+
+/** A change through an admin verb or a certificate request, which `commandMutatesState` does not list. */
+function changesThroughAdmin(segment: string): boolean {
+  const tokens = tokenize(segment);
+  if (tokens[0] !== "oc" && tokens[0] !== "kubectl") return false;
+  if (tokens.includes("--help") || tokens.includes("-h")) return false;
+  const words = tokens.slice(verbIndex(tokens));
+  if (words[0] === "certificate") return words[1] === "approve" || words[1] === "deny";
+  // Flags may also stand between `adm` and its subcommand.
+  return words[0] === "adm" && !ADM_READ.test(words.slice(verbIndex(words)).join(" "));
+}
+
 /**
  * Whether a command applies a change to the cluster, to Azure or to a Helm
  * release. Unlike `commandMutatesState`, which decides what the backend
@@ -88,17 +111,17 @@ function changesAzureOrHelm(segment: string): boolean {
  */
 export function appliesChange(command: string): boolean {
   return shellSegments(command).some(
-    (segment) => !DRY_RUN.test(segment) && (commandMutatesState(segment) || changesAzureOrHelm(segment)),
+    (segment) =>
+      !DRY_RUN.test(segment) &&
+      (commandMutatesState(segment) || changesThroughAdmin(segment) || changesAzureOrHelm(segment)),
   );
 }
 
-const ADM_READ = /\sadm\s+(?:(?:top|node-logs|inspect|must-gather|release|policy who-can)\b|upgrade\b(?!.*(?:--(?:to|clear|allow)|\schannel\b))|.*--dry-run)/;
-
 /**
  * Whether a command acts on the incident: one that applies a change, or one
- * run through a node shell, a pod or an admin verb, unless it is known to only
- * read. Narrower than "not a known read", which also takes in watches,
- * redirects and unknown verbs.
+ * run through a node shell or a pod, unless it is known to only read. Narrower
+ * than "not a known read", which also takes in watches, redirects and unknown
+ * verbs.
  */
 export function actsOnCluster(command: string): boolean {
   if (appliesChange(command)) return true;
@@ -106,7 +129,6 @@ export function actsOnCluster(command: string): boolean {
   return segments.some((segment, index) => {
     const tokens = tokenize(segment);
     if (tokens[0] !== "oc" && tokens[0] !== "kubectl") return false;
-    if (tokens[verbIndex(tokens)] === "adm") return !ADM_READ.test(segment);
     const remote = remoteCommand(segment);
     if (remote === undefined) return false;
     // The lines after an interactive shell are typed into it.

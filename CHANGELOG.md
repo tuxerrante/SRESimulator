@@ -20,6 +20,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The incident closes as soon as the cause is named and the fix has run, also
   when the player goes on checking.
 - `rollout status` and `auth can-i` inside a sentence have a Run button.
+- The Terminal keeps showing the new state after a fix made with `oc adm`, such
+  as an approved certificate request.
+- Security: crafted commands, scenarios and chat histories can no longer keep
+  the game server busy for seconds. Terminal commands are limited to 4,000
+  characters.
 
 ## [0.11.4] - 2026-12-31
 

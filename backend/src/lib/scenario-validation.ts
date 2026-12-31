@@ -155,23 +155,26 @@ export function isPlatformContextForPlatform(
   );
 }
 
-function collectStringValues(
-  value: unknown,
-  seen: WeakSet<object> = new WeakSet(),
-): string[] {
-  if (typeof value === "string") {
-    return [value];
+/**
+ * Every string inside a value, in reading order. The client sends it, so it is
+ * walked with a stack and one result list: a deeply nested one must not cost a
+ * copy of the list, or a call, per level.
+ */
+function collectStringValues(value: unknown): string[] {
+  const strings: string[] = [];
+  const seen = new WeakSet<object>();
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const next = pending.pop();
+    if (typeof next === "string") {
+      strings.push(next);
+    } else if (typeof next === "object" && next !== null && !seen.has(next)) {
+      seen.add(next);
+      const entries: unknown[] = Array.isArray(next) ? next : Object.values(next);
+      for (let i = entries.length - 1; i >= 0; i--) pending.push(entries[i]);
+    }
   }
-  if (typeof value !== "object" || value === null || seen.has(value)) {
-    return [];
-  }
-  seen.add(value);
-  if (Array.isArray(value)) {
-    return value.flatMap((entry) => collectStringValues(entry, seen));
-  }
-  return Object.values(value).flatMap((entry) =>
-    collectStringValues(entry, seen),
-  );
+  return strings;
 }
 
 export function getPlatformContentViolation(

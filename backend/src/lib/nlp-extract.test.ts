@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { extractFacts, extractHypotheses } from "./nlp-extract";
 
+describe("a line without an end", () => {
+  // The parser takes quadratic time on one long sentence: this one must not reach it whole.
+  it("is read in pieces", () => {
+    expect(extractFacts("it was found ".repeat(300)).length).toBeGreaterThan(1);
+    expect(extractHypotheses("I think it is ".repeat(300)).length).toBeGreaterThan(1);
+  });
+});
+
 describe("extractFacts", () => {
   it("extracts sentences with evidential verbs", () => {
     const text =

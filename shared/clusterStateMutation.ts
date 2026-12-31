@@ -32,10 +32,10 @@ const ETCDCTL_VALUE_FLAGS = new Set([
   "--keepalive-timeout", "--discovery-srv",
 ]);
 
-/** The words after `etcdctl` that are not options or option values. */
-function etcdctlOperands(words: string[]): string[] {
+/** The words after the `etcdctl` before `start` that are not options or option values. */
+function etcdctlOperands(words: string[], start: number): string[] {
   const operands: string[] = [];
-  for (let at = 0; at < words.length; at++) {
+  for (let at = start; at < words.length; at++) {
     const word = words[at];
     if (word === "etcdctl") break;
     if (!word.startsWith("-")) operands.push(word);
@@ -49,7 +49,7 @@ function remoteEtcdWrite(remote: string): boolean {
   const words = remote.split(/[\s"';&|]+/).filter(Boolean);
   return words.some((word, index) => {
     if (word !== "etcdctl") return false;
-    const [sub = "", action = ""] = etcdctlOperands(words.slice(index + 1));
+    const [sub = "", action = ""] = etcdctlOperands(words, index + 1);
     return ETCDCTL_WRITES.has(sub) || (ETCDCTL_WRITE_ACTIONS.get(sub)?.has(action) ?? false);
   });
 }
@@ -109,14 +109,18 @@ export function verbIndex(tokens: string[]): number {
 
 export function commandMutatesState(command: string): boolean {
   const line = joinLines(command);
+  let readRemote = false;
   return shellSegments(line).some((segment) => {
     const tokens = tokenize(segment);
     if (tokens[0] !== "oc" && tokens[0] !== "kubectl") return false;
     const at = verbIndex(tokens);
     const verb = tokens[at];
-    // A remote command may hold its own separators, so it is read to the end of the line.
-    if ((verb === "exec" || verb === "rsh") && remoteEtcdWrite(line.slice(line.indexOf(segment)))) {
-      return true;
+    // A remote command may hold its own separators, so it is read to the end of
+    // the line. That covers the ones after it: reading each again would take
+    // seconds on a crafted line.
+    if ((verb === "exec" || verb === "rsh") && !readRemote) {
+      readRemote = true;
+      if (remoteEtcdWrite(line.slice(line.indexOf(segment)))) return true;
     }
     if (verb === "adm") return MUTATING_VERBS.has(tokens[at + 1] ?? "");
     if (verb === "rollout") return MUTATING_ROLLOUT.has(tokens[at + 1] ?? "");

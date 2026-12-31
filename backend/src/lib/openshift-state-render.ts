@@ -1320,7 +1320,8 @@ export function renderOpenShiftDiagnostic(
   };
   const rendered = at(nowMs);
   if (!rendered || !cmd.watch || rendered.exitCode !== 0) return rendered;
-  const events = watchEvents(cmd, nowMs, at);
+  const changes = replayedState(scenario, { ...options, nowMs })?.timeline.breakpoints ?? [];
+  const events = watchEvents(cmd, nowMs, changes, at);
   // The terminal ends the watch shortly after the last change, as a player would press Ctrl-C.
   const durationMs = (events[events.length - 1]?.afterMs ?? 0) + WATCH_SETTLE_MS;
   return { ...rendered, watch: { events, durationMs } };
@@ -1355,11 +1356,13 @@ const WATCH_SETTLE_MS = 3_000;
 /**
  * The rows a watch prints over the next WATCH_MS: an object's row each time
  * it changes, and its last row when it goes, as kubectl prints a DELETED
- * event. The AGE column alone does not make a change.
+ * event. The AGE column alone does not make a change. Only the seconds with
+ * one of the `changes` are rendered: each render replays the whole session.
  */
 function watchEvents(
   cmd: DiagnosticCommand,
   nowMs: number,
+  changes: readonly number[],
   at: (atMs: number, asked: DiagnosticCommand) => RenderedCommand | null,
 ): WatchEvent[] {
   // Rows keyed by name and compared without AGE, so rendered with a header to find it.
@@ -1382,8 +1385,12 @@ function watchEvents(
     return rows;
   };
   const events: WatchEvent[] = [];
-  let previous = snapshot(nowMs);
-  for (let t = nowMs + WATCH_STEP_MS; t <= nowMs + WATCH_MS; t += WATCH_STEP_MS) {
+  const steps = new Set(
+    changes.map((at) => Math.ceil((at - nowMs) / WATCH_STEP_MS)).filter((n) => n > 0 && n <= WATCH_MS / WATCH_STEP_MS),
+  );
+  for (const step of steps) {
+    const t = nowMs + step * WATCH_STEP_MS;
+    const previous = snapshot(t - WATCH_STEP_MS);
     const current = snapshot(t);
     for (const [name, row] of current) {
       if (previous.get(name)?.key !== row.key) events.push({ afterMs: t - nowMs, line: row.line });
@@ -1391,7 +1398,6 @@ function watchEvents(
     for (const [name, row] of previous) {
       if (!current.has(name)) events.push({ afterMs: t - nowMs, line: row.line });
     }
-    previous = current;
   }
   return events;
 }

@@ -1,5 +1,39 @@
 import { describe, expect, it } from "vitest";
-import { actsOnCluster } from "@shared/clusterActions";
+import { actsOnCluster, appliesChange } from "@shared/clusterActions";
+
+describe("appliesChange", () => {
+  it.each([
+    "oc adm certificate approve csr-abc",
+    "oc get csr -o name | xargs oc adm certificate approve",
+    "kubectl certificate deny csr-abc",
+    "oc adm policy add-role-to-user view dev-1 -n shop",
+    "oc adm upgrade --to=4.21.3",
+    "oc adm -n shop policy add-role-to-user view dev-1",
+    "oc adm --context admin certificate approve csr-abc",
+    "oc adm prune images --confirm",
+    "oc adm taint nodes w-1 a=b:NoSchedule --dry-run=none",
+  ])("takes `%s` for a change", (command) => {
+    expect(appliesChange(command)).toBe(true);
+  });
+
+  it.each([
+    "oc adm",
+    "oc adm --help",
+    "oc adm -n shop top pods",
+    "oc adm top pods -A",
+    "oc adm upgrade",
+    "oc adm policy who-can get pods",
+    "oc adm policy scc-subject-review -f pod.yaml",
+    "oc adm policy add-role-to-user view dev-1 --dry-run=client",
+    "oc adm certificate approve -h",
+    "oc adm prune builds",
+    "oc adm wait-for-stable-cluster",
+    "oc get csr csr-abc -o yaml",
+    "oc debug node/m-0 -- chroot /host systemctl restart kubelet",
+  ])("does not take `%s` for one", (command) => {
+    expect(appliesChange(command)).toBe(false);
+  });
+});
 
 describe("actsOnCluster", () => {
   it("takes state changes, node shells and admin verbs, not watches or adm top", () => {

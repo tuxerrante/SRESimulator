@@ -684,6 +684,14 @@ describe("commandMutatesState", () => {
     expect(commandMutatesState(`oc get nodes; oc exec -n openshift-etcd etcd-${M0} -- etcdctl member remove abc`)).toBe(true);
   });
 
+  it("reads a crafted line with thousands of remote commands once", () => {
+    const started = performance.now();
+    expect(commandMutatesState("oc exec a -- b;".repeat(17_000))).toBe(false);
+    expect(commandMutatesState(`oc rsh a ${"etcdctl ".repeat(32_000)}`)).toBe(false);
+    expect(commandMutatesState(`${"oc exec a -- b;".repeat(17_000)} oc rsh a etcdctl defrag`)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   it("classifies odd etcdctl words without throwing", () => {
     for (const word of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
       expect(commandMutatesState(`oc rsh -n openshift-etcd etcd-${M0} etcdctl ${word}`)).toBe(false);
@@ -829,6 +837,18 @@ describe("MachineSets", () => {
       [10_000, `${added} Running`],
     ]);
     expect(watched.watch!.durationMs).toBe(13_000);
+  });
+
+  it("watches a session with thousands of Machines in a fraction of a second", () => {
+    const machineSet = render("oc get machinesets -n openshift-machine-api -o name")!.output.split("\n")[0].split("/")[1];
+    const mutations = Array.from({ length: 50 }, (_, i) => ({
+      command: `oc scale machineset ${machineSet} --replicas=${i % 2 ? 0 : 99} -n openshift-machine-api`,
+      at: NOW - 60_000 + i * 1_000,
+      rendered: true,
+    }));
+    const started = performance.now();
+    expect(renderOpenShiftDiagnostic("oc get machines -n openshift-machine-api -w", workerLost, { nowMs: NOW, mutations })).not.toBeNull();
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   it("ends a watch on a settled cluster after a moment and keeps its options", () => {

@@ -529,6 +529,9 @@ structured summary while keeping the most recent messages verbatim.
 
 ### Message limits
 
+A Terminal command is at most `MAX_COMMAND_CHARS` (4 000) characters: the
+backend answers a longer one with a 400 and cuts it in the history.
+
 A chat message from the player is at most `MAX_CHAT_MESSAGE_CHARS` (4 000)
 characters, and a chat request at most `MAX_CHAT_REQUEST_BYTES` (256 KB),
 both from `shared/types/chat.ts`. The chat input shows a counter near the

@@ -205,16 +205,18 @@ export function applyMachineDeletions(
   nowMs: number,
   infraId: string,
 ): MachineFleet {
-  const { unmodelled, applied, timeline } = replay(fleet, deletions, infraId);
+  const { tracked, unmodelled, applied, timeline } = replay(fleet, deletions, infraId);
 
-  // Replay elections at every change, so the term only grows and a leader
-  // keeps its seat while it stays reachable.
+  // Replay elections at every change of a master, so the term only grows and a
+  // leader keeps its seat while it stays reachable. Workers do not vote, and a
+  // session can hold thousands of them.
+  const masters = timelineOf(tracked.filter(({ machine }) => machine.controlPlane), () => []);
   const initial = electLeader(fleet);
   let leader = initial?.name ?? null;
   let elections = 0;
-  for (const at of timeline.breakpoints) {
+  for (const at of masters.breakpoints) {
     if (at > nowMs) break;
-    const { machines } = timeline.at(at);
+    const { machines } = masters.at(at);
     if (machines.some((machine) => machine.name === leader && isVoter(machine))) continue;
     leader = electLeader(machines)?.name ?? null;
     elections++;
