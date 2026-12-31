@@ -30,14 +30,21 @@ Before tagging:
   - `make test`
   - `make test-integration`
 
-Tag from `main`:
+Tag from `main`, in one of two ways:
 
-```bash
-git checkout main
-git pull
-git tag -a vX.Y.Z -m "Release vX.Y.Z"
-git push origin vX.Y.Z
-```
+- On GitHub, also from a phone: **Actions**, **Tag a release**, **Run workflow**,
+  then type the tag. It tags the newest commit of `main` and starts `CI` on it.
+- On a computer:
+
+  ```bash
+  git checkout main
+  git pull
+  make release-tag TAG=vX.Y.Z
+  ```
+
+Both refuse a tag that already exists, a commit outside `main` and, for a final
+release, versions that are not aligned. A release candidate, `vX.Y.Z-rc.N`, is
+tagged before the release pull request, so its versions are not checked.
 
 ## Automated gates
 

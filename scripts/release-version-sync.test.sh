@@ -232,7 +232,58 @@ EOF
     "$TMP_DIR/verify-npm-lockfile.txt"
 }
 
+run_release_tag_check() {
+  local origin="$TMP_DIR/tag-origin.git" repo_dir="$TMP_DIR/tag-repo"
+  local out="$TMP_DIR/release-tag.txt" bad
+  export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+  export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+  git init -q --bare "$origin"
+  git init -q -b main "$repo_dir"
+  write_fixture_repo "$repo_dir"
+  cd "$repo_dir"
+  git remote add origin "$origin"
+  git add -A
+  git commit -qm "main"
+  git push -q origin main
+
+  for bad in "" 1.2.3 v1.2 v1.2.3-beta.1 'v1.2.3;id' 'v1.2.3 --force'; do
+    if TAG="$bad" bash "$ROOT_DIR/scripts/release-tag.sh" >"$out" 2>&1; then
+      fail "release-tag should refuse the tag '$bad'"
+    fi
+    assert_contains "TAG must look like" "$out"
+  done
+
+  # A local tag that never reached origin does not block the next attempt.
+  git tag v0.2.0-rc.1
+  TAG=v0.2.0-rc.1 bash "$ROOT_DIR/scripts/release-tag.sh" >"$out" 2>&1 ||
+    fail "release-tag should publish a candidate: $(cat "$out")"
+  [ "$(git --git-dir="$origin" rev-parse 'v0.2.0-rc.1^{commit}')" = "$(git rev-parse main)" ] ||
+    fail "release-tag should tag the commit of main"
+
+  if TAG=v0.2.0-rc.1 bash "$ROOT_DIR/scripts/release-tag.sh" >"$out" 2>&1; then
+    fail "release-tag should refuse a published tag"
+  fi
+  assert_contains "already published" "$out"
+
+  if TAG=v9.9.9 bash "$ROOT_DIR/scripts/release-tag.sh" >"$out" 2>&1; then
+    fail "release-tag should refuse a final tag with other versions"
+  fi
+
+  git commit -q --allow-empty -m "not merged"
+  if TAG=v0.2.0-rc.2 bash "$ROOT_DIR/scripts/release-tag.sh" >"$out" 2>&1; then
+    fail "release-tag should refuse a commit outside main"
+  fi
+  assert_contains "not on main" "$out"
+  [ "$(git --git-dir="$origin" tag)" = v0.2.0-rc.1 ] ||
+    fail "a refused tag must not reach origin"
+  cd "$ROOT_DIR"
+}
+
 run_static_wiring_checks() {
+  assert_file_contains "$ROOT_DIR/make/release.mk" 'bash scripts/release-tag.sh'
+  assert_file_contains "$ROOT_DIR/.github/workflows/tag-release.yml" 'make release-tag'
+  assert_file_contains "$ROOT_DIR/.github/workflows/tag-release.yml" 'gh workflow run ci.yml --ref "$TAG"'
+  assert_file_contains "$ROOT_DIR/.github/workflows/ci.yml" 'workflow_dispatch: {}'
   assert_file_contains "$ROOT_DIR/make/release.mk" 'release-prepare: ## Update semver surfaces for a release tag'
   assert_file_contains "$ROOT_DIR/make/release.mk" 'release-verify: ## Verify semver surfaces for a release tag'
   assert_file_contains "$ROOT_DIR/make/release.mk" 'node scripts/release-version-sync.mjs prepare --tag "$$TAG"'
@@ -252,6 +303,7 @@ main() {
   run_prepare_and_verify_check
   run_prepare_pattern_guard_check
   run_npm_lockfile_rejected_check
+  run_release_tag_check
   run_static_wiring_checks
   echo "release version sync tests passed."
 }
