@@ -4,7 +4,8 @@
 # Unprefixed targets are cloud-neutral: local development, quality gates,
 # releases and images. oci-* and azure-* act on that cloud and live in
 # make/oci.mk and make/azure.mk.
-SHELL := /bin/bash
+# From PATH: macOS keeps bash 3.2 in /bin, so recipes must still run on it.
+SHELL := bash
 .DEFAULT_GOAL := help
 
 include make/common.mk
