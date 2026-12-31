@@ -4,11 +4,10 @@ export interface PlatformPromptFragments {
   systemIdentity: string;
   docsReferences: string;
   commandGuidance: string;
+  /** Object names the mentor and the terminal must agree on; the scenario generator does not get them. */
+  clusterFacts?: string;
   scenarioGenerationGuidance: string;
 }
-
-const OPENSHIFT_MONITORING_GUIDANCE =
-  "Platform monitoring is configured in ConfigMap cluster-monitoring-config in openshift-monitoring. The configuration generated for Prometheus is in Secret prometheus-k8s: there is no ConfigMap of that name.";
 
 export const PLATFORM_PROMPT_FRAGMENTS: Record<
   PlatformId,
@@ -20,8 +19,9 @@ export const PLATFORM_PROMPT_FRAGMENTS: Record<
     docsReferences:
       "Use the Red Hat OpenShift life cycle, OpenShift docs, Red Hat KB, and runbooks.",
     commandGuidance:
-      "Preferred cluster CLI: oc. The customer owns the control plane: Machine API, ControlPlaneMachineSet, MachineConfig, etcd, and cluster operator language is valid. Do not use AKS, kubectl, HostedCluster, or NodePool CRD guidance, and do not route fixes through Microsoft or Red Hat SRE: there is no managed service. " +
-      OPENSHIFT_MONITORING_GUIDANCE,
+      "Preferred cluster CLI: oc. The customer owns the control plane: Machine API, ControlPlaneMachineSet, MachineConfig, etcd, and cluster operator language is valid. Do not use AKS, kubectl, HostedCluster, or NodePool CRD guidance, and do not route fixes through Microsoft or Red Hat SRE: there is no managed service.",
+    clusterFacts:
+      "Platform monitoring is configured in ConfigMap cluster-monitoring-config in openshift-monitoring. The configuration generated for Prometheus is in Secret prometheus-k8s: there is no ConfigMap of that name.",
     scenarioGenerationGuidance:
       "Use self-managed OpenShift failure modes and version language. Never introduce AKS, ARO-managed service tooling, or hosted-control-plane ownership concepts.",
   },
@@ -31,8 +31,7 @@ export const PLATFORM_PROMPT_FRAGMENTS: Record<
     docsReferences:
       "Use OpenShift guest-cluster documentation and hosted control plane boundary guidance.",
     commandGuidance:
-      "Preferred cluster CLI: oc against the guest cluster. Distinguish guest-cluster actions from management-plane responsibilities. Never suggest Machine API, master VM, Hive, PUCM, direct etcd, or management-cluster mutations. " +
-      OPENSHIFT_MONITORING_GUIDANCE,
+      "Preferred cluster CLI: oc against the guest cluster. Distinguish guest-cluster actions from management-plane responsibilities. Never suggest Machine API, master VM, Hive, PUCM, direct etcd, or management-cluster mutations.",
     scenarioGenerationGuidance:
       "Keep hosted control plane ownership boundaries explicit. Never introduce AKS or kubectl guidance, and never use classic master VM, Machine API, Hive, PUCM, or direct etcd recovery paths.",
   },

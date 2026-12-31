@@ -220,6 +220,16 @@ describe("buildCommandSystemPrompt", () => {
     expect(prompt).toContain("PLACEHOLDER RESOLUTION");
   });
 
+  it("names the real monitoring objects and disk provisioners", () => {
+    const promptFor = (id: "openshift" | "aks") =>
+      buildCommandSystemPrompt("oc", "ctx", "now", undefined, getRuntimePlatformProfile(id));
+    expect(promptFor("openshift")).toContain("there is no ConfigMap of that name");
+    expect(promptFor("aks")).not.toContain("there is no ConfigMap of that name");
+    expect(promptFor("aks")).toContain(
+      "disk.csi.azure.com for managed-csi, file.csi.azure.com for azurefile-csi, unless the scenario says otherwise",
+    );
+  });
+
   it("labels oc commands as OpenShift CLI", () => {
     const prompt = buildCommandSystemPrompt(
       "oc",

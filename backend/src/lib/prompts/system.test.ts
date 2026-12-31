@@ -1,4 +1,3 @@
-import { PLATFORM_PROMPT_FRAGMENTS } from "./platform";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
@@ -239,7 +238,7 @@ describe("buildSystemPrompt", () => {
     it.each(platforms)("caps follow-ups at one per phase and scores what was missed (%s)", (platform) => {
       const prompt = promptFor(platform);
       expect(prompt).toContain("At most ONE follow-up question per phase.");
-      expect(prompt).toContain("say in one sentence what was missed and why it matters, score it, and advance");
+      expect(prompt).toContain("say in one sentence what was missed, without saying how it fits, score it, and advance");
     });
 
     it.each(platforms)("lets the user skip ahead with a light score note (%s)", (platform) => {
@@ -671,10 +670,10 @@ describe("buildSystemPrompt", () => {
 
     it("names the objects that hold the monitoring configuration on OpenShift only", () => {
       const rule = "there is no ConfigMap of that name";
-      for (const id of ["openshift", "aro-hcp"] as const) {
-        expect(PLATFORM_PROMPT_FRAGMENTS[id].commandGuidance).toContain(rule);
-      }
-      expect(PLATFORM_PROMPT_FRAGMENTS.aks.commandGuidance).not.toContain(rule);
+      const promptFor = (id: "openshift" | "aks") =>
+        buildSystemPrompt("kb", makeScenario(), "facts", getRuntimePlatformProfile(id));
+      expect(promptFor("openshift")).toContain(rule);
+      expect(promptFor("aks")).not.toContain(rule);
     });
 
     it("puts the terminal rule after the knowledge base and the terminal, before the closing rule", () => {
@@ -694,7 +693,8 @@ describe("buildSystemPrompt", () => {
         expect(prompt).toContain("ask the player for that part");
         expect(prompt).toContain("A non-zero exit code is not always a failed command");
         expect(prompt).toContain("do not name the root cause for them");
-        expect(prompt).toContain("never explain how the failure came about");
+        expect(prompt).toContain("never explain how the facts are linked or how the failure came about");
+        expect(prompt).toContain("When the player is stuck, point to one output, alert or event they overlooked");
       }
     });
 

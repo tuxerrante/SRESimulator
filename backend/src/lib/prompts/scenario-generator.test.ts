@@ -12,6 +12,16 @@ import {
 } from "./scenario-generator";
 
 describe("buildScenarioGenerationPrompt", () => {
+  it("leaves out the monitoring object names, which could steer the incident", () => {
+    const prompt = buildScenarioGenerationPrompt({
+      platform: "openshift",
+      difficulty: "easy",
+      currentDate: "2026-07-31T10:00:00.000Z",
+      scenarioContext: "refs",
+    });
+    expect(prompt).not.toContain("cluster-monitoring-config");
+  });
+
   it("includes the requested platform and primary CLI guidance", () => {
     const prompt = buildScenarioGenerationPrompt({
       platform: "aks",
