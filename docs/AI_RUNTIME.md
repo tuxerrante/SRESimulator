@@ -408,7 +408,8 @@ Two prompt rules let a game end; no code checks them:
   also when the player wants one more check. A stated plan is not enough.
   `TURN_NOTE`, added to the player's last message for the model only, repeats
   both rules, and the rule to score only the player's part: models follow them
-  there more often than in the system prompt.
+  there more often than in the system prompt. It also asks the coach to correct
+  a fact that the Dashboard or the Terminal contradicts.
 - **Terminal** (`formatAppliedChanges` in `command.ts`): the player's `oc`,
   `kubectl`, `az` and `helm` changes that worked are repeated at the end of the
   prompt, so the next outputs show the new state. Dry runs and failed commands
@@ -722,7 +723,8 @@ A model answer does not run ahead of the server clock: the prompt asks for
 the present to the second, and the route moves any ISO 8601 UTC timestamp up
 to an hour later than now back to now before returning the answer. A date
 further ahead, such as a certificate's notAfter, is meant to be in the future
-and stays.
+and stays. A model also tends to write last year in the dates of a `describe`,
+so the route puts the year right in those of the last day.
 
 The simulator reads its own earlier outputs back, up to 4,000 characters each
 and 32,000 in total, so a name or an address from the middle of a long list

@@ -59,7 +59,10 @@ describe("correctRecentYears", () => {
       "Finished: Sat, 01 Nov 2025 14:00:00 +0000",
       "CreationTimestamp:  Mon, 22 Dec 2025 11:05:42 +0000",
       "Not After: 2025-12-22T11:05:42Z",
+      "Expires: Wed, 22 Dec 2027 11:05:42 +0000",
     ].join("\n");
     expect(correctRecentYears(output, NOW)).toBe(output);
+    const leapDay = "Started: Thu, 29 Feb 2024 11:05:42 +0000";
+    expect(correctRecentYears(leapDay, Date.parse("2027-03-01T12:00:00Z"))).toBe(leapDay);
   });
 });

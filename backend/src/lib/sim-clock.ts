@@ -56,10 +56,13 @@ export function correctRecentYears(output: string, nowMs: number): string {
       /^\s*Creation ?Timestamp:/.test(line)
         ? line
         : line.replace(DESCRIBE_DATE, (date, day: string, time: string) => {
+            if (!(Date.parse(date) <= nowMs - DAY_MS)) return date;
             const recent = [thisYear, thisYear - 1]
               .map((year) => Date.parse(`${day} ${year} ${time} +0000`))
               .find((at) => at <= nowMs && nowMs - at < DAY_MS);
-            return recent === undefined ? date : describeDate(recent);
+            // 29 February parses as 1 March in other years.
+            const fixed = recent === undefined ? date : describeDate(recent);
+            return fixed.includes(day) ? fixed : date;
           }),
     )
     .join("\n");

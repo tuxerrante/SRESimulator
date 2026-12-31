@@ -591,6 +591,16 @@ describe("commandRouter", () => {
     expect(stamp).toBeLessThanOrEqual(Date.now());
   });
 
+  it("puts right the year of a describe date of today", async () => {
+    const today = new Date(Date.now() - 60_000).toUTCString().replace("GMT", "+0000");
+    const year = new Date(Date.now() - 60_000).getUTCFullYear();
+    mocks.generateAiText.mockResolvedValue(`Start Time: ${today.replace(String(year), String(year - 1))}`);
+
+    const response = await postCommand();
+
+    await expect(response.json()).resolves.toMatchObject({ output: `Start Time: ${today}` });
+  });
+
   it("answers a spent shared budget without asking the provider first", async () => {
     const response = await postCommand({ budgetExhausted: true });
 

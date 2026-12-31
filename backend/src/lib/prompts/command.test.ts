@@ -226,6 +226,7 @@ describe("buildCommandSystemPrompt", () => {
       buildCommandSystemPrompt("oc", "ctx", "now", undefined, getRuntimePlatformProfile(id));
     expect(promptFor("openshift")).toContain("there is no ConfigMap of that name");
     expect(promptFor("aks")).not.toContain("there is no ConfigMap of that name");
+    expect(promptFor("openshift")).toContain("agree with its ClusterOperator");
     expect(promptFor("aks")).toContain(
       "disk.csi.azure.com for managed-csi, file.csi.azure.com for azurefile-csi, unless the scenario says otherwise",
     );

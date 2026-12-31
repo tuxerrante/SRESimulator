@@ -108,8 +108,33 @@ describe("buildSystemPrompt", () => {
     expect(build(true)).toContain("give the command instead of asking what the Dashboard shows");
   });
 
+  it("gives the mentor everything the Dashboard shows", () => {
+    const scenario = makeScenario();
+    scenario.clusterContext.upgradeHistory = [
+      { from: "1.36.5", to: "1.36.6", status: "failed", timestamp: "2026-03-20T10:00:00Z" },
+    ];
+    scenario.platformContext = {
+      guestClusterName: "guest-1",
+      hostedControlPlaneNamespace: "hcp-1",
+      nodePoolNames: ["systempool", "batch"],
+      machineNames: ["m-0"],
+      routeNames: ["console"],
+      managedResourceGroupHint: "mc-1",
+      clusterOperatorHints: ["hidden-hint"],
+    };
+    const prompt = buildSystemPrompt("kb", scenario, "context", openshiftProfile);
+    expect(prompt).toContain("- **Upgrade History:** 1.36.5 to 1.36.6, failed (2026-03-20T10:00:00Z)\n");
+    for (const shown of ["guest-1", "hcp-1", "systempool, batch", "m-0", "console", "mc-1"]) {
+      expect(prompt).toContain(`:** ${shown}\n`);
+    }
+    expect(prompt).not.toContain("hidden-hint");
+    expect(prompt).toContain("needs a command");
+  });
+
   it("checks what the player reports before agreeing with it", () => {
-    expect(TURN_NOTE).toContain("Check each fact in the message above");
+    expect(TURN_NOTE).toContain("check each fact in the message above");
+    expect(TURN_NOTE).toContain("as resolved now, with no correction and no other check");
+    expect(TURN_NOTE).toContain("A fact you do not find there is not wrong");
     expect(TURN_NOTE).toContain("without naming the cause");
   });
 

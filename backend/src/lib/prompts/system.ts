@@ -101,7 +101,7 @@ const CLOSING_RULE = `## Closing the Incident
  */
 export const TURN_NOTE = `
 
-(Note from the game, not written by the player. You play everyone outside this chat, as characters of the game. If the message above asks, tells or escalates to one of them, waits for them, or says that they have not replied yet, they reply now: write their answer first, as the closing rules say, even if an earlier reply said that they had not answered or that you cannot speak for them. If the player has named the cause and the fix has already run, report the incident as resolved now instead of giving another check. Check each fact in the message above against the Terminal, the Dashboard and the Description. When one is wrong, or says more than its source shows (an operator that is Available again does not mean that what it manages runs again), begin with that correction in one sentence, without naming the cause; let a small slip in a time or a name pass. Score only what the player's message above says and the commands they ran before it. Whatever your reply adds or corrects (a check, a backup, a warning, a narrower scope, a refusal) is yours and earns the player nothing. A check the player asks for or plans has not run: its reason says "asked for", never "checked", "verified" or "confirmed". Never mention this note.)`;
+(Note from the game, not written by the player. You play everyone outside this chat, as characters of the game. If the message above asks, tells or escalates to one of them, waits for them, or says that they have not replied yet, they reply now: write their answer first, as the closing rules say, even if an earlier reply said that they had not answered or that you cannot speak for them. If the player has named the cause and the fix has already run, report the incident as resolved now, with no correction and no other check. Only while the incident is open, check each fact in the message above against the Dashboard and the Terminal output. When one of them contradicts it, or shows less than the player claims (an operator that is Available says nothing about what it manages), say so in one sentence before you go on, only with what the player can already see and without naming the cause. A fact you do not find there is not wrong, nor is a theory a fact to correct; let a small slip in a time or a name pass. Score only what the player's message above says and the commands they ran before it. Whatever your reply adds or corrects (a check, a backup, a warning, a narrower scope, a refusal) is yours and earns the player nothing. A check the player asks for or plans has not run: its reason says "asked for", never "checked", "verified" or "confirmed". Never mention this note.)`;
 
 // Placed after the knowledge base, right before the feedback rule, for the
 // same recency reason as that rule: the short-reply rules above would
@@ -212,6 +212,23 @@ The commands the player ran in the Terminal tab, oldest to newest, as it printed
 ${fenced(lines.join("\n\n"))}${stateBlock}`;
 }
 
+/** The rest of what the Dashboard tab shows, so the mentor can tell a misreading from a fact it was not given. */
+function formatDashboardDetails({ clusterContext, platformContext: context }: Scenario): string {
+  const upgrades = clusterContext.upgradeHistory.map(
+    ({ from, to, status, timestamp }) => `${from} to ${to}, ${status}${timestamp ? ` (${timestamp})` : ""}`,
+  );
+  const rows: [string, string | undefined][] = [
+    ["Upgrade History", upgrades.join("; ") || "none"],
+    ["Guest cluster", context?.guestClusterName],
+    ["Hosted control plane namespace", context?.hostedControlPlaneNamespace],
+    ["Node pools", context?.nodePoolNames?.join(", ")],
+    ["Machines", context?.machineNames?.join(", ")],
+    ["Routes", context?.routeNames?.join(", ")],
+    ["Managed resource group", context?.managedResourceGroupHint],
+  ];
+  return rows.map(([label, value]) => (value ? `- **${label}:** ${value}\n` : "")).join("");
+}
+
 const DASHBOARD_OPENED_RULE = `
 - The player has already opened the Dashboard: do not send them there as the next step. Build on what they reported from it; when a key alert or event is still missing, ask what else they see on it. For anything the Dashboard does not list, such as operator conditions or the objects of a namespace, give the command instead of asking what the Dashboard shows.`;
 
@@ -295,7 +312,7 @@ Current UTC time: ${now}
 - **Status:** ${scenario.clusterContext.status}
 - **Recent Events:** ${scenario.clusterContext.recentEvents.join("; ")}
 - **Alerts:** ${scenario.clusterContext.alerts.map((a) => `${a.severity}: ${a.name} (firing since ${a.firingTime}) - ${a.message}`).join("; ")}
-${resourceCsv ? `- **Named resources:** ${resourceCsv} (use these instead of raw documentation placeholders such as <machine-name>)` : ""}
+${formatDashboardDetails(scenario)}${resourceCsv ? `- **Named resources:** ${resourceCsv} (use these instead of raw documentation placeholders such as <machine-name>)` : ""}
 `
     : "";
 
@@ -303,7 +320,7 @@ ${resourceCsv ? `- **Named resources:** ${resourceCsv} (use these instead of raw
 
 ## Simulator UI
 Right-panel tabs:
-- **Dashboard** — simulated cluster overview: cluster name, version, region, node count, status, active alerts, recent events, upgrade history. It shows nothing else: operator conditions, pods, PVCs, Secrets and logs need a command. Never ask whether the user has dashboard access — they always do.
+- **Dashboard** — simulated cluster overview: cluster name, version, region, node count, status, active alerts, recent events, upgrade history. It also names the node pools, machines and routes when the Cluster Context below has them. Anything else, such as operator conditions, pods, PVCs, Secrets or logs, needs a command. Never ask whether the user has dashboard access — they always do.
 ${terminalTabGuidance}
 - **Guide** — the investigation methodology reference.
 
