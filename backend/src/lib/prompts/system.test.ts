@@ -685,6 +685,7 @@ describe("buildSystemPrompt", () => {
         expect(prompt).toContain("ask the player for that part");
         expect(prompt).toContain("A non-zero exit code is not always a failed command");
         expect(prompt).toContain("do not name the root cause for them");
+        expect(prompt).toContain("never explain how the failure came about");
       }
     });
 
