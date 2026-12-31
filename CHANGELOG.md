@@ -7,6 +7,27 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.11.4] - 2026-12-31
+
+### Added (0.11.4)
+
+- Read commands that the Dungeon Master writes inside a sentence have a Run
+  button and appear among the suggested commands.
+- A red notice tells players when the game server does not respond, and goes
+  away when it is back.
+
+### Fixed (0.11.4)
+
+- The Dungeon Master gives the command together with a question that needs one,
+  and does not bring up suspects that only the knowledge base mentions.
+- `-o yaml` output lists the top-level fields in the order the real tools use,
+  and prints `spec` and `status` once.
+- The usage exporter starts on the cluster instead of exiting at once.
+
+### Security (0.11.4)
+
+- `glob` is updated to 15.0.20 for GHSA-ph72-6qx5-m2gq.
+
 ## [0.11.3] - 2026-12-30
 
 ### Added (0.11.3)
