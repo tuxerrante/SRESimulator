@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scoreTurn } from "./chat-markers";
+import { scoreTurn, visibleReply } from "./chat-markers";
 import type { InvestigationPhase } from "@shared/types/chat";
 import type { TurnFeedback } from "@shared/types/turn-feedback";
 
@@ -92,5 +92,13 @@ describe("scoreTurn with a turn_feedback call", () => {
     expect(turn.events).toHaveLength(2);
     expect(turn.events.map((event) => event.dimension)).not.toContain("accuracy");
     expect(turn.phase).toBe("facts");
+  });
+});
+
+describe("visibleReply", () => {
+  it("hides every marker", () => {
+    expect(
+      visibleReply("The team opened it.\n[CHANGED:route shop: spec.rules[0].host is a.example.com]\n[PHASE:action]\n[SCORE:safety:+2:Asked first]\n[RESOLVED]"),
+    ).toBe("The team opened it.");
   });
 });

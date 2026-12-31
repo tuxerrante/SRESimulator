@@ -321,7 +321,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       const messages = [...state.messages];
       const lastIdx = messages.length - 1;
       if (lastIdx >= 0 && messages[lastIdx].role === "assistant") {
-        messages[lastIdx] = { ...messages[lastIdx], content };
+        // Dated when it arrives: a retry fills the same message later.
+        messages[lastIdx] = { ...messages[lastIdx], content, timestamp: Date.now() };
       }
       return { messages };
     }),

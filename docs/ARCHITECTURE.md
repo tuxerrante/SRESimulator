@@ -334,7 +334,8 @@ You start at **0/100** and earn points through good investigation practices.
 - Resolving the incident after a successful command that acts on it (a state
   change, an `az` or `helm` command that is not a read, or `oc debug`, `exec`,
   `rsh` or `adm` with something that is not known to only read:
-  `shared/clusterActions.ts`) pays these bonuses, once per game (`frontend/src/lib/resolutionBonus.ts`):
+  `shared/clusterActions.ts`), or after someone else made the fix on the
+  player's request, pays these bonuses, once per game (`frontend/src/lib/resolutionBonus.ts`):
   - +20 accuracy.
   - +15 documentation when the game went through at least three phases.
   - +20 safety when no step was unsafe. Skipping the dashboard costs its own 5
@@ -367,7 +368,8 @@ rows out of the top 10 for good.
   a state that is still changing.
 - Repeating a read the model answered shows the same answer, marked
   "(repeated; nothing changed since)", without a model call, as long as only
-  reads ran since and no state change happened in the last five minutes. See
+  reads ran since and that answer is at least five minutes newer than the last
+  change. See
   [Deterministic OpenShift diagnostics](AI_RUNTIME.md#deterministic-openshift-diagnostics)
   for the full rule.
 - When a game ends, the **Investigation Complete** modal offers a GitHub

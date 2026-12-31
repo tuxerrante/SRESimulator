@@ -349,7 +349,7 @@ describe("commandRouter", () => {
   });
 
   async function postCommand(
-    options: { budgetExhausted?: boolean; budgetStoreUnavailable?: boolean } = {},
+    options: { budgetExhausted?: boolean; budgetStoreUnavailable?: boolean; body?: Record<string, unknown> } = {},
   ): Promise<Response> {
     const app = express();
     app.use(express.json());
@@ -381,6 +381,7 @@ describe("commandRouter", () => {
           type: "oc",
           scenario: null,
           commandHistory: [],
+          ...options.body,
         }),
       });
     } finally {
@@ -546,6 +547,21 @@ describe("commandRouter", () => {
     mocks.generateAiText.mockResolvedValue(responseText);
 
     await expect((await postCommand()).json()).resolves.toEqual({ output, exitCode: 0 });
+  });
+
+  it("tells the model what others changed outside the terminal", async () => {
+    mocks.generateAiText.mockResolvedValue("ok");
+
+    await postCommand({ body: { outsideChanges: ["the share is 200 GiB", 7] } });
+
+    expect(mocks.buildCommandSystemPrompt).toHaveBeenLastCalledWith(
+      "oc",
+      expect.anything(),
+      expect.anything(),
+      [],
+      expect.anything(),
+      ["the share is 200 GiB"],
+    );
   });
 
   it("keeps the turn when the provider answered, and charges its retries to the same viewer", async () => {

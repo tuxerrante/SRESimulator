@@ -353,6 +353,17 @@ describe("useCommand repeated reads", () => {
     expect(useGameStore.getState().terminalEntries.at(-1)?.output).toBe("worker-1 Ready");
   });
 
+  it("asks a repeated read again after a change that is not made with oc", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => answer({ output: "ContainerCreating", exitCode: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const commands = ["helm rollback web 3 -n shop", "oc get pods -n shop"];
+    render(<CommandHarness commands={commands} />);
+    await run(commands[0], 1);
+    await run(commands[1], 2);
+    await run(commands[1], 3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("replays across other known reads but never a streaming or chained read", async () => {
     const fetchMock = vi.fn().mockResolvedValue(answer({ output: "ok", exitCode: 0 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -398,15 +409,46 @@ describe("useCommand repeated reads", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(useGameStore.getState().terminalEntries.at(-1)?.output).toBe("Phase: Running");
 
-    // Once the deletion is older than the settle window, the read replays.
+    // Once the deletion is older than the settle window, the read is asked once
+    // more, so that it cannot stay on a phase in between, and then replays.
     const later = vi.spyOn(Date, "now").mockReturnValue(deletedAt + 5 * 60_000);
     try {
       await run(read, 4);
+      await run(read, 5);
     } finally {
       later.mockRestore();
     }
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(useGameStore.getState().terminalEntries.at(-1)?.mode).toBe("replay");
+  });
+
+  it("reports what others changed, and asks a repeated read again after it", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => answer({ output: "ok", exitCode: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const read = "oc get pods -n shop";
+    const reply = (content: string, extra = {}) =>
+      act(() =>
+        useGameStore.getState().addMessage({ id: content, role: "assistant", content, timestamp: Date.now(), ...extra }),
+      );
+    const sent = (call: number) => JSON.parse(fetchMock.mock.calls[call][1].body as string);
+
+    render(<CommandHarness commands={[read]} />);
+    await run(read, 1);
+    reply("Cut off [CHANGED:not real]", { failed: true });
+    await run(read, 2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sent(0)).toMatchObject({ outsideChanges: [], mutations: [], stateMutated: false });
+
+    reply("Merged. [CHANGED:deploy/web has 3 replicas]");
+    // Asked again as long as the change can still move the cluster.
+    await run(read, 3);
+    await run(read, 4);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(sent(1)).toMatchObject({
+      outsideChanges: ["deploy/web has 3 replicas"],
+      mutations: [{ command: "", rendered: false }],
+      stateMutated: true,
+    });
   });
 
   it("charges the efficiency penalty for distinct commands only, once per count", async () => {

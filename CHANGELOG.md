@@ -15,6 +15,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   player asked for, not for the ones the Dungeon Master proposed.
 - The Dungeon Master suggests `az` and `helm` commands for the Terminal instead
   of sending the player to the Azure portal, and scores only the player's part.
+- Other teams and the customer answer through the Dungeon Master in the same
+  reply, and the Terminal shows the changes they make outside the cluster.
+- The incident closes as soon as the cause is named and the fix has run, also
+  when the player goes on checking.
 - `rollout status` and `auth can-i` inside a sentence have a Run button.
 
 ## [0.11.4] - 2026-12-31

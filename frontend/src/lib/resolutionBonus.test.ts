@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NO_DASHBOARD_PENALTY, resolutionBonuses } from "./resolutionBonus";
 import { computeScore, scoreToGrade, validateScoringEvents, type ScoringEvent } from "@shared/types/scoring";
-import type { InvestigationPhase } from "@shared/types/chat";
+import type { ChatMessage, InvestigationPhase } from "@shared/types/chat";
 import type { TerminalEntry } from "@shared/types/terminal";
 
 const FIX = "oc delete machine m-2 -n openshift-machine-api";
@@ -20,7 +20,8 @@ const bonusesFor = (
   terminalEntries: TerminalEntry[],
   scoringEvents: ScoringEvent[] = [],
   phaseHistory = PHASES,
-) => resolutionBonuses({ terminalEntries, scoringEvents, phaseHistory });
+  messages: ChatMessage[] = [],
+) => resolutionBonuses({ messages, terminalEntries, scoringEvents, phaseHistory });
 
 const efficiency = (terminalEntries: TerminalEntry[]) =>
   bonusesFor(terminalEntries).find((bonus) => bonus.dimension === "efficiency");
@@ -101,6 +102,14 @@ describe("resolutionBonuses", () => {
   it("pays the bonuses for a fix made with the Azure CLI", () => {
     const fix = "az resource update --ids /subscriptions/s/gadgets/demo --set properties.color=blue";
     expect(bonusesFor(entries("oc get nodes", fix)).map(({ points }) => points)).toEqual([20, 15, 20, 15]);
+  });
+
+  it("pays the bonuses when another team made the fix, but not on the player's word", () => {
+    const reply = (role: ChatMessage["role"]): ChatMessage[] => [
+      { id: "1", role, content: "Done. [CHANGED:the share is 200 GiB]", timestamp: 0 },
+    ];
+    expect(bonusesFor(entries("oc get nodes"), [], PHASES, reply("assistant"))).toHaveLength(4);
+    expect(bonusesFor(entries("oc get nodes"), [], PHASES, reply("user"))).toEqual([]);
   });
 
   it("does not count refused commands", () => {

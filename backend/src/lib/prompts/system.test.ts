@@ -89,7 +89,13 @@ describe("buildSystemPrompt", () => {
     const prompt = buildSystemPrompt("kb", makeScenario(), "action", openshiftProfile);
     const closing = prompt.slice(prompt.indexOf("## Closing the Incident"));
     expect(closing).toContain("has run in the Terminal without an error");
-    expect(closing).toContain("A stated plan is not enough");
+    expect(closing).toContain("A stated plan or a fix on hold is not enough");
+    expect(closing).toContain("You also play the people outside this chat");
+    expect(closing).toContain("Nobody else will ever reply");
+    expect(closing).toContain("they ask back which change");
+    expect(closing).toContain("they merge or push in Git is merged and applied");
+    expect(closing).toContain("also when the player still has a doubt");
+    expect(closing).toContain("`[CHANGED:what is now different");
     expect(closing).toContain("only when the player asks them");
     expect(prompt.indexOf("## Closing the Incident")).toBeGreaterThan(prompt.indexOf("## Knowledge Base Reference"));
   });

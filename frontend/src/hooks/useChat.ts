@@ -225,7 +225,7 @@ export function useChat() {
           currentPhase,
           dashboardOpened: useGameStore.getState().checkedDashboard,
           // The coach sees what the terminal shows and the state it changed.
-          ...buildTerminalContext(useGameStore.getState().terminalEntries),
+          ...buildTerminalContext(useGameStore.getState().terminalEntries, useGameStore.getState().messages),
         };
         const response = await fetch("/api/chat", {
           method: "POST",

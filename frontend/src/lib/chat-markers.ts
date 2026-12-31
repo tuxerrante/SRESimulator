@@ -1,5 +1,6 @@
 import type { ScoringEvent } from "@shared/types/scoring";
 import {
+  INLINE_CHANGED,
   resolveTurnFeedback,
   toScoringEvent,
   type ResolvedTurnFeedback,
@@ -28,6 +29,7 @@ export function visibleReply(content: string): string {
   return content
     .replace(/\[PHASE:\w+\]/g, "")
     .replace(/\[SCORE:\w+:[+-]\d+:[^\]]+\]/g, "")
+    .replace(INLINE_CHANGED, "")
     .replace(/\[RESOLVED\]/g, "")
     .trim();
 }
