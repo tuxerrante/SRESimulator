@@ -11,6 +11,16 @@ describe("extractInlineCommands", () => {
   });
 
   it.each([
+    "kubectl rollout status deployment/web -n shop",
+    "kubectl auth can-i --list -n shop",
+    "oc auth whoami",
+  ])("finds `%s`, whose answer may change between runs", (code) => {
+    expect(commandsIn(`Run \`${code}\` again`)).toEqual([code]);
+  });
+
+  it.each([
+    "oc rollout restart deployment/web",
+    "oc rollout status",
     "web",
     "spec.to",
     "oc get",

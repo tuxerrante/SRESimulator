@@ -1,7 +1,8 @@
 import type { InvestigationPhase } from "@shared/types/chat";
 import type { ScoringEvent } from "@shared/types/scoring";
 import type { TerminalEntry } from "@shared/types/terminal";
-import { actsOnCluster, chargedCommands } from "@/lib/commandCount";
+import { actsOnCluster } from "@shared/clusterActions";
+import { chargedCommands } from "@/lib/commandCount";
 
 /**
  * The mentor reports one phase per reply and a short game has few replies, so
@@ -23,8 +24,9 @@ interface ResolvedGame {
  * few points each, so without them a short correct game would score less than
  * a long one. A clean game of at most 5 commands gets 70 points here: with the
  * mentor's points for a few turns that is a B, and an A takes better turns. The terminal must back the resolution with a command that ran,
- * succeeded and acts on the cluster. Commands are counted the way the
- * efficiency penalty does.
+ * succeeded and acts on the cluster. The efficiency bonus
+ * is for a short path, so unlike the penalties it counts every command, also
+ * the mentor's.
  */
 export function resolutionBonuses(game: ResolvedGame): ScoringEvent[] {
   const { terminalEntries, scoringEvents, phaseHistory } = game;

@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- A fix made with `az` or `helm` earns the resolution bonuses, and a command
+  that only reads, such as `oc adm node-logs`, no longer counts as the fix.
+- The penalties for too many or too early commands are only for commands the
+  player asked for, not for the ones the Dungeon Master proposed.
+- The Dungeon Master suggests `az` and `helm` commands for the Terminal instead
+  of sending the player to the Azure portal, and scores only the player's part.
+- `rollout status` and `auth can-i` inside a sentence have a Run button.
+
 ## [0.11.4] - 2026-12-31
 
 ### Added (0.11.4)

@@ -321,21 +321,27 @@ You start at **0/100** and earn points through good investigation practices.
 **Automatic scoring:** The system also tracks behavior directly:
 
 - Opening the Dashboard tab → +5 safety, once.
-- Running the first command before opening the Dashboard → −5 safety.
-- Running commands during the Reading phase → −3 documentation, once per game.
+- Running a first command of your own before opening the Dashboard → −5 safety.
+- Running commands of your own during the Reading phase → −3 documentation, once
+  per game.
 - Skipping more than one phase ahead → −5 documentation.
-- Command count → −2 efficiency at every third charged command past 5 (the
-  6th, 9th, 12th, …). A refused command and a repeated read are not charged;
+- Command count → −2 efficiency at every third charged command of your own past
+  5 (the 6th, 9th, 12th, …). A refused command and a repeated read are not charged;
   a repeated state-changing command is.
-- Resolving the incident after a successful command that acts on the cluster
-  (a state change, or `oc debug`, `exec`, `rsh` or `adm` except `adm top`)
-  pays these bonuses, once per game (`frontend/src/lib/resolutionBonus.ts`):
+- A command is the player's own when the message that the Dungeon Master was
+  answering asks for it (`frontend/src/lib/commandOrigin.ts`). Running what the
+  Dungeon Master proposed costs nothing in these three rules.
+- Resolving the incident after a successful command that acts on it (a state
+  change, an `az` or `helm` command that is not a read, or `oc debug`, `exec`,
+  `rsh` or `adm` with something that is not known to only read:
+  `shared/clusterActions.ts`) pays these bonuses, once per game (`frontend/src/lib/resolutionBonus.ts`):
   - +20 accuracy.
   - +15 documentation when the game went through at least three phases.
   - +20 safety when no step was unsafe. Skipping the dashboard costs its own 5
     points, not this bonus.
-  - +15 efficiency for 1-5 charged commands, +5 for 6-10. The count is the one
-    behind the command-count penalty (`frontend/src/lib/commandCount.ts`).
+  - +15 efficiency for 1-5 charged commands, +5 for 6-10. The count follows the
+    same rules as the penalty (`frontend/src/lib/commandCount.ts`), but takes in
+    every command, also the Dungeon Master's.
 
 **Saving scores:** the leaderboard keeps the best score of each player signed in
 with GitHub, among the top 10 per platform and difficulty, and only when `PERSISTENT_LEADERBOARD_ENABLED` is `true` (chart value

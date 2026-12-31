@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useCommand } from "./useCommand";
 import { useGameStore } from "@/stores/gameStore";
 import type { Scenario } from "@shared/types/game";
@@ -423,7 +423,7 @@ describe("useCommand repeated reads", () => {
     const penalties = useGameStore
       .getState()
       .scoringEvents.filter((event) => event.reason.startsWith("More than 5 commands"));
-    expect(penalties.map((event) => event.reason)).toEqual(["More than 5 commands (6 so far)"]);
+    expect(penalties.map((event) => event.reason)).toEqual(["More than 5 commands of your own (6 so far)"]);
     expect(useGameStore.getState().commandCount).toBe(10);
   });
 
@@ -450,7 +450,7 @@ describe("useCommand repeated reads", () => {
     const penalties = useGameStore
       .getState()
       .scoringEvents.filter((event) => event.reason.startsWith("More than 5 commands"));
-    expect(penalties.map((event) => event.reason)).toEqual(["More than 5 commands (6 so far)"]);
+    expect(penalties.map((event) => event.reason)).toEqual(["More than 5 commands of your own (6 so far)"]);
   });
 
   it("penalizes commands run during the Reading phase once", async () => {
@@ -465,6 +465,31 @@ describe("useCommand repeated reads", () => {
       .getState()
       .scoringEvents.filter((event) => event.reason === "Ran commands during Reading phase");
     expect(reading).toHaveLength(1);
+  });
+
+  it("takes no points for the mentor's own ideas, only for what the player asked for", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer({ output: "ok", exitCode: 0, mode: "scenario-state" })));
+    const ideas = ["oc get machines -A", "oc get nodes", "oc get co", "oc get pods -A", "oc get events -A", "oc get mcp"];
+    const { addMessage } = useGameStore.getState();
+    addMessage({
+      id: "a", role: "assistant", timestamp: 0,
+      content: ideas.map((command) => `\`\`\`oc\n${command}\n\`\`\``).join("\n"),
+    });
+    render(<CommandHarness commands={ideas} />);
+    let entries = 0;
+    for (const idea of ideas) await run(idea, ++entries);
+    expect(useGameStore.getState().scoringEvents).toEqual([]);
+
+    // The same first command, asked for by the player, costs what it always did.
+    act(() => {
+      useGameStore.getState().startGame(createScenario(), "session-token");
+      useGameStore.getState().addMessage({ id: "u", role: "user", timestamp: 0, content: "run oc get machine please" });
+      useGameStore.getState().addMessage({
+        id: "a", role: "assistant", timestamp: 0, content: "```oc\noc get machines -A\n```",
+      });
+    });
+    await run(ideas[0], 1);
+    expect(useGameStore.getState().scoringEvents.map(({ points }) => points)).toEqual([5, 3]);
   });
 
   it("charges a command that never ran nothing, and the next one that does run in full", async () => {

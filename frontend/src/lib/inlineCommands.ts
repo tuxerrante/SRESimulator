@@ -9,6 +9,8 @@ const INLINE_CODE = /(?<!`)(`+)(?!`)([^\n]*?[^`\n])\1(?!`)/g;
 const CLI_COMMAND = /^(oc|kubectl) \S+ \S/;
 /** `...`, `[name]`, `$POD`, `POD`, a second command, or a flag left without its value. */
 const NOT_WHOLE = /\.\.\.|\u2026|\s\[|\$\w|\s[A-Z][A-Z_]+(?:\s|$)|[;&\n]|\s(?:-n|-l|-o|--namespace)$/;
+/** Reads that `isKnownRead` leaves out, because their answer may change from one run to the next. */
+const STATUS_READ = /^\S+ (?:(?:rollout (?:status|history)|auth can-i) [^|<>`$]*|auth whoami)$/;
 const DESCRIBE_WITHOUT_NAME = /^\S+ describe [^\s/]+$/;
 
 /**
@@ -19,7 +21,7 @@ const DESCRIBE_WITHOUT_NAME = /^\S+ describe [^\s/]+$/;
 export function inlineCommandType(code: string): CompatibleCommandType | null {
   const type = CLI_COMMAND.exec(code)?.[1] as "oc" | "kubectl" | undefined;
   if (!type || NOT_WHOLE.test(code) || DESCRIBE_WITHOUT_NAME.test(code)) return null;
-  return isKnownRead(code, type) ? type : null;
+  return isKnownRead(code, type) || STATUS_READ.test(code) ? type : null;
 }
 
 /** The runnable commands a chat reply names in inline code, in order. */

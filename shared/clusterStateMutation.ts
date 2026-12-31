@@ -9,7 +9,7 @@ const VALUE_FLAGS = new Set([
   "-n", "--namespace", "-o", "--output", "-l", "--selector", "-c", "--container",
   "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server", "--token",
   "--as", "--as-group", "--request-timeout", "--certificate-authority",
-  "--client-certificate", "--client-key", "--cache-dir", "--profile",
+  "--client-certificate", "--client-key", "--cache-dir", "--profile", "--kube-context",
 ]);
 
 const MUTATING_VERBS = new Set([
@@ -62,18 +62,27 @@ function remoteEtcdWrite(remote: string): boolean {
 export const MAX_REPORTED_MUTATIONS = 50;
 export const MAX_MUTATION_COMMAND_CHARS = 500;
 
-function tokenize(command: string): string[] {
+export function tokenize(command: string): string[] {
   return (command.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((token) =>
     token.replace(/^(["'])(.*)\1$/, "$2"),
   );
 }
 
-/** Splits on unquoted `|`, `;`, `&` and newlines. */
-function shellSegments(command: string): string[] {
+/** Joins the lines a trailing backslash continues. */
+const joinLines = (command: string): string => command.replace(/\\\r?\n/g, " ");
+
+/** What precedes the command a loop, an `if` or `xargs [options]` runs. */
+const RUNS = /^(?:(?:do|then|else)\s+)*(?:xargs\s+(?:-[InPLdsE]\s+\S+\s+|-\S+\s+)*)?/;
+
+/**
+ * The commands of a line: split on unquoted `|`, `;`, `&` and newlines, not on
+ * a continued line, and without the loop or `xargs` that runs them.
+ */
+export function shellSegments(command: string): string[] {
   const segments: string[] = [];
   let current = "";
   let quote = "";
-  for (const char of command) {
+  for (const char of joinLines(command)) {
     if (quote) {
       if (char === quote) quote = "";
       current += char;
@@ -88,7 +97,7 @@ function shellSegments(command: string): string[] {
     }
   }
   segments.push(current);
-  return segments.map((segment) => segment.trim()).filter(Boolean);
+  return segments.map((segment) => segment.trim().replace(RUNS, "")).filter(Boolean);
 }
 
 /** Index of the verb in `oc [global flags] <verb>`: value-taking flags consume the next token. */
@@ -99,13 +108,14 @@ export function verbIndex(tokens: string[]): number {
 }
 
 export function commandMutatesState(command: string): boolean {
-  return shellSegments(command).some((segment) => {
+  const line = joinLines(command);
+  return shellSegments(line).some((segment) => {
     const tokens = tokenize(segment);
     if (tokens[0] !== "oc" && tokens[0] !== "kubectl") return false;
     const at = verbIndex(tokens);
     const verb = tokens[at];
     // A remote command may hold its own separators, so it is read to the end of the line.
-    if ((verb === "exec" || verb === "rsh") && remoteEtcdWrite(command.slice(command.indexOf(segment)))) {
+    if ((verb === "exec" || verb === "rsh") && remoteEtcdWrite(line.slice(line.indexOf(segment)))) {
       return true;
     }
     if (verb === "adm") return MUTATING_VERBS.has(tokens[at + 1] ?? "");

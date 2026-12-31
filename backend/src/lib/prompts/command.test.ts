@@ -369,6 +369,15 @@ describe("buildCommandSystemPrompt", () => {
     expect(prompt.indexOf("already made these changes")).toBeLessThan(prompt.indexOf("Confidential:"));
   });
 
+  it("does not take a read in a pod for a change, and judges an oversized command by its start", () => {
+    const run = (command: string) =>
+      buildCommandSystemPrompt("oc", "ctx", "now", [{ command, output: "", type: "oc" }]);
+    expect(run("oc exec db-0 -n shop -- psql -c 'select 1'")).not.toContain("already made these changes");
+    const started = performance.now();
+    run(`az vm run-command invoke ${"-c ls ".repeat(40_000)}';'`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it("omits history section when no history provided", () => {
     const prompt = buildCommandSystemPrompt(
       "oc",
