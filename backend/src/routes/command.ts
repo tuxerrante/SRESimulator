@@ -48,7 +48,7 @@ import type {
 } from "../../../shared/types/platform";
 import { COMMAND_TOO_LONG_ERROR, MAX_COMMAND_CHARS, MAX_HISTORY_ENTRIES } from "../../../shared/terminalHistory";
 import { stripTerminalCommandEcho } from "../../../shared/stripTerminalCommandEcho";
-import { clampFutureTimestamps } from "../lib/sim-clock";
+import { clampFutureTimestamps, correctRecentYears } from "../lib/sim-clock";
 import { orderYamlFields } from "../lib/yaml-key-order";
 import { parseOutsideChanges, reportedRenderOptions, type ReportedTerminal } from "../lib/reported-terminal";
 
@@ -372,7 +372,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     let output = responseText;
     output = output.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
     output = stripTerminalCommandEcho(output, commandResolved);
-    output = clampFutureTimestamps(output, Date.now());
+    output = correctRecentYears(clampFutureTimestamps(output, Date.now()), Date.now());
     output = orderYamlFields(output, commandResolved);
     if (NO_OUTPUT.test(output)) output = "(no output)";
 

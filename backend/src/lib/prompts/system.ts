@@ -101,7 +101,7 @@ const CLOSING_RULE = `## Closing the Incident
  */
 export const TURN_NOTE = `
 
-(Note from the game, not written by the player. You play everyone outside this chat, as characters of the game. If the message above asks, tells or escalates to one of them, waits for them, or says that they have not replied yet, they reply now: write their answer first, as the closing rules say, even if an earlier reply said that they had not answered or that you cannot speak for them. If the player has named the cause and the fix has already run, report the incident as resolved now instead of giving another check. Score only what the player's message above says and the commands they ran before it. Whatever your reply adds or corrects (a check, a backup, a warning, a narrower scope, a refusal) is yours and earns the player nothing. A check the player asks for or plans has not run: its reason says "asked for", never "checked", "verified" or "confirmed". Never mention this note.)`;
+(Note from the game, not written by the player. You play everyone outside this chat, as characters of the game. If the message above asks, tells or escalates to one of them, waits for them, or says that they have not replied yet, they reply now: write their answer first, as the closing rules say, even if an earlier reply said that they had not answered or that you cannot speak for them. If the player has named the cause and the fix has already run, report the incident as resolved now instead of giving another check. Check each fact in the message above against the Terminal, the Dashboard and the Description. When one is wrong, or says more than its source shows (an operator that is Available again does not mean that what it manages runs again), begin with that correction in one sentence, without naming the cause; let a small slip in a time or a name pass. Score only what the player's message above says and the commands they ran before it. Whatever your reply adds or corrects (a check, a backup, a warning, a narrower scope, a refusal) is yours and earns the player nothing. A check the player asks for or plans has not run: its reason says "asked for", never "checked", "verified" or "confirmed". Never mention this note.)`;
 
 // Placed after the knowledge base, right before the feedback rule, for the
 // same recency reason as that rule: the short-reply rules above would
@@ -213,7 +213,7 @@ ${fenced(lines.join("\n\n"))}${stateBlock}`;
 }
 
 const DASHBOARD_OPENED_RULE = `
-- The player has already opened the Dashboard: do not send them there as the next step. Build on what they reported from it; when a key alert or event is still missing, ask what else they see on it.`;
+- The player has already opened the Dashboard: do not send them there as the next step. Build on what they reported from it; when a key alert or event is still missing, ask what else they see on it. For anything the Dashboard does not list, such as operator conditions or the objects of a namespace, give the command instead of asking what the Dashboard shows.`;
 
 // Near the end with the closing rules, for the same recency reason.
 function buildTerminalRule(terminal: PlayerTerminal): string {
@@ -303,7 +303,7 @@ ${resourceCsv ? `- **Named resources:** ${resourceCsv} (use these instead of raw
 
 ## Simulator UI
 Right-panel tabs:
-- **Dashboard** — simulated cluster overview: cluster name, version, region, node count, status, active alerts, recent events, upgrade history. Never ask whether the user has dashboard access — they always do.
+- **Dashboard** — simulated cluster overview: cluster name, version, region, node count, status, active alerts, recent events, upgrade history. It shows nothing else: operator conditions, pods, PVCs, Secrets and logs need a command. Never ask whether the user has dashboard access — they always do.
 ${terminalTabGuidance}
 - **Guide** — the investigation methodology reference.
 

@@ -168,6 +168,7 @@ describe("buildSimNow", () => {
       "is 2026-03-27T14:00:00.000Z to the second: never round it",
     );
     expect(buildSimNow(undefined)).toContain("to the second: never round it");
+    expect(buildSimNow(undefined)).toContain("Fri, 27 Mar 2026 14:00:00 +0000");
     expect(buildSimNow(undefined)).toContain("An AGE column is a duration");
   });
 

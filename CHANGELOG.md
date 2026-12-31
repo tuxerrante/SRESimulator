@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- The Dungeon Master no longer agrees with a player who misreads a fact, and
+  gives a command for what the Dashboard does not show.
+- The Terminal writes the right year in the dates of the last day, and an
+  OpenShift operator's configuration agrees with its ClusterOperator.
+
 ## [0.11.5] - 2026-12-31
 
 ### Added (0.11.5)

@@ -8,7 +8,7 @@ import { estimateTokens } from "../context-compactor";
 import { loadKnowledgeSections, queryKnowledgeSections } from "../knowledge";
 import { describeOpenShiftState } from "../openshift-state-render";
 import { parseTerminalHistory } from "../reported-terminal";
-import { buildScoreRepairPrompt, buildSystemPrompt } from "./system";
+import { TURN_NOTE, buildScoreRepairPrompt, buildSystemPrompt } from "./system";
 
 const FIXED_NOW = new Date("2026-03-27T14:00:00.000Z");
 
@@ -105,6 +105,12 @@ describe("buildSystemPrompt", () => {
       buildSystemPrompt("kb", makeScenario(), "context", openshiftProfile, "markers", undefined, opened);
     expect(build(true)).toContain("already opened the Dashboard");
     expect(build(false)).not.toContain("already opened the Dashboard");
+    expect(build(true)).toContain("give the command instead of asking what the Dashboard shows");
+  });
+
+  it("checks what the player reports before agreeing with it", () => {
+    expect(TURN_NOTE).toContain("Check each fact in the message above");
+    expect(TURN_NOTE).toContain("without naming the cause");
   });
 
   describe("simulator UI awareness", () => {
