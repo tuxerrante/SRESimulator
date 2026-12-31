@@ -1,0 +1,69 @@
+---
+name: Tag a release
+
+# Tags main without a laptop: docs/RELEASES.md.
+"on":
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to create on main (v1.2.3-rc.1 or v1.2.3)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tag-release
+
+jobs:
+  tag:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: read
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Harden runner
+        # v2.21.0
+        uses: >-
+          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
+        with:
+          egress-policy: audit
+
+      # The tag starts no CI of its own: the commit must have passed it.
+      - name: Require a green CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs"
+          passed="$(gh api "$runs?check_name=ci-gate" --jq \
+            '[.check_runs[].conclusion] | length > 0 and all(. == "success")')"
+          if [ "$passed" != true ]; then
+            echo "::error::CI is not green on $GITHUB_SHA. Wait or fix main."
+            exit 1
+          fi
+
+      - name: Checkout
+        # v6.0.2
+        uses: >-
+          actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        # v6.3.0
+        uses: >-
+          actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+
+      - name: Tag main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+          make release-tag
