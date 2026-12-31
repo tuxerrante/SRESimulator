@@ -417,13 +417,14 @@ helm_deploy_sre() {
   oci_maintenance_begin "$ns"
 
   # helm --wait prints nothing until it is done, so show the pods meanwhile.
-  # A background job ignores Ctrl-C: the trap stops it with the deploy.
+  # A background job ignores Ctrl-C: the trap stops it with the deploy, and
+  # waits, so that it prints nothing after the prompt is back.
   local watcher
   echo "Upgrading to ${tag}: a few minutes, 15 at most. The running pods serve until the new ones are Ready."
   kubectl --context "$OCI_KUBE_CONTEXT" -n "$ns" get pods --watch \
     -l "app.kubernetes.io/instance=$E2E_RELEASE" 2>/dev/null &
   watcher=$!
-  trap 'kill "$watcher" 2>/dev/null || true; rm -f "$values_file"; exit 130' INT TERM
+  trap 'kill "$watcher" 2>/dev/null || true; wait "$watcher" 2>/dev/null || true; rm -f "$values_file"; exit 130' INT TERM
 
   # Status captured in an `if` so a failed upgrade under the caller's `set -e`
   # still reaches the cleanup below.
