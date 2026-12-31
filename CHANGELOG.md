@@ -26,6 +26,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   checks that never ran.
 - The spoiler filter no longer cuts the Dungeon Master's confirmation after a
   fix.
+- `make oci-refresh` shows the pods while it waits for them, and the registry's
+  answer when it cannot read an image.
 - Security: crafted commands, scenarios and chat histories can no longer keep
   the game server busy for seconds. Terminal commands are limited to 4,000
   characters.
