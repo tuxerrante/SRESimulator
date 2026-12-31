@@ -1,4 +1,5 @@
-import { commandMutatesState, MAX_MUTATION_COMMAND_CHARS } from "../../../../shared/clusterStateMutation";
+import { appliesChange } from "../../../../shared/clusterActions";
+import { MAX_MUTATION_COMMAND_CHARS } from "../../../../shared/clusterStateMutation";
 import { kubeAge } from "../openshift-state-render";
 import { ISO_TIMESTAMP, utcNow } from "../sim-clock";
 import type { Scenario } from "../../../../shared/types/game";
@@ -47,12 +48,11 @@ function formatCommandHistory(history: CommandHistoryEntry[] | undefined): strin
 ${lines.join("\n\n")}`;
 }
 
-/** Changes made outside the cluster CLI, which `commandMutatesState` does not cover. */
-const CLOUD_CHANGE =
-  /^\s*(?:az\s.*?\s(?:create|add|update|delete|remove|set|start|restart|upgrade|scale)|helm\s(?:.*?\s)?(?:install|upgrade|rollback|uninstall))(?:\s|$)/;
+/** The client sends the history: a longer command is judged by its start, so a crafted one cannot hold the server. */
+const MAX_CLASSIFIED_CHARS = 1_000;
 
-/** A dry run, or an output that starts like an error: the route reports exit code 0 for those too. */
-const NOT_APPLIED = /--dry-run(?!=none)|^(?:error\b|the \S+ .* is invalid)/im;
+/** An output that starts like an error: the route reports exit code 0 for it too. */
+const NOT_APPLIED = /^(?:error\b|the \S+ .* is invalid)/im;
 
 /**
  * The player's successful changes, repeated at the end of the prompt: listed
@@ -63,8 +63,8 @@ function formatAppliedChanges(history: CommandHistoryEntry[] | undefined): strin
   const applied = history.slice(-MAX_HISTORY_ENTRIES).filter(
     (entry) =>
       typeof entry?.command === "string" &&
-      (commandMutatesState(entry.command) || CLOUD_CHANGE.test(entry.command)) &&
-      !entry.exitCode && !NOT_APPLIED.test(`${entry.command}\n${entry.output}`),
+      appliesChange(entry.command.slice(0, MAX_CLASSIFIED_CHARS)) &&
+      !entry.exitCode && !NOT_APPLIED.test(entry.output),
   );
   if (applied.length === 0) return "";
   return `

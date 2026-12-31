@@ -98,6 +98,11 @@ describe("resolutionBonuses", () => {
     expect(bonusesFor([{ ...failed, mode: "refused" }])).toEqual([]);
   });
 
+  it("pays the bonuses for a fix made with the Azure CLI", () => {
+    const fix = "az resource update --ids /subscriptions/s/gadgets/demo --set properties.color=blue";
+    expect(bonusesFor(entries("oc get nodes", fix)).map(({ points }) => points)).toEqual([20, 15, 20, 15]);
+  });
+
   it("does not count refused commands", () => {
     const [fix, read, refused] = entries(FIX, "oc get machines", "oc get nodes");
     const bonus = efficiency([fix, read, { ...refused, mode: "refused" }]);

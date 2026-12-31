@@ -13,6 +13,7 @@ import {
 import type { CompatibleCommandType } from "@shared/types/platform";
 import type { TerminalEntry, TerminalWatch } from "@shared/types/terminal";
 import { chargedCommands, isKnownRead } from "@/lib/commandCount";
+import { isMentorsIdea } from "@/lib/commandOrigin";
 import { NO_DASHBOARD_PENALTY } from "@/lib/resolutionBonus";
 import { buildTerminalContext, changedState } from "@/lib/terminalContext";
 import { MAX_COMMAND_ENTRY_OUTPUT_CHARS } from "@shared/terminalHistory";
@@ -110,10 +111,20 @@ export function useCommand() {
         gameSessionRef: telemetryHeaders[GAME_SESSION_REF_HEADER],
       });
 
+      /** The charged commands that were the player's own idea: the mentor's cost no points. */
+      const ownCommands = () => {
+        const { terminalEntries, messages } = useGameStore.getState();
+        return chargedCommands(
+          terminalEntries.filter((entry) => !isMentorsIdea(messages, entry.command, entry.type)),
+        );
+      };
+
+      const ownBefore = ownCommands();
+
       /** The mistakes of running a command too early, judged on the game as it was before the request. */
       const penalizeOrder = () => {
-        // Penalize running commands without checking dashboard first
-        if (!state.checkedDashboard && state.commandCount === 0) {
+        // Penalize the player's first command when the Dashboard was not checked
+        if (!state.checkedDashboard && ownBefore === 0) {
           addScoringEvent({
             type: "penalty",
             dimension: "safety",
@@ -146,20 +157,22 @@ export function useCommand() {
 
       const recordEntry = (entry: TerminalEntry) => {
         if (gameChanged()) return;
-        const before = chargedCommands(useGameStore.getState().terminalEntries);
+        const before = ownCommands();
         addTerminalEntry(entry);
         // A refused command never ran, so it costs nothing.
-        if (entry.mode !== "refused") penalizeOrder();
+        if (entry.mode !== "refused" && !isMentorsIdea(state.messages, entry.command, entry.type)) {
+          penalizeOrder();
+        }
 
         // Progressive efficiency penalty for excessive commands, once per
         // charged command, so the same count is never penalized twice.
-        const charged = chargedCommands(useGameStore.getState().terminalEntries);
+        const charged = ownCommands();
         if (charged > before && charged > 5 && charged % 3 === 0) {
           addScoringEvent({
             type: "penalty",
             dimension: "efficiency",
             points: 2,
-            reason: `More than 5 commands (${charged} so far)`,
+            reason: `More than 5 commands of your own (${charged} so far)`,
             timestamp: Date.now(),
           });
         }

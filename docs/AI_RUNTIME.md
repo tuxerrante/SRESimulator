@@ -403,10 +403,10 @@ Two prompt rules let a game end; no code checks them:
   reports the scenario as resolved when the player has named the cause and the
   fix has run in the Terminal without an error. A stated plan is not enough,
   unless another team has to make the fix.
-- **Terminal** (`formatAppliedChanges` in `command.ts`): the player's `oc` and
-  `kubectl` changes that worked are repeated at the end of the prompt, so the
-  next outputs show the new state. Dry runs and failed commands are left out.
-  Changes made with `az` are only in the history.
+- **Terminal** (`formatAppliedChanges` in `command.ts`): the player's `oc`,
+  `kubectl`, `az` and `helm` changes that worked are repeated at the end of the
+  prompt, so the next outputs show the new state. Dry runs and failed commands
+  are left out. Changes made through a node shell are only in the history.
 
 ### Turn feedback: phase and score
 
@@ -747,10 +747,10 @@ only when all of these hold:
   phases for under 20 seconds after a deletion.
 
 Rendered, mock and failed answers are always requested again.
-Repeating a read is also free for scoring: the efficiency penalty and the
-resolution bonus share one count, in `frontend/src/lib/commandCount.ts`, where a
-repeated read and a refused command cost nothing and a repeated state-changing
-command counts again. Polling Machines and Nodes until a replacement is Running
+Repeating a read is also free for scoring: the efficiency penalty, which counts
+only the player's own commands, and the resolution bonus, which counts all, use
+`frontend/src/lib/commandCount.ts`, where a repeated read and a refused command
+cost nothing and a repeated state-changing command counts again. Polling Machines and Nodes until a replacement is Running
 costs nothing.
 
 ### Fallback behavior

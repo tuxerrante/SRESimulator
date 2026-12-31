@@ -4,8 +4,8 @@ import { useMemo, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Copy, Play } from "lucide-react";
 import { useGameStore } from "@/stores/gameStore";
 import { cn } from "@/lib/utils";
-import { actsOnCluster } from "@/lib/commandCount";
 import { extractInlineCommands } from "@/lib/inlineCommands";
+import { actsOnCluster } from "@shared/clusterActions";
 import { extractCommandBlocks } from "@shared/commandBlocks";
 import {
   isCommandTypeCompatibleWithPlatform,
