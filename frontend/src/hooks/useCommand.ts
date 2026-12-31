@@ -159,7 +159,7 @@ export function useCommand() {
             type: "penalty",
             dimension: "efficiency",
             points: 2,
-            reason: `High command count (${charged} commands)`,
+            reason: `More than 5 commands (${charged} so far)`,
             timestamp: Date.now(),
           });
         }

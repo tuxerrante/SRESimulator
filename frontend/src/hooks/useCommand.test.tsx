@@ -422,8 +422,8 @@ describe("useCommand repeated reads", () => {
 
     const penalties = useGameStore
       .getState()
-      .scoringEvents.filter((event) => event.reason.startsWith("High command count"));
-    expect(penalties.map((event) => event.reason)).toEqual(["High command count (6 commands)"]);
+      .scoringEvents.filter((event) => event.reason.startsWith("More than 5 commands"));
+    expect(penalties.map((event) => event.reason)).toEqual(["More than 5 commands (6 so far)"]);
     expect(useGameStore.getState().commandCount).toBe(10);
   });
 
@@ -449,8 +449,8 @@ describe("useCommand repeated reads", () => {
     expect(useGameStore.getState().terminalEntries.at(-1)?.exitCode).toBe(1);
     const penalties = useGameStore
       .getState()
-      .scoringEvents.filter((event) => event.reason.startsWith("High command count"));
-    expect(penalties.map((event) => event.reason)).toEqual(["High command count (6 commands)"]);
+      .scoringEvents.filter((event) => event.reason.startsWith("More than 5 commands"));
+    expect(penalties.map((event) => event.reason)).toEqual(["More than 5 commands (6 so far)"]);
   });
 
   it("penalizes commands run during the Reading phase once", async () => {

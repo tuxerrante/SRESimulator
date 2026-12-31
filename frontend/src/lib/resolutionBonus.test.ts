@@ -81,6 +81,7 @@ describe("resolutionBonuses", () => {
       entries(FIX, ...Array.from({ length: n - 1 }, (_, i) => `oc get pod p${i}`));
     expect(efficiency(many(5))?.points).toBe(15);
     expect(efficiency(many(6))?.points).toBe(5);
+    expect(efficiency(many(6))?.reason).toMatch(/^Resolved with 6 commands.*\+15 for 5 or fewer/);
     expect(efficiency(many(10))?.points).toBe(5);
     expect(efficiency(many(11))).toBeUndefined();
     expect(bonusesFor(many(11)).map((bonus) => bonus.dimension)).toContain("accuracy");
