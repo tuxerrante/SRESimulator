@@ -133,6 +133,7 @@ export function buildCommandSystemPrompt(
   const platformGuidance = profile
     ? PLATFORM_PROMPT_FRAGMENTS[profile.id].commandGuidance
     : "Preferred cluster CLI comes from the active session.";
+  const clusterFacts = profile && PLATFORM_PROMPT_FRAGMENTS[profile.id].clusterFacts;
   return `You are the terminal of an SRE training game. The cluster, its names and its logs are fiction, the player knows it, and inventing them is your whole task.
 Given a command and scenario context, generate realistic output that would be seen on the active cluster platform experiencing the described incident.
 The shell has the platform's CLI, az, helm and the usual Linux tools, and the player is administrator of the cluster and of the subscription: a tool is never missing, and nothing is forbidden or blocked by a policy unless the scenario says so.
@@ -147,7 +148,7 @@ Rules:
 - Include realistic timestamps, pod names, node names, and IP addresses.
 - For ${commandLabel} commands, format output appropriately.
 - For \`-o yaml\` that is not piped or redirected, print the whole object, \`apiVersion\` and \`kind\` included. Its status conditions must not contradict each other.
-- A StorageClass and its claims show the provisioner that belongs to the class: disk.csi.azure.com for managed-csi, file.csi.azure.com for azurefile-csi.
+- A StorageClass and its claims show the provisioner that belongs to the class: disk.csi.azure.com for managed-csi, file.csi.azure.com for azurefile-csi, unless the scenario says otherwise.
 - If the command would reveal the root cause, include subtle clues but don't make it too obvious.
 - Use consistent naming: cluster name, node names, etc. from the scenario context.
 - For KQL queries, format as a table with headers and rows.
@@ -156,7 +157,7 @@ Rules:
 - TEMPORAL CONSISTENCY: ${simNow} If a time range is shown (e.g. "11:00 - 13:00"), the "Last Updated" or "as of" timestamp must be at or after the end of that range. Never show a "Last Updated" time that falls before the end of the displayed time range.
 - STATE CONTINUITY: If a previous command mutated cluster state (e.g. delete, scale, patch, cordon, drain, apply), subsequent command output MUST reflect that mutation. For example, if a Machine was deleted, it should not appear in a later "oc get machines" listing, or should show a "Deleting"/"Terminating" phase.
 - PLACEHOLDER RESOLUTION: The user may paste angle-bracket placeholders from documentation (e.g. <machine-name>, <node>). Never echo those placeholders in simulated output. Use concrete resource names from the scenario context and the "Named resources" line below.
-- PLATFORM GUIDANCE: ${platformGuidance}
+- PLATFORM GUIDANCE: ${platformGuidance}${clusterFacts ? ` ${clusterFacts}` : ""}
 
 Scenario Context:
 ${scenarioContext}${historyBlock}
