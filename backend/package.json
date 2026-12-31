@@ -41,5 +41,8 @@
   },
   "trustedDependencies": [
     "esbuild"
-  ]
+  ],
+  "overrides": {
+    "glob": "15.0.20"
+  }
 }
