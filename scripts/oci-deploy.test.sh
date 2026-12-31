@@ -118,6 +118,8 @@ for _ in {1..200}; do
   [ ! -s "${FAKE_WATCH_PID:?}" ] || break
   /bin/sleep 0.02
 done
+# An interrupted deploy: the signal reaches the shell that runs helm.
+[ "${FAKE_HELM_RC:-0}" != interrupted ] || { kill -TERM "$PPID"; exit 1; }
 exit "${FAKE_HELM_RC:-0}"
 EOF
 # dig: prints FAKE_DIG (CNAME targets and A records, as `dig +short` does).
@@ -416,7 +418,8 @@ assert_not_contains "values-oci-direct.yaml" "$FAKE_HELM_ARGS"
 assert_contains "Edge: cloudflare" "$TMP_DIR/out"
 assert_contains "Upgrading to v0.6.0" "$TMP_DIR/out"
 assert_contains "ContainerCreating" "$TMP_DIR/out"
-assert_contains "The new pods are Ready." "$TMP_DIR/out"
+assert_contains "The pods are Ready." "$TMP_DIR/out"
+assert_contains "get pods --watch -l app.kubernetes.io/instance=sre-simulator" "$FAKE_LOG"
 assert_watch_stopped
 for line in \
   'host: "sre.example.org"' \
@@ -477,10 +480,14 @@ FAKE_HELM_RC=1 FAKE_SECRETS="$ALL_SECRETS" TMPDIR="$values_dir" \
   run_case "$TMP_DIR/out" "set -e; $DEPLOY"
 [ "$CASE_RC" -ne 0 ] || fail "a failed helm upgrade must fail the deploy"
 assert_contains "ImagePullBackOff" "$TMP_DIR/out"
-assert_not_contains "The new pods are Ready." "$TMP_DIR/out"
+assert_not_contains "The pods are Ready." "$TMP_DIR/out"
+assert_watch_stopped
+FAKE_HELM_RC=interrupted FAKE_SECRETS="$ALL_SECRETS" TMPDIR="$values_dir" \
+  run_case "$TMP_DIR/out" "set -e; $DEPLOY"
+[ "$CASE_RC" -eq 130 ] || fail "an interrupted deploy must exit 130, got $CASE_RC"
 assert_watch_stopped
 leftover="$(find "$values_dir" -name 'sre-oci-exposure.*' | wc -l | tr -d ' ')"
-[ "$leftover" -eq 0 ] || fail "a failed helm upgrade leaked $leftover values file(s)"
+[ "$leftover" -eq 0 ] || fail "a failed or interrupted helm upgrade leaked $leftover values file(s)"
 
 # --- oci_dns_check ------------------------------------------------------------
 
