@@ -23,6 +23,8 @@ published="$(git ls-remote origin "refs/tags/$TAG")"
 [ -z "$published" ] ||
   fail "$TAG is already published. A published tag never moves: use the next number."
 
+git diff --quiet HEAD || fail "Commit or stash your changes: the tag holds only what is committed."
+
 # A candidate is cut before the release pull request bumps the versions.
 if [[ "$TAG" != *-rc.* ]]; then
   node "$VERIFY" verify --tag "$TAG"

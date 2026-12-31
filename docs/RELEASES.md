@@ -33,7 +33,8 @@ Before tagging:
 Tag from `main`, in one of two ways:
 
 - On GitHub, also from a phone: **Actions**, **Tag a release**, **Run workflow**,
-  then type the tag. It tags the newest commit of `main` and starts `CI` on it.
+  then type the tag. It tags the newest commit of `main`, only if `CI` is green
+  on it, and the images are built without a second `CI` run.
 - On a computer:
 
   ```bash
@@ -48,9 +49,9 @@ tagged before the release pull request, so its versions are not checked.
 
 ## Automated gates
 
-- `CI` runs on semver tags and enforces full checks.
+- `CI` runs on semver tags pushed from a computer and enforces full checks.
 - CI rejects semver tags that do not point to commits in `main` history.
-- Image publishing runs only after successful `CI` for semver tags.
+- Image publishing runs only for a tagged commit with a successful `CI`.
 - GitHub release notes are generated from `CHANGELOG.md`.
 - Production deploy is gated to:
   - semver release tags,

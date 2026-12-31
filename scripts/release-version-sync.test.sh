@@ -246,7 +246,7 @@ run_release_tag_check() {
   git commit -qm "main"
   git push -q origin main
 
-  for bad in "" 1.2.3 v1.2 v1.2.3-beta.1 'v1.2.3;id' 'v1.2.3 --force'; do
+  for bad in "" 1.2.3 xv1.2.3 v1.2 v1.2.3-beta.1 'v1.2.3;id' 'v1.2.3 --force'; do
     if TAG="$bad" bash "$ROOT_DIR/scripts/release-tag.sh" >"$out" 2>&1; then
       fail "release-tag should refuse the tag '$bad'"
     fi
@@ -255,8 +255,12 @@ run_release_tag_check() {
 
   # A local tag that never reached origin does not block the next attempt.
   git tag v0.2.0-rc.1
-  TAG=v0.2.0-rc.1 bash "$ROOT_DIR/scripts/release-tag.sh" >"$out" 2>&1 ||
+  mkdir scripts
+  cp "$ROOT_DIR"/scripts/release-{tag.sh,version-sync.mjs} scripts/
+  make -s -f "$ROOT_DIR/make/release.mk" release-tag TAG=v0.2.0-rc.1 >"$out" 2>&1 ||
     fail "release-tag should publish a candidate: $(cat "$out")"
+  [ "$(git --git-dir="$origin" cat-file -t v0.2.0-rc.1)" = tag ] ||
+    fail "release-tag should create an annotated tag"
   [ "$(git --git-dir="$origin" rev-parse 'v0.2.0-rc.1^{commit}')" = "$(git rev-parse main)" ] ||
     fail "release-tag should tag the commit of main"
 
@@ -268,6 +272,12 @@ run_release_tag_check() {
   if TAG=v9.9.9 bash "$ROOT_DIR/scripts/release-tag.sh" >"$out" 2>&1; then
     fail "release-tag should refuse a final tag with other versions"
   fi
+
+  echo "not committed" >>frontend/package.json
+  if TAG=v0.2.0-rc.2 bash "$ROOT_DIR/scripts/release-tag.sh" >"$out" 2>&1; then
+    fail "release-tag should refuse uncommitted changes"
+  fi
+  assert_contains "Commit or stash" "$out"
 
   git commit -q --allow-empty -m "not merged"
   if TAG=v0.2.0-rc.2 bash "$ROOT_DIR/scripts/release-tag.sh" >"$out" 2>&1; then
@@ -282,8 +292,9 @@ run_release_tag_check() {
 run_static_wiring_checks() {
   assert_file_contains "$ROOT_DIR/make/release.mk" 'bash scripts/release-tag.sh'
   assert_file_contains "$ROOT_DIR/.github/workflows/tag-release.yml" 'make release-tag'
-  assert_file_contains "$ROOT_DIR/.github/workflows/tag-release.yml" 'gh workflow run ci.yml --ref "$TAG"'
-  assert_file_contains "$ROOT_DIR/.github/workflows/ci.yml" 'workflow_dispatch: {}'
+  assert_file_contains "$ROOT_DIR/.github/workflows/tag-release.yml" 'name: Tag a release'
+  assert_file_contains "$ROOT_DIR/.github/workflows/tag-release.yml" 'check_name=ci-gate'
+  assert_file_contains "$ROOT_DIR/.github/workflows/build-push.yml" 'workflows: ["CI", "Tag a release"]'
   assert_file_contains "$ROOT_DIR/make/release.mk" 'release-prepare: ## Update semver surfaces for a release tag'
   assert_file_contains "$ROOT_DIR/make/release.mk" 'release-verify: ## Verify semver surfaces for a release tag'
   assert_file_contains "$ROOT_DIR/make/release.mk" 'node scripts/release-version-sync.mjs prepare --tag "$$TAG"'

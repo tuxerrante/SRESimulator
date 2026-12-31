@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      actions: write
+      checks: read
       contents: write
     env:
       TAG: ${{ inputs.tag }}
@@ -33,6 +33,19 @@ jobs:
           step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
         with:
           egress-policy: audit
+
+      # The tag starts no CI of its own: the commit must have passed it.
+      - name: Require a green CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs"
+          passed="$(gh api "$runs?check_name=ci-gate" --jq \
+            '[.check_runs[].conclusion] | length > 0 and all(. == "success")')"
+          if [ "$passed" != true ]; then
+            echo "::error::CI is not green on $GITHUB_SHA. Wait or fix main."
+            exit 1
+          fi
 
       - name: Checkout
         # v6.0.2
@@ -54,10 +67,3 @@ jobs:
           git config user.email \
             "41898282+github-actions[bot]@users.noreply.github.com"
           make release-tag
-
-      # GitHub starts no workflow for a tag pushed with this token, but it
-      # does for a dispatch. The images follow when CI passes.
-      - name: Start CI on the tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run ci.yml --ref "$TAG"
