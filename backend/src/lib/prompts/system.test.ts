@@ -123,7 +123,7 @@ describe("buildSystemPrompt", () => {
       clusterOperatorHints: ["hidden-hint"],
     };
     const prompt = buildSystemPrompt("kb", scenario, "context", openshiftProfile);
-    expect(prompt).toContain("- **Upgrade History:** 1.36.5 to 1.36.6, failed (2026-03-20T10:00:00Z, shown in the player's time zone)\n");
+    expect(prompt).toContain("- **Upgrade History:** 1.36.5 to 1.36.6, failed (2026-03-20T10:00:00Z; the Dashboard shows it in the player's time zone)\n");
     for (const shown of ["guest-1", "hcp-1", "systempool, batch", "m-0", "console", "mc-1"]) {
       expect(prompt).toContain(`:** ${shown}\n`);
     }
@@ -135,6 +135,7 @@ describe("buildSystemPrompt", () => {
     expect(FACT_CHECK_NOTE).toContain("check each fact in the player's message");
     expect(FACT_CHECK_NOTE).toContain("A fact you do not find there is not wrong");
     expect(FACT_CHECK_NOTE).toContain("without naming the cause");
+    expect(FACT_CHECK_NOTE).toContain("says that the fix for it was made, by others or in Git, that is no fact to check");
   });
 
   describe("simulator UI awareness", () => {

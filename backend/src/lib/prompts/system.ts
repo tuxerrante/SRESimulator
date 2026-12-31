@@ -106,11 +106,12 @@ export const TURN_NOTE = `
 /**
  * Added after TURN_NOTE until something was changed on the cluster: later it
  * would compete with the closing rule, and a model corrects the player instead
- * of reporting the incident as resolved.
+ * of reporting the incident as resolved. Its last rule covers the message that
+ * reports the fix itself, which the Terminal does not show yet.
  */
 export const FACT_CHECK_NOTE = `
 
-(Another note from the game. Unless this reply reports the incident as resolved, check each fact in the player's message above against the Dashboard and the Terminal output. When one of them contradicts it, or shows less than the player claims (an operator that is Available is no proof by itself that what it manages runs), say so in one sentence before you go on, only with what the player can already see and without naming the cause. Correct only what the player wrote. A fact you do not find there is not wrong, nor is a theory a fact to correct; let a small slip in a time or a name pass. Never mention this note.)`;
+(Another note from the game. While the player is still looking for the cause, check each fact in the player's message above against the Dashboard and the Terminal output. When one of them contradicts it, or shows less than the player claims (an operator that is Available is no proof by itself that what it manages runs), say so in one sentence before you go on, only with what the player can already see and without naming the cause. Correct only what the player wrote. A fact you do not find there is not wrong, nor is a theory a fact to correct; let a small slip in a time or a name pass. When the player has named the cause and says that the fix for it was made, by others or in Git, that is no fact to check, also when the Terminal still shows the state before it: follow the closing rules. Never mention this note.)`;
 
 // Placed after the knowledge base, right before the feedback rule, for the
 // same recency reason as that rule: the short-reply rules above would
@@ -224,7 +225,7 @@ ${fenced(lines.join("\n\n"))}${stateBlock}`;
 /** The rest of what the Dashboard tab shows, so the mentor can tell a misreading from a fact it was not given. */
 function formatDashboardDetails({ clusterContext, platformContext: context }: Scenario): string {
   const upgrades = clusterContext.upgradeHistory.map(
-    ({ from, to, status, timestamp }) => `${from} to ${to}, ${status}${timestamp ? ` (${timestamp}, shown in the player's time zone)` : ""}`,
+    ({ from, to, status, timestamp }) => `${from} to ${to}, ${status}${timestamp ? ` (${timestamp}; the Dashboard shows it in the player's time zone)` : ""}`,
   );
   const rows: [string, string | undefined][] = [
     ["Upgrade History", upgrades.join("; ") || "none"],
