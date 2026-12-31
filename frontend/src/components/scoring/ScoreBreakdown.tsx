@@ -22,6 +22,7 @@ const DIMENSIONS = [
 
 function notSavedMessage(
   reason: "anonymous" | "leaderboard_off" | "not_ranked" | undefined,
+  bestScore: number | undefined,
   signedIn: boolean,
   authConfigured: boolean,
 ): string {
@@ -29,7 +30,9 @@ function notSavedMessage(
     case "leaderboard_off":
       return "Score not saved: the leaderboard is off";
     case "not_ranked":
-      return "Not on the leaderboard: it keeps your best score, among the top 10";
+      return bestScore === undefined
+        ? "Score not saved: it is not in the top 10"
+        : `Score not saved: your best on this leaderboard is still ${bestScore}`;
     case "anonymous":
       if (signedIn) return "Score not saved: this game started before you signed in";
       if (authConfigured) return "Score not saved: sign in with GitHub to enter the leaderboard";
@@ -143,6 +146,7 @@ export function ScoreBreakdown() {
       const payload = (await response.json()) as {
         mode?: "ephemeral" | "persistent";
         notSavedReason?: "anonymous" | "leaderboard_off" | "not_ranked";
+        bestScore?: number;
       };
       if (!viewer) {
         updateNickname(callsign);
@@ -150,7 +154,7 @@ export function ScoreBreakdown() {
       setSubmitMessage(
         payload.mode !== "ephemeral"
           ? "Persistent best score saved"
-          : notSavedMessage(payload.notSavedReason, Boolean(viewer), authConfigured)
+          : notSavedMessage(payload.notSavedReason, payload.bestScore, Boolean(viewer), authConfigured)
       );
       setScoreSaved(payload.mode !== "ephemeral");
       setSubmitState("submitted");
