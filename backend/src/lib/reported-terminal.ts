@@ -1,7 +1,7 @@
 import type { Scenario } from "../../../shared/types/game";
 import { isCommandType } from "../../../shared/commandBlocks";
 import { MAX_MUTATION_COMMAND_CHARS, MAX_REPORTED_MUTATIONS } from "../../../shared/clusterStateMutation";
-import { MAX_HISTORY_ENTRIES, MAX_WATCH_ROWS, truncateOutput } from "../../../shared/terminalHistory";
+import { MAX_COMMAND_CHARS, MAX_HISTORY_ENTRIES, MAX_WATCH_ROWS, truncateOutput } from "../../../shared/terminalHistory";
 import { MAX_OUTSIDE_CHANGE_CHARS, MAX_OUTSIDE_CHANGES } from "../../../shared/types/turn-feedback";
 import type { RenderOptions, StateMutation } from "./openshift-state-render";
 import { resolveAngleBracketPlaceholders } from "./prompts/scenario-resources";
@@ -125,7 +125,7 @@ export function parseTerminalHistory(raw: unknown, scenario: Scenario | null): T
       : [];
     entries.push({
       command: truncate(
-        resolveAngleBracketPlaceholders(command, scenario),
+        resolveAngleBracketPlaceholders(command.slice(0, MAX_COMMAND_CHARS), scenario),
         MAX_MUTATION_COMMAND_CHARS,
         "...",
       ),

@@ -66,6 +66,14 @@ function extractCommandsFromContent(content: string, cmdSet: Set<string>): void 
 }
 
 /**
+ * The newest text whose sentences are parsed, and the most facts and questions
+ * compared with each other: the player sends the history, and both would take
+ * seconds on a crafted one. A long game stays below them.
+ */
+const MAX_PARSED_CHARS = 40_000;
+const MAX_COMPARED = 100;
+
+/**
  * Hybrid extraction: regex for structured markers (phase, commands, scores,
  * questions); NLP (compromise) for natural-language facts and hypotheses.
  * Uses Set-based dedup internally, keeps newest items when caps are exceeded.
@@ -82,8 +90,12 @@ function extractRetainedState(messages: AiTextMessage[]): RetainedState {
   const summaryParts: string[] = [];
   const outsideChanges: string[] = [];
 
+  let olderChars = messages.reduce((sum, { content }) => sum + content.length, 0);
+
   for (const msg of messages) {
     const content = msg.content;
+    const parsed = olderChars <= MAX_PARSED_CHARS;
+    olderChars -= content.length;
     // A reply's verdict is its turn_feedback call when it made one, its
     // inline markers otherwise; resolveTurnFeedback never reads both.
     const toolFeedback = msg.toolCall?.name === TURN_FEEDBACK_TOOL_NAME
@@ -96,7 +108,7 @@ function extractRetainedState(messages: AiTextMessage[]): RetainedState {
     extractCommandsFromContent(content, commandsSet);
 
     if (msg.role === "user") {
-      for (const h of extractHypotheses(content)) {
+      for (const h of parsed ? extractHypotheses(content) : []) {
         if (!hypothesesSet.has(h)) {
           hypothesesSet.add(h);
           hypothesesList.push(h);
@@ -116,7 +128,7 @@ function extractRetainedState(messages: AiTextMessage[]): RetainedState {
     }
 
     if (msg.role === "assistant") {
-      for (const f of extractFacts(content)) {
+      for (const f of parsed ? extractFacts(content) : []) {
         if (!factsSet.has(f)) {
           factsSet.add(f);
           factsList.push(f);
@@ -133,12 +145,11 @@ function extractRetainedState(messages: AiTextMessage[]): RetainedState {
   }
 
   const resolvedQuestions = new Set<string>();
-  for (const fact of factsList) {
-    for (const q of questionsList) {
-      const qWords = q.toLowerCase().split(/\s+/).filter(w => w.length > 3);
-      const matchCount = qWords.filter(w => fact.toLowerCase().includes(w)).length;
-      if (matchCount >= 2) resolvedQuestions.add(q);
-    }
+  const facts = keepNewest(factsList, MAX_COMPARED).map((fact) => fact.toLowerCase());
+  const questions = keepNewest(questionsList, MAX_COMPARED);
+  for (const q of questions) {
+    const qWords = q.toLowerCase().split(/\s+/).filter(w => w.length > 3);
+    if (facts.some((fact) => qWords.filter(w => fact.includes(w)).length >= 2)) resolvedQuestions.add(q);
   }
 
   return {
@@ -146,7 +157,7 @@ function extractRetainedState(messages: AiTextMessage[]): RetainedState {
     knownFacts: keepNewest(factsList, 15),
     hypotheses: keepNewest(hypothesesList, 5),
     mentionedCommands: keepNewest([...commandsSet], 20),
-    unresolvedQuestions: keepNewest(questionsList.filter(q => !resolvedQuestions.has(q)), 10),
+    unresolvedQuestions: keepNewest(questions.filter(q => !resolvedQuestions.has(q)), 10),
     outsideChanges,
     summaryOfDiscussion: summaryParts.join("; "),
   };

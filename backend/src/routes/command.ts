@@ -46,6 +46,7 @@ import type {
   CompatibleCommandType,
   PlatformId,
 } from "../../../shared/types/platform";
+import { COMMAND_TOO_LONG_ERROR, MAX_COMMAND_CHARS, MAX_HISTORY_ENTRIES } from "../../../shared/terminalHistory";
 import { stripTerminalCommandEcho } from "../../../shared/stripTerminalCommandEcho";
 import { clampFutureTimestamps } from "../lib/sim-clock";
 import { orderYamlFields } from "../lib/yaml-key-order";
@@ -162,7 +163,7 @@ export function resolveCommandHistoryPlaceholders(
 ): CommandHistoryEntry[] | undefined {
   if (!Array.isArray(commandHistory)) return undefined;
 
-  return commandHistory.map((entry) => {
+  return commandHistory.slice(-MAX_HISTORY_ENTRIES).map((entry) => {
     if (entry == null || typeof entry !== "object") {
       return entry as CommandHistoryEntry;
     }
@@ -174,7 +175,7 @@ export function resolveCommandHistoryPlaceholders(
 
     return {
       ...candidate,
-      command: resolveAngleBracketPlaceholders(candidate.command, scenario),
+      command: resolveAngleBracketPlaceholders(candidate.command.slice(0, MAX_COMMAND_CHARS), scenario),
     } as CommandHistoryEntry;
   });
 }
@@ -210,6 +211,10 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     }
     if (typeof command !== "string" || command.trim() === "") {
       res.status(400).json({ error: "Command is required" });
+      return;
+    }
+    if (command.length > MAX_COMMAND_CHARS) {
+      res.status(400).json({ error: COMMAND_TOO_LONG_ERROR });
       return;
     }
     if (!VALID_COMMAND_TYPES.includes(type)) {

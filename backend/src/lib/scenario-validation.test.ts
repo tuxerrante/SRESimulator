@@ -37,6 +37,14 @@ function makeScenario(platform: Scenario["platform"]): Scenario {
 }
 
 describe("platform scenario validation", () => {
+  it("reads a deeply nested payload without copying it at every level", () => {
+    let nested: unknown = [...Array<string>(60_000).fill(""), "oc get machinesets"];
+    for (let i = 0; i < 20_000; i++) nested = [nested];
+    const started = performance.now();
+    expect(getPlatformContentViolation({ nested }, "aks")).toBe(getPlatformContentViolation(["oc get machinesets"], "aks"));
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it("accepts only platform-specific context keys", () => {
     expect(
       isPlatformContextForPlatform(

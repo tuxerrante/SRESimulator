@@ -69,6 +69,21 @@ function makeMessages(count: number, contentLength: number = 200): AiTextMessage
 }
 
 describe("compactHistory", () => {
+  it("summarises a crafted history of a thousand questions and facts quickly", () => {
+    const lines = (text: string, from: number) =>
+      Array.from({ length: 300 }, (_, i) => text.replace("N", String(from + i))).join("\n");
+    const messages = Array.from({ length: 60 }, (_, i) =>
+      i % 2
+        ? { role: "assistant" as const, content: lines("xN found.", i * 300) }
+        : { role: "user" as const, content: lines("abcd N?", i * 300) },
+    );
+    const started = performance.now();
+    const { retainedState } = compactHistory(messages, 0, 2_000);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(retainedState?.knownFacts).toHaveLength(15);
+    expect(retainedState?.unresolvedQuestions).toHaveLength(10);
+  });
+
   it("returns messages unchanged when under budget", () => {
     const messages = makeMessages(4, 50);
     const result = compactHistory(messages, 0, 50000);
