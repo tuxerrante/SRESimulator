@@ -147,6 +147,7 @@ Rules:
 - Include realistic timestamps, pod names, node names, and IP addresses.
 - For ${commandLabel} commands, format output appropriately.
 - For \`-o yaml\` that is not piped or redirected, print the whole object, \`apiVersion\` and \`kind\` included. Its status conditions must not contradict each other.
+- A StorageClass and its claims show the provisioner that belongs to the class: disk.csi.azure.com for managed-csi, file.csi.azure.com for azurefile-csi.
 - If the command would reveal the root cause, include subtle clues but don't make it too obvious.
 - Use consistent naming: cluster name, node names, etc. from the scenario context.
 - For KQL queries, format as a table with headers and rows.

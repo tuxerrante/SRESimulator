@@ -1,3 +1,4 @@
+import { PLATFORM_PROMPT_FRAGMENTS } from "./platform";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
@@ -666,6 +667,14 @@ describe("buildSystemPrompt", () => {
       const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
       expect(prompt).not.toContain("via the chat");
       expect(prompt).toContain("you see what ran");
+    });
+
+    it("names the objects that hold the monitoring configuration on OpenShift only", () => {
+      const rule = "there is no ConfigMap of that name";
+      for (const id of ["openshift", "aro-hcp"] as const) {
+        expect(PLATFORM_PROMPT_FRAGMENTS[id].commandGuidance).toContain(rule);
+      }
+      expect(PLATFORM_PROMPT_FRAGMENTS.aks.commandGuidance).not.toContain(rule);
     });
 
     it("puts the terminal rule after the knowledge base and the terminal, before the closing rule", () => {
