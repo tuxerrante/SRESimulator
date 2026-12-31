@@ -379,9 +379,11 @@ give it to the player. Three layers protect it:
    or wrote, and may suggest any `oc`, `kubectl` or `az` command. Runs made
    mostly of names, hosts, paths or numbers do not count, because a real
    manifest prints them. Terminal output needs 20 words, because it must print
-   the error texts that the description names.
+   the error texts that the description names. So does the coach once a change
+   has worked, in the Terminal or by other people, because it must confirm the
+   cause and the fix.
 
-In chat the guard always holds back the last 10 words of the stream and sends
+In chat the guard always holds back the last 10 (or 20) words of the stream and sends
 them at the end. On a hit it stops the provider request, drops the held words
 and sends a fixed line; the reply then ends like any other and the turn stays
 spent. When the score reasons together repeat the description, all of them are
@@ -405,7 +407,8 @@ Two prompt rules let a game end; no code checks them:
   the fix has run in the Terminal without an error, or another person made it,
   also when the player wants one more check. A stated plan is not enough.
   `TURN_NOTE`, added to the player's last message for the model only, repeats
-  both rules: models follow them there more often than in the system prompt.
+  both rules, and the rule to score only the player's part: models follow them
+  there more often than in the system prompt.
 - **Terminal** (`formatAppliedChanges` in `command.ts`): the player's `oc`,
   `kubectl`, `az` and `helm` changes that worked are repeated at the end of the
   prompt, so the next outputs show the new state. Dry runs and failed commands

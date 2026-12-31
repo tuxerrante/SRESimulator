@@ -832,6 +832,29 @@ describe("chatRouter", () => {
       expect(raw).not.toContain("rotated");
     });
 
+    it("lets the coach confirm the cause in a dozen words of it, once a change worked", async () => {
+      const words = SECRET.split(" ");
+      const part = `Confirmed: ${words.slice(0, 12).join(" ")}.`;
+      const change = { command: "oc delete pod web-1", output: 'pod "web-1" deleted', type: "oc", exitCode: 0 };
+      for (const [entry, passes] of [
+        [change, true],
+        [{ ...change, command: "oc debug node/w-1 -- chroot /host systemctl restart kubelet" }, true],
+        [{ ...change, exitCode: 1 }, false],
+        [{ ...change, command: "oc get pods" }, false],
+      ] as const) {
+        const { text } = await post([part], undefined, { commandHistory: [entry] });
+        expect(text.includes(LINE)).toBe(!passes);
+      }
+      const { text } = await post([part], undefined, {
+        messages: [
+          { role: "user", content: "Any news from the storage team?" },
+          { role: "assistant", content: "They put the old key back.\n[CHANGED:backup key restored]" },
+          { role: "user", content: "So the key was the cause." },
+        ],
+      });
+      expect(text).toContain(part);
+    });
+
     it("lets the coach quote what the player's terminal already shows", async () => {
       const entry = { command: "oc get events", type: "oc", exitCode: 0 };
       for (const shown of [{ output: SECRET }, { output: "NAME", watchRows: [SECRET] }]) {

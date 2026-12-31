@@ -28,7 +28,7 @@ import {
   type RenderOptions,
 } from "../lib/openshift-state-render";
 import { isPlayerScenario } from "../lib/scenario-validation";
-import { leaksSolution, TERMINAL_LEAK_WORDS } from "../lib/solution-guard";
+import { leaksSolution, LONG_LEAK_WORDS } from "../lib/solution-guard";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
@@ -384,7 +384,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       throw new CommandMissingOutputError();
     }
     aiTurn.markAnswered();
-    if (leaksSolution(output, scenario, [], TERMINAL_LEAK_WORDS)) {
+    if (leaksSolution(output, scenario, [], LONG_LEAK_WORDS)) {
       console.warn("[command] output repeated the hidden scenario description; withheld it");
       res.json(
         buildRefusedResponse(

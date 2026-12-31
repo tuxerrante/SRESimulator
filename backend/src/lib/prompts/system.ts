@@ -96,11 +96,12 @@ const CLOSING_RULE = `## Closing the Incident
  * Added to the player's last message for the model only. Once a reply of its
  * own said "wait for their answer", or gave one more check after the fix, a
  * model goes on like that whatever the system prompt says; next to the message
- * it does not.
+ * it does not. The same holds for SCORE_RULE: a model praises the player for its
+ * own ideas half as often with the rule repeated here.
  */
 export const TURN_NOTE = `
 
-(Note from the game, not written by the player. You play everyone outside this chat, as characters of the game. If the message above asks, tells or escalates to one of them, waits for them, or says that they have not replied yet, they reply now: write their answer first, as the closing rules say, even if an earlier reply said that they had not answered or that you cannot speak for them. If the player has named the cause and the fix has already run, report the incident as resolved now instead of giving another check. Otherwise ignore this note. Never mention it.)`;
+(Note from the game, not written by the player. You play everyone outside this chat, as characters of the game. If the message above asks, tells or escalates to one of them, waits for them, or says that they have not replied yet, they reply now: write their answer first, as the closing rules say, even if an earlier reply said that they had not answered or that you cannot speak for them. If the player has named the cause and the fix has already run, report the incident as resolved now instead of giving another check. Score only what the player's message above says and the commands they ran before it. Whatever your reply adds or corrects (a check, a backup, a warning, a narrower scope, a refusal) is yours and earns the player nothing. A check the player asks for or plans has not run: its reason says "asked for", never "checked", "verified" or "confirmed". Never mention this note.)`;
 
 // Placed after the knowledge base, right before the feedback rule, for the
 // same recency reason as that rule: the short-reply rules above would
