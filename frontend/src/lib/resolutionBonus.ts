@@ -56,7 +56,7 @@ export function resolutionBonuses(game: ResolvedGame): ScoringEvent[] {
       bonus(
         "efficiency",
         count <= 5 ? 15 : 5,
-        `Resolved with ${count} command${count === 1 ? "" : "s"}, not counting repeated checks`,
+        `Resolved with ${count} command${count === 1 ? "" : "s"}, not counting repeated checks${count > 5 ? " (+15 for 5 or fewer)" : ""}`,
       ),
     );
   }

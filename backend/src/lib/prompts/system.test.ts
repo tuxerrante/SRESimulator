@@ -1,3 +1,4 @@
+import { PLATFORM_PROMPT_FRAGMENTS } from "./platform";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
@@ -668,6 +669,14 @@ describe("buildSystemPrompt", () => {
       expect(prompt).toContain("you see what ran");
     });
 
+    it("names the objects that hold the monitoring configuration on OpenShift only", () => {
+      const rule = "there is no ConfigMap of that name";
+      for (const id of ["openshift", "aro-hcp"] as const) {
+        expect(PLATFORM_PROMPT_FRAGMENTS[id].commandGuidance).toContain(rule);
+      }
+      expect(PLATFORM_PROMPT_FRAGMENTS.aks.commandGuidance).not.toContain(rule);
+    });
+
     it("puts the terminal rule after the knowledge base and the terminal, before the closing rule", () => {
       for (const mode of ["markers", "tool"] as const) {
         const prompt = buildSystemPrompt("kb", makeScenario(), "facts", openshiftProfile, mode);
@@ -685,6 +694,7 @@ describe("buildSystemPrompt", () => {
         expect(prompt).toContain("ask the player for that part");
         expect(prompt).toContain("A non-zero exit code is not always a failed command");
         expect(prompt).toContain("do not name the root cause for them");
+        expect(prompt).toContain("never explain how the failure came about");
       }
     });
 
