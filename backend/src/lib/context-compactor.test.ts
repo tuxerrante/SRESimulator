@@ -84,6 +84,17 @@ describe("compactHistory", () => {
     expect(retainedState?.unresolvedQuestions).toHaveLength(10);
   });
 
+  it("summarises replies made of one endless sentence quickly", () => {
+    const messages = Array.from({ length: 14 }, (_, i) =>
+      i % 2
+        ? { role: "assistant" as const, content: "I'd ".repeat(4_000) }
+        : { role: "user" as const, content: "ok" },
+    );
+    const started = performance.now();
+    expect(compactHistory(messages, 0, 2_000).compacted).toBe(true);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   it("returns messages unchanged when under budget", () => {
     const messages = makeMessages(4, 50);
     const result = compactHistory(messages, 0, 50000);
