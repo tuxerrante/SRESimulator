@@ -4,8 +4,12 @@ import type { TerminalHistoryEntry } from "./reported-terminal";
 
 /** Description words in a row that count as a leak; a shorter description leaks when quoted whole. */
 const LEAK_WORDS = 10;
-/** Terminal output needs a longer run: it must print the error texts the description names as evidence. */
-export const TERMINAL_LEAK_WORDS = 20;
+/**
+ * For Terminal output, which must print the error texts the description names
+ * as evidence, and for the coach once something was changed: it must be
+ * able to confirm the cause and the fix in the words that describe them.
+ */
+export const LONG_LEAK_WORDS = 20;
 /** Below this, ordinary sentences would match the description. */
 const MIN_WORDS = 5;
 /** Most characters held back, so text without spaces cannot stop the reply. */
@@ -113,8 +117,8 @@ export function leaksSolution(
  * send; on a leak it is a fixed line that replaces the held text. The coach may
  * repeat `playerTexts`, or it could not confirm a correct answer.
  */
-export function createSolutionGuard(scenario: Scenario | null, playerTexts?: string[]) {
-  const secret = findSecret(scenario, playerTexts);
+export function createSolutionGuard(scenario: Scenario | null, playerTexts?: string[], leakWords?: number) {
+  const secret = findSecret(scenario, playerTexts, leakWords);
   let held = "";
 
   function release(final: boolean): { text: string; leaked: boolean } {

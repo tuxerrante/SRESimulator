@@ -21,7 +21,7 @@ import {
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
 import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
-import { createSolutionGuard, hasRunCommand, knowledgeQueryTerms, scenarioForCoach } from "../lib/solution-guard";
+import { createSolutionGuard, hasRunCommand, LONG_LEAK_WORDS, knowledgeQueryTerms, scenarioForCoach } from "../lib/solution-guard";
 import { needsScoreRepair, repairTurnScores } from "../lib/turn-feedback-repair";
 import { TURN_FEEDBACK_TOOL, toModelHistoryMessage } from "../lib/turn-feedback-tool";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
@@ -53,8 +53,10 @@ import {
   MAX_CHAT_MESSAGE_CHARS,
   type InvestigationPhase,
 } from "../../../shared/types/chat";
+import { actsOnCluster } from "../../../shared/clusterActions";
 import {
   TURN_FEEDBACK_TOOL_NAME,
+  extractOutsideChanges,
   parseTurnFeedbackArguments,
   type TurnFeedback,
 } from "../../../shared/types/turn-feedback";
@@ -425,7 +427,11 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       ...history.filter((message) => message.role === "user").map((message) => message.content),
       ...terminalHistory.flatMap(({ output, watchRows = [] }) => [output, ...watchRows]),
     ];
-    const guard = createSolutionGuard(scenario, playerTexts);
+    // After a change that worked, in the Terminal or outside it, the coach may have a fix to confirm.
+    const changed =
+      terminalHistory.some(({ command, exitCode }) => !exitCode && actsOnCluster(command)) ||
+      history.some(({ role, content }) => role === "assistant" && extractOutsideChanges(content).length > 0);
+    const guard = createSolutionGuard(scenario, playerTexts, changed ? LONG_LEAK_WORDS : undefined);
     // Markers and score repair work on the sent text, not the model's.
     const writeGuarded = ({ text, leaked }: { text: string; leaked: boolean }): void => {
       if (leaked) console.warn("[chat] reply repeated the hidden scenario description; stopped it");
