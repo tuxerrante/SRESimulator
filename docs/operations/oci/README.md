@@ -985,7 +985,8 @@ OCI_IMAGE_PULL_SECRET=ghcr-pull
 
 `TAG` applies to both images, and yours needs a `linux/arm64` entry too. The
 pull Secret is only for a private image: run `docker login ghcr.io` on this
-machine, then create the Secret with a token that has only `read:packages`.
+machine, then create the Secret with a token that has only `read:packages`. Use
+a classic token for both: GitHub documents no other kind for `ghcr.io`.
 Paste the token at the silent prompt; it stays out of the shell history and the
 process list:
 

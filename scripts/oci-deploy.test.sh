@@ -58,6 +58,11 @@ case "$*" in
       *" $name "*) ;;
       *) echo "Error from server (NotFound): secrets \"$name\" not found" >&2; exit 1 ;;
     esac ;;
+  # Stays open like the real watch, until the deploy stops it.
+  *" get pods --watch "*)
+    echo "sre-simulator-backend-new 0/1 ContainerCreating"
+    echo "$$" >"${FAKE_WATCH_PID:?}"
+    exec tail -f /dev/null ;;
   *" get deployments,statefulsets,daemonsets,cronjobs "*)
     printf '%b' "${FAKE_FOREIGN:-}"; exit "${FAKE_FOREIGN_RC:-0}" ;;
   "wait --for=delete "*)
@@ -89,7 +94,7 @@ EOF
 cat >"$BIN/docker" <<'EOF'
 #!/usr/bin/env bash
 printf 'docker %s\n' "$*" >>"${FAKE_LOG:?}"
-[ "${FAKE_INSPECT_OK:-true}" = true ] || exit 1
+[ "${FAKE_INSPECT_OK:-true}" = true ] || { echo "ERROR: 403 Forbidden" >&2; exit 1; }
 case "$*" in
   *frontend*.Image*) printf '%s\n' "${FAKE_IMAGE_frontend:-}" ;;
   *backend*.Image*) printf '%s\n' "${FAKE_IMAGE_backend:-}" ;;
@@ -107,6 +112,11 @@ prev=""
 for arg in "$@"; do
   if [ "$prev" = "--values" ] && [ -f "$arg" ]; then cat "$arg" >>"${FAKE_HELM_VALUES:?}"; fi
   prev=$arg
+done
+# The real helm runs for minutes: give the pod watch time to start.
+for _ in {1..200}; do
+  [ ! -s "${FAKE_WATCH_PID:?}" ] || break
+  /bin/sleep 0.02
 done
 exit "${FAKE_HELM_RC:-0}"
 EOF
@@ -144,6 +154,7 @@ export KUBECONFIG="$TMP_DIR/kubeconfig"
 export FAKE_LOG="$TMP_DIR/kubectl.log"
 export FAKE_HELM_ARGS="$TMP_DIR/helm-args.txt"
 export FAKE_HELM_VALUES="$TMP_DIR/helm-values.yaml"
+export FAKE_WATCH_PID="$TMP_DIR/watch.pid"
 export FAKE_TF_LOG="$TMP_DIR/terraform.log"
 export FAKE_CURL_LOG="$TMP_DIR/curl.log"
 export FAKE_EXEC_LOG="$TMP_DIR/exec.log"
@@ -156,6 +167,7 @@ run_case() { # <output-file> <shell snippet>
   : >"$FAKE_HELM_ARGS"
   : >"$FAKE_HELM_VALUES"
   : >"$FAKE_EXEC_LOG"
+  : >"$FAKE_WATCH_PID"
   set +e
   (
     cd "$ROOT_DIR"
@@ -165,6 +177,13 @@ run_case() { # <output-file> <shell snippet>
   ) >"$out" 2>&1
   CASE_RC=$?
   set -e
+}
+
+assert_watch_stopped() {
+  local pid
+  pid="$(cat "$FAKE_WATCH_PID")"
+  [ -n "$pid" ] || fail "the deploy must watch the pods"
+  ! kill -0 "$pid" 2>/dev/null || fail "the pod watch must stop with the deploy"
 }
 
 # --- cluster_login ----------------------------------------------------------
@@ -242,6 +261,8 @@ assert_contains "$BE" "$TMP_DIR/out"
 FAKE_INSPECT_OK=false run_case "$TMP_DIR/out" 'inspect_release_image ghcr.io/o/sre-simulator-backend v1'
 [ "$CASE_RC" -ne 0 ] || fail "an unreadable manifest must fail"
 assert_contains "Cannot read the image manifest" "$TMP_DIR/out"
+assert_contains "403 Forbidden" "$TMP_DIR/out"
+assert_contains "read:packages" "$TMP_DIR/out"
 
 # shellcheck disable=SC2016 # expanded inside the case's subshell, after sourcing
 FAKE_MANIFEST_frontend="$(index_json "$FE" linux/arm64)" FAKE_MANIFEST_backend="$(index_json "$BE" linux/arm64)" \
@@ -393,6 +414,10 @@ assert_not_contains "routeModels.command" "$FAKE_HELM_ARGS"
 # The default edge is Cloudflare: the direct overlay must not be layered.
 assert_not_contains "values-oci-direct.yaml" "$FAKE_HELM_ARGS"
 assert_contains "Edge: cloudflare" "$TMP_DIR/out"
+assert_contains "Upgrading to v0.6.0" "$TMP_DIR/out"
+assert_contains "ContainerCreating" "$TMP_DIR/out"
+assert_contains "The new pods are Ready." "$TMP_DIR/out"
+assert_watch_stopped
 for line in \
   'host: "sre.example.org"' \
   'repository: "ghcr.io/tuxerrante/sre-simulator-frontend"' \
@@ -451,6 +476,9 @@ mkdir -p "$values_dir"
 FAKE_HELM_RC=1 FAKE_SECRETS="$ALL_SECRETS" TMPDIR="$values_dir" \
   run_case "$TMP_DIR/out" "set -e; $DEPLOY"
 [ "$CASE_RC" -ne 0 ] || fail "a failed helm upgrade must fail the deploy"
+assert_contains "ImagePullBackOff" "$TMP_DIR/out"
+assert_not_contains "The new pods are Ready." "$TMP_DIR/out"
+assert_watch_stopped
 leftover="$(find "$values_dir" -name 'sre-oci-exposure.*' | wc -l | tr -d ' ')"
 [ "$leftover" -eq 0 ] || fail "a failed helm upgrade leaked $leftover values file(s)"
 
