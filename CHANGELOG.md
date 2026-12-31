@@ -7,8 +7,26 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Fixed
+## [0.11.5] - 2026-12-31
 
+### Added (0.11.5)
+
+- A release can be tagged from GitHub Actions, also from a phone.
+- `make oci-refresh` shows the pods while it waits for them, and the registry's
+  answer when it cannot read an image.
+
+### Changed (0.11.5)
+
+- `make` runs its recipes with the first `bash` in `PATH`, not `/bin/bash`.
+
+### Fixed (0.11.5)
+
+- A score that is not on the leaderboard says why: below the player's own best,
+  or outside the top 10.
+- The Dungeon Master leaves the cause to the player until they have the right
+  theory, and points a stuck player to an output they overlooked.
+- The Dungeon Master and the Terminal name the real monitoring configuration
+  objects and the right storage provisioner.
 - A fix made with `az` or `helm` earns the resolution bonuses, and a command
   that only reads, such as `oc adm node-logs`, no longer counts as the fix.
 - The penalties for too many or too early commands are only for commands the
@@ -26,11 +44,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   checks that never ran.
 - The spoiler filter no longer cuts the Dungeon Master's confirmation after a
   fix.
-- `make oci-refresh` shows the pods while it waits for them, and the registry's
-  answer when it cannot read an image.
-- Security: crafted commands, scenarios and chat histories can no longer keep
-  the game server busy for seconds. Terminal commands are limited to 4,000
-  characters.
+
+### Security (0.11.5)
+
+- Crafted commands, scenarios and chat histories can no longer keep the game
+  server busy for seconds. Terminal commands are limited to 4,000 characters.
+- `ws`, used only by the tests, is updated to 8.23.4 for GHSA-8862-65x6-997w and
+  GHSA-25qv-j4h4-x525.
 
 ## [0.11.4] - 2026-12-31
 

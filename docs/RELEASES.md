@@ -47,6 +47,16 @@ Both refuse a tag that already exists, a commit outside `main` and, for a final
 release, versions that are not aligned. A release candidate, `vX.Y.Z-rc.N`, is
 tagged before the release pull request, so its versions are not checked.
 
+When the newest commit changes only documentation, tag it from a computer: `CI`
+on `main` skips the integration suites for it, and only a pushed tag runs them.
+
+If the tag exists but the images do not, look at **Build and Push Images**:
+
+- It failed: re-run it.
+- It was skipped, or never started: for a tag pushed from a computer, fix and
+  re-run the `CI` run of the tag. For a tag made on GitHub, re-run `CI` on that
+  commit of `main`, which works only while it is the newest one.
+
 ## Automated gates
 
 - `CI` runs on semver tags pushed from a computer and enforces full checks.
