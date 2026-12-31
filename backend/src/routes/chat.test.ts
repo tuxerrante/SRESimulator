@@ -49,6 +49,7 @@ vi.mock("../lib/knowledge", () => ({
 
 vi.mock("../lib/prompts/system", () => ({
   buildSystemPrompt: mocks.buildSystemPrompt,
+  TURN_NOTE: " (note)",
   buildScoreRepairPrompt: () => "repair prompt",
 }));
 
@@ -871,6 +872,18 @@ describe("chatRouter", () => {
       mocks.streamAiText.mockImplementation(async function* () {
         yield "ok";
       });
+    });
+
+    it("adds the note about people outside the chat to the last message only", async () => {
+      const messages = [
+        { role: "user", content: "I asked the owner" },
+        { role: "assistant", content: "Wait for them." },
+        { role: "user", content: "Any news?" },
+      ];
+      mocks.compactHistory.mockReturnValue({ compacted: false, messages });
+      await post(messages);
+      const sent = mocks.streamAiText.mock.calls[0][0].messages as { content: string }[];
+      expect(sent.map(({ content }) => content)).toEqual(["I asked the owner", "Wait for them.", "Any news? (note)"]);
     });
 
     it.each([

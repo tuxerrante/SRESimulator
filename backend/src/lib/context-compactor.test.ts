@@ -213,6 +213,19 @@ describe("compactHistory", () => {
     expect(result.retainedState!.hypotheses[0]).toContain("root cause");
   });
 
+  it("keeps what other people changed", () => {
+    const result = compactHistory(
+      [
+        { role: "user", content: "I asked the storage team to grow the share" },
+        { role: "assistant", content: "They did.\n[CHANGED:the share is 200 GiB]" },
+        ...makeMessages(16, 2000),
+      ],
+      0,
+      3000,
+    );
+    expect(result.messages[0].content).toContain("already in effect:**\n- the share is 200 GiB");
+  });
+
   it("keeps newest items when caps are exceeded", () => {
     const messages: AiTextMessage[] = [];
     for (let i = 0; i < 25; i++) {

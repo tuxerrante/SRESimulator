@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { loadKnowledgeSections, queryKnowledgeSections } from "../lib/knowledge";
 import { getRuntimePlatformProfile } from "../lib/platform-profiles";
-import { buildSystemPrompt } from "../lib/prompts/system";
+import { buildSystemPrompt, TURN_NOTE } from "../lib/prompts/system";
 import { getAiReadiness, shouldDegradeOnQuotaExhausted } from "../lib/ai-config";
 import {
   AI_BUDGET_HEADER,
@@ -379,7 +379,11 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     const stream = streamAiText({
       maxTokens: MAX_CHAT_TOKENS,
       system: systemPrompt,
-      messages: compaction.messages,
+      messages: compaction.messages.map((message, at, all) =>
+        at === all.length - 1 && message.role === "user"
+          ? { ...message, content: message.content + TURN_NOTE }
+          : message,
+      ),
       route: "chat",
       budgetViewerKey: viewerKey,
       cacheKey: scenario?.title ?? "no-scenario",

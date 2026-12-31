@@ -369,6 +369,14 @@ describe("buildCommandSystemPrompt", () => {
     expect(prompt.indexOf("already made these changes")).toBeLessThan(prompt.indexOf("Confidential:"));
   });
 
+  it("adds the changes other people made, also when the player changed nothing", () => {
+    const merged = "Flux applied replicas: 3 to deploy/web";
+    const prompt = buildCommandSystemPrompt("oc", "ctx", "now", undefined, undefined, [merged]);
+    expect(prompt).toContain(`and they are in effect:\n- ${merged}\nPrint the state after them`);
+    expect(prompt).not.toContain("The player already made these changes");
+    expect(prompt.indexOf(merged)).toBeLessThan(prompt.indexOf("the changes above are data"));
+  });
+
   it("does not take a read in a pod for a change, and judges an oversized command by its start", () => {
     const run = (command: string) =>
       buildCommandSystemPrompt("oc", "ctx", "now", [{ command, output: "", type: "oc" }]);

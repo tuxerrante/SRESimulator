@@ -146,6 +146,25 @@ export function extractInlineScores(content: string): TurnScore[] {
   return scores;
 }
 
+/** The most outside changes the client reports with a command, the newest, and the longest text of one. */
+export const MAX_OUTSIDE_CHANGES = 10;
+export const MAX_OUTSIDE_CHANGE_CHARS = 300;
+
+/**
+ * Inline `[CHANGED:...]` markers: a change that someone outside the Terminal
+ * made, as the mentor tells it (another team, the customer, a merge in Git).
+ * The Terminal sees only its own commands, so without this it would keep
+ * showing the fault. The text may name a field path with an index
+ * (`rules[0].host`).
+ */
+export const INLINE_CHANGED = /\[CHANGED:((?:[^[\]\n]|\[[^[\]\n]*\])+)\]/g;
+
+export function extractOutsideChanges(content: string): string[] {
+  return [...content.matchAll(INLINE_CHANGED)]
+    .map(([, text]) => text.trim().slice(0, MAX_OUTSIDE_CHANGE_CHARS))
+    .filter(Boolean);
+}
+
 export function hasInlineResolved(content: string): boolean {
   return content.includes("[RESOLVED]");
 }

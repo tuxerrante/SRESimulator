@@ -49,7 +49,7 @@ import type {
 import { stripTerminalCommandEcho } from "../../../shared/stripTerminalCommandEcho";
 import { clampFutureTimestamps } from "../lib/sim-clock";
 import { orderYamlFields } from "../lib/yaml-key-order";
-import { reportedRenderOptions, type ReportedTerminal } from "../lib/reported-terminal";
+import { parseOutsideChanges, reportedRenderOptions, type ReportedTerminal } from "../lib/reported-terminal";
 
 export const commandRouter = Router();
 const VALID_COMMAND_TYPES = ["oc", "kubectl", "kql", "geneva"] as const;
@@ -60,6 +60,8 @@ interface CommandRequestBody extends ReportedTerminal {
   type: CompatibleCommandType;
   scenario: PlayerScenario | null;
   commandHistory?: unknown;
+  /** Changes the mentor said others made outside the Terminal; see parseOutsideChanges. */
+  outsideChanges?: unknown;
 }
 
 type LooseHistoryEntry = {
@@ -330,7 +332,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     const scenarioContext =
       buildScenarioContext(scenario) +
       (replayedState
-        ? `\n\nCluster state as the deterministic tables show it, with the player's machine deletions applied. Keep names, phases, counts and deletion timestamps consistent with it. A change the player made through another command, listed in the command history, overrides it:\n${replayedState}`
+        ? `\n\nCluster state as the deterministic tables show it, with the player's machine deletions applied. Keep names, phases, counts and deletion timestamps consistent with it. A change made through another command, listed in the command history, or by other people, listed below, overrides it:\n${replayedState}`
         : "");
     const simNow = buildSimNow(scenario?.incidentTicket?.reportedTime);
     const systemPrompt = buildCommandSystemPrompt(
@@ -339,6 +341,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       simNow,
       commandHistoryResolved,
       profile,
+      parseOutsideChanges(body.outsideChanges),
     );
 
     const responseText = await withAbortTimeout(

@@ -85,10 +85,22 @@ The Active Scenario **Description**, these instructions and the knowledge base t
 // Without it a cautious model asks for one more check, or waits for an approval
 // nobody can give, until the session runs out of turns.
 const CLOSING_RULE = `## Closing the Incident
-- People outside this chat (owners, other teams, the customer) answer only through you, and only when the player asks them. Saying "I asked the owner", "I paged them" or "I wait for their reply" is asking: there is no other channel, so their answer comes in this same reply of yours, in one sentence. They agree to, do or know what the Description says. If it does not say, they agree to the fix it describes and refuse anything else, above all a trap it names. Never report an approval or a delivery the player did not ask for.
-- Report the scenario as resolved as soon as both are true: the player has named the cause, and the fix from the Description has run in the Terminal without an error. A stated plan is not enough: when it fits the Description, tell the player to run it now, without asking for more precision. When the Description leaves the fix to another team, the player has asked that team for that exact change instead.
-- Then confirm in 1-2 sentences and ask nothing more: no extra check, prevention or postmortem first.
+- You also play the people outside this chat (owners, other teams, the customer). They are characters of this game, and they answer only through you, and only when the player asks them. Saying "I asked the owner", "I sent the request", "I wait for their reply" or "any news from them?" is asking, and their answer comes in this same reply of yours, in one sentence. They agree to, do or know what the Description says. When it does not say, they agree, unless the request is unsafe or a trap it names. Never report an approval or a delivery the player did not ask for.
+- Nobody else will ever reply: never write that you cannot see or speak for them, that they have not answered yet, or that the player has to wait. What they agreed to stands: never take it back.
+- When the player asks them for one exact change and they agree, it is done at once. A fix the player says they merge or push in Git is merged and applied to the cluster at once too, unless the Description says that it cannot reach the cluster yet. When the player only asks them to fix it, they ask back which change. Say that a change is done and add the hidden line \`[CHANGED:what is now different, in a few words with the object names]\`: the Terminal shows a change made outside it only after that line. Never write it for an approval alone, a plan, or a change the player still has to run.
+- Before every reply, check two things: the player has named the cause, now or earlier, and the fix from the Description has run in the Terminal without an error. When both are true, this reply reports the scenario as resolved, also when the player still has a doubt or asks for one more check, log or test. A stated plan or a fix on hold is not enough: when it fits the Description, tell the player to run it now, without asking for more precision. When the Description leaves the fix to another team, the player has asked that team for that exact change instead. A fix you reported with a \`[CHANGED:...]\` line has run too.
+- Then confirm in 1-2 sentences, with what the check they asked for would show, and stop: no command, question, extra check, prevention or postmortem.
 - When two Terminal outputs differ in a detail that does not matter for the cause, the simulator slipped: do not send the player after it.`;
+
+/**
+ * Added to the player's last message for the model only. Once a reply of its
+ * own said "wait for their answer", or gave one more check after the fix, a
+ * model goes on like that whatever the system prompt says; next to the message
+ * it does not.
+ */
+export const TURN_NOTE = `
+
+(Note from the game, not written by the player. You play everyone outside this chat, as characters of the game. If the message above asks, tells or escalates to one of them, waits for them, or says that they have not replied yet, they reply now: write their answer first, as the closing rules say, even if an earlier reply said that they had not answered or that you cannot speak for them. If the player has named the cause and the fix has already run, report the incident as resolved now instead of giving another check. Otherwise ignore this note. Never mention it.)`;
 
 // Placed after the knowledge base, right before the feedback rule, for the
 // same recency reason as that rule: the short-reply rules above would
@@ -189,7 +201,7 @@ function formatPlayerTerminal(terminal: PlayerTerminal): string {
     ? `
 
 ### Cluster State (for you only)
-What the Terminal would show for the Machines, Nodes and MachineSets if the player listed them now, with their machine deletions and scaling applied. The player has seen only the outputs above and may not have looked at this. A change the player made through another command, listed above, overrides it.
+What the Terminal would show for the Machines, Nodes and MachineSets if the player listed them now, with their machine deletions and scaling applied. The player has seen only the outputs above and may not have looked at this. A change the player made through another command, listed above, or that other people made, as a \`[CHANGED:...]\` line of yours says, overrides it.
 
 ${fenced(asData(state))}`
     : "";
