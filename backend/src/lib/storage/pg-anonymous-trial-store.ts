@@ -43,11 +43,10 @@ export class PgAnonymousTrialStore implements IAnonymousTrialStore {
   /**
    * Reserve every key or none.
    *
-   * The MSSQL original takes SERIALIZABLE plus `WITH (UPDLOCK, HOLDLOCK)` on
-   * rows that usually do not exist yet. The direct Postgres translation --
-   * `SELECT ... FOR UPDATE` followed by an insert -- would lock nothing in that
-   * case, so two concurrent callers would both see the key free and both claim
-   * it. That is an anti-abuse hole, not a performance detail.
+   * The rows usually do not exist yet, so a `SELECT ... FOR UPDATE` followed by
+   * an insert would lock nothing: two concurrent callers would both see the key
+   * free and both claim it. That is an anti-abuse hole, not a performance
+   * detail.
    *
    * Instead the check and the write are one statement. `ON CONFLICT DO UPDATE`
    * takes a row lock and re-evaluates its `WHERE` against the *latest* row

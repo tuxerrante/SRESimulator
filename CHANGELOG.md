@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Removed (Unreleased)
+
+- The SQL Server (Azure SQL) storage backend. `STORAGE_BACKEND=mssql` now stops
+  the backend at startup; use `STORAGE_BACKEND=postgres`.
+
 ## [0.11.7] - 2027-01-01
 
 ### Changed (0.11.7)

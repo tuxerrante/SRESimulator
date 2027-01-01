@@ -41,7 +41,7 @@ The game enforces the "Scientific Method of Investigation" as defined in the ARO
   - **AI Runtime:** Supports Vertex AI and Azure OpenAI, plus `AI_MOCK_MODE` for local simulation.
   - **Command Simulation:** Gameplay commands are generated and simulated by the backend during normal play.
   - **Scenario Manager:** Loads JSON scenario catalogs from `./scenarios` (easy only) or from `SCENARIO_CATALOG_DIR`; see `docs/CONTENT_BOUNDARY.md`.
-  - **Storage:** Postgres by default (`make dev-db` locally, Neon when deployed); Azure SQL remains supported; JSON/in-memory when `STORAGE_BACKEND` is unset.
+  - **Storage:** Postgres by default (`make dev-db` locally, Neon when deployed); JSON/in-memory when `STORAGE_BACKEND` is unset.
 
 ### Shared Project Layout
 

@@ -62,7 +62,7 @@ export class PgLeaderboardStore implements ILeaderboardStore {
 
     // Difficulty is folded into one placeholder rather than branching the SQL:
     // a NULL parameter means "any", the same trick the platform filter already
-    // uses on both backends.
+    // uses.
     const result = await pgReadQuery<LeaderboardRow>(this.pool, `
       SELECT *
       FROM leaderboard_entries

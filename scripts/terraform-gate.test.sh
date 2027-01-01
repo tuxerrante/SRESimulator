@@ -1297,8 +1297,7 @@ assert_contains "| tr -d '[:space:]' || true" "$SHAPE_FILE"
 # scripts that inclusion admits, so the precondition for running it belongs
 # with it. Block-scoped: the file already carries the flag on other jobs, so a
 # file-wide grep would pass while any one of these jobs kept the token.
-for shell_caller in integration-test integration-test-mssql \
-    integration-test-postgres; do
+for shell_caller in integration-test integration-test-postgres; do
   job_block "$shell_caller" > "$SHELL_CALLER_FILE"
   [ -s "$SHELL_CALLER_FILE" ] ||
     fail "$shell_caller job not found in $WORKFLOW"

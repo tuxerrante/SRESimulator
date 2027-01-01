@@ -8,14 +8,9 @@ import type {
 } from "../lib/storage/types";
 
 /**
- * The behavioural contract every SQL storage backend must satisfy, run against
- * a real server.
- *
- * This exists because the Postgres schema is a *consolidated* baseline rather
- * than a file-for-file translation of the T-SQL lineage, so line-by-line SQL
- * review cannot prove the two backends agree. Running the same assertions
- * against both can. Anything asserted here is a cross-backend guarantee;
- * anything backend-specific belongs in that backend's own test file.
+ * The behavioural contract a SQL storage backend must satisfy, run against a
+ * real server. Anything backend-specific belongs in that backend's own test
+ * file.
  */
 
 export interface StoreContractStores {
@@ -54,9 +49,8 @@ export interface StoreContractDriver {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * MSSQL returns UNIQUEIDENTIFIER uppercased and Postgres returns uuid
- * lowercased. Both are the same value, so every identifier comparison in this
- * suite folds case rather than asserting one backend's spelling.
+ * The case of a UUID carries no meaning, so every identifier comparison in this
+ * suite folds case rather than asserting one spelling.
  */
 function sameId(a: string | undefined, b: string): boolean {
   return a?.toLowerCase() === b.toLowerCase();
@@ -157,9 +151,8 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
     });
 
     it("returns null for a token that is not a UUID at all", async () => {
-      // Postgres raises 22P02 for a malformed uuid where MSSQL returns no rows,
-      // so this is the assertion that keeps the two backends interchangeable
-      // for a caller passing through an attacker-supplied token.
+      // Postgres raises 22P02 for a malformed uuid rather than returning no
+      // rows, and the token can be attacker-supplied.
       await expect(stores.sessions.get("' OR 1=1 --")).resolves.toBeNull();
       await expect(stores.sessions.validateAndConsume("not-a-uuid")).resolves.toBeNull();
     });
@@ -185,7 +178,6 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
       expect(session!.identityKind).toBe("github");
       expect(session!.githubUserId).toBe(identity.githubUserId);
       expect(session!.githubLogin).toBe(identity.githubLogin);
-      // BOOLEAN on Postgres, BIT on MSSQL; both must surface as a JS boolean.
       expect(session!.persistentScoreEligible).toBe(true);
     });
 
@@ -590,6 +582,22 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
       expect(await stores.anonymousTrials.hasActiveClaim(claimKeys[1], claim.createdAt)).toBe(true);
     });
 
+    it("lets exactly one of several concurrent reservations win", async () => {
+      const stamp = Date.now().toString(36);
+      const claimKeys = [trackClaimKey(`claim-race-a-${stamp}`), trackClaimKey(`claim-race-b-${stamp}`)];
+      const claim = {
+        claimKey: claimKeys[0],
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+      };
+
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () => stores.anonymousTrials.reserveClaimKeys(claimKeys, claim)),
+      );
+
+      expect(results.filter(Boolean)).toHaveLength(1);
+    });
+
     it("does not leave a partial reservation behind when one key is taken", async () => {
       const stamp = Date.now().toString(36);
       const taken = trackClaimKey(`claim-taken-${stamp}`);
@@ -669,8 +677,7 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
       expect(record.difficulty).toBe("easy");
       expect(record.lifecycleState).toBe("completed");
       expect(record.commandCount).toBe(2);
-      // JSON round trip: `nvarchar(max)` on MSSQL, `jsonb` on Postgres, which
-      // the driver hands back already parsed.
+      // JSON round trip through `jsonb`, which the driver hands back parsed.
       expect(record.commandsExecuted).toEqual(["oc get nodes", "oc get pods -A"]);
       expect(record.scoringEvents).toEqual([{ type: "safety", points: 5 }]);
       expect(record.chatMessageCount).toBe(8);
@@ -685,7 +692,7 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
     it("stores text Postgres would reject: NUL and a command cut mid-emoji", async () => {
       const nick = trackNickname(shortId("enc"));
       // sanitizeCommands cuts at 200 UTF-16 units, which can split a
-      // surrogate pair; NUL is valid JSON and valid in NVARCHAR(MAX).
+      // surrogate pair; NUL is valid JSON.
       await stores.metrics.recordGameplay({
         nickname: nick,
         commandsExecuted: ["oc get pods \ud83d", "a\u0000b"],
@@ -695,6 +702,15 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
       const history = await stores.metrics.getPlayerHistory(nick);
       expect(history).toHaveLength(1);
       expect(history[0].commandsExecuted).toHaveLength(2);
+    });
+
+    it("stores a nickname as long as the longest GitHub login", async () => {
+      const nick = trackNickname(shortId("max").padEnd(39, "x"));
+      await stores.metrics.recordGameplay({ nickname: nick });
+
+      const history = await stores.metrics.getPlayerHistory(nick);
+      expect(history).toHaveLength(1);
+      expect(history[0].nickname).toBe(nick);
     });
 
     it("handles empty/default gameplay fields", async () => {
@@ -826,8 +842,8 @@ export function runStoreContractSuite(driver: StoreContractDriver): void {
 
       const recent = analytics.recentSessions.find((row) => row.nickname === nick);
       expect(recent).toBeDefined();
-      // Rendered by `to_char` on Postgres and `toISOString()` on MSSQL; the
-      // frontend parses it, so the two must agree on the exact format.
+      // Rendered by `to_char` in the `toISOString()` format, which the frontend
+      // parses.
       expect(recent!.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
       expect(Number.isNaN(Date.parse(recent!.createdAt))).toBe(false);
     });

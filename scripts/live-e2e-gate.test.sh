@@ -250,8 +250,8 @@ grep -Fq -- "persist-credentials: false" <<<"$free_e2e_block" || \
 # Each assertion below guards a way the phase could report success while
 # proving nothing:
 #
-#   - without --set-string database.driver=postgres the redeploy is a no-op
-#     and the backend stays exactly where it was;
+#   - without --set-string database.driver=postgres the phase would test the
+#     chart's default driver rather than the one it names;
 #   - with allowDeployedJsonStorageForTests still true the backend is allowed
 #     to fall back to the JSON stores, and every later assertion passes
 #     against a database nothing ever touched;

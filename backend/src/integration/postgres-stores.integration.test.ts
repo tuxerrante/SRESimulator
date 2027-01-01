@@ -6,12 +6,9 @@ import {
 } from "./store-contract";
 
 /**
- * Postgres driver for the shared store contract.
- *
- * The Postgres schema is a consolidated baseline rather than a replay of the
- * eight T-SQL migrations, so this file passing against the same assertions the
- * MSSQL driver passes is the evidence that the consolidation preserved
- * behaviour.
+ * Postgres driver for the store contract. Every assertion lives in
+ * `store-contract.ts`; this file only knows how to connect, migrate and clean
+ * up.
  */
 
 const SKIP = process.env.STORAGE_BACKEND !== "postgres";

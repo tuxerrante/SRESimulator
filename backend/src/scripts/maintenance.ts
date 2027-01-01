@@ -42,26 +42,17 @@ async function openStore(): Promise<OpenedStore> {
     throw new Error(`DATABASE_URL is required when STORAGE_BACKEND=${backend}`);
   }
 
-  if (backend === "postgres") {
-    const pg = await import("pg");
-    const { buildPgPoolConfig, attachPoolErrorHandler } = await import("../lib/storage/pg-pool");
-    const { PgMaintenanceStore } = await import("../lib/storage/pg-maintenance-store");
-    const pool = new pg.default.Pool({ ...buildPgPoolConfig(databaseUrl), max: 1 });
-    attachPoolErrorHandler(pool);
-    return { store: new PgMaintenanceStore(pool), close: () => pool.end() };
-  }
-
-  const mssql = await import("mssql");
-  const { MssqlMaintenanceStore } = await import("../lib/storage/mssql-maintenance-store");
-  const pool = new mssql.default.ConnectionPool(databaseUrl);
-  await pool.connect();
-  return { store: new MssqlMaintenanceStore(pool), close: () => pool.close() };
+  const pg = await import("pg");
+  const { buildPgPoolConfig, attachPoolErrorHandler } = await import("../lib/storage/pg-pool");
+  const { PgMaintenanceStore } = await import("../lib/storage/pg-maintenance-store");
+  const pool = new pg.default.Pool({ ...buildPgPoolConfig(databaseUrl), max: 1 });
+  attachPoolErrorHandler(pool);
+  return { store: new PgMaintenanceStore(pool), close: () => pool.end() };
 }
 
-/** Postgres `undefined_table`, or MSSQL "Invalid object name". */
+/** SQLSTATE 42P01 is undefined_table. */
 function isMissingTableError(error: unknown): boolean {
-  const candidate = error as { code?: unknown; number?: unknown } | null;
-  return candidate?.code === "42P01" || candidate?.number === 208;
+  return (error as { code?: unknown } | null)?.code === "42P01";
 }
 
 async function main(): Promise<number> {

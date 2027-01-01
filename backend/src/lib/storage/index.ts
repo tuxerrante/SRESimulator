@@ -1,4 +1,3 @@
-import type sql from "mssql";
 import type { Pool as PgPool } from "pg";
 import type {
   ISessionStore,
@@ -36,16 +35,20 @@ let metricsStore: IMetricsStore;
 let playerStore: IPlayerStore;
 let anonymousTrialStore: IAnonymousTrialStore;
 let maintenanceStore: IMaintenanceStore;
-let mssqlPool: sql.ConnectionPool | undefined;
 let pgPool: PgPool | undefined;
 
-export type StorageBackend = "json" | "mssql" | "postgres";
+export type StorageBackend = "json" | "postgres";
 
 export function getStorageBackend(): StorageBackend {
   const value = process.env.STORAGE_BACKEND ?? "json";
-  if (value !== "json" && value !== "mssql" && value !== "postgres") {
+  if (value === "mssql") {
     throw new Error(
-      `Invalid STORAGE_BACKEND: ${value}. Must be "json", "mssql" or "postgres".`
+      "STORAGE_BACKEND=mssql was removed in v0.12.0; use STORAGE_BACKEND=postgres with a Postgres DATABASE_URL instead."
+    );
+  }
+  if (value !== "json" && value !== "postgres") {
+    throw new Error(
+      `Invalid STORAGE_BACKEND: ${value}. Must be "json" or "postgres".`
     );
   }
   return value;
@@ -70,7 +73,7 @@ function assertStorageBackendAllowed(backend: StorageBackend): void {
   ) {
     throw new Error(
       "Refusing to start with STORAGE_BACKEND=json in production or deployed mode. " +
-      "Set STORAGE_BACKEND=mssql or STORAGE_BACKEND=postgres, and DATABASE_URL."
+      "Set STORAGE_BACKEND=postgres and DATABASE_URL."
     );
   }
 }
@@ -79,46 +82,7 @@ export async function initStorage(): Promise<void> {
   const backend = getStorageBackend();
   assertStorageBackendAllowed(backend);
 
-  if (backend === "mssql") {
-    if (mssqlPool) return;
-
-    const databaseUrl = process.env.DATABASE_URL?.trim();
-    if (!databaseUrl) {
-      throw new Error("DATABASE_URL is required when STORAGE_BACKEND=mssql");
-    }
-
-    const mssql = await import("mssql");
-    const { runMigrations } = await import("./migrate");
-    const { MssqlSessionStore } = await import("./mssql-session-store");
-    const { MssqlLeaderboardStore } = await import("./mssql-leaderboard-store");
-    const { MssqlMetricsStore } = await import("./mssql-metrics-store");
-
-    const pool = new mssql.default.ConnectionPool(databaseUrl);
-    try {
-      await pool.connect();
-
-      await pool.request().query("SELECT 1");
-      console.log("[storage] Azure SQL connection verified");
-
-      await runMigrations(pool);
-      console.log("[storage] migrations complete");
-
-      mssqlPool = pool;
-      sessionStore = new MssqlSessionStore(pool);
-      leaderboardStore = new MssqlLeaderboardStore(pool);
-      metricsStore = new MssqlMetricsStore(pool);
-      const { MssqlPlayerStore } = await import("./mssql-player-store");
-      const { MssqlAnonymousTrialStore } = await import("./mssql-anonymous-trial-store");
-      playerStore = new MssqlPlayerStore(pool);
-      anonymousTrialStore = new MssqlAnonymousTrialStore(pool);
-      const { MssqlMaintenanceStore } = await import("./mssql-maintenance-store");
-      maintenanceStore = new MssqlMaintenanceStore(pool);
-      console.log("[storage] backend=mssql ready");
-    } catch (error) {
-      try { await pool.close(); } catch { /* ignore close errors on failed pool */ }
-      throw error;
-    }
-  } else if (backend === "postgres") {
+  if (backend === "postgres") {
     if (pgPool) return;
 
     const databaseUrl = process.env.DATABASE_URL?.trim();
@@ -126,8 +90,7 @@ export async function initStorage(): Promise<void> {
       throw new Error("DATABASE_URL is required when STORAGE_BACKEND=postgres");
     }
 
-    // Dynamic imports throughout, exactly as the mssql branch does: `pg` must
-    // never be loaded in JSON mode.
+    // Dynamic imports throughout: `pg` must never be loaded in JSON mode.
     const pg = await import("pg");
     const { buildPgPoolConfig, attachPoolErrorHandler } = await import("./pg-pool");
     const { runPgMigrations } = await import("./migrate-pg");
@@ -209,10 +172,6 @@ export function getMaintenanceStore(): IMaintenanceStore {
  * Throws whatever the driver throws when the query fails.
  */
 export async function pingDatabase(): Promise<boolean> {
-  if (mssqlPool) {
-    await mssqlPool.request().query("SELECT 1");
-    return true;
-  }
   if (pgPool) {
     // The read path, so a connection a Neon suspend dropped is retried once
     // rather than reported as the database being down.
@@ -224,11 +183,6 @@ export async function pingDatabase(): Promise<boolean> {
 }
 
 export async function shutdownStorage(): Promise<void> {
-  if (mssqlPool) {
-    await mssqlPool.close();
-    mssqlPool = undefined;
-    console.log("[storage] Azure SQL pool closed");
-  }
   if (pgPool) {
     await pgPool.end();
     pgPool = undefined;
