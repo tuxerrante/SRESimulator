@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Security (Unreleased)
+
+- The Terminal no longer invents an AI assistant that explains the incident.
+
 ## [0.11.8] - 2027-01-01
 
 ### Security (0.11.8)
