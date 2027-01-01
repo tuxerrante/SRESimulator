@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added (Unreleased)
+
+- On a touch screen, a tap on a line of Terminal output quotes it in the chat
+  message.
+
 ### Fixed
 
 - The Dungeon Master is told to correct a fact the player misread, knows

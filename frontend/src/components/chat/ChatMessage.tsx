@@ -55,7 +55,13 @@ export function ChatMessage({
         <div className="text-xs text-zinc-500 mb-1">
           {isUser ? "You" : "Dungeon Master"}
         </div>
-        <div className="prose prose-invert prose-sm max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-li:my-0">
+        <div
+          className={cn(
+            "prose prose-invert prose-sm max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-li:my-0",
+            // The player's own line breaks, one Terminal line under the other.
+            isUser && "[&_p]:whitespace-pre-line",
+          )}
+        >
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             components={{

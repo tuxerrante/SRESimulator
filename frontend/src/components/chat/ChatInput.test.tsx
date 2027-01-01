@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MAX_CHAT_MESSAGE_CHARS } from "@shared/types/chat";
+import { useChatDraftStore } from "@/stores/chatDraftStore";
 import { ChatInput } from "./ChatInput";
 
 function setup() {
@@ -65,4 +66,18 @@ describe("ChatInput length limit", () => {
     fireEvent.click(send);
     expect(onSend).not.toHaveBeenCalled();
   });
+});
+
+it("sends a line quoted from the Terminal, and forgets the draft when the game closes", () => {
+  const { onSend, textarea, send, type } = setup();
+  act(() => useChatDraftStore.getState().toggleQuote("Status:   Rejected"));
+  expect(textarea.value).toBe("`Status: Rejected`\n");
+  type(`${textarea.value}why?`);
+  fireEvent.click(send);
+  expect(onSend).toHaveBeenCalledWith("`Status: Rejected`\nwhy?");
+  expect(textarea.value).toBe("");
+
+  type("half a thought");
+  cleanup();
+  expect(useChatDraftStore.getState().draft).toBe("");
 });

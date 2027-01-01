@@ -2,6 +2,7 @@
 
 import { MessageSquare, Wrench } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useChatDraftStore } from "@/stores/chatDraftStore";
 import { Header } from "./Header";
 
 export type PhonePanel = "chat" | "tools";
@@ -27,6 +28,8 @@ export function GameLayout({
   onPhonePanelChange,
   onTourRestart,
 }: GameLayoutProps) {
+  const unsent = useChatDraftStore((s) => s.draft.trim() !== "");
+
   // Below md both panels fill the same grid cell. The other one is invisible, not
   // removed, so it keeps its size and still scrolls to its newest content.
   // `relative` keeps screen-reader-only text inside: it would scroll the page.
@@ -62,6 +65,11 @@ export function GameLayout({
           >
             <Icon size={16} />
             {label}
+            {id === "chat" && phonePanel !== "chat" && unsent && (
+              <span className="size-2 rounded-full bg-amber-500">
+                <span className="sr-only">message not sent yet</span>
+              </span>
+            )}
           </button>
         ))}
       </nav>

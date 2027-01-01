@@ -21,7 +21,12 @@ export function TerminalPanel() {
       <div className="flex items-center gap-2 px-4 py-2 border-b border-zinc-700 bg-zinc-900">
         <Terminal size={14} className="text-emerald-400" />
         <h2 className="text-sm font-semibold text-zinc-200">Terminal</h2>
-        <span className="text-xs text-zinc-500 ml-auto">
+        {terminalEntries.length > 0 && (
+          <span className="hidden pointer-coarse:block min-w-0 truncate text-xs text-zinc-400">
+            Tap a line to quote it
+          </span>
+        )}
+        <span className="text-xs text-zinc-500 ml-auto shrink-0">
           {terminalEntries.length} command{terminalEntries.length !== 1 ? "s" : ""}
         </span>
       </div>
