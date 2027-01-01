@@ -90,7 +90,7 @@ interface ChatRequestBody extends ReportedTerminal {
   messages: { role: "user" | "assistant"; content: string; feedback?: unknown }[];
   scenario: PlayerScenario | null;
   currentPhase: InvestigationPhase;
-  /** The player's last terminal entries; see parseTerminalHistory. */
+  /** The player's last terminal entries and older changes; see parseTerminalHistory. */
   commandHistory?: unknown;
   /** Whether the player has opened the Dashboard tab in this game. */
   dashboardOpened?: unknown;
@@ -336,7 +336,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     const coachScenario = scenarioForCoach(scenario, terminalHistory);
     const knowledgeBase = queryKnowledgeSections(
       sections,
-      knowledgeQueryTerms(scenario, terminalHistory),
+      knowledgeQueryTerms(scenario, terminalHistory, body.dashboardOpened === true),
       8000,
       history[history.length - 1]?.content,
     );

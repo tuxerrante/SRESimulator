@@ -152,6 +152,7 @@ describe("buildSystemPrompt", () => {
     expect(FACT_CHECK_NOTE).toContain("check each fact in the player's message");
     expect(FACT_CHECK_NOTE).toContain("A fact you do not find there is not wrong");
     expect(FACT_CHECK_NOTE).toContain("without naming the cause");
+    expect(FACT_CHECK_NOTE).toContain("with the [CHANGED:...] line for what those others did");
     expect(FACT_CHECK_NOTE).toContain("says that the fix for it was made, by others or in Git, that is no fact to check");
   });
 
@@ -784,6 +785,29 @@ describe("buildSystemPrompt", () => {
       // The oldest commands drop out once even their command line does not fit.
       expect(block).not.toContain("ns-0   [");
       expect(block).toContain(`$ oc get events -n ns-23   [exit 0]\n${"y".repeat(392)}\n...(truncated)\n${"y".repeat(392)}`);
+    });
+
+    it("keeps the newest changes that worked when older commands do not fit, within its cap", () => {
+      const run = (command: string, output = "y".repeat(2_000)) => ({ command, output, type: "oc", exitCode: 0 });
+      const terminal = (...entries: object[]) => {
+        const prompt = buildSystemPrompt("kb", makeScenario(), "facts", openshiftProfile, "markers", {
+          history: parseTerminalHistory(entries, null),
+          clusterState: "z\n".repeat(3_000),
+        });
+        return prompt.slice(prompt.indexOf("## Player's Terminal"), prompt.indexOf("## What the Player Ran"));
+      };
+      const reads = Array.from({ length: 22 }, (_, i) => run(`oc describe pod ${"web-".repeat(40)}${i}`));
+      const block = terminal(run("oc delete pod nope", "Error from server (NotFound)"), run("oc patch deploy web -n shop"), ...reads);
+      expect(block).toContain("$ oc patch deploy web -n shop   [exit 0]\n(output not shown)");
+      expect(block).not.toContain("oc delete pod nope");
+      expect(block.length).toBeLessThan(8_200);
+      const long = Array.from({ length: 24 }, (_, i) => run(`oc delete pod p${i} ${"x".repeat(3_000)}`));
+      expect(terminal(...long).length).toBeLessThan(8_200);
+      // Long changes keep their exit code, and the newest output its room.
+      const manifests = Array.from({ length: 6 }, (_, i) => run(`oc apply -f - <<'E'\n# ${i} ${"q".repeat(480)}\nE`, "created ".repeat(60)));
+      const last = terminal(...manifests, run("oc get pods", "w".repeat(700)));
+      expect(last).toContain("w".repeat(700));
+      expect(last.match(/\[exit 0\]\n\(output not shown\)/g)?.length).toBeGreaterThanOrEqual(3);
     });
 
     it("fences player-sent text so it cannot open a prompt section or close the fence", () => {

@@ -1,13 +1,13 @@
 import type { ChatMessage } from "@shared/types/chat";
 import type { TerminalEntry, TerminalWatch } from "@shared/types/terminal";
-import { actsOnCluster } from "@shared/clusterActions";
+import { actsOnCluster, FAILED_OUTPUT } from "@shared/clusterActions";
 import { extractOutsideChanges } from "@shared/types/turn-feedback";
 import {
   commandMutatesState,
   MAX_MUTATION_COMMAND_CHARS,
   MAX_REPORTED_MUTATIONS,
 } from "@shared/clusterStateMutation";
-import { MAX_HISTORY_ENTRIES, MAX_WATCH_ROWS, truncateOutput } from "@shared/terminalHistory";
+import { MAX_HISTORY_ENTRIES, MAX_KEPT_CHANGES, MAX_WATCH_ROWS, truncateOutput } from "@shared/terminalHistory";
 
 /**
  * Whether the command of an entry may have taken effect. A rendered answer that failed
@@ -21,6 +21,19 @@ function tookEffect({ mode, exitCode }: TerminalEntry): boolean {
 
 function changedState(entry: TerminalEntry): boolean {
   return commandMutatesState(entry.command) && tookEffect(entry);
+}
+
+/**
+ * The last entries, in which the newest changes stay whatever came after them:
+ * without the fix in the list, the mentor asks for it again and the Terminal
+ * goes back to the broken state.
+ */
+function sentEntries(entries: readonly TerminalEntry[]): TerminalEntry[] {
+  const changes = entries
+    .filter((entry) => entry.exitCode === 0 && tookEffect(entry) && actsOnCluster(entry.command) && !FAILED_OUTPUT.test(entry.output))
+    .slice(-MAX_KEPT_CHANGES);
+  const others = entries.filter((entry) => !changes.includes(entry)).slice(changes.length - MAX_HISTORY_ENTRIES);
+  return entries.filter((entry) => changes.includes(entry) || others.includes(entry));
 }
 
 /** When something last changed, in the Terminal (Azure, Helm and node shells included) or outside it; 0 for never. */
@@ -56,7 +69,7 @@ export function printedWatchRows(entry: TerminalEntry, now: number): string[] {
 
 /**
  * What the terminal tells the backend with a command or a chat message: the
- * last entries with their output cut to `maxOutputChars`, and every state-changing command of
+ * last entries and changes with their output cut to `maxOutputChars`, and every state-changing command of
  * the session, which the backend replays to know the cluster's state. A change
  * made outside the Terminal is one it cannot replay, so it has no command.
  * `clientTime`, the client's clock, aligns them: build this right before sending.
@@ -67,7 +80,7 @@ export function buildTerminalContext(
   maxOutputChars?: number,
 ) {
   const clientTime = Date.now();
-  const commandHistory = entries.slice(-MAX_HISTORY_ENTRIES).map((e) => {
+  const commandHistory = sentEntries(entries).map((e) => {
     const watchRows = printedWatchRows(e, clientTime).slice(-MAX_WATCH_ROWS);
     return {
       command: e.command,

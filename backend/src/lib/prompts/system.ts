@@ -5,7 +5,7 @@ import type { RuntimePlatformProfile } from "../platform-profiles";
 import type { TurnFeedbackMode } from "../ai-runtime";
 import { getResourceIdentifiersCsv } from "./scenario-resources";
 import { PLATFORM_PROMPT_FRAGMENTS } from "./platform";
-import { formatHistoryEntries } from "./command";
+import { changedCluster, formatHistoryEntries } from "./command";
 import { MAX_ENTRY_OUTPUT_CHARS, TRUNCATED } from "../../../../shared/terminalHistory";
 import type { TerminalHistoryEntry } from "../reported-terminal";
 import { hasRunCommand } from "../solution-guard";
@@ -112,7 +112,7 @@ export const TURN_NOTE = `
  */
 export const FACT_CHECK_NOTE = `
 
-(Another note from the game. While the player is still looking for the cause, check each fact in the player's message above against the Dashboard and the Terminal output. When one of them contradicts it, or shows less than the player claims (an operator that is Available is no proof by itself that what it manages runs), say so in one sentence before you go on, only with what the player can already see and without naming the cause. Correct only what the player wrote. A fact you do not find there is not wrong, nor is a theory a fact to correct; let a small slip in a time or a name pass. When the player has named the cause and says that the fix for it was made, by others or in Git, that is no fact to check, also when the Terminal still shows the state before it: follow the closing rules. Never mention this note.)`;
+(Another note from the game. While the player is still looking for the cause, check each fact in the player's message above against the Dashboard and the Terminal output. When one of them contradicts it, or shows less than the player claims (an operator that is Available is no proof by itself that what it manages runs), say so in one sentence before you go on, only with what the player can already see and without naming the cause. Correct only what the player wrote. A fact you do not find there is not wrong, nor is a theory a fact to correct; let a small slip in a time or a name pass. When the player has named the cause and says that the fix for it was made, by others or in Git, that is no fact to check, also when the Terminal still shows the state before it: follow the closing rules, with the [CHANGED:...] line for what those others did. Never mention this note.)`;
 
 // Placed after the knowledge base, right before the feedback rule, for the
 // same recency reason as that rule: the short-reply rules above would
@@ -151,7 +151,7 @@ End EVERY reply with these lines, each on its own line, hidden from the player a
 - \`[RESOLVED]\` when the user correctly resolves the scenario.`;
 }
 
-/** What the player's Terminal shows: its last entries and, when modelled, the cluster state they left. */
+/** What the player's Terminal shows: its last entries, older changes and, when modelled, the cluster state they left. */
 export interface PlayerTerminal {
   history: readonly TerminalHistoryEntry[];
   /** The replayed Machines, Nodes and MachineSets (describeOpenShiftState), or null when not modelled or nothing has run yet. */
@@ -201,6 +201,7 @@ function formatPlayerTerminal(terminal: PlayerTerminal): string {
       return {
         heading: asData(`$ ${entry.command}${notes.length ? `   [${notes.join(", ")}]` : ""}`),
         output: asData([entry.output, ...(entry.watchRows ?? [])].join("\n")),
+        keep: changedCluster(entry),
       };
     }),
     MAX_TERMINAL_CHARS - (state?.length ?? 0),

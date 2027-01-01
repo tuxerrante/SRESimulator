@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_DASHBOARD_PENALTY, resolutionBonuses } from "./resolutionBonus";
+import { closesTooEarly, NO_DASHBOARD_PENALTY, resolutionBonuses } from "./resolutionBonus";
 import { computeScore, scoreToGrade, validateScoringEvents, type ScoringEvent } from "@shared/types/scoring";
 import type { ChatMessage, InvestigationPhase } from "@shared/types/chat";
 import type { TerminalEntry } from "@shared/types/terminal";
@@ -41,6 +41,14 @@ describe("resolutionBonuses", () => {
     expect(dimensions(entries(FIX), [], ["reading", "action"])).not.toContain("documentation");
     expect(dimensions(entries(FIX), [event("penalty", "safety", 5)])).not.toContain("safety");
     expect(dimensions(entries(FIX), [event("penalty", "efficiency", 1)])).toContain("safety");
+  });
+
+  it("keeps the safety bonus after one point of penalty, not after two", () => {
+    const point = event("penalty", "safety", 1);
+    const dimensions = (scoring: ScoringEvent[]) => bonusesFor(entries(FIX), scoring).map((bonus) => bonus.dimension);
+    expect(dimensions([point])).toContain("safety");
+    expect(dimensions([point, point])).not.toContain("safety");
+    expect(dimensions([event("penalty", "safety", 2)])).not.toContain("safety");
   });
 
   // Mentor and Dashboard scores of real short correct games without a single penalty. The last one used to end at 69 (D).
@@ -125,5 +133,26 @@ describe("resolutionBonuses", () => {
     ]) {
       expect(efficiency(entries("oc get nodes", fix))?.points).toBe(15);
     }
+  });
+});
+
+describe("closesTooEarly", () => {
+  const game = (...commands: string[]) => ({ messages: [], terminalEntries: entries(...commands) });
+
+  it.each([
+    "Is it the quota? [RESOLVED]",
+    "**What does it print?** [RESOLVED]",
+    "Ask them: «which rule?» [RESOLVED]",
+    "“Which rule?” [RESOLVED]",
+    "„Welche Regel?“ [RESOLVED]",
+    "原因は何ですか？次に確認してください。 [RESOLVED]",
+    "Run this:\n~~~oc\noc get nodes\n~~~\n[RESOLVED]",
+  ])("goes on after `%s` while nothing was changed", (reply) => {
+    expect(closesTooEarly(reply, game("oc get nodes"))).toBe(true);
+  });
+
+  it("closes on a plain confirmation, and on a question after the fix", () => {
+    expect(closesTooEarly("The rule is back: see https://example.com/?q=a. [RESOLVED]", game("oc get nodes"))).toBe(false);
+    expect(closesTooEarly("Fixed. Want a last look? [RESOLVED]", game(FIX))).toBe(false);
   });
 });

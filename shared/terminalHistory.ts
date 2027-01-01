@@ -1,5 +1,7 @@
 /** Bounds on the terminal entries sent with a request: the client applies them and the backend enforces them. */
 export const MAX_HISTORY_ENTRIES = 24;
+/** Of these, the newest changes that worked stay in the list and in the prompts, however old. */
+export const MAX_KEPT_CHANGES = 6;
 /** Far above any command of the game: the backend parses commands several times, so a crafted one must not be huge. */
 export const MAX_COMMAND_CHARS = 4000;
 export const COMMAND_TOO_LONG_ERROR = `Commands are limited to ${MAX_COMMAND_CHARS.toLocaleString("en-US")} characters.`;

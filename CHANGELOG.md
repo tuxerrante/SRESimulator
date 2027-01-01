@@ -7,6 +7,26 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed (Unreleased)
+
+- A safety penalty of a single point no longer costs the 20 points of the final
+  safety bonus too.
+
+### Fixed (Unreleased)
+
+- The Dungeon Master is told to record a fix that another team made, so that the
+  win keeps its final bonuses.
+- `oc secrets link`, `oc policy add-role-to-user`, `oc tag`, `oc import-image`,
+  `oc expose`, `oc rollout latest` and `kubectl autoscale` count as a fix.
+- The Dungeon Master and the Terminal no longer forget the fix after many more
+  commands: the Dungeon Master asked for it again, and the Terminal showed the
+  problem again.
+- Before the first command, the alerts and events of a Dashboard that the player
+  has not opened no longer choose the Dungeon Master's notes.
+- A test with `wget` or `pg_isready` in a pod no longer counts as a fix.
+- A reply that ends with a question in quotes or brackets no longer closes a
+  game in which nothing was changed.
+
 ## [0.11.6] - 2027-01-01
 
 ### Added (0.11.6)
