@@ -9,6 +9,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [0.11.8] - 2027-01-01
 
+### Security (0.11.8)
+
+- The daily guest game groups addresses in the same way as the per-minute
+  limits.
+- The browser no longer receives scenario fields that the Dashboard does not
+  show, and the scenario id it receives is random. After a rollback to v0.11.7,
+  games opened on this version do not continue.
+- Malformed requests no longer write their text to the log.
+
 ### Changed (0.11.8)
 
 - The workflow "Deploy Production" is now "Deploy to Azure (archived)" and no

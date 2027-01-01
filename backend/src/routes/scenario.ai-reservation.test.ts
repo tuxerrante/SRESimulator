@@ -13,7 +13,6 @@ import {
 } from "../../../shared/auth/anonymous-proof";
 import { createSignedClientIp } from "../../../shared/auth/client-ip";
 import { ANONYMOUS_DAILY_LIMIT_MESSAGE } from "../lib/scenario-access";
-import { toPlayerScenarioId } from "../lib/player-scenario";
 import { PLATFORM_VERSION_WINDOWS } from "../../../shared/platform-versions";
 import { buildAnonymousClaimKeys } from "../lib/anonymous-claim";
 
@@ -167,7 +166,7 @@ describe("scenario reservation before AI generation", () => {
   /** No path may send the solution, or an id that names the cause. */
   function expectPlayerView(body: Record<string, unknown>, realId: string) {
     const scenario = body.scenario as Record<string, unknown>;
-    expect(scenario.id).toBe(toPlayerScenarioId(realId));
+    expect(scenario.id).toMatch(/^scn-[0-9a-f]{16}$/);
     expect(scenario).not.toHaveProperty("description");
     expect(JSON.stringify(body)).not.toContain(realId);
   }

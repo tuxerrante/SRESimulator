@@ -14,7 +14,6 @@ import {
 import { createSignedClientIp } from "../../../shared/auth/client-ip";
 import { createViewerSessionToken } from "../../../shared/auth/session";
 import { ANONYMOUS_DAILY_LIMIT_MESSAGE } from "../lib/scenario-access";
-import { toPlayerScenarioId } from "../lib/player-scenario";
 
 function createApp(scenarioRouter: import("express").Router) {
   const app = express();
@@ -224,7 +223,7 @@ describe("POST /api/scenario", () => {
     const scenario = res.body.scenario as Record<string, unknown>;
     expect(scenario.platform).toBe("openshift");
     expect(scenario.difficulty).toBe("easy");
-    expect(scenario.id).toBe(toPlayerScenarioId("openshift-scenario-mock-easy"));
+    expect(scenario.id).toMatch(/^scn-[0-9a-f]{16}$/);
     expect(scenario).not.toHaveProperty("description");
     // The session keeps the full scenario for the prompts.
     const session = await getSessionStore().get(String(res.body.sessionToken));
