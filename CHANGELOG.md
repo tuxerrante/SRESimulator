@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed (Unreleased)
+
+- The workflow "Deploy Production" is now "Deploy to Azure (archived)" and no
+  longer starts with every release. Production on OCI is updated with
+  `make oci-refresh`.
+
 ### Fixed (Unreleased)
 
 - After a fix, the Terminal less often still shows the problem.

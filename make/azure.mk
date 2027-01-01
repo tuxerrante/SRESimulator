@@ -388,7 +388,7 @@ azure-e2e-down: ## Delete temporary Azure OpenAI e2e namespace (uses NS=... or m
 # Production namespace (stable deployment, shared cluster + AOAI)
 # ──────────────────────────────────────────────
 # Without TAG, AKS deploys GHCR latest and ARO builds prod<timestamp> in-cluster.
-# TAG, when set, must be a vX.Y.Z release (deploy-prod.yml always sets it).
+# TAG, when set, must be a vX.Y.Z release (deploy-azure.yml always sets it).
 azure-prod-deploy: azure-env-check ## Deploy to the production namespace; TAG=vX.Y.Z pins a semver release
 	@set -e; \
 	if [ -n "$${TAG:-}" ] && [[ ! "$$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$$ ]]; then \
