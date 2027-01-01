@@ -8,7 +8,7 @@ import { estimateTokens } from "../context-compactor";
 import { loadKnowledgeSections, queryKnowledgeSections } from "../knowledge";
 import { describeOpenShiftState } from "../openshift-state-render";
 import { parseTerminalHistory } from "../reported-terminal";
-import { buildScoreRepairPrompt, buildSystemPrompt } from "./system";
+import { FACT_CHECK_NOTE, buildScoreRepairPrompt, buildSystemPrompt } from "./system";
 
 const FIXED_NOW = new Date("2026-03-27T14:00:00.000Z");
 
@@ -105,6 +105,37 @@ describe("buildSystemPrompt", () => {
       buildSystemPrompt("kb", makeScenario(), "context", openshiftProfile, "markers", undefined, opened);
     expect(build(true)).toContain("already opened the Dashboard");
     expect(build(false)).not.toContain("already opened the Dashboard");
+    expect(build(true)).toContain("give the command instead of asking what the Dashboard shows");
+  });
+
+  it("gives the mentor everything the Dashboard shows", () => {
+    const scenario = makeScenario();
+    scenario.clusterContext.upgradeHistory = [
+      { from: "1.36.5", to: "1.36.6", status: "failed", timestamp: "2026-03-20T10:00:00Z" },
+    ];
+    scenario.platformContext = {
+      guestClusterName: "guest-1",
+      hostedControlPlaneNamespace: "hcp-1",
+      nodePoolNames: ["systempool", "batch"],
+      machineNames: ["m-0"],
+      routeNames: ["console"],
+      managedResourceGroupHint: "mc-1",
+      clusterOperatorHints: ["hidden-hint"],
+    };
+    const prompt = buildSystemPrompt("kb", scenario, "context", openshiftProfile);
+    expect(prompt).toContain("- **Upgrade History:** 1.36.5 to 1.36.6, failed (2026-03-20T10:00:00Z; the Dashboard shows it in the player's time zone)\n");
+    for (const shown of ["guest-1", "hcp-1", "systempool, batch", "m-0", "console", "mc-1"]) {
+      expect(prompt).toContain(`:** ${shown}\n`);
+    }
+    expect(prompt).not.toContain("hidden-hint");
+    expect(prompt).toContain("needs a command");
+  });
+
+  it("checks what the player reports before agreeing with it", () => {
+    expect(FACT_CHECK_NOTE).toContain("check each fact in the player's message");
+    expect(FACT_CHECK_NOTE).toContain("A fact you do not find there is not wrong");
+    expect(FACT_CHECK_NOTE).toContain("without naming the cause");
+    expect(FACT_CHECK_NOTE).toContain("says that the fix for it was made, by others or in Git, that is no fact to check");
   });
 
   describe("simulator UI awareness", () => {

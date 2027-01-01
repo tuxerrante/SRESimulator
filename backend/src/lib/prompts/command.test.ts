@@ -168,6 +168,7 @@ describe("buildSimNow", () => {
       "is 2026-03-27T14:00:00.000Z to the second: never round it",
     );
     expect(buildSimNow(undefined)).toContain("to the second: never round it");
+    expect(buildSimNow(undefined)).toContain("Fri, 27 Mar 2026 14:00:00 +0000");
     expect(buildSimNow(undefined)).toContain("An AGE column is a duration");
   });
 
@@ -225,6 +226,7 @@ describe("buildCommandSystemPrompt", () => {
       buildCommandSystemPrompt("oc", "ctx", "now", undefined, getRuntimePlatformProfile(id));
     expect(promptFor("openshift")).toContain("there is no ConfigMap of that name");
     expect(promptFor("aks")).not.toContain("there is no ConfigMap of that name");
+    expect(promptFor("openshift")).toContain("agree with its ClusterOperator");
     expect(promptFor("aks")).toContain(
       "disk.csi.azure.com for managed-csi, file.csi.azure.com for azurefile-csi, unless the scenario says otherwise",
     );

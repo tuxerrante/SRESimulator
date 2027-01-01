@@ -1,7 +1,7 @@
 import { appliesChange } from "../../../../shared/clusterActions";
 import { MAX_MUTATION_COMMAND_CHARS } from "../../../../shared/clusterStateMutation";
 import { kubeAge } from "../openshift-state-render";
-import { ISO_TIMESTAMP, utcNow } from "../sim-clock";
+import { ISO_TIMESTAMP, describeDate, utcNow } from "../sim-clock";
 import type { Scenario } from "../../../../shared/types/game";
 import type { CompatibleCommandType } from "../../../../shared/types/platform";
 import {
@@ -112,7 +112,7 @@ export function buildSimNow(reportedTime: string | undefined): string {
   const now = utcNow();
   // Models round "now" to a whole minute or ten, which puts a date header
   // minutes before the terminal's own clock.
-  const present = `A timestamp that stands for the present (a date line, "Last Updated", "as of", the latest transition) is ${now} to the second: never round it. An AGE column is a duration (45s, 12m, 3h, 90d), never a timestamp.`;
+  const present = `A timestamp that stands for the present (a date line, "Last Updated", "as of", the latest transition) is ${now} to the second: never round it. A describe of a built-in object (a Pod, Node or Deployment) writes it as ${describeDate(Date.parse(now))}. An AGE column is a duration (45s, 12m, 3h, 90d), never a timestamp.`;
   return reportedTime
     ? `The current UTC time is ${now}. The incident ticket was originally reported at ${reportedTime}. Alerts and recent events have their own timestamps in the scenario context — use those as the temporal anchor for command output. All timestamps in your output must be in the past relative to ${now}. ${present}`
     : `The current UTC time is ${now}. Use consistent, realistic timestamps. All timestamps must be in the past relative to ${now}. ${present}`;
@@ -152,7 +152,7 @@ Rules:
 - Make the output realistic and consistent with the scenario.
 - Include realistic timestamps, pod names, node names, and IP addresses.
 - For ${commandLabel} commands, format output appropriately.
-- For \`-o yaml\` that is not piped or redirected, print the whole object, \`apiVersion\` and \`kind\` included. Its status conditions must not contradict each other.
+- For \`-o yaml\` that is not piped or redirected, print the whole object, \`apiVersion\` and \`kind\` included. Its status conditions must not contradict each other, nor the events of the scenario unless a change replaced them. On OpenShift, the conditions of an operator.openshift.io object, such as configs.imageregistry.operator.openshift.io, agree with its ClusterOperator.
 - A StorageClass and its claims show the provisioner that belongs to the class: disk.csi.azure.com for managed-csi, file.csi.azure.com for azurefile-csi, unless the scenario says otherwise.
 - If the command would reveal the root cause, include subtle clues but don't make it too obvious.
 - Use consistent naming: cluster name, node names, etc. from the scenario context.
