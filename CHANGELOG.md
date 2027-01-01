@@ -9,8 +9,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Security (Unreleased)
 
-- The daily guest game counts an IPv6 network as one address, as the other
-  limits already did.
+- The daily guest game groups addresses in the same way as the per-minute
+  limits.
 - The browser no longer receives scenario fields that the Dashboard does not
   show, and the public scenario id cannot be computed from the real one.
 - A request that the JSON parser refuses no longer writes its text to the log.
