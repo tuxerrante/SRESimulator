@@ -153,7 +153,10 @@ async function proxyRequest(request: NextRequest): Promise<NextResponse> {
       isScenarioProxyRequest(request) &&
       request.headers.get("content-type")?.includes("application/json")
     ) {
-      const parsed = (await request.json()) as Record<string, unknown>;
+      const parsed: Record<string, unknown> | null = await request.json().catch(() => null);
+      if (!parsed || typeof parsed !== "object") {
+        return NextResponse.json({ error: "Malformed JSON request body" }, { status: 400 });
+      }
       const fingerprintHash =
         typeof parsed.fingerprintHash === "string" ? parsed.fingerprintHash : null;
       const userAgent = request.headers.get("user-agent") ?? "";

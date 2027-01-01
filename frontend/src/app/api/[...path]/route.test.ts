@@ -173,6 +173,23 @@ describe("frontend backend proxy route", () => {
     expect(response.cookies.get("sresim_anonymous_proof")?.value).toBeTruthy();
   });
 
+  it.each(['{"a": x', "null"])("refuses the scenario request body %s without calling the backend", async (body) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await POST(
+      new NextRequest("http://localhost:3000/api/scenario", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Malformed JSON request body" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("ignores caller-supplied forwarding headers even when proxy trust is enabled", async () => {
     process.env.ANTI_ABUSE_HMAC_SECRET = "test-hmac";
     process.env.BACKEND_INTERNAL_BASE_URL = "http://backend.internal";
