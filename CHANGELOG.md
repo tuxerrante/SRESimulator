@@ -7,26 +7,28 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Added (Unreleased)
+## [0.11.6] - 2027-01-01
+
+### Added (0.11.6)
 
 - On a touch screen, a tap on a line of Terminal output quotes it in the chat
   message.
 - A player's own message keeps its line breaks.
 
-### Changed (Unreleased)
+### Changed (0.11.6)
 
 - When a medium or hard game cannot be generated and the catalog has no scenario
   for it, the player is asked to try again or to play an easy one.
 - `SCENARIO_SOURCE=catalog` now needs a full catalog in `SCENARIO_CATALOG_DIR`.
   Without it the backend refuses to start and says why.
 
-### Removed (Unreleased)
+### Removed (0.11.6)
 
 - The medium and hard scenario files. This repository ships only easy
   scenarios; `docs/CONTENT_BOUNDARY.md` says what is public and how to use an
   external catalog.
 
-### Fixed (Unreleased)
+### Fixed (0.11.6)
 
 - The Dungeon Master is told to correct a fact the player misread, knows
   everything the Dashboard shows, and gives a command for the rest.
