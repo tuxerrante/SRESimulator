@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Security (Unreleased)
+
+- The daily guest game counts an IPv6 network as one address, as the other
+  limits already did.
+- The browser no longer receives scenario fields that the Dashboard does not
+  show, and the public scenario id cannot be computed from the real one.
+- A request that the JSON parser refuses no longer writes its text to the log.
+
 ### Changed (Unreleased)
 
 - The workflow "Deploy Production" is now "Deploy to Azure (archived)" and no

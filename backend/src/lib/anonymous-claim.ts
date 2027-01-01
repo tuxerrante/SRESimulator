@@ -1,4 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
+import { ipKeyGenerator } from "express-rate-limit";
 
 interface AnonymousClaimKeyInput {
   fingerprintHash: string;
@@ -20,7 +21,8 @@ export function buildAnonymousClaimKeys(
 ): string[] {
   const userAgentHash = hashSignal(input.userAgent.trim());
   const ip = input.ip?.trim();
-  const ipHash = ip ? hashSignal(ip) : null;
+  // One person holds a whole IPv6 network, so it counts as one address.
+  const ipHash = ip ? hashSignal(ipKeyGenerator(ip)) : null;
 
   const fingerprintSignals = [input.fingerprintHash.trim(), userAgentHash];
   if (ipHash) {

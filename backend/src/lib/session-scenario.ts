@@ -1,4 +1,4 @@
-import { toPlayerScenarioId } from "./player-scenario";
+import { toOldPlayerScenarioId, toPlayerScenarioId } from "./player-scenario";
 import { isScenario } from "./scenario-validation";
 import type { GameSession } from "./storage/types";
 import type { PlayerScenario, Scenario } from "../../../shared/types/game";
@@ -49,7 +49,7 @@ export function validateSessionScenario(
       rawScenario &&
       (rawScenario.platform !== storedScenario.platform ||
         // Tabs opened before a deploy still send the real id.
-        ![storedScenario.id, toPlayerScenarioId(storedScenario.id)].includes(rawScenario.id) ||
+        ![storedScenario.id, toPlayerScenarioId(storedScenario.id), toOldPlayerScenarioId(storedScenario.id)].includes(rawScenario.id) ||
         rawScenario.title !== storedScenario.title ||
         rawScenario.difficulty !== storedScenario.difficulty)
     ) {

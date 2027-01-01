@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Scenario } from "../../../shared/types/game";
-import { toPlayerScenario } from "./player-scenario";
+import { toOldPlayerScenarioId, toPlayerScenario } from "./player-scenario";
 import { validateSessionScenario } from "./session-scenario";
 
 const scenario: Scenario = {
@@ -60,6 +60,7 @@ describe("validateSessionScenario", () => {
 
   it.each([
     ["the player view", toPlayerScenario(scenario)],
+    ["the player view of a game opened on v0.11.7", { ...toPlayerScenario(scenario), id: toOldPlayerScenarioId(scenario.id) }],
     ["a full shape with a forged description", { ...scenario, description: "forged" }],
     ["no scenario", null],
   ])("returns the stored scenario for %s", (_name, clientScenario) => {
