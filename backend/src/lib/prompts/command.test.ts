@@ -178,8 +178,8 @@ describe("appliedChanges", () => {
     );
     expect(appliedChanges(undefined, [merged])).toContain(merged);
     // Without these, a fix made in a node shell was denied, and the harm of a wrong change hidden.
-    expect(text).toContain("If one of them, or an earlier command in the history, is the fix");
-    expect(text).toContain("a harmful change does its harm");
+    expect(text).toContain("If one of them, or an earlier command that worked, is the fix");
+    expect(text).toContain("a harmful change does its harm, also after the fix");
   });
 
   it("gives nothing when nothing changed", () => {

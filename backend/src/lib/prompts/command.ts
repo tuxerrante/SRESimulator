@@ -80,7 +80,7 @@ export function appliedChanges(
   if (list.length === 0) return "";
   return `Changes already in effect:
 ${list.join("\n")}
-The output is printed now, after these changes, and the controllers had the time to act. If one of them, or an earlier command in the history, is the fix in the Description, its symptoms are gone, whatever an earlier output shows. If none is, they are still there, also after a restart and on new pods. Every changed field has its new value, and a harmful change does its harm.\n\n`;
+The output is printed now, after these changes, and the controllers had the time to act. If one of them, or an earlier command that worked, is the fix in the Description, its symptoms are gone, whatever an earlier output shows. If none is, they are still there, also after a restart and on new pods. Every changed field has its new value, and a harmful change does its harm, also after the fix.\n\n`;
 }
 
 // Six of these leave room for the newest output in the smallest budget.
