@@ -11,6 +11,7 @@ import {
   buildAiBudgetEndMessage,
   chargeAiBudget,
   rejectWithAiBudgetRefusal,
+  reserveOptionalAiRequest,
 } from "../lib/ai-budget";
 import {
   buildScenarioContext,
@@ -105,8 +106,20 @@ class CommandGenerationTimeoutError extends Error {
 const REFUSAL =
   /\bI(?:['’]m not (?:going|able) to| can['’]?t| cannot| won['’]t)(?: \w+){0,2} (?:produce|simulate|generate|reproduce|continue|carry on)\b/;
 
+/**
+ * The API server refusing the player, who is the cluster's administrator: the
+ * model made it up. A quota, an SCC or a webhook refuses an object, not a user.
+ */
+const PLAYER_DENIED = /^(?:error: |Error from server \(Forbidden\): )[^\n]*\bUser "[^"\n]*" cannot /i;
+/** The player acting as somebody else, who may well be refused. */
+const OTHER_IDENTITY = /\s--(?:as|as-group|token|kubeconfig)\b/;
+
 /** The answer the prompt asks for when a command prints nothing, whatever the model wrote before it. */
 const NO_OUTPUT = /(?:^|\n)\(no output\)\s*$/;
+
+function withoutFence(text: string): string {
+  return text.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
+}
 
 /** The provider answered, but with nothing a terminal could show. */
 class CommandMissingOutputError extends Error {
@@ -349,28 +362,34 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       parseOutsideChanges(body.outsideChanges),
     );
 
+    const request = `Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\nStart with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`;
+    const generate = (content: string, signal: AbortSignal) =>
+      generateAiText({
+        maxTokens: getMaxCommandTokens(),
+        system: systemPrompt,
+        messages: [{ role: "user", content }],
+        route: "command",
+        budgetViewerKey: viewerKey,
+        signal,
+      });
     const responseText = await withAbortTimeout(
-      (signal) =>
-        generateAiText({
-          maxTokens: getMaxCommandTokens(),
-          system: systemPrompt,
-          messages: [
-            {
-              role: "user",
-              content: `Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\nStart with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`,
-            },
-          ],
-          route: "command",
-          budgetViewerKey: viewerKey,
+      async (signal) => {
+        const first = await generate(request, signal);
+        if (!PLAYER_DENIED.test(withoutFence(first)) || OTHER_IDENTITY.test(commandResolved)) return first;
+        if (!(await reserveOptionalAiRequest({ viewerKey }))) return first;
+        console.warn("[command] output denied the administrator; asked once more");
+        // A second denial stands: then the scenario is the reason.
+        return generate(
+          `${request}\n\nThe player is logged in as administrator and may run this command: print what it returns, not a Forbidden error.`,
           signal,
-        }),
+        ).catch(() => first);
+      },
       getCommandTimeoutMs(),
       (timeoutMs) => new CommandGenerationTimeoutError(timeoutMs),
       { suppressAbortErrorAfterTimeout: true },
     );
 
-    let output = responseText;
-    output = output.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
+    let output = withoutFence(responseText);
     output = stripTerminalCommandEcho(output, commandResolved);
     output = correctRecentYears(clampFutureTimestamps(output, Date.now()), Date.now());
     output = orderYamlFields(output, commandResolved);

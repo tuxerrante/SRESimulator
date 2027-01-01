@@ -122,13 +122,30 @@ describe("buildSystemPrompt", () => {
       managedResourceGroupHint: "mc-1",
       clusterOperatorHints: ["hidden-hint"],
     };
-    const prompt = buildSystemPrompt("kb", scenario, "context", openshiftProfile);
+    const prompt = buildSystemPrompt("kb", scenario, "context", openshiftProfile, "markers", undefined, true);
     expect(prompt).toContain("- **Upgrade History:** 1.36.5 to 1.36.6, failed (2026-03-20T10:00:00Z; the Dashboard shows it in the player's time zone)\n");
     for (const shown of ["guest-1", "hcp-1", "systempool, batch", "m-0", "console", "mc-1"]) {
       expect(prompt).toContain(`:** ${shown}\n`);
     }
     expect(prompt).not.toContain("hidden-hint");
     expect(prompt).toContain("needs a command");
+  });
+
+  it("tells the mentor what the Dashboard shows only once the player opened it or ran a command", () => {
+    const scenario = makeScenario();
+    const ranOne = { history: parseTerminalHistory([{ command: "oc get nodes", output: "", type: "oc", exitCode: 0 }], scenario), clusterState: null };
+    const before = buildSystemPrompt("kb", scenario, "reading", openshiftProfile);
+    expect(before).toContain("not given to you yet, because the player has not opened the Dashboard");
+    for (const prompt of [
+      buildSystemPrompt("kb", scenario, "reading", openshiftProfile, "markers", undefined, true),
+      buildSystemPrompt("kb", scenario, "reading", openshiftProfile, "markers", ranOne),
+    ]) {
+      expect(prompt).not.toContain("not given to you yet, because the player has not opened");
+      for (const shown of ["KubeNodeNotReady", ...scenario.clusterContext.recentEvents, "**Named resources:**"]) {
+        expect(prompt).toContain(shown);
+        expect(before).not.toContain(shown);
+      }
+    }
   });
 
   it("checks what the player reports before agreeing with it", () => {
@@ -191,12 +208,12 @@ describe("buildSystemPrompt", () => {
     });
 
     it("includes alert firing times", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile, "markers", undefined, true);
       expect(prompt).toContain("(firing since 2026-03-27T12:44:30Z)");
     });
 
     it("includes alert severity, name, and message", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile, "markers", undefined, true);
       expect(prompt).toContain("critical: KubeNodeNotReady");
       expect(prompt).toContain("Node worker-eastus2-2 is not ready");
     });
@@ -212,7 +229,7 @@ describe("buildSystemPrompt", () => {
     });
 
     it("includes cluster context fields", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile, "markers", undefined, true);
       expect(prompt).toContain("**Version:** 4.18.6");
       expect(prompt).toContain("**Nodes:** 6");
       expect(prompt).toContain("**Status:** Degraded");
@@ -220,7 +237,7 @@ describe("buildSystemPrompt", () => {
     });
 
     it("includes named resources when identifiers are derived from the scenario", () => {
-      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile);
+      const prompt = buildSystemPrompt("kb", makeScenario(), "reading", openshiftProfile, "markers", undefined, true);
       expect(prompt).toContain("**Named resources:**");
       expect(prompt).toContain("worker-eastus2-2");
     });
@@ -808,8 +825,8 @@ describe("buildSystemPrompt", () => {
       const prompt = buildSystemPrompt(knowledgeBase, scenario, "facts", openshiftProfile, "tool", {
         history,
         clusterState,
-      });
-      const withoutTerminal = buildSystemPrompt(knowledgeBase, scenario, "facts", openshiftProfile, "tool");
+      }, true);
+      const withoutTerminal = buildSystemPrompt(knowledgeBase, scenario, "facts", openshiftProfile, "tool", undefined, true);
       return { clusterState, prompt, added: estimateTokens(prompt) - estimateTokens(withoutTerminal) };
     }
 

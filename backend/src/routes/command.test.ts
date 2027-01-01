@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   reserveAiTurn: vi.fn(),
   releaseAiTurn: vi.fn(),
   touch: vi.fn(),
+  reserveOptionalAiRequest: vi.fn(),
   chargeAiBudget: vi.fn(),
 }));
 
@@ -32,6 +33,7 @@ vi.mock("../lib/ai-budget", async () => {
   return {
     ...actual,
     chargeAiBudget: mocks.chargeAiBudget,
+    reserveOptionalAiRequest: mocks.reserveOptionalAiRequest,
   };
 });
 
@@ -183,6 +185,7 @@ describe("commandRouter", () => {
     mocks.releaseAiTurn.mockResolvedValue(undefined);
     mocks.touch.mockResolvedValue(undefined);
     mocks.buildScenarioContext.mockReturnValue("scenario context");
+    mocks.reserveOptionalAiRequest.mockResolvedValue(true);
     mocks.buildSimNow.mockReturnValue("sim now");
     mocks.buildCommandSystemPrompt.mockReturnValue("system prompt");
     mocks.resolveAngleBracketPlaceholders.mockImplementation((value: unknown) => value);
@@ -491,6 +494,48 @@ describe("commandRouter", () => {
 
     expect(response.status).toBe(429);
     await expectTurnReleased();
+  });
+
+  describe("a Forbidden error for the player, who is administrator", () => {
+    const denied =
+      'Error from server (Forbidden): pods is forbidden: User "developer" cannot get resource "pods/log" in API group "" in the namespace "web"';
+    const outputOf = async (command: string, ...answers: string[]) => {
+      for (const answer of answers) mocks.generateAiText.mockResolvedValueOnce(answer);
+      const response = await postCommand({ body: { command } });
+      return ((await response.json()) as { output: string }).output;
+    };
+
+    it("is asked again once, and the player sees the second answer", async () => {
+      expect(await outputOf("oc logs web-1 -n web", `\`\`\`\n${denied}\n\`\`\``, "GET / 200")).toBe("GET / 200");
+      expect(mocks.generateAiText).toHaveBeenCalledTimes(2);
+      expect(mocks.generateAiText.mock.calls[1]![0].messages[0].content).toContain("logged in as administrator");
+    });
+
+    it("stands when the model repeats it", async () => {
+      expect(await outputOf("oc logs web-1 -n web", denied, denied)).toBe(denied);
+      expect(mocks.generateAiText).toHaveBeenCalledTimes(2);
+    });
+
+    it("stands when there is no AI budget left for a second request", async () => {
+      mocks.reserveOptionalAiRequest.mockResolvedValue(false);
+      expect(await outputOf("oc logs web-1 -n web", denied)).toBe(denied);
+      expect(mocks.generateAiText).toHaveBeenCalledTimes(1);
+    });
+
+    it("stands when the second request fails", async () => {
+      mocks.generateAiText.mockResolvedValueOnce(denied).mockRejectedValueOnce(new Error("provider down"));
+      const response = await postCommand({ body: { command: "oc logs web-1 -n web" } });
+      expect(((await response.json()) as { output: string }).output).toBe(denied);
+    });
+
+    it.each([
+      ["another identity", "oc get pods --as=system:serviceaccount:web:default", denied],
+      ["an exceeded quota", "oc create -f pod.yaml", 'Error from server (Forbidden): error when creating "pod.yaml": pods "web" is forbidden: exceeded quota: compute'],
+      ["a controller's own log", "oc logs controller-1", `E0101 reflector.go:150] Failed to watch: ${denied}`],
+    ])("is the real answer for %s", async (_label, command, answer) => {
+      expect(await outputOf(command, answer)).toBe(answer);
+      expect(mocks.generateAiText).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("hands the turn back when a provider quota error ends the game", async () => {

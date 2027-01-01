@@ -116,7 +116,7 @@ export default function LeaderboardPage() {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col">
-      <div className="flex-1 flex flex-col items-center px-6 py-12">
+      <div className="flex-1 flex flex-col items-center px-4 sm:px-6 py-12">
         <div className="w-full max-w-2xl">
           <div className="flex items-center gap-3 mb-8">
             <Link
@@ -173,20 +173,20 @@ export default function LeaderboardPage() {
             </div>
           ) : activeTab === "all" ? (
             /* Aggregated Hall of Fame table */
-            <div className="border border-zinc-800 rounded-xl overflow-hidden">
+            <div className="border border-zinc-800 rounded-xl overflow-x-auto scroll-cue">
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-zinc-800 text-xs text-zinc-500 uppercase">
-                    <th className="px-4 py-3 text-left w-12">Rank</th>
-                    <th className="px-4 py-3 text-left">Nickname</th>
-                    <th className="px-4 py-3 text-right">Total</th>
-                    <th className="px-4 py-3 text-center">
+                    <th className="px-2 sm:px-4 py-3 text-left w-12">Rank</th>
+                    <th className="px-2 sm:px-4 py-3 text-left">Nickname</th>
+                    <th className="px-2 sm:px-4 py-3 text-right">Total</th>
+                    <th className="px-2 sm:px-4 py-3 text-center">
                       <span className="text-emerald-600">Easy</span>
                     </th>
-                    <th className="px-4 py-3 text-center">
+                    <th className="px-2 sm:px-4 py-3 text-center">
                       <span className="text-amber-600">Med</span>
                     </th>
-                    <th className="px-4 py-3 text-center">
+                    <th className="px-2 sm:px-4 py-3 text-center">
                       <span className="text-red-600">Hard</span>
                     </th>
                   </tr>
@@ -197,25 +197,25 @@ export default function LeaderboardPage() {
                       key={entry.nickname}
                       className="border-b border-zinc-800/50 last:border-b-0 hover:bg-zinc-900/50"
                     >
-                      <td className="px-4 py-3">
+                      <td className="px-2 sm:px-4 py-3">
                         <RankCell rank={i + 1} />
                       </td>
-                      <td className="px-4 py-3 text-sm font-medium text-zinc-200">
+                      <td className="px-2 sm:px-4 py-3 text-sm font-medium text-zinc-200">
                         {entry.nickname}
                         <div className="mt-1 text-[10px] uppercase tracking-wide text-zinc-600">
                           {getPlatformLabel(entry.platform)}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-sm font-mono font-bold text-zinc-200 text-right">
+                      <td className="px-2 sm:px-4 py-3 text-sm font-mono font-bold text-zinc-200 text-right">
                         {entry.compositeScore}
                       </td>
-                      <td className="px-4 py-3 text-sm text-center">
+                      <td className="px-2 sm:px-4 py-3 text-sm text-center">
                         <DifficultyScore value={entry.scores.easy} />
                       </td>
-                      <td className="px-4 py-3 text-sm text-center">
+                      <td className="px-2 sm:px-4 py-3 text-sm text-center">
                         <DifficultyScore value={entry.scores.medium} />
                       </td>
-                      <td className="px-4 py-3 text-sm text-center">
+                      <td className="px-2 sm:px-4 py-3 text-sm text-center">
                         <DifficultyScore value={entry.scores.hard} />
                       </td>
                     </tr>
@@ -225,17 +225,17 @@ export default function LeaderboardPage() {
             </div>
           ) : (
             /* Per-difficulty leaderboard table */
-            <div className="border border-zinc-800 rounded-xl overflow-hidden">
+            <div className="border border-zinc-800 rounded-xl overflow-x-auto scroll-cue">
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-zinc-800 text-xs text-zinc-500 uppercase">
-                    <th className="px-4 py-3 text-left w-12">Rank</th>
-                    <th className="px-4 py-3 text-left">Nickname</th>
-                    <th className="px-4 py-3 text-right">Score</th>
-                    <th className="px-4 py-3 text-center">Grade</th>
-                    <th className="px-4 py-3 text-center">Difficulty</th>
-                    <th className="px-4 py-3 text-right">Duration</th>
-                    <th className="px-4 py-3 text-right">Date</th>
+                    <th className="px-2 sm:px-4 py-3 text-left w-12">Rank</th>
+                    <th className="px-2 sm:px-4 py-3 text-left">Nickname</th>
+                    <th className="px-2 sm:px-4 py-3 text-right">Score</th>
+                    <th className="px-2 sm:px-4 py-3 text-center">Grade</th>
+                    <th className="hidden sm:table-cell px-4 py-3 text-center">Difficulty</th>
+                    <th className="px-2 sm:px-4 py-3 text-right">Duration</th>
+                    <th className="px-2 sm:px-4 py-3 text-right">Date</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -244,16 +244,16 @@ export default function LeaderboardPage() {
                       key={entry.id}
                       className="border-b border-zinc-800/50 last:border-b-0 hover:bg-zinc-900/50"
                     >
-                      <td className="px-4 py-3">
+                      <td className="px-2 sm:px-4 py-3">
                         <RankCell rank={i + 1} />
                       </td>
-                      <td className="px-4 py-3 text-sm font-medium text-zinc-200">
+                      <td className="px-2 sm:px-4 py-3 text-sm font-medium text-zinc-200">
                         {entry.nickname}
                       </td>
-                      <td className="px-4 py-3 text-sm font-mono text-zinc-300 text-right">
+                      <td className="px-2 sm:px-4 py-3 text-sm font-mono text-zinc-300 text-right">
                         {entry.score.total}
                       </td>
-                      <td className="px-4 py-3 text-center">
+                      <td className="px-2 sm:px-4 py-3 text-center">
                         <span
                           className={cn(
                             "text-sm font-bold",
@@ -267,7 +267,7 @@ export default function LeaderboardPage() {
                           {entry.grade}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-center">
+                      <td className="hidden sm:table-cell px-4 py-3 text-center">
                         <span
                           className={cn(
                             "text-xs px-2 py-0.5 rounded-full border",
@@ -277,10 +277,10 @@ export default function LeaderboardPage() {
                           {entry.difficulty}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-sm text-zinc-400 text-right font-mono">
+                      <td className="px-2 sm:px-4 py-3 text-sm text-zinc-400 text-right font-mono">
                         {formatDuration(entry.durationMs)}
                       </td>
-                      <td className="px-4 py-3 text-sm text-zinc-500 text-right">
+                      <td className="px-2 sm:px-4 py-3 text-sm text-zinc-500 text-right">
                         {formatDate(entry.timestamp)}
                       </td>
                     </tr>

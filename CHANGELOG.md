@@ -16,6 +16,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   OpenShift operator's configuration in line with its ClusterOperator.
 - A game no longer ends on a reply that still gives a command or asks a question
   when nothing was changed on the cluster yet.
+- The Dungeon Master no longer tells what the Dashboard shows, in answer to the
+  first question, to a player who has not opened it.
+- The Terminal asks the model again when it answers a command with a Forbidden
+  error: the player is administrator of the cluster.
+- On a phone the Hall of Fame scrolls sideways instead of hiding the last
+  columns.
 
 ## [0.11.5] - 2026-12-31
 
