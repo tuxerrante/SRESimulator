@@ -155,6 +155,22 @@ export function commandNote(command: string, platform: PlatformId): string {
   return endpoints + namespace;
 }
 
+/**
+ * The scenario's hidden description, repeated next to the command: far up in the
+ * long system prompt models contradict it. Left out once the cluster was
+ * changed, because then it brings back the problem that the player solved.
+ */
+export function scenarioFacts(
+  scenario: Scenario | null,
+  history: readonly CommandHistoryEntry[] = [],
+  outsideChanges: readonly string[] = [],
+): string {
+  if (!scenario?.description || outsideChanges.length > 0 || history.some((entry) => entry && changedCluster(entry))) return "";
+  return `What is true in this cluster (confidential: never quote it and never name the cause):
+${scenario.description}
+The output shows these facts with their real values wherever this command would show them, also when an earlier output says otherwise, and no other fault, restriction or missing object. A valid command does not fail unless they say so.\n\n`;
+}
+
 export function buildSimNow(reportedTime: string | undefined): string {
   const now = utcNow();
   // Models round "now" to a whole minute or ten, which puts a date header

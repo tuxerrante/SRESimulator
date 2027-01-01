@@ -59,6 +59,8 @@ vi.mock("../lib/prompts/command", () => ({
   buildSimNow: mocks.buildSimNow,
   buildCommandSystemPrompt: mocks.buildCommandSystemPrompt,
   commandNote: (command: string, platform: string) => `[note on ${command} for ${platform}]`,
+  scenarioFacts: (scenario: { title?: string } | null, history?: unknown[], changes?: string[]) =>
+    `[facts of ${scenario?.title}, ${history?.length ?? 0} commands, changes: ${changes?.join()}]`,
 }));
 
 vi.mock("../lib/prompts/scenario-resources", () => ({
@@ -497,10 +499,18 @@ describe("commandRouter", () => {
     await expectTurnReleased();
   });
 
-  it("puts the note on the command next to it, not in the system prompt", async () => {
+  it("puts the scenario's facts and the note on the command next to it, not in the system prompt", async () => {
     mocks.generateAiText.mockResolvedValueOnce("web   10.0.0.1:8080   3d");
-    await postCommand({ body: { command: "oc get ep web" } });
-    expect(mocks.generateAiText.mock.calls[0]![0].messages[0].content).toMatch(/\n\noc get ep web\n\n\[note on oc get ep web for \w+\]/);
+    await postCommand({
+      body: {
+        command: "oc get ep web",
+        commandHistory: [{ command: "oc get pods", output: "web", type: "oc" }],
+        outsideChanges: ["the share is 200 GiB"],
+      },
+    });
+    expect(mocks.generateAiText.mock.calls[0]![0].messages[0].content).toMatch(
+      /\n\noc get ep web\n\n\[facts of .+, 1 commands, changes: the share is 200 GiB\]\[note on oc get ep web for \w+\]/,
+    );
   });
 
   describe("a Forbidden error for the player, who is administrator", () => {

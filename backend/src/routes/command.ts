@@ -18,6 +18,7 @@ import {
   buildSimNow,
   buildCommandSystemPrompt,
   commandNote,
+  scenarioFacts,
   type CommandHistoryEntry,
 } from "../lib/prompts/command";
 import { resolveAngleBracketPlaceholders } from "../lib/prompts/scenario-resources";
@@ -358,16 +359,17 @@ commandRouter.post("/", async (req: Request, res: Response) => {
         ? `\n\nCluster state as the deterministic tables show it, with the player's machine deletions applied. Keep names, phases, counts and deletion timestamps consistent with it. A change made through another command, listed in the command history, or by other people, listed below, overrides it:\n${replayedState}`
         : "");
     const simNow = buildSimNow(scenario?.incidentTicket?.reportedTime);
+    const outsideChanges = parseOutsideChanges(body.outsideChanges);
     const systemPrompt = buildCommandSystemPrompt(
       type,
       scenarioContext,
       simNow,
       commandHistoryResolved,
       profile,
-      parseOutsideChanges(body.outsideChanges),
+      outsideChanges,
     );
 
-    const request = `Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\n${commandNote(commandResolved, session.platform)}Start with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`;
+    const request = `Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\n${scenarioFacts(scenario, commandHistoryResolved, outsideChanges)}${commandNote(commandResolved, session.platform)}Start with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`;
     const generate = (content: string, signal: AbortSignal) =>
       generateAiText({
         maxTokens: getMaxCommandTokens(),

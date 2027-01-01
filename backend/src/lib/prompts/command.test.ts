@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import type { Scenario } from "../../../../shared/types/game";
 import { getRuntimePlatformProfile } from "../platform-profiles";
-import { buildScenarioContext, buildSimNow, buildCommandSystemPrompt, commandNote } from "./command";
+import { buildScenarioContext, buildSimNow, buildCommandSystemPrompt, commandNote, scenarioFacts } from "./command";
 
 const FIXED_NOW = new Date("2026-03-27T14:00:00.000Z");
 
@@ -151,6 +151,32 @@ describe("commandNote", () => {
 
   it.each(["oc get pods -n shop", "oc get events -n ep-test", "oc get pods -n web-ep", "az network vnet list"])("adds nothing to `%s`", (command) => {
     expect(commandNote(command, "openshift")).toBe("");
+  });
+});
+
+describe("scenarioFacts", () => {
+  const entry = (command: string, output = "done", exitCode = 0) => ({ command, output, exitCode, type: "oc" as const });
+  const scenario = makeScenario();
+
+  it("gives the hidden description while nobody has changed the cluster", () => {
+    expect(scenarioFacts(scenario)).toContain(scenario.description);
+    expect(
+      scenarioFacts(scenario, [
+        entry("oc get nodes"),
+        entry("oc delete node worker-1", "Error from server (NotFound)", 1),
+        null as never,
+      ]),
+    ).toContain(scenario.description);
+  });
+
+  it("gives nothing after a change, the player's or other people's", () => {
+    expect(scenarioFacts(scenario, [entry("oc delete node worker-1"), entry("oc get nodes")])).toBe("");
+    expect(scenarioFacts(scenario, [entry("oc get nodes")], ["worker-1 was replaced"])).toBe("");
+  });
+
+  it("gives nothing without a description", () => {
+    expect(scenarioFacts(null)).toBe("");
+    expect(scenarioFacts(makeScenario({ description: "" }))).toBe("");
   });
 });
 
