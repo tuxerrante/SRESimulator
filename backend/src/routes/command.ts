@@ -15,6 +15,7 @@ import {
 } from "../lib/ai-budget";
 import {
   buildScenarioContext,
+  appliedChanges,
   buildSimNow,
   buildCommandSystemPrompt,
   commandNote,
@@ -358,7 +359,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     const scenarioContext =
       buildScenarioContext(scenario) +
       (replayedState
-        ? `\n\nCluster state as the deterministic tables show it, with the player's machine deletions applied. Keep names, phases, counts and deletion timestamps consistent with it. A change made through another command, listed in the command history, or by other people, listed below, overrides it:\n${replayedState}`
+        ? `\n\nCluster state as the deterministic tables show it, with the player's machine deletions applied. Keep names, phases, counts and deletion timestamps consistent with it. A change made through another command or by other people, listed with the command, overrides it:\n${replayedState}`
         : "");
     const simNow = buildSimNow(scenario?.incidentTicket?.reportedTime);
     const systemPrompt = buildCommandSystemPrompt(
@@ -367,11 +368,13 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       simNow,
       commandHistoryResolved,
       profile,
-      parseOutsideChanges(body.outsideChanges),
     );
 
-    const facts = body.clusterChanged === false ? scenarioFacts(scenario) : "";
-    const request = `${facts}Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\n${commandNote(commandResolved, session.platform)}Start with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`;
+    const state =
+      body.clusterChanged === false
+        ? scenarioFacts(scenario)
+        : appliedChanges(commandHistoryResolved, parseOutsideChanges(body.outsideChanges));
+    const request = `${state}Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\n${commandNote(commandResolved, session.platform)}Start with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`;
     const generate = (content: string, signal: AbortSignal) =>
       generateAiText({
         maxTokens: getMaxCommandTokens(),

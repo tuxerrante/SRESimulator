@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed (Unreleased)
+
+- After a fix, the Terminal less often still shows the problem or invents a new
+  one.
+
 ## [0.11.7] - 2027-01-01
 
 ### Changed (0.11.7)
