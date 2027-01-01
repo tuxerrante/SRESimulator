@@ -11,6 +11,7 @@ import {
   buildAiBudgetEndMessage,
   chargeAiBudget,
   rejectWithAiBudgetRefusal,
+  reserveOptionalAiRequest,
 } from "../lib/ai-budget";
 import {
   buildScenarioContext,
@@ -105,8 +106,24 @@ class CommandGenerationTimeoutError extends Error {
 const REFUSAL =
   /\bI(?:['’]m not (?:going|able) to| can['’]?t| cannot| won['’]t)(?: \w+){0,2} (?:produce|simulate|generate|reproduce|continue|carry on)\b/;
 
+/**
+ * The API server refusing the player, who is the cluster's administrator: the
+ * model made it up. A quota, an SCC or a webhook refuses an object, not a user,
+ * and a workload's own identity, as in `oc exec` or a log, may well be refused.
+ */
+const PLAYER_DENIED =
+  /^(?:error: |Error from server \(Forbidden\): )[^\n]*\bUser "(?!system:(?:serviceaccount|node):)[^"\n]*" cannot /i;
+/** The player acting as somebody else, who may well be refused. */
+const OTHER_IDENTITY = /\s--(?:as|as-group|token|kubeconfig)\b|\bKUBECONFIG=/;
+
 /** The answer the prompt asks for when a command prints nothing, whatever the model wrote before it. */
 const NO_OUTPUT = /(?:^|\n)\(no output\)\s*$/;
+
+/** The model's text without the fence and the echoed command it may put around the output. */
+function bareOutput(text: string, command: string): string {
+  const unfenced = text.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
+  return stripTerminalCommandEcho(unfenced, command);
+}
 
 /** The provider answered, but with nothing a terminal could show. */
 class CommandMissingOutputError extends Error {
@@ -349,29 +366,39 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       parseOutsideChanges(body.outsideChanges),
     );
 
-    const responseText = await withAbortTimeout(
-      (signal) =>
-        generateAiText({
-          maxTokens: getMaxCommandTokens(),
-          system: systemPrompt,
-          messages: [
-            {
-              role: "user",
-              content: `Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\nStart with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`,
-            },
-          ],
-          route: "command",
-          budgetViewerKey: viewerKey,
+    const request = `Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\nStart with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`;
+    const generate = (content: string, signal: AbortSignal) =>
+      generateAiText({
+        maxTokens: getMaxCommandTokens(),
+        system: systemPrompt,
+        messages: [{ role: "user", content }],
+        route: "command",
+        budgetViewerKey: viewerKey,
+        signal,
+      });
+    let denied: string | null = null;
+    let output = await withAbortTimeout(
+      async (signal) => {
+        const first = bareOutput(await generate(request, signal), commandResolved);
+        if (!PLAYER_DENIED.test(first) || OTHER_IDENTITY.test(commandResolved)) return first;
+        denied = first;
+        if (!(await reserveOptionalAiRequest({ viewerKey }))) return first;
+        console.warn("[command] output denied the administrator; asked once more");
+        const second = await generate(
+          `${request}\n\nThe player is logged in as administrator and may run this command: print what it returns, not a Forbidden error, unless the scenario itself denies this player.`,
           signal,
-        }),
+        ).catch(() => "");
+        const answer = bareOutput(second, commandResolved);
+        return answer.trim() === "" || REFUSAL.test(answer) ? first : answer;
+      },
       getCommandTimeoutMs(),
       (timeoutMs) => new CommandGenerationTimeoutError(timeoutMs),
       { suppressAbortErrorAfterTimeout: true },
-    );
+    ).catch((error: unknown) => {
+      if (denied !== null && error instanceof CommandGenerationTimeoutError) return denied;
+      throw error;
+    });
 
-    let output = responseText;
-    output = output.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
-    output = stripTerminalCommandEcho(output, commandResolved);
     output = correctRecentYears(clampFutureTimestamps(output, Date.now()), Date.now());
     output = orderYamlFields(output, commandResolved);
     if (NO_OUTPUT.test(output)) output = "(no output)";

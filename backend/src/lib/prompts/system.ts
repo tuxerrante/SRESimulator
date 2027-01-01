@@ -8,6 +8,7 @@ import { PLATFORM_PROMPT_FRAGMENTS } from "./platform";
 import { formatHistoryEntries } from "./command";
 import { MAX_ENTRY_OUTPUT_CHARS, TRUNCATED } from "../../../../shared/terminalHistory";
 import type { TerminalHistoryEntry } from "../reported-terminal";
+import { hasRunCommand } from "../solution-guard";
 import { pinOpenShiftDocsLinks } from "../../../../shared/platform-versions";
 import {
   PLATFORM_DOCUMENTATION_REFERENCES,
@@ -222,12 +223,20 @@ The commands the player ran in the Terminal tab, oldest to newest, as it printed
 ${fenced(lines.join("\n\n"))}${stateBlock}`;
 }
 
-/** The rest of what the Dashboard tab shows, so the mentor can tell a misreading from a fact it was not given. */
-function formatDashboardDetails({ clusterContext, platformContext: context }: Scenario): string {
+// Told the events before the player saw them, a model lists them in its first
+// answer and credits them to the ticket.
+const WITHHELD_DASHBOARD = `- **Alerts, recent events and the rest of the Dashboard:** not given to you yet, because the player has not opened the Dashboard. You have read only the ticket, like the player: answer a question about it in plain words from its text, and never invent an event, an alert or an object name. For anything else about the state of the cluster, send the player to the Dashboard tab. A player who would rather check something with a command, or types one, still gets that command in a fenced block now.
+`;
+
+/** What the Dashboard tab shows, all of it, so the mentor can tell a misreading from a fact it was not given. */
+function formatDashboardFindings({ clusterContext, platformContext: context }: Scenario): string {
   const upgrades = clusterContext.upgradeHistory.map(
     ({ from, to, status, timestamp }) => `${from} to ${to}, ${status}${timestamp ? ` (${timestamp}; the Dashboard shows it in the player's time zone)` : ""}`,
   );
+  const alerts = clusterContext.alerts.map((a) => `${a.severity}: ${a.name} (firing since ${a.firingTime}) - ${a.message}`);
   const rows: [string, string | undefined][] = [
+    ["Recent Events", clusterContext.recentEvents.join("; ") || "none"],
+    ["Alerts", alerts.join("; ") || "none"],
     ["Upgrade History", upgrades.join("; ") || "none"],
     ["Guest cluster", context?.guestClusterName],
     ["Hosted control plane namespace", context?.hostedControlPlaneNamespace],
@@ -291,7 +300,8 @@ export function buildSystemPrompt(
 This is an AKS session, so \`kubectl\` is the only valid cluster CLI. Never emit an \`oc\` command or an \`oc\` code fence — always use a \`kubectl\` fence. When a request maps to an OpenShift-only capability with no direct \`kubectl\` equivalent (e.g. Routes, MachineConfig, or \`oc adm\` workflows), do NOT invent a command: say so plainly and suggest an AKS-appropriate alternative (a supported \`kubectl\` or \`az aks\` action).`
       : "";
 
-  const resourceCsv = scenario ? getResourceIdentifiersCsv(scenario) : null;
+  const seesDashboard = dashboardOpened || hasRunCommand(terminal.history);
+  const resourceCsv = scenario && seesDashboard ? getResourceIdentifiersCsv(scenario) : null;
 
   const scenarioContext = scenario
     ? `
@@ -320,9 +330,7 @@ Current UTC time: ${now}
 - **Region:** ${scenario.clusterContext.region}
 - **Nodes:** ${scenario.clusterContext.nodeCount}
 - **Status:** ${scenario.clusterContext.status}
-- **Recent Events:** ${scenario.clusterContext.recentEvents.join("; ")}
-- **Alerts:** ${scenario.clusterContext.alerts.map((a) => `${a.severity}: ${a.name} (firing since ${a.firingTime}) - ${a.message}`).join("; ")}
-${formatDashboardDetails(scenario)}${resourceCsv ? `- **Named resources:** ${resourceCsv} (use these instead of raw documentation placeholders such as <machine-name>)` : ""}
+${seesDashboard ? formatDashboardFindings(scenario) : WITHHELD_DASHBOARD}${resourceCsv ? `- **Named resources:** ${resourceCsv} (use these instead of raw documentation placeholders such as <machine-name>)` : ""}
 `
     : "";
 

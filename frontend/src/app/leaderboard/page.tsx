@@ -116,7 +116,7 @@ export default function LeaderboardPage() {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col">
-      <div className="flex-1 flex flex-col items-center px-6 py-12">
+      <div className="flex-1 flex flex-col items-center px-4 sm:px-6 py-12">
         <div className="w-full max-w-2xl">
           <div className="flex items-center gap-3 mb-8">
             <Link
@@ -173,8 +173,8 @@ export default function LeaderboardPage() {
             </div>
           ) : activeTab === "all" ? (
             /* Aggregated Hall of Fame table */
-            <div className="border border-zinc-800 rounded-xl overflow-hidden">
-              <table className="w-full">
+            <div className="border border-zinc-800 rounded-xl overflow-x-auto scroll-cue">
+              <table className="w-full max-sm:[&_:is(th,td)]:px-2">
                 <thead>
                   <tr className="border-b border-zinc-800 text-xs text-zinc-500 uppercase">
                     <th className="px-4 py-3 text-left w-12">Rank</th>
@@ -225,15 +225,15 @@ export default function LeaderboardPage() {
             </div>
           ) : (
             /* Per-difficulty leaderboard table */
-            <div className="border border-zinc-800 rounded-xl overflow-hidden">
-              <table className="w-full">
+            <div className="border border-zinc-800 rounded-xl overflow-x-auto scroll-cue">
+              <table className="w-full max-sm:[&_:is(th,td)]:px-2">
                 <thead>
                   <tr className="border-b border-zinc-800 text-xs text-zinc-500 uppercase">
                     <th className="px-4 py-3 text-left w-12">Rank</th>
                     <th className="px-4 py-3 text-left">Nickname</th>
                     <th className="px-4 py-3 text-right">Score</th>
                     <th className="px-4 py-3 text-center">Grade</th>
-                    <th className="px-4 py-3 text-center">Difficulty</th>
+                    <th className="hidden sm:table-cell px-4 py-3 text-center">Difficulty</th>
                     <th className="px-4 py-3 text-right">Duration</th>
                     <th className="px-4 py-3 text-right">Date</th>
                   </tr>
@@ -267,7 +267,7 @@ export default function LeaderboardPage() {
                           {entry.grade}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-center">
+                      <td className="hidden sm:table-cell px-4 py-3 text-center">
                         <span
                           className={cn(
                             "text-xs px-2 py-0.5 rounded-full border",
