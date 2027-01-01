@@ -14,6 +14,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed (Unreleased)
 
+- Until somebody changes the cluster, the Terminal contradicts the incident less
+  often: fewer errors on valid commands and fewer wrong values.
 - The Dungeon Master is told to record a fix that another team made, so that the
   win keeps its final bonuses.
 - `oc secrets link`, `oc policy add-role-to-user`, `oc tag`, `oc import-image`,

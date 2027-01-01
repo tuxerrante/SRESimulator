@@ -182,7 +182,8 @@ export function useCommand() {
 
       try {
         const entries = useGameStore.getState().terminalEntries;
-        const previous = previousModelAnswer(entries, command.trim(), type, lastChangeAt(entries, state.messages));
+        const changedAt = lastChangeAt(entries, state.messages);
+        const previous = previousModelAnswer(entries, command.trim(), type, changedAt);
         if (previous) {
           recordEntry({
             id: crypto.randomUUID(),
@@ -210,6 +211,7 @@ export function useCommand() {
             scenario,
             ...buildTerminalContext(entries, state.messages, MAX_COMMAND_ENTRY_OUTPUT_CHARS),
             outsideChanges: outsideChanges(state.messages).slice(-MAX_OUTSIDE_CHANGES).map(({ text }) => text),
+            clusterChanged: changedAt > 0,
           }),
         });
 

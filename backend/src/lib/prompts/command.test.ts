@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import type { Scenario } from "../../../../shared/types/game";
 import { getRuntimePlatformProfile } from "../platform-profiles";
-import { buildScenarioContext, buildSimNow, buildCommandSystemPrompt, commandNote } from "./command";
+import { buildScenarioContext, buildSimNow, buildCommandSystemPrompt, commandNote, scenarioFacts } from "./command";
 
 const FIXED_NOW = new Date("2026-03-27T14:00:00.000Z");
 
@@ -151,6 +151,14 @@ describe("commandNote", () => {
 
   it.each(["oc get pods -n shop", "oc get events -n ep-test", "oc get pods -n web-ep", "az network vnet list"])("adds nothing to `%s`", (command) => {
     expect(commandNote(command, "openshift")).toBe("");
+  });
+});
+
+describe("scenarioFacts", () => {
+  it("gives the hidden description, or nothing without one", () => {
+    expect(scenarioFacts(makeScenario())).toMatch(/confidential[^]*DiskPressure[^]*\n\n$/);
+    expect(scenarioFacts(makeScenario({ description: "" }))).toBe("");
+    expect(scenarioFacts(null)).toBe("");
   });
 });
 

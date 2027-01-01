@@ -18,6 +18,7 @@ import {
   buildSimNow,
   buildCommandSystemPrompt,
   commandNote,
+  scenarioFacts,
   type CommandHistoryEntry,
 } from "../lib/prompts/command";
 import { resolveAngleBracketPlaceholders } from "../lib/prompts/scenario-resources";
@@ -65,6 +66,8 @@ interface CommandRequestBody extends ReportedTerminal {
   commandHistory?: unknown;
   /** Changes the mentor said others made outside the Terminal; see parseOutsideChanges. */
   outsideChanges?: unknown;
+  /** False only when nothing may have changed the cluster in the whole session, in the Terminal or outside it. */
+  clusterChanged?: unknown;
 }
 
 type LooseHistoryEntry = {
@@ -367,7 +370,8 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       parseOutsideChanges(body.outsideChanges),
     );
 
-    const request = `Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\n${commandNote(commandResolved, session.platform)}Start with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`;
+    const facts = body.clusterChanged === false ? scenarioFacts(scenario) : "";
+    const request = `${facts}Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\n${commandNote(commandResolved, session.platform)}Start with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`;
     const generate = (content: string, signal: AbortSignal) =>
       generateAiText({
         maxTokens: getMaxCommandTokens(),

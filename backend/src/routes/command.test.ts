@@ -59,6 +59,7 @@ vi.mock("../lib/prompts/command", () => ({
   buildSimNow: mocks.buildSimNow,
   buildCommandSystemPrompt: mocks.buildCommandSystemPrompt,
   commandNote: (command: string, platform: string) => `[note on ${command} for ${platform}]`,
+  scenarioFacts: () => "[facts]",
 }));
 
 vi.mock("../lib/prompts/scenario-resources", () => ({
@@ -497,10 +498,15 @@ describe("commandRouter", () => {
     await expectTurnReleased();
   });
 
-  it("puts the note on the command next to it, not in the system prompt", async () => {
+  it.each([
+    [{ clusterChanged: false }, "[facts]"],
+    [{ clusterChanged: true }, ""],
+    [{}, ""],
+  ])("puts the scenario's facts right before the command, if nobody changed the cluster, and the note right after (%j)", async (body, facts) => {
     mocks.generateAiText.mockResolvedValueOnce("web   10.0.0.1:8080   3d");
-    await postCommand({ body: { command: "oc get ep web" } });
-    expect(mocks.generateAiText.mock.calls[0]![0].messages[0].content).toMatch(/\n\noc get ep web\n\n\[note on oc get ep web for \w+\]/);
+    await postCommand({ body: { command: "oc get ep web", ...body } });
+    const { content } = mocks.generateAiText.mock.calls[0]![0].messages[0];
+    expect(content.startsWith(`${facts}Print the output of this shell command:\n\noc get ep web\n\n[note on oc get ep web for `)).toBe(true);
   });
 
   describe("a Forbidden error for the player, who is administrator", () => {
