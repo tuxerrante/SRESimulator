@@ -60,6 +60,7 @@ describe("validateSessionScenario", () => {
 
   it.each([
     ["the player view", toPlayerScenario(scenario)],
+    ["a guessed id", { ...toPlayerScenario(scenario), id: "aks-other" }],
     ["a full shape with a forged description", { ...scenario, description: "forged" }],
     ["no scenario", null],
   ])("returns the stored scenario for %s", (_name, clientScenario) => {
@@ -67,7 +68,7 @@ describe("validateSessionScenario", () => {
   });
 
   it("rejects the player view of a different scenario", () => {
-    const other = toPlayerScenario({ ...scenario, id: "aks-other" });
+    const other = toPlayerScenario({ ...scenario, title: "Another one" });
     expect(validateSessionScenario(session, other).ok).toBe(false);
   });
 

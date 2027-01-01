@@ -16,6 +16,12 @@ describe("toPlayerScenario", () => {
       ...shown,
       id: "openshift-easy-master-node-deleted",
       description: "Root cause",
+      platformContext: {
+        ...shown.platformContext,
+        clusterOperatorHints: ["etcd"],
+        controlPlaneBoundaryNotes: ["etcd is the suspect"],
+        addonContext: ["etcd"],
+      },
       validVersions: { min: "4.18", max: "4.20" },
       addedLater: "secret",
     } as unknown as Scenario;
@@ -24,5 +30,11 @@ describe("toPlayerScenario", () => {
       ...shown,
       id: expect.stringMatching(/^scn-[0-9a-f]{16}$/),
     });
+    expect(scenario.platformContext?.clusterOperatorHints).toEqual(["etcd"]);
+  });
+
+  it("gives every game another id, so that the real one cannot be found from it", () => {
+    const scenario = { id: "openshift-easy-master-node-deleted" } as Scenario;
+    expect(toPlayerScenario(scenario).id).not.toBe(toPlayerScenario(scenario).id);
   });
 });
