@@ -276,6 +276,10 @@ make --no-print-directory test-e2e-live \
   LIVE_E2E_BASE_URL="http://${E2E_HOST}" \
   LIVE_E2E_AUTH_SESSION_SECRET="${session_secret}"
 
+step "Attacks that must fail"
+LIVE_E2E_BASE_URL="http://${E2E_HOST}" LIVE_E2E_AUTH_SESSION_SECRET="${session_secret}" \
+  node scripts/pentest-e2e.mjs
+
 step "Helm test"
 helm test "${E2E_RELEASE}" --namespace "${E2E_NAMESPACE}" --logs --timeout 4m
 
