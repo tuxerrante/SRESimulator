@@ -18,9 +18,11 @@ export function quoteLine(line: string): string | null {
   return `${fence} ${text} ${fence}`;
 }
 
+const QUOTE = /^`.*`$/;
+
 /** The lines of the message that are nothing but inline code, as one string: typing around them does not change it. */
 export function quotesIn(draft: string): string {
-  return draft.split("\n").filter((line) => /^`.*`$/.test(line)).join("\n");
+  return draft.split("\n").filter((line) => QUOTE.test(line)).join("\n");
 }
 
 /** The unsent chat message: the chat edits it, the Terminal adds lines to it. */
@@ -37,7 +39,9 @@ export const useChatDraftStore = create<ChatDraftStore>((set) => ({
         const rest = lines.filter((_, index) => index !== at).join("\n");
         return { draft: rest.trim() ? rest : "" };
       }
+      // A blank line between the player's words and the quotes: a list item would take the line in.
       const before = draft.trimEnd();
-      return { draft: `${before}${before && "\n"}${quote}\n` };
+      const gap = !before ? "" : QUOTE.test(before.slice(before.lastIndexOf("\n") + 1)) ? "\n" : "\n\n";
+      return { draft: `${before}${gap}${quote}\n` };
     }),
 }));

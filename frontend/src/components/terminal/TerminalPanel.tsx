@@ -22,7 +22,7 @@ export function TerminalPanel() {
         <Terminal size={14} className="text-emerald-400" />
         <h2 className="text-sm font-semibold text-zinc-200">Terminal</h2>
         {terminalEntries.length > 0 && (
-          <span className="hidden pointer-coarse:block min-w-0 truncate text-xs text-zinc-400">
+          <span className="hidden any-pointer-coarse:block min-w-0 truncate text-xs text-zinc-400">
             Tap a line to quote it
           </span>
         )}

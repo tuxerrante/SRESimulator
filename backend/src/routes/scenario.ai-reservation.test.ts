@@ -558,6 +558,31 @@ describe("scenario reservation before AI generation", () => {
     expect((await postJson(app, "/api/scenario", request, headers)).status).toBe(200);
   });
 
+  it("answers a failed generation with a retry message when the catalog slot is empty", async () => {
+    process.env.SCENARIO_CATALOG_DIR = tmpDir;
+    generateAiTextMock.mockResolvedValueOnce("not json");
+
+    const storageModule = await import("../lib/storage");
+    await storageModule.initStorage();
+    const scenarioModule = await import("./scenario");
+    const app = createApp(scenarioModule.scenarioRouter);
+    const headers = {
+      cookie: createAnonymousProofCookie("fp_empty_slot"),
+      "user-agent": anonymousUserAgent,
+      ...createSignedClientIpHeaders("203.0.113.49"),
+    };
+
+    const response = await postJson(
+      app,
+      "/api/scenario",
+      { platform: "openshift", difficulty: "easy", turnstileToken: "pass" },
+      headers,
+    );
+
+    expect(response.status).toBe(503);
+    expect(response.body.error).toContain("Try again later");
+  });
+
   it.each(["", "catalog"])(
     "refuses a new game before the guest's claim while the budget is spent (SCENARIO_SOURCE=%j)",
     async (source) => {
@@ -1007,7 +1032,9 @@ describe("scenario reservation before AI generation", () => {
     );
 
     expect(response.status).toBe(503);
-    expect(response.body.error).toBe("Scenario catalog is not available for openshift/easy.");
+    expect(response.body.error).toBe(
+      "No easy incident could be generated right now. Try again later.",
+    );
     expect(generateAiTextMock).not.toHaveBeenCalled();
   });
 

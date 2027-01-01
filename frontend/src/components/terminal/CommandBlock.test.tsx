@@ -150,7 +150,9 @@ describe("CommandBlock on a touch screen", () => {
     type: "oc",
   };
   const touch = (matches: boolean) =>
-    vi.stubGlobal("matchMedia", () => ({ matches, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: matches && query === "(any-pointer: coarse)",
+      addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   const draft = () => useChatDraftStore.getState().draft;
 
   afterEach(() => {
@@ -178,11 +180,28 @@ describe("CommandBlock on a touch screen", () => {
     touch(true);
     vi.stubGlobal("getSelection", () => ({ isCollapsed: false }));
     render(<CommandBlock entry={entry} />);
-    fireEvent.click(screen.getByRole("button", { name: /Rejected/ }));
+    const line = screen.getByRole("button", { name: /Rejected/ });
+    fireEvent.pointerDown(line, { pointerType: "touch" });
+    // The press itself clears the selection.
+    vi.stubGlobal("getSelection", () => ({ isCollapsed: true }));
+    fireEvent.click(line);
+    expect(draft()).toBe("");
+
+    fireEvent.pointerDown(line, { pointerType: "touch" });
+    fireEvent.click(line);
+    expect(draft()).toBe("`Status: Rejected`\n");
+  });
+
+  it("ignores the mouse of a laptop that also has a touch screen", () => {
+    touch(true);
+    render(<CommandBlock entry={entry} />);
+    const line = screen.getByRole("button", { name: /Rejected/ });
+    fireEvent(line, Object.assign(new MouseEvent("pointerdown", { bubbles: true }), { pointerType: "mouse" }));
+    fireEvent.click(line);
     expect(draft()).toBe("");
   });
 
-  it("has no tappable lines with a mouse", () => {
+  it("has no tappable lines without a touch screen", () => {
     touch(false);
     render(<CommandBlock entry={entry} />);
     expect(screen.queryByRole("button")).toBeNull();

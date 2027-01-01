@@ -792,8 +792,10 @@ answer, so the public edge request budget cannot emit a 504 first.
 timeout. Scenario generation has up to 16 seconds inside its own 24-second request
 budget and falls back to the matching curated platform catalog on timeout,
 a provider's per-minute throttling, or an invalid generated payload; the backend log gives the
-reason a payload was rejected. The backend dates a generated ticket shortly
-after its first alert instead of trusting the model's `reportedTime`.
+reason a payload was rejected. The repository catalog has easy scenarios only:
+for a medium or hard slot without a scenario the route answers 503 and the
+player can try again. The backend dates a generated ticket shortly after its
+first alert instead of trusting the model's `reportedTime`.
 In a catalog scenario the ticket follows an alert within 30 minutes, and a test
 checks it.
 

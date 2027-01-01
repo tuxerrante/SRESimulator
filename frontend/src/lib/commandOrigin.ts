@@ -47,6 +47,9 @@ function names(message: string, command: string): boolean {
   return named || (/^(?:oc|kubectl)$/.test(wanted[0]) && asksInWords(message.replace(SHELL_COMMAND, ""), wanted));
 }
 
+/** A line of output the player quoted (chatDraftStore): its words ask for nothing. A command on its own line does. */
+const QUOTED_OUTPUT = /^`(?!`*\s*(?:oc|kubectl|az|helm)\s).*`$/gm;
+
 /**
  * Whether running this command was the mentor's idea: the first reply that
  * proposed it answers a message that does not name it. Every command gets its
@@ -67,5 +70,5 @@ export function isMentorsIdea(
   );
   if (proposedAt === -1) return false;
   const question = messages.slice(0, proposedAt).filter(({ role }) => role === "user").pop();
-  return !names(question?.content ?? "", wanted);
+  return !names((question?.content ?? "").replace(QUOTED_OUTPUT, ""), wanted);
 }

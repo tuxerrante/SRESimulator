@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-const QUERY = "(pointer: coarse)";
+const QUERY = "(any-pointer: coarse)";
 
 function subscribe(onChange: () => void): () => void {
   const query = globalThis.matchMedia?.(QUERY);
@@ -8,7 +8,7 @@ function subscribe(onChange: () => void): () => void {
   return () => query?.removeEventListener("change", onChange);
 }
 
-/** Whether the player points with a finger, as `pointer-coarse:` does in CSS. */
+/** Whether the player can point with a finger, as `any-pointer-coarse:` in CSS: also on a laptop with a touch screen. */
 export function useTouchScreen(): boolean {
   return useSyncExternalStore(subscribe, () => globalThis.matchMedia?.(QUERY).matches ?? false, () => false);
 }

@@ -29,9 +29,9 @@ describe("toggleQuote", () => {
   it("keeps what the player wrote", () => {
     setDraft("Why this?");
     toggleQuote("Status:   False");
-    expect(draft()).toBe("Why this?\n`Status: False`\n");
+    expect(draft()).toBe("Why this?\n\n`Status: False`\n");
     toggleQuote("Status:   False");
-    expect(draft()).toBe("Why this?\n");
+    expect(draft().trim()).toBe("Why this?");
   });
 
   it("empties a message that held only the line", () => {

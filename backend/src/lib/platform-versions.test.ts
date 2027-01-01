@@ -1,5 +1,5 @@
 import { readdir, readFile } from "fs/promises";
-import { join, resolve } from "path";
+import { join, relative, resolve, sep } from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   OPENSHIFT_DOCS_URL,
@@ -22,21 +22,19 @@ const SCENARIO_ROOT = join(REPO_ROOT, "scenarios");
 async function readCatalogScenarios(): Promise<
   { file: string; platform: PlatformId; scenario: Scenario }[]
 > {
-  const entries: { file: string; platform: PlatformId; scenario: Scenario }[] = [];
-  for (const platform of PLATFORM_IDS) {
-    for (const difficulty of ["easy", "medium", "hard"]) {
-      const dir = join(SCENARIO_ROOT, platform, difficulty);
-      for (const name of (await readdir(dir)).filter((n) => n.endsWith(".json"))) {
-        const file = join(dir, name);
-        entries.push({
+  const names = await readdir(SCENARIO_ROOT, { recursive: true });
+  return Promise.all(
+    names
+      .filter((name) => name.endsWith(".json"))
+      .map(async (name) => {
+        const file = join(SCENARIO_ROOT, name);
+        return {
           file,
-          platform,
+          platform: name.split(sep)[0] as PlatformId,
           scenario: JSON.parse(await readFile(file, "utf8")) as Scenario,
-        });
-      }
-    }
-  }
-  return entries;
+        };
+      }),
+  );
 }
 
 describe("platform version windows", () => {
@@ -171,17 +169,33 @@ describe("scenario catalog version ranges", () => {
     }
   });
 
-  it("records every catalog scenario in docs/platform-versions.md", async () => {
+  it("records exactly the catalog scenarios in docs/platform-versions.md", async () => {
     const record = await readFile(join(REPO_ROOT, "docs", "platform-versions.md"), "utf8");
-    for (const { scenario } of await readCatalogScenarios()) {
-      expect(record, scenario.id).toContain(`\`${scenario.id}\``);
+    const rows = [...record.matchAll(/^\| `([a-z0-9-]+)` \|/gm)].map(([, id]) => id);
+    const ids = (await readCatalogScenarios()).map(({ scenario }) => scenario.id);
+    expect(rows.sort()).toEqual(ids.sort());
+  });
+
+  it("ships easy scenarios for every platform and nothing harder", async () => {
+    const scenarios = await readCatalogScenarios();
+    for (const { file, scenario } of scenarios) {
+      expect(relative(SCENARIO_ROOT, file).split(sep)[1], file).toBe("easy");
+      expect(scenario.difficulty, file).toBe("easy");
     }
+    expect(new Set(scenarios.map(({ platform }) => platform))).toEqual(new Set(PLATFORM_IDS));
   });
 
   it("loads the repository catalog through the validating loader", async () => {
     process.env.SCENARIO_CATALOG_DIR = SCENARIO_ROOT;
     vi.resetModules();
     const catalogModule = await import("./scenario-catalog");
-    await expect(catalogModule.assertCatalogCoverage()).resolves.toBeUndefined();
+    for (const platform of PLATFORM_IDS) {
+      await expect(
+        catalogModule.getCatalogScenario({ platform, difficulty: "easy" }),
+      ).resolves.toMatchObject({ platform, difficulty: "easy" });
+    }
+    await expect(catalogModule.assertCatalogCoverage()).rejects.toThrow(
+      /ships only easy scenarios.*SCENARIO_CATALOG_DIR/,
+    );
   });
 });

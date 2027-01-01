@@ -1,17 +1,24 @@
 "use client";
 
+import { useRef, type PointerEvent } from "react";
 import { quoteLine, quotesIn, useChatDraftStore } from "@/stores/chatDraftStore";
 import { cn } from "@/lib/utils";
 
 /**
  * Output whose lines a tap adds to the chat message, and a second tap takes
- * out: selecting a long line with a finger is hard. A long press still selects.
+ * out: selecting a long line with a finger is hard. A long press still selects,
+ * and a mouse, which selects well, adds nothing.
  */
 export function QuotableOutput({ output }: { output: string }) {
   const quotes = useChatDraftStore((s) => quotesIn(s.draft));
   const toggleQuote = useChatDraftStore((s) => s.toggleQuote);
   const quoted = new Set(quotes.split("\n"));
   const lines = output.split("\n");
+  // The press clears a selection before the click comes, so it is read here.
+  const notATap = useRef(false);
+  const onPointerDown = (event: PointerEvent) => {
+    notATap.current = event.pointerType === "mouse" || globalThis.getSelection?.()?.isCollapsed === false;
+  };
 
   return lines.map((line, index) => {
     const quote = quoteLine(line);
@@ -25,9 +32,10 @@ export function QuotableOutput({ output }: { output: string }) {
         role="button"
         tabIndex={-1}
         aria-pressed={pressed}
+        onPointerDown={onPointerDown}
         onClick={() => {
-          if (globalThis.getSelection?.()?.isCollapsed === false) return;
-          toggleQuote(line);
+          if (!notATap.current) toggleQuote(line);
+          notATap.current = false;
         }}
         className={cn(
           "block phone:w-max phone:min-w-full active:bg-zinc-800",
