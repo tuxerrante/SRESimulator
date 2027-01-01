@@ -508,19 +508,14 @@ describe("commandRouter", () => {
     };
 
     it("is asked again once, and the player sees the second answer", async () => {
-      expect(await outputOf("oc logs web-1 -n web", `\`\`\`\n${denied}\n\`\`\``, "GET / 200")).toBe("GET / 200");
+      const command = "oc logs web-1 -n web";
+      expect(await outputOf(command, `\`\`\`\n$ ${command}\n${denied}\n\`\`\``, `$ ${command}\nGET / 200`)).toBe("GET / 200");
       expect(mocks.generateAiText).toHaveBeenCalledTimes(2);
       const [first, second] = mocks.generateAiText.mock.calls.map(([request]) => request);
       expect(second.messages[0].content).toContain("logged in as administrator");
       expect(second.signal).toBe(first.signal);
       expect(first.budgetViewerKey).toBeTruthy();
       expect(mocks.reserveOptionalAiRequest).toHaveBeenCalledWith({ viewerKey: first.budgetViewerKey });
-    });
-
-    it("is asked again also when the model echoes the command first", async () => {
-      const command = "oc logs web-1 -n web";
-      expect(await outputOf(command, `$ ${command}\n${denied}`, `$ ${command}\nGET / 200`)).toBe("GET / 200");
-      expect(mocks.generateAiText).toHaveBeenCalledTimes(2);
     });
 
     it("is asked again for a role binding, whose --user is not the player", async () => {
@@ -535,33 +530,26 @@ describe("commandRouter", () => {
       expect(await response.json()).toMatchObject({ mode: "refused", degradedReason: "timeout" });
     });
 
-    it("stands when the model repeats it", async () => {
-      expect(await outputOf("oc logs web-1 -n web", denied, denied)).toBe(denied);
-      expect(mocks.generateAiText).toHaveBeenCalledTimes(2);
-    });
-
     it("stands when there is no AI budget left for a second request", async () => {
       mocks.reserveOptionalAiRequest.mockResolvedValue(false);
       expect(await outputOf("oc logs web-1 -n web", denied)).toBe(denied);
       expect(mocks.generateAiText).toHaveBeenCalledTimes(1);
     });
 
-    it.each(["", "```\n```", "$ oc logs web-1 -n web", "I can't simulate that output."])("stands when the second answer is %j", async (second) => {
+    it.each([denied, "", "```\n```", "$ oc logs web-1 -n web", "I can't simulate that output."])("stands when the second answer is %j", async (second) => {
       expect(await outputOf("oc logs web-1 -n web", denied, second)).toBe(denied);
+      expect(mocks.generateAiText).toHaveBeenCalledTimes(2);
     });
 
-    it("stands when the second request takes too long", async () => {
+    it.each([
+      ["takes too long", () => new Promise(() => {})],
+      ["fails", () => Promise.reject(new Error("provider down"))],
+    ])("stands when the second request %s", async (_label, second) => {
       vi.stubEnv("AI_COMMAND_TIMEOUT_MS", "50");
-      mocks.generateAiText.mockResolvedValueOnce(denied).mockReturnValueOnce(new Promise(() => {}));
-      const response = await postCommand({ body: { command: "oc logs web-1 -n web" } });
+      mocks.generateAiText.mockResolvedValueOnce(denied).mockImplementationOnce(second);
+      const output = await outputOf("oc logs web-1 -n web");
       vi.unstubAllEnvs();
-      expect(((await response.json()) as { output: string }).output).toBe(denied);
-    });
-
-    it("stands when the second request fails", async () => {
-      mocks.generateAiText.mockResolvedValueOnce(denied).mockRejectedValueOnce(new Error("provider down"));
-      const response = await postCommand({ body: { command: "oc logs web-1 -n web" } });
-      expect(((await response.json()) as { output: string }).output).toBe(denied);
+      expect(output).toBe(denied);
     });
 
     it.each([
