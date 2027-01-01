@@ -359,7 +359,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     const scenarioContext =
       buildScenarioContext(scenario) +
       (replayedState
-        ? `\n\nCluster state as the deterministic tables show it, with the player's machine deletions applied. Keep names, phases, counts and deletion timestamps consistent with it. A change made through another command or by other people, listed with the command, overrides it:\n${replayedState}`
+        ? `\n\nCluster state as the deterministic tables show it, with the player's machine deletions applied. Keep names, phases, counts and deletion timestamps consistent with it. A change made through another command in the history, or by other people, overrides it:\n${replayedState}`
         : "");
     const simNow = buildSimNow(scenario?.incidentTicket?.reportedTime);
     const systemPrompt = buildCommandSystemPrompt(

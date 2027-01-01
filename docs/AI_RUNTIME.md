@@ -413,11 +413,12 @@ Two prompt rules let a game end; no code checks them:
   there more often than in the system prompt. `FACT_CHECK_NOTE`
   follows it until something was changed on the cluster: it asks the coach to
   correct a fact that the Dashboard or the Terminal contradicts.
-- **Terminal** (`formatAppliedChanges` in `command.ts`): the player's `oc`,
-  `kubectl`, `az` and `helm` changes that worked are repeated at the end of the
-  prompt, so the next outputs show the new state. Dry runs and failed commands
-  are left out. Changes made through a node shell are only in the history.
-  The changes other people made are listed too.
+- **Terminal** (`appliedChanges` in `command.ts`): the player's `oc`,
+  `kubectl`, `az` and `helm` changes that worked are repeated right before the
+  command, so the next outputs show the new state. At the end of the system
+  prompt, models copied an old output instead. Dry runs and failed commands
+  are left out. Changes made through a node shell are only in the history. The
+  changes other people made are listed too.
 
 ### Turn feedback: phase and score
 

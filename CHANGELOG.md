@@ -9,8 +9,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed (Unreleased)
 
-- After a fix, the Terminal less often still shows the problem or invents a new
-  one.
+- After a fix, the Terminal less often still shows the problem.
 
 ## [0.11.7] - 2027-01-01
 
