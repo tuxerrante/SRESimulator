@@ -63,16 +63,17 @@ If the tag exists but the images do not, look at **Build and Push Images**:
 - CI rejects semver tags that do not point to commits in `main` history.
 - Image publishing runs only for a tagged commit with a successful `CI`.
 - GitHub release notes are generated from `CHANGELOG.md`.
-- Production deploy is gated to:
-  - semver release tags,
-  - latest release tag only,
-  - successful `ci-gate` result for that tag.
 
-### Overlapping release chains
+## Deploy to production
 
-`workflow_run` events from an older release can finish after a newer semver tag
-is published. Automatic production deploys must therefore check the latest
-semver tag twice: once while resolving the release and again immediately before
-Azure login. A stale automatic run must exit successfully with deployment
-steps skipped; it must not authenticate to Azure or fail the workflow. Manual
-dispatches for a stale tag remain an error.
+Production runs on OCI, and no workflow deploys to it. The operator updates it
+from their computer, through the SSH tunnel:
+
+```bash
+make oci-refresh TAG=vX.Y.Z
+```
+
+See the [OCI runbook](operations/oci/README.md).
+
+**Deploy to Azure (archived)** is the workflow of the old Azure deployment. It
+starts only by hand.
