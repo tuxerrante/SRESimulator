@@ -1033,7 +1033,7 @@ describe("scenario reservation before AI generation", () => {
 
     expect(response.status).toBe(503);
     expect(response.body.error).toBe(
-      "No easy incident could be generated right now. Try again later, or play an easy one.",
+      "No easy incident could be generated right now. Try again later.",
     );
     expect(generateAiTextMock).not.toHaveBeenCalled();
   });

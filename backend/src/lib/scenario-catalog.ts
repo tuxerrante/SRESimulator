@@ -44,7 +44,7 @@ function unavailableCatalog(
 ): ScenarioCatalogError {
   return new ScenarioCatalogError(
     `Scenario catalog is not available for ${platform}/${difficulty}.`,
-    `No ${difficulty} incident could be generated right now. Try again later, or play an easy one.`,
+    `No ${difficulty} incident could be generated right now. Try again later${difficulty === "easy" ? "" : ", or play an easy one"}.`,
     503,
   );
 }

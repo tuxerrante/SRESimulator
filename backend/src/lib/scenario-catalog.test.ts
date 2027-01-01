@@ -126,6 +126,24 @@ describe("scenario catalog", () => {
     await rm(tmpDir, { recursive: true, force: true });
   });
 
+  it("offers an easy game only to a player who asked for another difficulty", async () => {
+    await mkdir(join(tmpDir, "aks"), { recursive: true });
+    const catalogModule = await import("./scenario-catalog");
+
+    await expect(
+      catalogModule.getCatalogScenario({ platform: "aks", difficulty: "hard" }),
+    ).rejects.toMatchObject({
+      status: 503,
+      clientMessage: "No hard incident could be generated right now. Try again later, or play an easy one.",
+    });
+    await expect(
+      catalogModule.getCatalogScenario({ platform: "aks", difficulty: "easy" }),
+    ).rejects.toMatchObject({
+      status: 503,
+      clientMessage: "No easy incident could be generated right now. Try again later.",
+    });
+  });
+
   it("retries loading after an initial catalog failure is fixed", async () => {
     await mkdir(join(tmpDir, "aks", "easy"), { recursive: true });
     const scenarioPath = join(tmpDir, "aks", "easy", "retryable.json");
