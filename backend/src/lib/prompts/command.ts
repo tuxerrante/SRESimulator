@@ -3,7 +3,7 @@ import { MAX_MUTATION_COMMAND_CHARS } from "../../../../shared/clusterStateMutat
 import { kubeAge } from "../openshift-state-render";
 import { ISO_TIMESTAMP, describeDate, utcNow } from "../sim-clock";
 import type { Scenario } from "../../../../shared/types/game";
-import type { CompatibleCommandType } from "../../../../shared/types/platform";
+import type { CompatibleCommandType, PlatformId } from "../../../../shared/types/platform";
 import {
   MAX_COMMAND_ENTRY_OUTPUT_CHARS,
   MAX_HISTORY_ENTRIES,
@@ -106,6 +106,24 @@ export function formatHistoryEntries(
   }
 
   return lines;
+}
+
+const ENDPOINTS = /\b(?:get|describe)\b.*(?<![\w-])(?:ep|endpoints?|endpointslices?)(?![\w-])/i;
+const PLATFORM_NAMESPACE = /\bopenshift-[a-z]/;
+
+/**
+ * Facts that models get wrong for this command. They go next to the command: as
+ * rules in the long system prompt they changed nothing.
+ */
+export function commandNote(command: string, platform: PlatformId): string {
+  const text = command.slice(0, MAX_CLASSIFIED_CHARS);
+  const endpoints = ENDPOINTS.test(text)
+    ? "Endpoints are the addresses of the Ready pods the Service's selector matches, also while a NetworkPolicy or a firewall blocks the traffic to them; an EndpointSlice adds the pods that are not Ready, with ready: false. The list is empty only when the scenario leaves no such pod or the selector is wrong.\n\n"
+    : "";
+  const namespace = platform === "openshift" && PLATFORM_NAMESPACE.test(text)
+    ? "The OpenShift platform namespaces exist under their real names, such as openshift-etcd-operator with Deployment etcd-operator.\n\n"
+    : "";
+  return endpoints + namespace;
 }
 
 export function buildSimNow(reportedTime: string | undefined): string {

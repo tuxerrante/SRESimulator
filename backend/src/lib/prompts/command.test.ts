@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import type { Scenario } from "../../../../shared/types/game";
 import { getRuntimePlatformProfile } from "../platform-profiles";
-import { buildScenarioContext, buildSimNow, buildCommandSystemPrompt } from "./command";
+import { buildScenarioContext, buildSimNow, buildCommandSystemPrompt, commandNote } from "./command";
 
 const FIXED_NOW = new Date("2026-03-27T14:00:00.000Z");
 
@@ -129,6 +129,28 @@ describe("buildScenarioContext", () => {
     const ctx = buildScenarioContext(makeScenario());
     expect(ctx).toContain("Named resources");
     expect(ctx).toContain("worker-eastus2-2");
+  });
+});
+
+describe("commandNote", () => {
+  it.each([
+    "oc get endpoints web -n shop",
+    "kubectl -n shop get ep",
+    "oc get svc,endpoints -n shop",
+    "oc describe endpointslice web-x7k2p -n shop",
+  ])("says what fills the endpoints for `%s`", (command) => {
+    expect(commandNote(command, "aks")).toMatch(/^Endpoints are .* NetworkPolicy/);
+  });
+
+  it("says that a platform namespace exists, on self-managed OpenShift only", () => {
+    const command = "oc logs deployment/etcd-operator -n openshift-etcd-operator";
+    expect(commandNote(command, "openshift")).toContain("The OpenShift platform namespaces exist");
+    expect(commandNote("oc get ep -n openshift-etcd", "openshift")).toMatch(/^Endpoints are [^]*platform namespaces exist/);
+    expect(commandNote(command, "aro-hcp")).toBe("");
+  });
+
+  it.each(["oc get pods -n shop", "oc get events -n ep-test", "oc get pods -n web-ep", "az network vnet list"])("adds nothing to `%s`", (command) => {
+    expect(commandNote(command, "openshift")).toBe("");
   });
 });
 
