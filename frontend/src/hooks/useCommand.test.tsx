@@ -437,7 +437,7 @@ describe("useCommand repeated reads", () => {
     reply("Cut off [CHANGED:not real]", { failed: true });
     await run(read, 2);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(sent(0)).toMatchObject({ outsideChanges: [], mutations: [], stateMutated: false });
+    expect(sent(0)).toMatchObject({ outsideChanges: [], mutations: [], stateMutated: false, clusterChanged: false });
 
     reply("Merged. [CHANGED:deploy/web has 3 replicas]");
     // Asked again as long as the change can still move the cluster.
@@ -448,7 +448,29 @@ describe("useCommand repeated reads", () => {
       outsideChanges: ["deploy/web has 3 replicas"],
       mutations: [{ command: "", rendered: false }],
       stateMutated: true,
+      clusterChanged: true,
     });
+  });
+
+  it("reports a change for the rest of the session, with an error line in its output too, but not a dry run", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => answer({ output: "ok", exitCode: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const ran = (command: string, output: string, count = 1) =>
+      act(() => {
+        for (let i = 0; i < count; i++)
+          useGameStore.getState().addTerminalEntry({ id: crypto.randomUUID(), command, output, timestamp: i + 1, exitCode: 0, type: "oc" });
+      });
+    const changed = (call: number) => JSON.parse(fetchMock.mock.calls[call][1].body as string).clusterChanged;
+
+    render(<CommandHarness commands={["oc get pods", "oc get nodes"]} />);
+    ran("oc delete pod web-1 --dry-run=client", "deleted (dry run)");
+    await run("oc get pods", 2);
+    expect(changed(0)).toBe(false);
+
+    ran("helm upgrade web ./chart --wait", "Error: timed out waiting for the condition");
+    ran("oc get co", "ok", 30);
+    await run("oc get nodes", 34);
+    expect(changed(1)).toBe(true);
   });
 
   it("charges the efficiency penalty for distinct commands only, once per count", async () => {

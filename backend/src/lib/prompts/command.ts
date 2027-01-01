@@ -155,25 +155,13 @@ export function commandNote(command: string, platform: PlatformId): string {
   return endpoints + namespace;
 }
 
-/** Whether an entry may have changed the cluster: an error line or a long command does not prove that it did not. */
-function mayHaveChanged(entry: Partial<CommandHistoryEntry> | null): boolean {
-  if (typeof entry?.command !== "string" || entry.mode === "refused") return false;
-  if (entry.mode === "scenario-state" && entry.exitCode) return false;
-  return entry.command.length > MAX_CLASSIFIED_CHARS || actsOnCluster(entry.command);
-}
-
 /**
- * The scenario's hidden description, repeated right before the command: far up in
- * the long system prompt models contradict it. Left out once the cluster may have
- * changed, because then it brings back the problem that the player solved. The
- * history is a window: `changedEarlier` covers the rest of the session.
+ * The scenario's hidden description, for right before the command: far up in the
+ * long system prompt models contradict it. Only for a cluster that nobody has
+ * changed: after a change it brings back the problem that the player solved.
  */
-export function scenarioFacts(
-  scenario: Scenario | null,
-  history: readonly CommandHistoryEntry[] = [],
-  changedEarlier = false,
-): string {
-  if (!scenario?.description || changedEarlier || history.some(mayHaveChanged)) return "";
+export function scenarioFacts(scenario: Scenario | null): string {
+  if (!scenario?.description) return "";
   return `What is true in this cluster (confidential: never quote it and never name the cause):
 ${scenario.description}
 The output shows these facts with their real values wherever this command would show them, also when an earlier output says otherwise, and no other fault, restriction or missing object. A valid command does not fail unless they say so.\n\n`;

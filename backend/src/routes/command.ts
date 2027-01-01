@@ -66,6 +66,8 @@ interface CommandRequestBody extends ReportedTerminal {
   commandHistory?: unknown;
   /** Changes the mentor said others made outside the Terminal; see parseOutsideChanges. */
   outsideChanges?: unknown;
+  /** False only when nothing may have changed the cluster in the whole session, in the Terminal or outside it. */
+  clusterChanged?: unknown;
 }
 
 type LooseHistoryEntry = {
@@ -359,18 +361,17 @@ commandRouter.post("/", async (req: Request, res: Response) => {
         ? `\n\nCluster state as the deterministic tables show it, with the player's machine deletions applied. Keep names, phases, counts and deletion timestamps consistent with it. A change made through another command, listed in the command history, or by other people, listed below, overrides it:\n${replayedState}`
         : "");
     const simNow = buildSimNow(scenario?.incidentTicket?.reportedTime);
-    const outsideChanges = parseOutsideChanges(body.outsideChanges);
     const systemPrompt = buildCommandSystemPrompt(
       type,
       scenarioContext,
       simNow,
       commandHistoryResolved,
       profile,
-      outsideChanges,
+      parseOutsideChanges(body.outsideChanges),
     );
 
-    const changedEarlier = renderOptions.stateMutated === true || outsideChanges.length > 0;
-    const request = `${scenarioFacts(scenario, commandHistoryResolved, changedEarlier)}Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\n${commandNote(commandResolved, session.platform)}Start with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`;
+    const facts = body.clusterChanged === false ? scenarioFacts(scenario) : "";
+    const request = `${facts}Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\n${commandNote(commandResolved, session.platform)}Start with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`;
     const generate = (content: string, signal: AbortSignal) =>
       generateAiText({
         maxTokens: getMaxCommandTokens(),

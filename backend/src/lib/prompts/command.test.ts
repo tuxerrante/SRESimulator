@@ -155,31 +155,10 @@ describe("commandNote", () => {
 });
 
 describe("scenarioFacts", () => {
-  const entry = (command: string, output = "done", exitCode = 0) => ({ command, output, exitCode, type: "oc" as const });
-  const scenario = makeScenario();
-
-  it("gives the hidden description while nobody has changed the cluster", () => {
-    expect(scenarioFacts(scenario)).toContain(scenario.description);
-    expect(
-      scenarioFacts(scenario, [
-        entry("oc get nodes"),
-        { ...entry("oc delete node worker-1", "did not run"), mode: "refused" },
-        { ...entry("oc delete machine typo", "Error from server (NotFound)", 1), mode: "scenario-state" },
-        null as never,
-      ]),
-    ).toContain(scenario.description);
-  });
-
-  it("gives nothing once the cluster may have changed", () => {
-    expect(scenarioFacts(scenario, [entry("oc rollout undo deploy/web", "rolled back\nerror: timed out waiting")])).toBe("");
-    expect(scenarioFacts(scenario, [entry(`echo ${"x".repeat(1_000)}; oc delete node worker-1`)])).toBe("");
-    expect(scenarioFacts(scenario, [entry("oc delete node worker-1"), entry("oc get nodes")])).toBe("");
-    expect(scenarioFacts(scenario, [entry("oc get nodes")], true)).toBe("");
-  });
-
-  it("gives nothing without a description", () => {
-    expect(scenarioFacts(null)).toBe("");
+  it("gives the hidden description, or nothing without one", () => {
+    expect(scenarioFacts(makeScenario())).toMatch(/confidential[^]*DiskPressure[^]*\n\n$/);
     expect(scenarioFacts(makeScenario({ description: "" }))).toBe("");
+    expect(scenarioFacts(null)).toBe("");
   });
 });
 
