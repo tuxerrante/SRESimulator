@@ -4,5 +4,5 @@ name: sre-simulator
 description: >-
   SRE Simulator - Break-Fix training game for Kubernetes and OpenShift
 type: application
-version: 0.11.6
-appVersion: "0.11.6"
+version: 0.11.7
+appVersion: "0.11.7"
