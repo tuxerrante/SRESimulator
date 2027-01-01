@@ -119,8 +119,10 @@ const OTHER_IDENTITY = /\s--(?:as|as-group|token|user|kubeconfig)\b|\bKUBECONFIG
 /** The answer the prompt asks for when a command prints nothing, whatever the model wrote before it. */
 const NO_OUTPUT = /(?:^|\n)\(no output\)\s*$/;
 
-function withoutFence(text: string): string {
-  return text.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
+/** The model's text without the fence and the echoed command it may put around the output. */
+function bareOutput(text: string, command: string): string {
+  const unfenced = text.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
+  return stripTerminalCommandEcho(unfenced, command);
 }
 
 /** The provider answered, but with nothing a terminal could show. */
@@ -375,10 +377,10 @@ commandRouter.post("/", async (req: Request, res: Response) => {
         signal,
       });
     let denied: string | null = null;
-    const responseText = await withAbortTimeout(
+    let output = await withAbortTimeout(
       async (signal) => {
-        const first = await generate(request, signal);
-        if (!PLAYER_DENIED.test(withoutFence(first)) || OTHER_IDENTITY.test(commandResolved)) return first;
+        const first = bareOutput(await generate(request, signal), commandResolved);
+        if (!PLAYER_DENIED.test(first) || OTHER_IDENTITY.test(commandResolved)) return first;
         denied = first;
         if (!(await reserveOptionalAiRequest({ viewerKey }))) return first;
         console.warn("[command] output denied the administrator; asked once more");
@@ -386,7 +388,8 @@ commandRouter.post("/", async (req: Request, res: Response) => {
           `${request}\n\nThe player is logged in as administrator and may run this command: print what it returns, not a Forbidden error, unless the scenario itself denies this player.`,
           signal,
         ).catch(() => "");
-        return withoutFence(second) === "" || REFUSAL.test(second) ? first : second;
+        const answer = bareOutput(second, commandResolved);
+        return answer.trim() === "" || REFUSAL.test(answer) ? first : answer;
       },
       getCommandTimeoutMs(),
       (timeoutMs) => new CommandGenerationTimeoutError(timeoutMs),
@@ -396,8 +399,6 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       throw error;
     });
 
-    let output = withoutFence(responseText);
-    output = stripTerminalCommandEcho(output, commandResolved);
     output = correctRecentYears(clampFutureTimestamps(output, Date.now()), Date.now());
     output = orderYamlFields(output, commandResolved);
     if (NO_OUTPUT.test(output)) output = "(no output)";

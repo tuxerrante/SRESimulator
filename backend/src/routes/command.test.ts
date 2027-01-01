@@ -517,6 +517,12 @@ describe("commandRouter", () => {
       expect(mocks.reserveOptionalAiRequest).toHaveBeenCalledWith({ viewerKey: first.budgetViewerKey });
     });
 
+    it("is asked again also when the model echoes the command first", async () => {
+      const command = "oc logs web-1 -n web";
+      expect(await outputOf(command, `$ ${command}\n${denied}`, `$ ${command}\nGET / 200`)).toBe("GET / 200");
+      expect(mocks.generateAiText).toHaveBeenCalledTimes(2);
+    });
+
     it("stands when the model repeats it", async () => {
       expect(await outputOf("oc logs web-1 -n web", denied, denied)).toBe(denied);
       expect(mocks.generateAiText).toHaveBeenCalledTimes(2);
@@ -528,7 +534,7 @@ describe("commandRouter", () => {
       expect(mocks.generateAiText).toHaveBeenCalledTimes(1);
     });
 
-    it.each(["", "I can't simulate that output."])("stands when the second answer is %j", async (second) => {
+    it.each(["", "```\n```", "$ oc logs web-1 -n web", "I can't simulate that output."])("stands when the second answer is %j", async (second) => {
       expect(await outputOf("oc logs web-1 -n web", denied, second)).toBe(denied);
     });
 
