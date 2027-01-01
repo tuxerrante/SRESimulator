@@ -271,12 +271,23 @@ describe("renderOpenShiftDiagnostic on the master-node-deleted scenario", () => 
 });
 
 describe("renderOpenShiftDiagnostic gating", () => {
-  it.each(["hard/etcd-quorum-loss.json", "medium/mco-permissions-drift.json"])(
-    "leaves %s to the model",
-    (file) => {
-      expect(render("oc get nodes", loadScenario(file))).toBeNull();
-    },
-  );
+  it.each([
+    ["an alert it does not model", [{ name: "SyntheticAlert", message: "Synthetic alert." }]],
+    ["etcd members down without a failed machine", [{ name: "etcdMembersDown", message: "etcd member down." }]],
+  ])("leaves %s to the model", (_story, alerts) => {
+    const scenario: Scenario = {
+      ...easy,
+      clusterContext: {
+        ...easy.clusterContext,
+        alerts: alerts.map((alert) => ({
+          ...alert,
+          severity: "warning",
+          firingTime: new Date(NOW).toISOString(),
+        })),
+      },
+    };
+    expect(render("oc get nodes", scenario)).toBeNull();
+  });
 
   it("needs a scenario with machine names", () => {
     expect(render("oc get nodes", null)).toBeNull();

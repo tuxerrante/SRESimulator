@@ -4,16 +4,16 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { PLATFORM_VERSION_WINDOWS, formatVersionRange } from "../../../shared/platform-versions";
-import type { Scenario } from "../../../shared/types/game";
+import type { Difficulty, Scenario } from "../../../shared/types/game";
 import { PLATFORM_IDS, type PlatformId } from "../../../shared/types/platform";
 
-function validScenario(platform: PlatformId = "aks") {
+function validScenario(platform: PlatformId = "aks", difficulty: Difficulty = "easy") {
   const window = PLATFORM_VERSION_WINDOWS[platform];
   return {
     id: "scenario_retryable",
     platform,
     title: "Retryable catalog scenario",
-    difficulty: "easy",
+    difficulty,
     validVersions: { min: window.min, max: window.max },
     description: "A valid scenario after a failed catalog load.",
     incidentTicket: {
@@ -126,6 +126,24 @@ describe("scenario catalog", () => {
     await rm(tmpDir, { recursive: true, force: true });
   });
 
+  it("offers an easy game only to a player who asked for another difficulty", async () => {
+    await mkdir(join(tmpDir, "aks"), { recursive: true });
+    const catalogModule = await import("./scenario-catalog");
+
+    await expect(
+      catalogModule.getCatalogScenario({ platform: "aks", difficulty: "hard" }),
+    ).rejects.toMatchObject({
+      status: 503,
+      clientMessage: "No hard incident could be generated right now. Try again later, or play an easy one.",
+    });
+    await expect(
+      catalogModule.getCatalogScenario({ platform: "aks", difficulty: "easy" }),
+    ).rejects.toMatchObject({
+      status: 503,
+      clientMessage: "No easy incident could be generated right now. Try again later.",
+    });
+  });
+
   it("retries loading after an initial catalog failure is fixed", async () => {
     await mkdir(join(tmpDir, "aks", "easy"), { recursive: true });
     const scenarioPath = join(tmpDir, "aks", "easy", "retryable.json");
@@ -182,6 +200,22 @@ describe("scenario catalog", () => {
     await expect(catalogModule.assertCatalogCoverage()).rejects.toMatchObject({
       clientMessage: "Scenario catalog is invalid.",
     });
+  });
+
+  it("passes startup validation when an external catalog covers every slot", async () => {
+    for (const platform of PLATFORM_IDS) {
+      for (const difficulty of ["easy", "medium", "hard"] as const) {
+        await mkdir(join(tmpDir, platform, difficulty), { recursive: true });
+        await writeFile(
+          join(tmpDir, platform, difficulty, "synthetic.json"),
+          JSON.stringify(validScenario(platform, difficulty)),
+        );
+      }
+    }
+
+    const catalogModule = await import("./scenario-catalog");
+
+    await expect(catalogModule.assertCatalogCoverage()).resolves.toBeUndefined();
   });
 
   it("rejects catalog platformContext keys that are not part of the runtime schema", async () => {

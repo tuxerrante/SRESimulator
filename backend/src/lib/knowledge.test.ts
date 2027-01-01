@@ -299,18 +299,41 @@ describe("queryKnowledgeSections on the repository knowledge base", () => {
       "HighOverallControlPlaneMemory (Recurring)",
       "Master Node Deleted",
     ],
-    "openshift-medium-mco-permissions-drift": [
+    "synthetic-config-pool-degraded": [
       'MCO Degraded -- Configuration Drift ("Unexpected on-disk state")',
-      "MCO Broken (Permissions Modification)",
-      "Master Node Deleted",
+      "Upgrade Stuck (Partition Table)",
     ],
-    "openshift-hard-etcd-quorum-loss": [
+    "synthetic-api-unavailable": [
       "etcd Insufficient Members",
       "HighOverallControlPlaneMemory (Recurring)",
       "Kube-apiserver Hard Down",
       "High-signal areas",
     ],
   };
+
+  // The repository has only easy scenarios, so these stand in for harder ones.
+  const SYNTHETIC = [
+    {
+      id: "synthetic-config-pool-degraded",
+      title: "Worker config pool is degraded",
+      description: "The machine config operator reports unexpected on-disk state on a worker node.",
+      incidentTicket: { title: "Worker stuck after a config change", description: "One worker stays cordoned." },
+      clusterContext: {
+        alerts: [{ name: "MCDDrainError" }],
+        recentEvents: ["machineconfigpool/worker Degraded: unexpected on-disk state on one node"],
+      },
+    },
+    {
+      id: "synthetic-api-unavailable",
+      title: "API requests time out",
+      description: "Control plane nodes restarted and etcd reports insufficient members.",
+      incidentTicket: { title: "API requests time out", description: "Nobody can deploy." },
+      clusterContext: {
+        alerts: [{ name: "etcdInsufficientMembers" }, { name: "KubeAPIDown" }],
+        recentEvents: ["Two control plane nodes restarted", "etcd cluster has insufficient members"],
+      },
+    },
+  ] as unknown as Scenario[];
 
   // The same before the first command, from what the player can see.
   const SELECTED_BEFORE_COMMAND: Record<string, string[]> = {
@@ -319,15 +342,18 @@ describe("queryKnowledgeSections on the repository knowledge base", () => {
       "HighOverallControlPlaneMemory (Recurring)",
       "Master Node Deleted",
     ],
-    "openshift-medium-mco-permissions-drift": [
+    "synthetic-config-pool-degraded": [
       'MCO Degraded -- Configuration Drift ("Unexpected on-disk state")',
       "Missing Master Node / Disturbed Indexing",
       "Master Node Deleted",
       "Resolv.conf Parsing Error",
     ],
-    "openshift-hard-etcd-quorum-loss": [
+    "synthetic-api-unavailable": [
       "etcd Insufficient Members",
-      "Expired Certificates -- Cluster Unreachable After Prolonged Shutdown",
+      "HighOverallControlPlaneMemory (Recurring)",
+      "Kube-apiserver Hard Down",
+      "LB Throttling / Storage Account API Flood",
+      "Master Node Deleted",
     ],
   };
 
@@ -340,19 +366,11 @@ describe("queryKnowledgeSections on the repository knowledge base", () => {
     "webhook certificate ingress route registry storage networking dns ".repeat(30),
   ];
 
-  async function loadCatalog(): Promise<{ platform: PlatformId; scenario: Scenario }[]> {
+  async function loadOpenShiftCatalog(): Promise<Scenario[]> {
     const fs = await vi.importActual<typeof import("fs/promises")>("fs/promises");
-    const entries: { platform: PlatformId; scenario: Scenario }[] = [];
-    for (const platform of ["openshift", "aro-hcp", "aks"] as const) {
-      for (const difficulty of ["easy", "medium", "hard"]) {
-        const dir = join(repo, "scenarios", platform, difficulty);
-        for (const name of (await fs.readdir(dir)).filter((file) => file.endsWith(".json"))) {
-          const scenario = JSON.parse(await fs.readFile(join(dir, name), "utf8")) as Scenario;
-          entries.push({ platform, scenario });
-        }
-      }
-    }
-    return entries;
+    const dir = join(repo, "scenarios/openshift/easy");
+    const names = (await fs.readdir(dir)).filter((file) => file.endsWith(".json"));
+    return Promise.all(names.map(async (name) => JSON.parse(await fs.readFile(join(dir, name), "utf8")) as Scenario));
   }
 
   async function selectedFor(platform: PlatformId, scenario: Scenario, message = "", history = RAN) {
@@ -383,25 +401,24 @@ describe("queryKnowledgeSections on the repository knowledge base", () => {
   });
 
   it("selects the recorded sections, and keeps the best one whatever the player says", async () => {
-    const catalog = (await loadCatalog()).filter(({ platform }) => platform === "openshift");
-    expect(catalog.map(({ scenario }) => scenario.id).sort()).toEqual(Object.keys(SELECTED).sort());
-    for (const { platform, scenario } of catalog) {
+    const scenarios = [...(await loadOpenShiftCatalog()), ...SYNTHETIC];
+    expect(scenarios.map(({ id }) => id).sort()).toEqual(Object.keys(SELECTED).sort());
+    for (const scenario of scenarios) {
       const { id } = scenario;
-      expect({ id, titles: await selectedFor(platform, scenario) }).toEqual({ id, titles: SELECTED[id] });
+      expect({ id, titles: await selectedFor("openshift", scenario) }).toEqual({ id, titles: SELECTED[id] });
       for (const message of PLAYER_MESSAGES) {
-        expect((await selectedFor(platform, scenario, message))[0]).toBe(SELECTED[id][0]);
+        expect((await selectedFor("openshift", scenario, message))[0]).toBe(SELECTED[id][0]);
       }
     }
   });
 
   it("selects the recorded sections before the first command, whatever the hidden description says", async () => {
-    const catalog = (await loadCatalog()).filter(({ platform }) => platform === "openshift");
-    for (const { platform, scenario } of catalog) {
+    for (const scenario of [...(await loadOpenShiftCatalog()), ...SYNTHETIC]) {
       const { id } = scenario;
       const titles = SELECTED_BEFORE_COMMAND[id];
-      expect({ id, titles: await selectedFor(platform, scenario, "", []) }).toEqual({ id, titles });
+      expect({ id, titles: await selectedFor("openshift", scenario, "", []) }).toEqual({ id, titles });
       const reworded = { ...scenario, description: "webhook certificate ingress route registry storage" };
-      expect(await selectedFor(platform, reworded, "", [])).toEqual(titles);
+      expect(await selectedFor("openshift", reworded, "", [])).toEqual(titles);
     }
   });
 

@@ -44,7 +44,7 @@ function unavailableCatalog(
 ): ScenarioCatalogError {
   return new ScenarioCatalogError(
     `Scenario catalog is not available for ${platform}/${difficulty}.`,
-    `Scenario catalog is not available for ${platform}/${difficulty}.`,
+    `No ${difficulty} incident could be generated right now. Try again later${difficulty === "easy" ? "" : ", or play an easy one"}.`,
     503,
   );
 }
@@ -424,7 +424,8 @@ export async function assertCatalogCoverage(): Promise<void> {
     for (const difficulty of DIFFICULTIES) {
       if (catalog[platform][difficulty].length === 0) {
         throw invalidCatalog(
-          `Missing scenario coverage for ${platform}/${difficulty}`,
+          `Missing scenario coverage for ${platform}/${difficulty}. This repository ships only easy scenarios: ` +
+            "point SCENARIO_CATALOG_DIR at a full catalog, or unset SCENARIO_SOURCE to generate scenarios",
         );
       }
     }
