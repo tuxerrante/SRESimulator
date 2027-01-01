@@ -12,7 +12,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The daily guest game groups addresses in the same way as the per-minute
   limits.
 - The browser no longer receives scenario fields that the Dashboard does not
-  show, and the public scenario id cannot be computed from the real one.
+  show, and the scenario id it receives is random.
 - A request that the JSON parser refuses no longer writes its text to the log.
 
 ### Changed (Unreleased)
