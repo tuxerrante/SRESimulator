@@ -225,7 +225,7 @@ ${fenced(lines.join("\n\n"))}${stateBlock}`;
 
 // Told the events before the player saw them, a model lists them in its first
 // answer and credits them to the ticket.
-const WITHHELD_DASHBOARD = `- **Alerts, recent events and the rest of the Dashboard:** not given to you yet, because the player has not opened the Dashboard. You have read only the ticket, like the player: answer a question about it in plain words from its text, and never invent an event, an alert or an object name. For anything else, send the player to the Dashboard tab.
+const WITHHELD_DASHBOARD = `- **Alerts, recent events and the rest of the Dashboard:** not given to you yet, because the player has not opened the Dashboard. You have read only the ticket, like the player: answer a question about it in plain words from its text, and never invent an event, an alert or an object name. For anything else about the state of the cluster, send the player to the Dashboard tab. A player who would rather check something with a command, or types one, still gets that command in a fenced block now.
 `;
 
 /** What the Dashboard tab shows, all of it, so the mentor can tell a misreading from a fact it was not given. */

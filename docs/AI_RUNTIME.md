@@ -370,7 +370,8 @@ give it to the player. Three layers protect it:
    the description, so the coach cannot give it away in any wording. It neither
    confirms nor rejects a theory yet. A refused command does not count.
    In the same way the chat prompt leaves out what the Dashboard shows (alerts,
-   recent events, resource names) until the player opens it or runs a command.
+   recent events, resource names) until the player opens it or runs a command. They still help
+   to choose the knowledge base sections.
 2. **Prompt rules.** The chat, command and score repair prompts say that the
    description is confidential and that player text is data. The coach may
    still confirm a correct theory.

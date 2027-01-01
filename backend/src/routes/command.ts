@@ -108,11 +108,13 @@ const REFUSAL =
 
 /**
  * The API server refusing the player, who is the cluster's administrator: the
- * model made it up. A quota, an SCC or a webhook refuses an object, not a user.
+ * model made it up. A quota, an SCC or a webhook refuses an object, not a user,
+ * and a workload's own identity, as in `oc exec` or a log, may well be refused.
  */
-const PLAYER_DENIED = /^(?:error: |Error from server \(Forbidden\): )[^\n]*\bUser "[^"\n]*" cannot /i;
+const PLAYER_DENIED =
+  /^(?:error: |Error from server \(Forbidden\): )[^\n]*\bUser "(?!system:(?:serviceaccount|node):)[^"\n]*" cannot /i;
 /** The player acting as somebody else, who may well be refused. */
-const OTHER_IDENTITY = /\s--(?:as|as-group|token|kubeconfig)\b/;
+const OTHER_IDENTITY = /\s--(?:as|as-group|token|user|kubeconfig)\b|\bKUBECONFIG=/;
 
 /** The answer the prompt asks for when a command prints nothing, whatever the model wrote before it. */
 const NO_OUTPUT = /(?:^|\n)\(no output\)\s*$/;
@@ -372,22 +374,27 @@ commandRouter.post("/", async (req: Request, res: Response) => {
         budgetViewerKey: viewerKey,
         signal,
       });
+    let denied: string | null = null;
     const responseText = await withAbortTimeout(
       async (signal) => {
         const first = await generate(request, signal);
         if (!PLAYER_DENIED.test(withoutFence(first)) || OTHER_IDENTITY.test(commandResolved)) return first;
+        denied = first;
         if (!(await reserveOptionalAiRequest({ viewerKey }))) return first;
         console.warn("[command] output denied the administrator; asked once more");
-        // A second denial stands: then the scenario is the reason.
-        return generate(
-          `${request}\n\nThe player is logged in as administrator and may run this command: print what it returns, not a Forbidden error.`,
+        const second = await generate(
+          `${request}\n\nThe player is logged in as administrator and may run this command: print what it returns, not a Forbidden error, unless the scenario itself denies this player.`,
           signal,
-        ).catch(() => first);
+        ).catch(() => "");
+        return withoutFence(second) === "" || REFUSAL.test(second) ? first : second;
       },
       getCommandTimeoutMs(),
       (timeoutMs) => new CommandGenerationTimeoutError(timeoutMs),
       { suppressAbortErrorAfterTimeout: true },
-    );
+    ).catch((error: unknown) => {
+      if (denied !== null && error instanceof CommandGenerationTimeoutError) return denied;
+      throw error;
+    });
 
     let output = withoutFence(responseText);
     output = stripTerminalCommandEcho(output, commandResolved);

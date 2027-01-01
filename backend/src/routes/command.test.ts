@@ -499,6 +499,8 @@ describe("commandRouter", () => {
   describe("a Forbidden error for the player, who is administrator", () => {
     const denied =
       'Error from server (Forbidden): pods is forbidden: User "developer" cannot get resource "pods/log" in API group "" in the namespace "web"';
+    const workloadDenied =
+      'Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:web:app" cannot list resource "secrets" in API group "" in the namespace "web"';
     const outputOf = async (command: string, ...answers: string[]) => {
       for (const answer of answers) mocks.generateAiText.mockResolvedValueOnce(answer);
       const response = await postCommand({ body: { command } });
@@ -508,7 +510,11 @@ describe("commandRouter", () => {
     it("is asked again once, and the player sees the second answer", async () => {
       expect(await outputOf("oc logs web-1 -n web", `\`\`\`\n${denied}\n\`\`\``, "GET / 200")).toBe("GET / 200");
       expect(mocks.generateAiText).toHaveBeenCalledTimes(2);
-      expect(mocks.generateAiText.mock.calls[1]![0].messages[0].content).toContain("logged in as administrator");
+      const [first, second] = mocks.generateAiText.mock.calls.map(([request]) => request);
+      expect(second.messages[0].content).toContain("logged in as administrator");
+      expect(second.signal).toBe(first.signal);
+      expect(first.budgetViewerKey).toBeTruthy();
+      expect(mocks.reserveOptionalAiRequest).toHaveBeenCalledWith({ viewerKey: first.budgetViewerKey });
     });
 
     it("stands when the model repeats it", async () => {
@@ -522,6 +528,18 @@ describe("commandRouter", () => {
       expect(mocks.generateAiText).toHaveBeenCalledTimes(1);
     });
 
+    it.each(["", "I can't simulate that output."])("stands when the second answer is %j", async (second) => {
+      expect(await outputOf("oc logs web-1 -n web", denied, second)).toBe(denied);
+    });
+
+    it("stands when the second request takes too long", async () => {
+      vi.stubEnv("AI_COMMAND_TIMEOUT_MS", "50");
+      mocks.generateAiText.mockResolvedValueOnce(denied).mockReturnValueOnce(new Promise(() => {}));
+      const response = await postCommand({ body: { command: "oc logs web-1 -n web" } });
+      vi.unstubAllEnvs();
+      expect(((await response.json()) as { output: string }).output).toBe(denied);
+    });
+
     it("stands when the second request fails", async () => {
       mocks.generateAiText.mockResolvedValueOnce(denied).mockRejectedValueOnce(new Error("provider down"));
       const response = await postCommand({ body: { command: "oc logs web-1 -n web" } });
@@ -529,6 +547,9 @@ describe("commandRouter", () => {
     });
 
     it.each([
+      ["a command run inside a pod", "oc exec web-1 -n web -- oc get secrets", workloadDenied],
+      ["an application's own log", "oc logs deploy/web -n web", workloadDenied.replace("Error from server (Forbidden)", "Error")],
+      ["another kubeconfig", "KUBECONFIG=/tmp/dev oc get pods", denied],
       ["another identity", "oc get pods --as=system:serviceaccount:web:default", denied],
       ["an exceeded quota", "oc create -f pod.yaml", 'Error from server (Forbidden): error when creating "pod.yaml": pods "web" is forbidden: exceeded quota: compute'],
       ["a controller's own log", "oc logs controller-1", `E0101 reflector.go:150] Failed to watch: ${denied}`],
