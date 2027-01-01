@@ -7,12 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Changed (Unreleased)
+## [0.11.7] - 2027-01-01
+
+### Changed (0.11.7)
 
 - A safety penalty of a single point no longer costs the 20 points of the final
   safety bonus too.
 
-### Fixed (Unreleased)
+### Fixed (0.11.7)
 
 - Until somebody changes the cluster, the Terminal contradicts the incident less
   often: fewer errors on valid commands and fewer wrong values.
