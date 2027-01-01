@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Security (Unreleased)
+
+- Another site can no longer sign a player out.
+
 ## [0.11.8] - 2027-01-01
 
 ### Security (0.11.8)

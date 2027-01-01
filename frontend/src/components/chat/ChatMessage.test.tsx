@@ -13,7 +13,8 @@ const baseMessage = {
 describe("ChatMessage platform boundaries", () => {
   it("shows HTML and script links in a reply as plain text", () => {
     const content = '<img src=x onerror="alert(1)">\n\n<script>alert(1)</script>\n\n[docs](javascript:alert(1))';
-    const { container } = render(<ChatMessage message={{ ...baseMessage, content }} platform="aks" />);
+    // Without a platform, so that the list of allowed documentation sites does not hide the link first.
+    const { container } = render(<ChatMessage message={{ ...baseMessage, content }} />);
 
     expect(container.querySelector("img, script, a[href^='javascript']")).toBeNull();
     expect(container.textContent).toContain("<script>alert(1)</script>");
