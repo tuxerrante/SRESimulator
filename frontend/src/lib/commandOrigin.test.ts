@@ -27,6 +27,16 @@ describe("isMentorsIdea", () => {
     expect(isMentorsIdea(chat("oc describe pod web-1", block(command)), command, "oc")).toBe(true);
   });
 
+  it("does not take a quoted line of output for a request", () => {
+    const quote = "`E0101 reflector.go:150 Failed to get pods, run oc get pods: timeout`";
+    expect(isMentorsIdea(chat(`${quote}\nWhat now?`, block(command)), command, "oc")).toBe(true);
+    expect(isMentorsIdea(chat(`${quote}\nCan I get the pods?`, block(command)), command, "oc")).toBe(false);
+    expect(isMentorsIdea(chat(`${quote}  \nWhat now?`, block(command)), command, "oc")).toBe(true);
+    for (const asked of ["`oc get pods`", "`Oc get pods`", "`web-1` is down, please run `oc get pods`"]) {
+      expect(isMentorsIdea(chat(asked, block(command)), command, "oc"), asked).toBe(false);
+    }
+  });
+
   it("goes by the message the reply answers, not by an older one", () => {
     const messages = chat("oc get pods -n web", block("oc get pods -n web"), "What next?", block(command));
     expect(isMentorsIdea(messages, command, "oc")).toBe(true);

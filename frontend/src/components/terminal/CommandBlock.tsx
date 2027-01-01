@@ -6,6 +6,7 @@ import type { TerminalEntry } from "@shared/types/terminal";
 import { stripTerminalCommandEcho } from "@shared/stripTerminalCommandEcho";
 import { printedWatchRows, watchEnd } from "@/lib/terminalContext";
 import { useGameStore } from "@/stores/gameStore";
+import { QuotableOutput } from "./QuotableOutput";
 import { cn } from "@/lib/utils";
 
 interface CommandBlockProps {
@@ -40,6 +41,8 @@ function useWatchClock(entry: TerminalEntry): number {
 export function CommandBlock({ entry }: CommandBlockProps) {
   const time = new Date(entry.timestamp).toLocaleTimeString();
   const stopWatch = useGameStore((s) => s.stopWatch);
+  // As `any-pointer-coarse:` in CSS: also a laptop with a touch screen.
+  const touch = globalThis.matchMedia?.("(any-pointer: coarse)").matches;
   const now = useWatchClock(entry);
   const watch = entry.watch;
   // A stopped watch ends at once, even when the stop landed between two ticks.
@@ -65,8 +68,8 @@ export function CommandBlock({ entry }: CommandBlockProps) {
         <span className="text-emerald-500 mr-2 select-none">$</span>
         <span className="min-w-0 wrap-anywhere text-zinc-200">{entry.command}</span>
       </div>
-      <pre className="mt-1 text-zinc-400 whitespace-pre-wrap text-xs leading-relaxed pl-4 phone:overflow-x-auto phone:whitespace-pre phone:scroll-cue">
-        {displayOutput}
+      <pre className="mt-1 text-zinc-400 whitespace-pre-wrap text-xs leading-relaxed pointer-coarse:leading-6 pl-4 phone:overflow-x-auto phone:whitespace-pre phone:scroll-cue">
+        {touch ? <QuotableOutput output={displayOutput} /> : displayOutput}
       </pre>
       {watching && (
         <div className="flex items-center gap-2 text-xs mt-0.5 pl-4 text-zinc-500">

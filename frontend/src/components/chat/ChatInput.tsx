@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useRef, useCallback, useId } from "react";
+import { useRef, useCallback, useEffect, useId, useLayoutEffect } from "react";
 import { Send } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useChatDraftStore } from "@/stores/chatDraftStore";
 import { MAX_CHAT_MESSAGE_CHARS } from "@shared/types/chat";
 
 // The counter appears once a message is this close to the limit.
@@ -19,7 +20,8 @@ interface ChatInputProps {
  * can trim it; it cannot be sent until it fits.
  */
 export function ChatInput({ onSend, disabled }: ChatInputProps) {
-  const [value, setValue] = useState("");
+  const value = useChatDraftStore((s) => s.draft);
+  const setValue = useChatDraftStore((s) => s.setDraft);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const hintId = useId();
   const counterId = useId();
@@ -32,10 +34,20 @@ export function ChatInput({ onSend, disabled }: ChatInputProps) {
     if (!canSend) return;
     onSend(value);
     setValue("");
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-    }
-  }, [value, canSend, onSend]);
+  }, [value, canSend, onSend, setValue]);
+
+  // The Terminal writes here too, so the height follows the text, not the typing.
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    if (value) textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
+    // A line the Terminal added is at the end; while the player types, the caret decides.
+    if (document.activeElement !== textarea) textarea.scrollTop = textarea.scrollHeight;
+  }, [value]);
+
+  // A message belongs to its game.
+  useEffect(() => () => setValue(""), [setValue]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -44,20 +56,13 @@ export function ChatInput({ onSend, disabled }: ChatInputProps) {
     }
   };
 
-  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setValue(e.target.value);
-    const textarea = e.target;
-    textarea.style.height = "auto";
-    textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
-  };
-
   return (
     <div className="border-t border-zinc-700 p-3 bg-zinc-900">
       <div className="flex items-end gap-2">
         <textarea
           ref={textareaRef}
           value={value}
-          onChange={handleChange}
+          onChange={(e) => setValue(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder="Describe what you want to investigate..."
           disabled={disabled}

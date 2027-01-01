@@ -115,3 +115,16 @@ describe("ChatMessage platform boundaries", () => {
     expect(screen.getByText(`page ${href}`)).not.toBeNull();
   });
 });
+
+it("shows a player's line breaks as typed, and leaves the mentor's to Markdown", () => {
+  const body = (role: "user" | "assistant") => {
+    const { container, unmount } = render(<ChatMessage message={{ ...baseMessage, role, content: "`a 1`\nwhy?" }} />);
+    const { className } = container.querySelector(".prose")!;
+    unmount();
+    return className;
+  };
+  expect(body("user")).toContain("whitespace-pre-line");
+  // A Markdown break in a paragraph would show twice; a list item still needs its own.
+  expect(body("user")).toContain("[&_p_br]:hidden");
+  expect(body("assistant")).not.toContain("whitespace-pre-line");
+});

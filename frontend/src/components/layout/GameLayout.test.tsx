@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useChatDraftStore } from "@/stores/chatDraftStore";
 import { GameLayout } from "./GameLayout";
 
 afterEach(cleanup);
@@ -28,4 +29,16 @@ it("shows one panel at a time on a phone and switches between them", () => {
   rerender(layout("tools"));
   expect(hiddenOnPhone("chat panel")).toBe(true);
   expect(hiddenOnPhone("tools panel")).toBe(false);
+});
+
+it("says on the Chat switch that a message waits there", () => {
+  useChatDraftStore.getState().setDraft("`Status: Rejected`\n");
+  const layout = (phonePanel: "chat" | "tools") => (
+    <GameLayout chatPanel={null} rightPanel={null} phonePanel={phonePanel} onPhonePanelChange={vi.fn()} />
+  );
+  const { rerender } = render(layout("tools"));
+  expect(screen.queryByText("message not sent yet")).not.toBeNull();
+  rerender(layout("chat"));
+  expect(screen.queryByText("message not sent yet")).toBeNull();
+  useChatDraftStore.getState().setDraft("");
 });

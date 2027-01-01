@@ -363,6 +363,10 @@ rows out of the top 10 for good.
   the bottom; running a command switches to Tools. The `phone` CSS variant
   (`frontend/src/app/globals.css`) also covers a phone on its side, which keeps
   both columns but has little height.
+- On a touch screen a tap on a line of Terminal output adds it to the unsent
+  chat message as inline code, and a second tap takes it out
+  (`frontend/src/stores/chatDraftStore.ts`). A dot on the Chat switch says that a
+  message waits there. A long press still selects text.
 - A command block in the chat runs once: its button reads "Ran" afterwards.
 - The **Suggested commands** strip pinned under the chat header lists every
   runnable command the Dungeon Master suggested, once each: reads first, then

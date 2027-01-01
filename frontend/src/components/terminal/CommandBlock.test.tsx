@@ -1,7 +1,8 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandBlock } from "./CommandBlock";
 import type { TerminalEntry } from "@shared/types/terminal";
+import { useChatDraftStore } from "@/stores/chatDraftStore";
 
 describe("CommandBlock", () => {
   it("renders a standard command output with exact whitespace", () => {
@@ -136,5 +137,71 @@ describe("CommandBlock watch stopped while mounted", () => {
     rerender(<CommandBlock entry={{ ...entry, watch: { ...entry.watch!, stoppedAt: T0 + 5_000 } }} />);
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     expect(container.textContent).toContain("^C");
+  });
+});
+
+describe("CommandBlock on a touch screen", () => {
+  const entry: TerminalEntry = {
+    id: "t1",
+    command: "oc describe route web",
+    output: "Name:    web\n\nStatus:  Rejected",
+    timestamp: 0,
+    exitCode: 0,
+    type: "oc",
+  };
+  const touch = (matches: boolean) =>
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: matches && query === "(any-pointer: coarse)" }));
+  const draft = () => useChatDraftStore.getState().draft;
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    useChatDraftStore.getState().setDraft("");
+  });
+
+  it("quotes the tapped line in the chat message, and takes it out on a second tap", () => {
+    touch(true);
+    const { container } = render(<CommandBlock entry={entry} />);
+    expect(container.querySelector("pre")?.textContent).toBe(entry.output);
+
+    const line = screen.getByRole("button", { name: /Rejected/ });
+    fireEvent.click(line);
+    expect(draft()).toBe("`Status: Rejected`\n");
+    expect(line.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: /Name/ }).getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(line);
+    expect(draft()).toBe("");
+  });
+
+  it("leaves a line alone while text is selected", () => {
+    touch(true);
+    vi.stubGlobal("getSelection", () => ({ isCollapsed: false }));
+    render(<CommandBlock entry={entry} />);
+    const line = screen.getByRole("button", { name: /Rejected/ });
+    fireEvent.pointerDown(line, { pointerType: "touch" });
+    // The press itself clears the selection.
+    vi.stubGlobal("getSelection", () => ({ isCollapsed: true }));
+    fireEvent.click(line);
+    expect(draft()).toBe("");
+
+    fireEvent.pointerDown(line, { pointerType: "touch" });
+    fireEvent.click(line);
+    expect(draft()).toBe("`Status: Rejected`\n");
+  });
+
+  it("ignores the mouse of a laptop that also has a touch screen", () => {
+    touch(true);
+    render(<CommandBlock entry={entry} />);
+    const line = screen.getByRole("button", { name: /Rejected/ });
+    fireEvent(line, Object.assign(new MouseEvent("pointerdown", { bubbles: true }), { pointerType: "mouse" }));
+    fireEvent.click(line);
+    expect(draft()).toBe("");
+  });
+
+  it("has no tappable lines without a touch screen", () => {
+    touch(false);
+    render(<CommandBlock entry={entry} />);
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

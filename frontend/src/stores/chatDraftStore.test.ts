@@ -1,0 +1,36 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { quoteLine, useChatDraftStore } from "./chatDraftStore";
+
+const draft = () => useChatDraftStore.getState().draft;
+const { setDraft, toggleQuote } = useChatDraftStore.getState();
+
+describe("quoteLine", () => {
+  it.each([
+    ["Status:          Ready", "`Status: Ready`"],
+    ["  web-1\t1/1   <none>  ", "`web-1 1/1 <none>`"],
+    ["use `oc get` here", "`` use `oc get` here ``"],
+    ["a ``b`` c", "``` a ``b`` c ```"],
+  ])("turns %j into inline code", (line, quote) => expect(quoteLine(line)).toBe(quote));
+
+  it.each(["", "   ", "---", "{"])("leaves out %j, which says nothing", (line) => {
+    expect(quoteLine(line)).toBeNull();
+  });
+});
+
+describe("toggleQuote", () => {
+  beforeEach(() => setDraft(""));
+
+  it("puts each line on its own row, ready to write under it", () => {
+    toggleQuote("`Reason: Rejected`");
+    toggleQuote("`Status: False`");
+    expect(draft()).toBe("`Reason: Rejected`\n`Status: False`\n");
+  });
+
+  it("keeps what the player wrote", () => {
+    setDraft("Why this?");
+    toggleQuote("`Status: False`");
+    expect(draft()).toBe("Why this?\n\n`Status: False`\n");
+    toggleQuote("`Status: False`");
+    expect(draft().trim()).toBe("Why this?");
+  });
+});
