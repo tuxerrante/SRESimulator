@@ -1,7 +1,10 @@
 ---
-name: Deploy Production
+name: Deploy to Azure (archived)
 
 "on":
+  # Manual only: production runs on OCI, and `make oci-refresh` updates it.
+  # To deploy every release to Azure again, add a workflow_run trigger on
+  # the Release workflow: the steps below still handle it.
   workflow_dispatch:
     inputs:
       release_tag:
@@ -24,17 +27,13 @@ name: Deploy Production
         options:
           - aks
           - aro
-  workflow_run:
-    workflows: ["Release"]
-    types:
-      - completed
 
 permissions:
   checks: read
   contents: read
 
 concurrency:
-  group: deploy-prod
+  group: deploy-azure
   cancel-in-progress: false
 
 jobs:
