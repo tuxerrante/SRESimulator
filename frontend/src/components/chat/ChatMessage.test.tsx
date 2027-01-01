@@ -124,5 +124,7 @@ it("shows a player's line breaks as typed, and leaves the mentor's to Markdown",
     return className;
   };
   expect(body("user")).toContain("whitespace-pre-line");
+  // A Markdown break in a paragraph would show twice; a list item still needs its own.
+  expect(body("user")).toContain("[&_p_br]:hidden");
   expect(body("assistant")).not.toContain("whitespace-pre-line");
 });

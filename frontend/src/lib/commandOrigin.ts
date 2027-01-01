@@ -48,7 +48,7 @@ function names(message: string, command: string): boolean {
 }
 
 /** A line of output the player quoted (chatDraftStore): its words ask for nothing. A command on its own line does. */
-const QUOTED_OUTPUT = /^`(?!`*\s*(?:oc|kubectl|az|helm)\s).*`$/gm;
+const QUOTED_OUTPUT = /^(`+)(?!`|\s*(?:oc|kubectl|az|helm)\s)(?:(?!\1).)*\1\s*?$/gim;
 
 /**
  * Whether running this command was the mentor's idea: the first reply that

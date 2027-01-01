@@ -59,7 +59,7 @@ export function ChatMessage({
           className={cn(
             "prose prose-invert prose-sm max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-li:my-0",
             // The player's own line breaks, one Terminal line under the other.
-            isUser && "[&_p]:whitespace-pre-line [&_br]:hidden",
+            isUser && "[&_p]:whitespace-pre-line [&_p_br]:hidden",
           )}
         >
           <ReactMarkdown
