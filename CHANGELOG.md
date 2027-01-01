@@ -21,8 +21,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The Dungeon Master and the Terminal no longer forget the fix after many more
   commands: the Dungeon Master asked for it again, and the Terminal showed the
   problem again.
-- The Dungeon Master's notes are no longer chosen by the alerts and events of a
-  Dashboard that the player has not opened.
+- Before the first command, the alerts and events of a Dashboard that the player
+  has not opened no longer choose the Dungeon Master's notes.
+- A test with `wget` or `pg_isready` in a pod no longer counts as a fix.
 - A reply that ends with a question in quotes or brackets no longer closes a
   game in which nothing was changed.
 

@@ -803,6 +803,11 @@ describe("buildSystemPrompt", () => {
       expect(block.length).toBeLessThan(8_200);
       const long = Array.from({ length: 24 }, (_, i) => run(`oc delete pod p${i} ${"x".repeat(3_000)}`));
       expect(terminal(...long).length).toBeLessThan(8_200);
+      // Long changes keep their exit code, and the newest output its room.
+      const manifests = Array.from({ length: 6 }, (_, i) => run(`oc apply -f - <<'E'\n# ${i} ${"q".repeat(480)}\nE`, "created ".repeat(60)));
+      const last = terminal(...manifests, run("oc get pods", "w".repeat(700)));
+      expect(last).toContain("w".repeat(700));
+      expect(last.match(/\[exit 0\]\n\(output not shown\)/g)?.length).toBeGreaterThanOrEqual(3);
     });
 
     it("fences player-sent text so it cannot open a prompt section or close the fence", () => {

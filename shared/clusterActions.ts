@@ -31,6 +31,8 @@ const REMOTE_READ = new RegExp(
       "sysctl (?!.*(?:-w|-p|--system|--load|=))",
       "ip (?:-\\S+ )*\\w+(?: (?:show|list|get)\\b|$)",
       "curl (?!(?:.*\\s)?(?:-\\w*X(?! ?[\"']?(?:GET|HEAD)\\b)|--request(?![ =][\"']?(?:GET|HEAD)\\b)|-(?!\\w*X)\\w*[dFT]\\b|--(?:data|json|form|upload)))",
+      "pg_isready(?!\\S)",
+      "wget (?=.*(?:-\\w*O ?-|--spider))(?!.*--(?:post|method|body))",
       "etcdctl (?:.* )?(?:(?:member|alarm) list|endpoint \\w+|snapshot (?:save|status)|get|version|check \\w+)\\b",
     ].join("|") +
     ")",
@@ -98,7 +100,7 @@ export const FAILED_OUTPUT = /^(?:error\b|the \S+ .* is invalid)/im;
 
 /** Verbs that change the cluster, apart from the ones that `commandMutatesState` lists for the replay. */
 const OTHER_CHANGES = new Set([
-  "expose", "autoscale", "tag", "import-image", "rollback",
+  "expose", "autoscale", "tag", "import-image",
 ]);
 const GROUP_CHANGES = new Map([
   ["certificate", /^(?:approve|deny)$/],
@@ -141,18 +143,18 @@ export function appliesChange(command: string): boolean {
 export function actsOnCluster(command: string): boolean {
   if (appliesChange(command)) return true;
   const segments = segmentsOf(command);
-  return segments.some((segment, index) => {
+  let inShell = false;
+  return segments.some((segment) => {
+    // The lines after an interactive shell are typed into it. Each is read once:
+    // the client sends these commands, and a crafted one must not hold the server.
+    if (inShell) {
+      const typed = segment.replace(REMOTE_PREFIX, "").trim();
+      return typed !== "" && !REMOTE_SHELL.test(typed) && !isRemoteRead(typed);
+    }
     const tokens = tokenize(segment);
     if (tokens[0] !== "oc" && tokens[0] !== "kubectl") return false;
     const remote = remoteCommand(segment);
-    if (remote === undefined) return false;
-    // The lines after an interactive shell are typed into it.
-    if (remote === "") {
-      return segments.slice(index + 1).some((line) => {
-        const typed = line.replace(REMOTE_PREFIX, "").trim();
-        return typed !== "" && !REMOTE_SHELL.test(typed) && !isRemoteRead(typed);
-      });
-    }
-    return !isRemoteRead(remote);
+    inShell = remote === "";
+    return !!remote && !isRemoteRead(remote);
   });
 }

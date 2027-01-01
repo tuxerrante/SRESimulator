@@ -83,6 +83,7 @@ describe("actsOnCluster", () => {
     "if true; then oc delete pod web-1; fi",
     "oc adm upgrade channel stable-4.21",
     "oc exec web-1 -- curl -X 'POST' http://localhost/-/reload",
+    "oc exec web-1 -- wget -qO- --post-data=a http://localhost/-/reload",
     "az rest --method PATCH --url https://management.azure.com/x",
     "helm --kube-context prod -n shop rollback web 3",
   ])("counts `%s` as an action", (command) => {
@@ -117,6 +118,9 @@ describe("actsOnCluster", () => {
     "oc get pods -o name | xargs -n1 oc describe",
     "oc exec web-1 -- curl -X 'GET' http://localhost/x",
     "oc exec web-1 -- curl -sXGET http://localhost/x",
+    "oc exec web-1 -- wget -qO- http://api:8080/health",
+    "oc exec db-1 -- pg_isready -U app",
+    "oc rollback web -o json",
     "for n in w-1 w-2; do oc get node $n; done",
     "az rest --url https://management.azure.com/x",
   ])("does not count `%s`: it only reads", (command) => {

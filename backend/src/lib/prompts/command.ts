@@ -81,6 +81,16 @@ function formatAppliedChanges(history: CommandHistoryEntry[] | undefined, outsid
 Print the state after them: every changed field has its new value, a deleted object is gone or replaced by its controller, and once the change is the fix the Description names, the symptoms are gone and new objects are healthy, their pods Running and Ready.`;
 }
 
+// Six of these leave room for the newest output in the smallest budget.
+const MAX_KEPT_HEADING_CHARS = 300;
+
+/** A long heading without its middle: its end says how the command exited. */
+function shortHeading(heading: string): string {
+  return heading.length <= MAX_KEPT_HEADING_CHARS
+    ? heading
+    : `${heading.slice(0, MAX_KEPT_HEADING_CHARS - 65)} ... ${heading.slice(-60)}`;
+}
+
 /**
  * The newest entries that fit in `maxChars` (separators included), oldest
  * first, each its heading line and output. With `headingOnlyOverBudget`, the
@@ -100,7 +110,7 @@ export function formatHistoryEntries(
     entries
       .filter(({ keep }) => keep)
       .slice(-MAX_KEPT_CHANGES)
-      .map((entry) => [entry, headingOnly(entry.heading.slice(0, MAX_MUTATION_COMMAND_CHARS))]),
+      .map((entry) => [entry, headingOnly(shortHeading(entry.heading))]),
   );
   // Room for the entries to keep is set aside first.
   let totalChars = [...kept.values()].reduce((sum, line) => sum + line.length + 2, 0);
