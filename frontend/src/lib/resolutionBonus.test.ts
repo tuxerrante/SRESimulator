@@ -144,7 +144,8 @@ describe("closesTooEarly", () => {
     "**What does it print?** [RESOLVED]",
     "Ask them: «which rule?» [RESOLVED]",
     "“Which rule?” [RESOLVED]",
-    "原因は何ですか？ [RESOLVED]",
+    "„Welche Regel?“ [RESOLVED]",
+    "原因は何ですか？次に確認してください。 [RESOLVED]",
     "Run this:\n~~~oc\noc get nodes\n~~~\n[RESOLVED]",
   ])("goes on after `%s` while nothing was changed", (reply) => {
     expect(closesTooEarly(reply, game("oc get nodes"))).toBe(true);

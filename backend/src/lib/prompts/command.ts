@@ -1,4 +1,4 @@
-import { appliesChange } from "../../../../shared/clusterActions";
+import { appliesChange, FAILED_OUTPUT } from "../../../../shared/clusterActions";
 import { MAX_MUTATION_COMMAND_CHARS } from "../../../../shared/clusterStateMutation";
 import { kubeAge } from "../openshift-state-render";
 import { ISO_TIMESTAMP, describeDate, utcNow } from "../sim-clock";
@@ -51,9 +51,6 @@ ${lines.join("\n\n")}`;
 /** The client sends the history: a longer command is judged by its start, so a crafted one cannot hold the server. */
 const MAX_CLASSIFIED_CHARS = 1_000;
 
-/** An output that starts like an error: the route reports exit code 0 for it too. */
-const NOT_APPLIED = /^(?:error\b|the \S+ .* is invalid)/im;
-
 /**
  * The changes that worked, the player's and other people's, repeated at the
  * end of the prompt: with the player's listed only in the history, models kept
@@ -64,7 +61,7 @@ function formatAppliedChanges(history: CommandHistoryEntry[] | undefined, outsid
     (entry) =>
       typeof entry?.command === "string" &&
       appliesChange(entry.command.slice(0, MAX_CLASSIFIED_CHARS)) &&
-      !entry.exitCode && !NOT_APPLIED.test(entry.output),
+      !entry.exitCode && !FAILED_OUTPUT.test(entry.output),
   );
   if (applied.length === 0 && outsideChanges.length === 0) return "";
   const own = applied.length

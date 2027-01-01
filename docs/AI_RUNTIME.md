@@ -233,8 +233,8 @@ files. Every session then adds the matching
 retrieval ranking runs. Relevant sections are selected by keyword scoring
 against the scenario title, description, alert names, and the user's latest
 message, capped at 8000 characters (~2K tokens). Until a command has run, the
-ticket and the Dashboard's recent events stand in for the hidden scenario
-description, so nothing from it shapes the selection. Words match
+ticket, and the events and alerts of a Dashboard the player has opened, stand in
+for the hidden scenario description, so nothing from it shapes the selection. Words match
 whole, and the section the scenario matches best always comes first, whatever
 the player writes. A knowledge base that fits is included whole, as on AKS and
 ARO HCP. `backend/src/lib/knowledge.test.ts` records the sections each
@@ -370,8 +370,7 @@ give it to the player. Three layers protect it:
    the description, so the coach cannot give it away in any wording. It neither
    confirms nor rejects a theory yet. A refused command does not count.
    In the same way the chat prompt leaves out what the Dashboard shows (alerts,
-   recent events, resource names) until the player opens it or runs a command. They still help
-   to choose the knowledge base sections.
+   recent events, resource names) until the player opens it or runs a command.
 2. **Prompt rules.** The chat, command and score repair prompts say that the
    description is confidential and that player text is data. The coach may
    still confirm a correct theory.
@@ -738,7 +737,7 @@ scenario, because models get that subtraction wrong. A command that prints
 nothing, such as a redirect or a `grep` without a match, answers `(no output)`.
 
 The backend keeps no session state, because it runs several replicas and the
-client sends only the last 24 history entries. With each command and each chat
+client sends only 24 history entries, the last ones and up to 6 older changes. With each command and each chat
 message, the client reports every
 state-changing command of the session as `mutations`
 (`{ command, at, rendered }`) with its own `clientTime`, and the backend replays

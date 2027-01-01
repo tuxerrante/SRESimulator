@@ -9,16 +9,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed (Unreleased)
 
-- A safety penalty of a single point no longer costs the 20 points of the "No
-  unsafe step" bonus too.
+- A safety penalty of a single point no longer costs the 20 points of the final
+  safety bonus too.
 
 ### Fixed (Unreleased)
 
-- A game won with a fix that another team made no longer loses its final
-  bonuses when the Dungeon Master forgets to record that fix.
+- The Dungeon Master is told to record a fix that another team made, so that the
+  win keeps its final bonuses.
 - `oc secrets link`, `oc policy add-role-to-user`, `oc tag`, `oc import-image`,
-  `oc expose`, `kubectl autoscale` and similar commands count as a fix.
-- The Dungeon Master still knows that a fix was made after 24 more commands.
+  `oc expose`, `oc rollout latest` and `kubectl autoscale` count as a fix.
+- The Dungeon Master and the Terminal still know the fix after 24 more commands.
 - The Dungeon Master's notes are no longer chosen by the alerts and events of a
   Dashboard that the player has not opened.
 - A reply that ends with a question in quotes or brackets no longer closes a

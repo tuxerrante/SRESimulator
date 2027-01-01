@@ -93,14 +93,17 @@ const ADM_READ = new RegExp(
     ")",
 );
 
+/** An output that starts like an error: the command route reports exit code 0 for a model's answer, also for this one. */
+export const FAILED_OUTPUT = /^(?:error\b|the \S+ .* is invalid)/im;
+
 /** Verbs that change the cluster, apart from the ones that `commandMutatesState` lists for the replay. */
 const OTHER_CHANGES = new Set([
-  "expose", "autoscale", "tag", "import-image", "start-build", "cancel-build", "new-app", "new-build", "new-project",
-  "rollback", "idle",
+  "expose", "autoscale", "tag", "import-image", "start-build", "rollback",
 ]);
 const GROUP_CHANGES = new Map([
   ["certificate", /^(?:approve|deny)$/],
   ["policy", /^(?:add|remove)-/],
+  ["rollout", /^(?:restart|undo|pause|resume|latest|retry|cancel)$/],
   ["secrets", /^(?:link|unlink)$/],
 ]);
 
@@ -111,10 +114,9 @@ function changesOtherwise(segment: string): boolean {
   if (tokens.includes("--help") || tokens.includes("-h")) return false;
   const words = tokens.slice(verbIndex(tokens));
   if (OTHER_CHANGES.has(words[0])) return true;
-  const group = GROUP_CHANGES.get(words[0]);
-  if (group) return group.test(words[1] ?? "");
-  // Flags may also stand between `adm` and its subcommand.
-  return words[0] === "adm" && !ADM_READ.test(words.slice(verbIndex(words)).join(" "));
+  // Flags may also stand between `adm` or a group and its subcommand.
+  const sub = words.slice(verbIndex(words));
+  return words[0] === "adm" ? !ADM_READ.test(sub.join(" ")) : (GROUP_CHANGES.get(words[0])?.test(sub[0] ?? "") ?? false);
 }
 
 /**
