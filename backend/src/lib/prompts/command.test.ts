@@ -177,6 +177,9 @@ describe("appliedChanges", () => {
       `$ oc delete route storefront -n webshop\n$ az aks nodepool update -g rg -n apps --max-count 8\n$ helm -n web rollback storefront 3\n- ${merged} (by other people)`,
     );
     expect(appliedChanges(undefined, [merged])).toContain(merged);
+    // Without these, a fix made in a node shell was denied, and the harm of a wrong change hidden.
+    expect(text).toContain("If one of them, or an earlier command in the history, is the fix");
+    expect(text).toContain("a harmful change does its harm");
   });
 
   it("gives nothing when nothing changed", () => {
