@@ -5,7 +5,7 @@ import express, {
 } from "express";
 import helmet from "helmet";
 import { MAX_CHAT_REQUEST_BYTES } from "../../../shared/types/chat";
-import { errorIdentity, logLine } from "./log-line";
+import { errorIdentity, logLine, stackFrames } from "./log-line";
 
 const JSON_BODY_LIMITS = {
   chat: MAX_CHAT_REQUEST_BYTES,
@@ -82,7 +82,9 @@ export const jsonBodyParserErrorHandler: ErrorRequestHandler = (
 export const finalErrorHandler: ErrorRequestHandler = (error, req, res, _next) => {
   const status = Number((error as JsonBodyParserError | null)?.status);
   const refused = status >= 400 && status < 500;
-  if (!refused) logLine("error", "[http] request failed", errorIdentity(error));
+  if (!refused) {
+    logLine("error", "[http] request failed", { ...errorIdentity(error), stack: stackFrames(error) });
+  }
   if (res.headersSent) {
     req.socket.destroy();
     return;
