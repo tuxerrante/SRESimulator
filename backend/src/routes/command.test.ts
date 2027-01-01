@@ -523,6 +523,18 @@ describe("commandRouter", () => {
       expect(mocks.generateAiText).toHaveBeenCalledTimes(2);
     });
 
+    it("is asked again for a role binding, whose --user is not the player", async () => {
+      expect(await outputOf("oc create rolebinding edit-dev --clusterrole=edit --user=dev -n web", denied, "created")).toBe("created");
+    });
+
+    it("leaves a first request that takes too long to the usual message", async () => {
+      vi.stubEnv("AI_COMMAND_TIMEOUT_MS", "50");
+      mocks.generateAiText.mockReturnValueOnce(new Promise(() => {}));
+      const response = await postCommand();
+      vi.unstubAllEnvs();
+      expect(await response.json()).toMatchObject({ mode: "refused", degradedReason: "timeout" });
+    });
+
     it("stands when the model repeats it", async () => {
       expect(await outputOf("oc logs web-1 -n web", denied, denied)).toBe(denied);
       expect(mocks.generateAiText).toHaveBeenCalledTimes(2);

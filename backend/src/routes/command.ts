@@ -114,7 +114,7 @@ const REFUSAL =
 const PLAYER_DENIED =
   /^(?:error: |Error from server \(Forbidden\): )[^\n]*\bUser "(?!system:(?:serviceaccount|node):)[^"\n]*" cannot /i;
 /** The player acting as somebody else, who may well be refused. */
-const OTHER_IDENTITY = /\s--(?:as|as-group|token|user|kubeconfig)\b|\bKUBECONFIG=/;
+const OTHER_IDENTITY = /\s--(?:as|as-group|token|kubeconfig)\b|\bKUBECONFIG=/;
 
 /** The answer the prompt asks for when a command prints nothing, whatever the model wrote before it. */
 const NO_OUTPUT = /(?:^|\n)\(no output\)\s*$/;
