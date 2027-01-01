@@ -184,13 +184,15 @@ async function proxyRequest(request: NextRequest): Promise<NextResponse> {
         );
       }
 
-      if (existingProofToken || anonymousProofToSet) {
+      // A proof the browser sent is already in the cookie header: writing its
+      // decoded value back would fail on a line break, and print it in the log.
+      if (anonymousProofToSet) {
         headers.set(
           "cookie",
           upsertCookieHeader(
             request.headers.get("cookie"),
             ANONYMOUS_PROOF_COOKIE,
-            anonymousProofToSet ?? existingProofToken!
+            anonymousProofToSet
           )
         );
       }

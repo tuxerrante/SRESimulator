@@ -14,7 +14,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The browser no longer receives scenario fields that the Dashboard does not
   show, and the scenario id it receives is random. After a rollback to v0.11.7,
   games opened on this version do not continue.
-- A request that the JSON parser refuses no longer writes its text to the log.
+- Malformed requests no longer write their text to the log.
 
 ### Changed (Unreleased)
 
