@@ -21,7 +21,7 @@ export interface Scenario {
   validVersions?: VersionRange;
 }
 
-/** What the browser gets: no `description` (root cause and fix), hashed `id`. */
+/** What the browser gets: no `description` (root cause and fix), random `id`. */
 export type PlayerScenario = Pick<
   Scenario,
   | "id"
