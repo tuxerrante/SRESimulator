@@ -59,8 +59,8 @@ vi.mock("../lib/prompts/command", () => ({
   buildSimNow: mocks.buildSimNow,
   buildCommandSystemPrompt: mocks.buildCommandSystemPrompt,
   commandNote: (command: string, platform: string) => `[note on ${command} for ${platform}]`,
-  scenarioFacts: (scenario: { title?: string } | null, history?: unknown[], changes?: string[]) =>
-    `[facts of ${scenario?.title}, ${history?.length ?? 0} commands, changes: ${changes?.join()}]`,
+  scenarioFacts: (_: unknown, history?: unknown[], changedEarlier?: boolean) =>
+    `[facts, ${history?.length ?? 0} commands, changed: ${changedEarlier}]`,
 }));
 
 vi.mock("../lib/prompts/scenario-resources", () => ({
@@ -499,17 +499,16 @@ describe("commandRouter", () => {
     await expectTurnReleased();
   });
 
-  it("puts the scenario's facts right before the command and the note on it right after", async () => {
+  it.each([
+    [{}, false],
+    [{ stateMutated: true }, true],
+    [{ outsideChanges: ["the share is 200 GiB"] }, true],
+  ])("puts the scenario's facts right before the command and the note on it right after (%j)", async (body, changed) => {
     mocks.generateAiText.mockResolvedValueOnce("web   10.0.0.1:8080   3d");
-    await postCommand({
-      body: {
-        command: "oc get ep web",
-        commandHistory: [{ command: "oc get pods", output: "web", type: "oc" }],
-        outsideChanges: ["the share is 200 GiB"],
-      },
-    });
+    const commandHistory = [{ command: "oc get pods", output: "web", type: "oc" }];
+    await postCommand({ body: { command: "oc get ep web", commandHistory, ...body } });
     expect(mocks.generateAiText.mock.calls[0]![0].messages[0].content).toMatch(
-      /^\[facts of .+, 1 commands, changes: the share is 200 GiB\]Print .+:\n\noc get ep web\n\n\[note on oc get ep web for \w+\]/,
+      new RegExp(`^\\[facts, 1 commands, changed: ${changed}\\]Print .+:\\n\\noc get ep web\\n\\n\\[note on oc get ep web for \\w+\\]`),
     );
   });
 

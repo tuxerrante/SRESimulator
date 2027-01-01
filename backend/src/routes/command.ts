@@ -369,7 +369,8 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       outsideChanges,
     );
 
-    const request = `${scenarioFacts(scenario, commandHistoryResolved, outsideChanges)}Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\n${commandNote(commandResolved, session.platform)}Start with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`;
+    const changedEarlier = renderOptions.stateMutated === true || outsideChanges.length > 0;
+    const request = `${scenarioFacts(scenario, commandHistoryResolved, changedEarlier)}Print the output of this ${type === "kql" ? "KQL query" : type === "geneva" ? "dashboard request" : "shell command"}:\n\n${commandResolved}\n\n${commandNote(commandResolved, session.platform)}Start with the first character the tool prints: no comment, note or reasoning before, inside or after its output.`;
     const generate = (content: string, signal: AbortSignal) =>
       generateAiText({
         maxTokens: getMaxCommandTokens(),
