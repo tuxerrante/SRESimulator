@@ -98,7 +98,7 @@ export const FAILED_OUTPUT = /^(?:error\b|the \S+ .* is invalid)/im;
 
 /** Verbs that change the cluster, apart from the ones that `commandMutatesState` lists for the replay. */
 const OTHER_CHANGES = new Set([
-  "expose", "autoscale", "tag", "import-image", "start-build", "rollback",
+  "expose", "autoscale", "tag", "import-image", "rollback",
 ]);
 const GROUP_CHANGES = new Map([
   ["certificate", /^(?:approve|deny)$/],

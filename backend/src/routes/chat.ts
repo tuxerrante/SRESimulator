@@ -90,7 +90,7 @@ interface ChatRequestBody extends ReportedTerminal {
   messages: { role: "user" | "assistant"; content: string; feedback?: unknown }[];
   scenario: PlayerScenario | null;
   currentPhase: InvestigationPhase;
-  /** The player's last terminal entries; see parseTerminalHistory. */
+  /** The player's last terminal entries and older changes; see parseTerminalHistory. */
   commandHistory?: unknown;
   /** Whether the player has opened the Dashboard tab in this game. */
   dashboardOpened?: unknown;

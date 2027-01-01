@@ -1,4 +1,4 @@
-import { appliesChange, FAILED_OUTPUT } from "../../../../shared/clusterActions";
+import { actsOnCluster, appliesChange, FAILED_OUTPUT } from "../../../../shared/clusterActions";
 import { MAX_MUTATION_COMMAND_CHARS } from "../../../../shared/clusterStateMutation";
 import { kubeAge } from "../openshift-state-render";
 import { ISO_TIMESTAMP, describeDate, utcNow } from "../sim-clock";
@@ -7,6 +7,7 @@ import type { CompatibleCommandType, PlatformId } from "../../../../shared/types
 import {
   MAX_COMMAND_ENTRY_OUTPUT_CHARS,
   MAX_HISTORY_ENTRIES,
+  MAX_KEPT_CHANGES,
   truncateOutput,
 } from "../../../../shared/terminalHistory";
 import type { RuntimePlatformProfile } from "../platform-profiles";
@@ -34,12 +35,12 @@ function formatCommandHistory(history: CommandHistoryEntry[] | undefined): strin
     .map((h) => {
       const command = typeof h.command === "string" ? h.command : String(h.command ?? "");
       const output = typeof h.output === "string" ? h.output : String(h.output ?? "");
-      return { command, output: truncateOutput(output, MAX_COMMAND_ENTRY_OUTPUT_CHARS) };
+      return { command, output: truncateOutput(output, MAX_COMMAND_ENTRY_OUTPUT_CHARS), keep: changedCluster(h) };
     })
     .filter((h) => h.command !== "" || h.output !== "");
 
   const lines = formatHistoryEntries(
-    sanitized.map((h) => ({ heading: `$ ${h.command}`, output: h.output })),
+    sanitized.map((h) => ({ heading: `$ ${h.command}`, output: h.output, keep: h.keep })),
     MAX_HISTORY_CHARS,
   );
   if (lines.length === 0) return "";
@@ -50,6 +51,12 @@ ${lines.join("\n\n")}`;
 
 /** The client sends the history: a longer command is judged by its start, so a crafted one cannot hold the server. */
 const MAX_CLASSIFIED_CHARS = 1_000;
+
+/** Whether a history entry is a command that acted on the cluster and worked. */
+export function changedCluster({ command, output, exitCode, mode }: Partial<CommandHistoryEntry>): boolean {
+  return typeof command === "string" && !exitCode && mode !== "refused" &&
+    !FAILED_OUTPUT.test(output ?? "") && actsOnCluster(command.slice(0, MAX_CLASSIFIED_CHARS));
+}
 
 /**
  * The changes that worked, the player's and other people's, repeated at the
@@ -78,25 +85,40 @@ Print the state after them: every changed field has its new value, a deleted obj
  * The newest entries that fit in `maxChars` (separators included), oldest
  * first, each its heading line and output. With `headingOnlyOverBudget`, the
  * entries older than the first one that does not fit keep their heading alone,
- * marked, while those still fit.
+ * marked, while those still fit. The newest entries to `keep` always have their
+ * heading, cut when long: a model that does not see the fix takes the cluster for
+ * still broken.
  */
 export function formatHistoryEntries(
-  entries: readonly { heading: string; output: string }[],
+  entries: readonly { heading: string; output: string; keep?: boolean }[],
   maxChars: number,
   headingOnlyOverBudget = false,
 ): string[] {
   const lines: string[] = [];
-  let totalChars = 0;
+  const headingOnly = (heading: string) => `${heading}\n(output not shown)`;
+  const kept = new Map(
+    entries
+      .filter(({ keep }) => keep)
+      .slice(-MAX_KEPT_CHANGES)
+      .map((entry) => [entry, headingOnly(entry.heading.slice(0, MAX_MUTATION_COMMAND_CHARS))]),
+  );
+  // Room for the entries to keep is set aside first.
+  let totalChars = [...kept.values()].reduce((sum, line) => sum + line.length + 2, 0);
   let withOutput = true;
+  let full = false;
 
   for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const { heading, output } = entries[index]!;
+    const entry = entries[index]!;
+    const { heading, output } = entry;
+    const keptLine = kept.get(entry);
+    if (keptLine !== undefined) totalChars -= keptLine.length + 2;
     const used = totalChars + (lines.length > 0 ? 2 : 0);
     let line = `${heading}\n${output}`;
     if (!withOutput || used + line.length > maxChars) {
       withOutput = false;
-      line = `${heading}\n(output not shown)`;
-      if (!headingOnlyOverBudget || used + line.length > maxChars) break;
+      line = keptLine ?? headingOnly(heading);
+      full ||= keptLine === undefined && (!headingOnlyOverBudget || used + line.length > maxChars);
+      if (full && keptLine === undefined) continue;
     }
     lines.unshift(line);
     totalChars = used + line.length;

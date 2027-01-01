@@ -5,7 +5,7 @@ import type { RuntimePlatformProfile } from "../platform-profiles";
 import type { TurnFeedbackMode } from "../ai-runtime";
 import { getResourceIdentifiersCsv } from "./scenario-resources";
 import { PLATFORM_PROMPT_FRAGMENTS } from "./platform";
-import { formatHistoryEntries } from "./command";
+import { changedCluster, formatHistoryEntries } from "./command";
 import { MAX_ENTRY_OUTPUT_CHARS, TRUNCATED } from "../../../../shared/terminalHistory";
 import type { TerminalHistoryEntry } from "../reported-terminal";
 import { hasRunCommand } from "../solution-guard";
@@ -151,7 +151,7 @@ End EVERY reply with these lines, each on its own line, hidden from the player a
 - \`[RESOLVED]\` when the user correctly resolves the scenario.`;
 }
 
-/** What the player's Terminal shows: its last entries and, when modelled, the cluster state they left. */
+/** What the player's Terminal shows: its last entries, older changes and, when modelled, the cluster state they left. */
 export interface PlayerTerminal {
   history: readonly TerminalHistoryEntry[];
   /** The replayed Machines, Nodes and MachineSets (describeOpenShiftState), or null when not modelled or nothing has run yet. */
@@ -201,6 +201,7 @@ function formatPlayerTerminal(terminal: PlayerTerminal): string {
       return {
         heading: asData(`$ ${entry.command}${notes.length ? `   [${notes.join(", ")}]` : ""}`),
         output: asData([entry.output, ...(entry.watchRows ?? [])].join("\n")),
+        keep: changedCluster(entry),
       };
     }),
     MAX_TERMINAL_CHARS - (state?.length ?? 0),

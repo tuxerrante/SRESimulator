@@ -18,7 +18,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   win keeps its final bonuses.
 - `oc secrets link`, `oc policy add-role-to-user`, `oc tag`, `oc import-image`,
   `oc expose`, `oc rollout latest` and `kubectl autoscale` count as a fix.
-- The Dungeon Master and the Terminal still know the fix after 24 more commands.
+- The Dungeon Master and the Terminal no longer forget the fix after many more
+  commands: the Dungeon Master asked for it again, and the Terminal showed the
+  problem again.
 - The Dungeon Master's notes are no longer chosen by the alerts and events of a
   Dashboard that the player has not opened.
 - A reply that ends with a question in quotes or brackets no longer closes a

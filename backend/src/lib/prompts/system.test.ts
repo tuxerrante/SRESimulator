@@ -787,6 +787,24 @@ describe("buildSystemPrompt", () => {
       expect(block).toContain(`$ oc get events -n ns-23   [exit 0]\n${"y".repeat(392)}\n...(truncated)\n${"y".repeat(392)}`);
     });
 
+    it("keeps the newest changes that worked when older commands do not fit, within its cap", () => {
+      const run = (command: string, output = "y".repeat(2_000)) => ({ command, output, type: "oc", exitCode: 0 });
+      const terminal = (...entries: object[]) => {
+        const prompt = buildSystemPrompt("kb", makeScenario(), "facts", openshiftProfile, "markers", {
+          history: parseTerminalHistory(entries, null),
+          clusterState: "z\n".repeat(3_000),
+        });
+        return prompt.slice(prompt.indexOf("## Player's Terminal"), prompt.indexOf("## What the Player Ran"));
+      };
+      const reads = Array.from({ length: 22 }, (_, i) => run(`oc describe pod ${"web-".repeat(40)}${i}`));
+      const block = terminal(run("oc delete pod nope", "Error from server (NotFound)"), run("oc patch deploy web -n shop"), ...reads);
+      expect(block).toContain("$ oc patch deploy web -n shop   [exit 0]\n(output not shown)");
+      expect(block).not.toContain("oc delete pod nope");
+      expect(block.length).toBeLessThan(8_200);
+      const long = Array.from({ length: 24 }, (_, i) => run(`oc delete pod p${i} ${"x".repeat(3_000)}`));
+      expect(terminal(...long).length).toBeLessThan(8_200);
+    });
+
     it("fences player-sent text so it cannot open a prompt section or close the fence", () => {
       const prompt = buildSystemPrompt("kb", makeScenario(), "facts", openshiftProfile, "markers", {
         history: [

@@ -7,7 +7,7 @@ import {
   MAX_MUTATION_COMMAND_CHARS,
   MAX_REPORTED_MUTATIONS,
 } from "@shared/clusterStateMutation";
-import { MAX_HISTORY_ENTRIES, MAX_WATCH_ROWS, truncateOutput } from "@shared/terminalHistory";
+import { MAX_HISTORY_ENTRIES, MAX_KEPT_CHANGES, MAX_WATCH_ROWS, truncateOutput } from "@shared/terminalHistory";
 
 /**
  * Whether the command of an entry may have taken effect. A rendered answer that failed
@@ -22,9 +22,6 @@ function tookEffect({ mode, exitCode }: TerminalEntry): boolean {
 function changedState(entry: TerminalEntry): boolean {
   return commandMutatesState(entry.command) && tookEffect(entry);
 }
-
-/** Of the entries sent, how many may be changes older than the rest. */
-const MAX_KEPT_CHANGES = 6;
 
 /**
  * The last entries, in which the newest changes stay whatever came after them:
