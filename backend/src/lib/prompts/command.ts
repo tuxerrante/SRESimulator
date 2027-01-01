@@ -112,18 +112,18 @@ const ENDPOINTS = /\b(?:get|describe)\b.*(?<![\w-])(?:ep|endpoints?|endpointslic
 const PLATFORM_NAMESPACE = /\bopenshift-[a-z]/;
 
 /**
- * A fact that models get wrong for this command. It goes next to the command:
- * as a rule in the long system prompt it changed nothing.
+ * Facts that models get wrong for this command. They go next to the command: as
+ * rules in the long system prompt they changed nothing.
  */
 export function commandNote(command: string, platform: PlatformId): string {
   const text = command.slice(0, MAX_CLASSIFIED_CHARS);
-  if (ENDPOINTS.test(text)) {
-    return "Endpoints are the addresses of the Ready pods the Service's selector matches, also while a NetworkPolicy or a firewall blocks the traffic to them. They are empty only when the scenario leaves no matching pod Ready or the selector is wrong.\n\n";
-  }
-  if (platform === "openshift" && PLATFORM_NAMESPACE.test(text)) {
-    return "Every OpenShift platform namespace exists, and each cluster operator runs in its own, such as Deployment etcd-operator in openshift-etcd-operator.\n\n";
-  }
-  return "";
+  const endpoints = ENDPOINTS.test(text)
+    ? "Endpoints are the addresses of the Ready pods the Service's selector matches, also while a NetworkPolicy or a firewall blocks the traffic to them; an EndpointSlice adds the pods that are not Ready, with ready: false. The list is empty only when the scenario leaves no such pod or the selector is wrong.\n\n"
+    : "";
+  const namespace = platform === "openshift" && PLATFORM_NAMESPACE.test(text)
+    ? "The OpenShift platform namespaces exist under their real names, such as openshift-etcd-operator with Deployment etcd-operator.\n\n"
+    : "";
+  return endpoints + namespace;
 }
 
 export function buildSimNow(reportedTime: string | undefined): string {

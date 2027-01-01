@@ -144,11 +144,12 @@ describe("commandNote", () => {
 
   it("says that a platform namespace exists, on self-managed OpenShift only", () => {
     const command = "oc logs deployment/etcd-operator -n openshift-etcd-operator";
-    expect(commandNote(command, "openshift")).toContain("Every OpenShift platform namespace exists");
+    expect(commandNote(command, "openshift")).toContain("The OpenShift platform namespaces exist");
+    expect(commandNote("oc get ep -n openshift-etcd", "openshift")).toMatch(/^Endpoints are [^]*platform namespaces exist/);
     expect(commandNote(command, "aro-hcp")).toBe("");
   });
 
-  it.each(["oc get pods -n shop", "oc get events -n ep-test", "az network vnet list"])("adds nothing to `%s`", (command) => {
+  it.each(["oc get pods -n shop", "oc get events -n ep-test", "oc get pods -n web-ep", "az network vnet list"])("adds nothing to `%s`", (command) => {
     expect(commandNote(command, "openshift")).toBe("");
   });
 });

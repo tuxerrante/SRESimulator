@@ -40,8 +40,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The Terminal asks the model again when it answers a command with a Forbidden
   error: the player is administrator of the cluster.
 - The Terminal lists the Ready pods of a Service as its endpoints while a
-  NetworkPolicy blocks them, and knows the namespace of every OpenShift cluster
-  operator.
+  NetworkPolicy blocks them, and no longer says that an OpenShift platform
+  namespace does not exist.
 - On a phone the Hall of Fame scrolls sideways instead of hiding the last
   columns.
 
