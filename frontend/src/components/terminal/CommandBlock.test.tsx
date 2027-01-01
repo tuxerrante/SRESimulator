@@ -150,9 +150,7 @@ describe("CommandBlock on a touch screen", () => {
     type: "oc",
   };
   const touch = (matches: boolean) =>
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: matches && query === "(any-pointer: coarse)",
-      addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: matches && query === "(any-pointer: coarse)" }));
   const draft = () => useChatDraftStore.getState().draft;
 
   afterEach(() => {

@@ -1,7 +1,8 @@
 "use client";
 
 import { useRef, type PointerEvent } from "react";
-import { quoteLine, quotesIn, useChatDraftStore } from "@/stores/chatDraftStore";
+import { useShallow } from "zustand/react/shallow";
+import { quoteLine, useChatDraftStore } from "@/stores/chatDraftStore";
 import { cn } from "@/lib/utils";
 
 /**
@@ -10,9 +11,9 @@ import { cn } from "@/lib/utils";
  * and a mouse, which selects well, adds nothing.
  */
 export function QuotableOutput({ output }: { output: string }) {
-  const quotes = useChatDraftStore((s) => quotesIn(s.draft));
+  // Only the quotes, so that typing around them renders nothing here.
+  const quoted = useChatDraftStore(useShallow((s) => s.draft.split("\n").filter((row) => row.startsWith("`"))));
   const toggleQuote = useChatDraftStore((s) => s.toggleQuote);
-  const quoted = new Set(quotes.split("\n"));
   const lines = output.split("\n");
   // The press clears a selection before the click comes, so it is read here.
   const notATap = useRef(false);
@@ -25,7 +26,7 @@ export function QuotableOutput({ output }: { output: string }) {
     // The newline stays in the text, so that a copied selection keeps its lines.
     const text = index < lines.length - 1 ? `${line}\n` : line;
     if (!quote) return <span key={index} className="block">{text}</span>;
-    const pressed = quoted.has(quote);
+    const pressed = quoted.includes(quote);
     return (
       <span
         key={index}
@@ -34,7 +35,7 @@ export function QuotableOutput({ output }: { output: string }) {
         aria-pressed={pressed}
         onPointerDown={onPointerDown}
         onClick={() => {
-          if (!notATap.current) toggleQuote(line);
+          if (!notATap.current) toggleQuote(quote);
           notATap.current = false;
         }}
         className={cn(

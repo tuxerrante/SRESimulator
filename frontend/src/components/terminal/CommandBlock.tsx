@@ -6,7 +6,6 @@ import type { TerminalEntry } from "@shared/types/terminal";
 import { stripTerminalCommandEcho } from "@shared/stripTerminalCommandEcho";
 import { printedWatchRows, watchEnd } from "@/lib/terminalContext";
 import { useGameStore } from "@/stores/gameStore";
-import { useTouchScreen } from "@/hooks/useTouchScreen";
 import { QuotableOutput } from "./QuotableOutput";
 import { cn } from "@/lib/utils";
 
@@ -42,7 +41,8 @@ function useWatchClock(entry: TerminalEntry): number {
 export function CommandBlock({ entry }: CommandBlockProps) {
   const time = new Date(entry.timestamp).toLocaleTimeString();
   const stopWatch = useGameStore((s) => s.stopWatch);
-  const touch = useTouchScreen();
+  // As `any-pointer-coarse:` in CSS: also a laptop with a touch screen.
+  const touch = globalThis.matchMedia?.("(any-pointer: coarse)").matches;
   const now = useWatchClock(entry);
   const watch = entry.watch;
   // A stopped watch ends at once, even when the stop landed between two ticks.

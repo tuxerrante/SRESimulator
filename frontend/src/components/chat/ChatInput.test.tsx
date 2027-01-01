@@ -70,7 +70,7 @@ describe("ChatInput length limit", () => {
 
 it("sends a line quoted from the Terminal, and forgets the draft when the game closes", () => {
   const { onSend, textarea, send, type } = setup();
-  act(() => useChatDraftStore.getState().toggleQuote("Status:   Rejected"));
+  act(() => useChatDraftStore.getState().toggleQuote("`Status: Rejected`"));
   expect(textarea.value).toBe("`Status: Rejected`\n");
   type(`${textarea.value}why?`);
   fireEvent.click(send);
