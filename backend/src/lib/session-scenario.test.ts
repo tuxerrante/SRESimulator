@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Scenario } from "../../../shared/types/game";
-import { toOldPlayerScenarioId, toPlayerScenario } from "./player-scenario";
+import { toPlayerScenario } from "./player-scenario";
 import { validateSessionScenario } from "./session-scenario";
 
 const scenario: Scenario = {
@@ -60,7 +60,7 @@ describe("validateSessionScenario", () => {
 
   it.each([
     ["the player view", toPlayerScenario(scenario)],
-    ["the player view of a game opened on v0.11.7", { ...toPlayerScenario(scenario), id: toOldPlayerScenarioId(scenario.id) }],
+    ["a guessed id", { ...toPlayerScenario(scenario), id: "aks-other" }],
     ["a full shape with a forged description", { ...scenario, description: "forged" }],
     ["no scenario", null],
   ])("returns the stored scenario for %s", (_name, clientScenario) => {
@@ -68,7 +68,7 @@ describe("validateSessionScenario", () => {
   });
 
   it("rejects the player view of a different scenario", () => {
-    const other = toPlayerScenario({ ...scenario, id: "aks-other" });
+    const other = toPlayerScenario({ ...scenario, title: "Another one" });
     expect(validateSessionScenario(session, other).ok).toBe(false);
   });
 
