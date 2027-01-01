@@ -27,8 +27,9 @@ into a derived image:
 - Each variable replaces the whole directory; nothing is merged. Start an
   external directory from a copy of the public one.
 - If `SCENARIO_CATALOG_DIR` cannot be read, the backend uses the repository
-  catalog. A `<platform>/<difficulty>` directory that exists but cannot be read
-  is an error.
+  catalog and logs nothing. A `<platform>/<difficulty>` directory that is missing
+  or cannot be read counts as empty: when no scenario can be generated for it,
+  the request gets a 503.
 - A missing knowledge base file is left out of the AI context with a warning,
   but the in-game guide needs `sre-investigation-techniques.md`.
 - The Helm chart sets `KNOWLEDGE_BASE_DIR` to `/app/knowledge_base` and does not

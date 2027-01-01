@@ -215,7 +215,8 @@ inside the cluster**.
   single-writer so it cannot delete a claim that a newer request has since
   reserved.
 - When too little budget remains for AI generation the request degrades to a
-  catalog scenario. When verification or persistence cannot finish safely the
+  catalog scenario, or to a plain `503` when the catalog has none for that
+  platform and difficulty. When verification or persistence cannot finish safely the
   client receives `503` with `Retry-After` and code
   `scenario_request_deadline_exceeded`, never an edge 504.
 - A client disconnect aborts AI provider work and stops every waiting stage, so
@@ -453,8 +454,8 @@ identity:
   does not reset the entitlement. Raw IP addresses are not persisted.
 
 After access is approved, the route binds the session to a `PlatformId`, then
-either selects a repo-owned scenario from `scenarios/<platform>/<difficulty>/`
-or calls the configured AI provider with the shared methodology and the
+either selects a scenario from `<platform>/<difficulty>/` in the catalog
+(`scenarios/`, or `SCENARIO_CATALOG_DIR` when set) or calls the configured AI provider with the shared methodology and the
 platform-scoped knowledge file set to produce a realistic incident ticket and cluster
 context. In `AI_MOCK_MODE=true`, it returns a deterministic platform-aware mock
 scenario. Every cluster and upgrade version in all three paths comes from the
