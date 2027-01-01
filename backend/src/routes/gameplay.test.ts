@@ -234,6 +234,33 @@ describe("gameplay routes", () => {
     );
   });
 
+  it("POST /api/gameplay logs [gameplay] lines with counts, also after a reload, and no name, token or title", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const token = await getSessionStore().create("easy", "Hidden Title");
+    const app = createApp();
+    const abandoned = { sessionToken: token, lifecycleState: "abandoned", nickname: "player-one", commandCount: 0 };
+    await httpRequest(app, "POST", "/api/gameplay", {
+      ...abandoned,
+      chatMessageCount: 0,
+      durationMs: 60_000,
+      metadata: { failedReplies: 0, leftUnanswered: false },
+    });
+    await httpRequest(app, "POST", "/api/gameplay", {
+      ...abandoned,
+      chatMessageCount: 1,
+      durationMs: 2_100_000,
+      metadata: { failedReplies: 2, leftUnanswered: true, lastReplyFailure: "timeout" },
+    });
+
+    const lines = log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[gameplay]"));
+    log.mockRestore();
+    const game = { lifecycleState: "abandoned", platform: "openshift", difficulty: "easy", trafficSource: "player" };
+    expect(lines.map((line) => JSON.parse(line.slice("[gameplay] ".length)))).toEqual([
+      { ...game, chatMessages: 0, commands: 0, failedReplies: 0, leftUnanswered: false, minutes: 1 },
+      { ...game, chatMessages: 1, commands: 0, failedReplies: 2, leftUnanswered: true, minutes: 35, repeat: true },
+    ]);
+  });
+
   it("POST /api/gameplay rejects invalid lifecycle states", async () => {
     const token = await getSessionStore().create("easy", "The Sleeping Cluster");
     const app = createApp();

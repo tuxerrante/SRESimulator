@@ -321,21 +321,30 @@ You start at **0/100** and earn points through good investigation practices.
 **Automatic scoring:** The system also tracks behavior directly:
 
 - Opening the Dashboard tab → +5 safety, once.
-- Running the first command before opening the Dashboard → −5 safety.
-- Running commands during the Reading phase → −3 documentation, once per game.
+- Running a first command of your own before opening the Dashboard → −5 safety.
+- Running commands of your own during the Reading phase → −3 documentation, once
+  per game.
 - Skipping more than one phase ahead → −5 documentation.
-- Command count → −2 efficiency at every third charged command past 5 (the
-  6th, 9th, 12th, …). A refused command and a repeated read are not charged;
+- Command count → −2 efficiency at every third charged command of your own past
+  5 (the 6th, 9th, 12th, …). A refused command and a repeated read are not charged;
   a repeated state-changing command is.
-- Resolving the incident after a successful command that acts on the cluster
-  (a state change, or `oc debug`, `exec`, `rsh` or `adm` except `adm top`)
-  pays these bonuses, once per game (`frontend/src/lib/resolutionBonus.ts`):
+- A command is the player's own when the message that the Dungeon Master was
+  answering asks for it (`frontend/src/lib/commandOrigin.ts`). Running what the
+  Dungeon Master proposed costs nothing in these three rules.
+- Resolving the incident after a successful command that acts on it (a state
+  change, an `az` or `helm` command that is not a read, or `oc debug`, `exec`,
+  `rsh` or `adm` with something that is not known to only read:
+  `shared/clusterActions.ts`), or after someone else made the fix on the
+  player's request, pays these bonuses, once per game (`frontend/src/lib/resolutionBonus.ts`):
   - +20 accuracy.
   - +15 documentation when the game went through at least three phases.
   - +20 safety when no step was unsafe. Skipping the dashboard costs its own 5
     points, not this bonus.
-  - +15 efficiency for 1-5 charged commands, +5 for 6-10. The count is the one
-    behind the command-count penalty (`frontend/src/lib/commandCount.ts`).
+  - +15 efficiency for 1-5 charged commands, +5 for 6-10. The count follows the
+    same rules as the penalty (`frontend/src/lib/commandCount.ts`), but takes in
+    every command, also the Dungeon Master's.
+- While nothing was changed, a reply that still gives a command or asks a
+  question does not end the game, even when it is marked as resolved.
 
 **Saving scores:** the leaderboard keeps the best score of each player signed in
 with GitHub, among the top 10 per platform and difficulty, and only when `PERSISTENT_LEADERBOARD_ENABLED` is `true` (chart value
@@ -361,7 +370,8 @@ rows out of the top 10 for good.
   a state that is still changing.
 - Repeating a read the model answered shows the same answer, marked
   "(repeated; nothing changed since)", without a model call, as long as only
-  reads ran since and no state change happened in the last five minutes. See
+  reads ran since and that answer is at least five minutes newer than the last
+  change. See
   [Deterministic OpenShift diagnostics](AI_RUNTIME.md#deterministic-openshift-diagnostics)
   for the full rule.
 - When a game ends, the **Investigation Complete** modal offers a GitHub
@@ -488,9 +498,12 @@ Public and unauthenticated:
 `{ maintenance: { active, until, remainingMs, message } }`, the state of the
 site-wide maintenance banner. Every page polls it every 30 s while visible
 and in use (`MaintenanceBanner` in the root layout) and shows a red bar while
-`active`, taking it down after `remainingMs` even if later reads fail. A tab
-with no input for 3 minutes stops polling until the next input, so an open tab
-nobody uses lets Neon suspend. The flag is one row in the app database
+`active`, taking it down after `remainingMs` even if later reads fail. Outside
+such a window, unanswered reads a poll period apart (no response within 30 s,
+or a 5xx) show the same bar with "The game server is not responding" until a
+read is answered. A page whose frontend is down too cannot show it. A tab with
+no input for 3 minutes stops polling until the next input, so an open tab
+nobody uses lets Neon suspend; an unanswered read suspends that pause. The flag is one row in the app database
 (`maintenance_window`, or `maintenance.json` in JSON mode) holding an expiry
 in epoch ms and an optional message, so it clears itself even if nothing
 switches it off. Each pod caches the read for 15 s and keeps the last answer

@@ -3,7 +3,9 @@ name: Build and Push Images
 
 "on":
   workflow_run:
-    workflows: ["CI"]
+    # A tag pushed by tag-release.yml starts no CI, so that workflow checks
+    # that CI passed on the commit and is listed here itself.
+    workflows: ["CI", "Tag a release"]
     types:
       - completed
 

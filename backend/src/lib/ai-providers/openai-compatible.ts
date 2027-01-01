@@ -19,6 +19,7 @@ import {
   AiQuotaExhaustedError,
   AiReasoningExhaustedError,
   AiThrottledError,
+  AiStreamCutOffEvent,
   AiToolCallEvent,
   type AiTextRequest,
   type OpenAiCompatibleTarget,
@@ -659,7 +660,7 @@ export async function callOpenAiCompatible(
 export async function* streamOpenAiCompatible(
   initialTarget: OpenAiCompatibleTarget,
   request: AiTextRequest,
-): AsyncGenerator<string | AiToolCallEvent, void, void> {
+): AsyncGenerator<string | AiToolCallEvent | AiStreamCutOffEvent, void, void> {
   const { response, target, latencyStartMs, sentReasoningEffort } =
     await requestOpenAiCompatibleResponse(initialTarget, request, true);
   let finishReason: string | null | undefined;
@@ -769,6 +770,7 @@ export async function* streamOpenAiCompatible(
     console.warn(
       `[ai-runtime] ${target.providerLabel} stream ended early on route=${request.route ?? "none"}: ${logDetail}`,
     );
+    yield new AiStreamCutOffEvent();
     return;
   }
 
@@ -800,7 +802,10 @@ export async function* streamOpenAiCompatible(
   }
 
   yield* calls;
-  if (sawText) return;
+  if (sawText) {
+    if (finishReason === "length") yield new AiStreamCutOffEvent();
+    return;
+  }
 
   const refusalText = refusal.trim();
   if (refusalText) {

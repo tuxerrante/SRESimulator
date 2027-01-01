@@ -174,11 +174,15 @@ scoresRouter.post("/", async (req: Request, res: Response) => {
 
     const durationMs = Math.max(0, Date.now() - session.startTime);
 
-    const answerNotSaved = (notSavedReason: "anonymous" | "leaderboard_off" | "not_ranked") =>
+    const answerNotSaved = (
+      notSavedReason: "anonymous" | "leaderboard_off" | "not_ranked",
+      bestScore?: number,
+    ) =>
       res.status(200).json({
         saved: false,
         mode: "ephemeral",
         notSavedReason,
+        bestScore,
         nickname: normalizedNickname,
         platform: session.platform,
         difficulty: session.difficulty,
@@ -230,7 +234,8 @@ scoresRouter.post("/", async (req: Request, res: Response) => {
         difficulty: session.difficulty,
       });
       if (!kept.some(({ id }) => id === entry.id)) {
-        answerNotSaved("not_ranked");
+        const best = kept.find(({ githubUserId }) => githubUserId === entry.githubUserId);
+        answerNotSaved("not_ranked", best?.score.total);
         return;
       }
     }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Scenario } from "../../../shared/types/game";
-import { createSolutionGuard, leaksSolution, TERMINAL_LEAK_WORDS } from "./solution-guard";
+import { createSolutionGuard, leaksSolution, LONG_LEAK_WORDS } from "./solution-guard";
 
 const DESCRIPTION =
   "The storage team rotated the backup key, so the CSI driver on ocp-prod-eastus-01-worker-2 " +
@@ -69,7 +69,7 @@ describe("createSolutionGuard", () => {
     ["a quoted list", DESCRIPTION.replace(/\S+/g, "\n> - _$&_")],
     ["marks and invisible characters inside words", DESCRIPTION.replace(/(\w)(\w)/g, "$1**\u200b**$2")],
     ["other punctuation", DESCRIPTION.replace(/[ ,.]+/g, " | ")],
-    ["markers between words", interleave(["[PHASE:facts]", "[RESOLVED]", "[SCORE:safety:+3:"])],
+    ["markers between words", interleave(["[PHASE:facts]", "[RESOLVED]", "[SCORE:safety:+3:", "[CHANGED:"])],
     ["link targets between words", interleave(["[](https://x.io/a-b)"])],
     ["linked words", DESCRIPTION.replace(/\S+/g, "[$&](https://example.com/some/long/path)")],
     ["a link title, which shows as a tooltip", `[a](x "${DESCRIPTION}")`],
@@ -140,8 +140,8 @@ describe("createSolutionGuard", () => {
   it("lets the terminal print an error text from the description, not the description", () => {
     const error = "additional public IPs conflict with frontends of managed load balancers";
     const scenario = makeScenario({ description: `${DESCRIPTION} Events show the text ${error}, on every retry.` });
-    expect(leaksSolution(`Warning  SyncFailed  ${error}`, scenario, [], TERMINAL_LEAK_WORDS)).toBe(false);
-    expect(leaksSolution(scenario.description, scenario, [], TERMINAL_LEAK_WORDS)).toBe(true);
+    expect(leaksSolution(`Warning  SyncFailed  ${error}`, scenario, [], LONG_LEAK_WORDS)).toBe(false);
+    expect(leaksSolution(scenario.description, scenario, [], LONG_LEAK_WORDS)).toBe(true);
   });
 
   it("waits for the end of a word before it counts", () => {

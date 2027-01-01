@@ -284,6 +284,10 @@ no backend that can show it and goes ahead without it.
 `OCI_MAINTENANCE_BANNER=0` rolls out without it. For other planned work,
 `make oci-maintenance-on MINUTES=30 MESSAGE='Database upgrade'`.
 
+A backend that goes down without a deploy needs no switch: pages in use show
+"The game server is not responding" within about a minute (90 s if it hangs
+instead of refusing) and drop it when the backend answers again.
+
 ### 6. Verify
 
 On both edges, the release, the frontend's trusted client-IP header and the
@@ -471,6 +475,18 @@ response body:
   failed call adds the HTTP status and the provider's own error code and
   message, never the rest of the body (OpenRouter's moderation refusal puts
   the flagged player text in `metadata.flagged_input`).
+- `[chat-failure]` lines, one per player message that reached the AI budget
+  check and got no complete reply, carry a `reason` and the error's class name.
+  `budget_refused` is the per-minute or the player's own daily AI limit doing
+  its job; every other reason needs a look. There is no line for a message
+  refused earlier (rate limit, expired session, turn cap, body too large) or a
+  failure after the player disconnected.
+- `[gameplay]` lines, one per started, completed or abandoned game, carry the
+  platform, difficulty, traffic source, grade and counts (messages, commands,
+  failed replies, minutes), and `leftUnanswered` when the player left with a
+  message the mentor had not answered. They carry no player name, session
+  token or scenario title. A page reload counts as abandoned; later ones of the
+  same game carry `repeat`, and the database keeps only the first.
 - An error that can wrap a provider response is logged by class name and
   stage timings only, plus stack frames without the message line where
   Sentry cannot report. Storage, Redis and filesystem errors also carry a
@@ -491,8 +507,8 @@ that regresses or a framework that prints on its own:
 - Every IPv4 and IPv6 address, in any namespace, becomes `<ipv4>` or
   `<ipv6>`.
 
-`[token-usage]` usage lines match none of these and arrive unchanged, so
-dashboards can parse them. `make test-oci-observability` renders the chart and
+`[token-usage]`, `[chat-failure]` and `[gameplay]` lines match none of these
+and arrive unchanged, so dashboards and alert rules can parse them. `make test-oci-observability` renders the chart and
 runs its pod-log pipeline in the pinned Alloy over
 [scripts/fixtures/oci-observability-logs.tsv](../../../scripts/fixtures/oci-observability-logs.tsv),
 multiline records included: a line that should be redacted, kept or dropped
@@ -969,7 +985,8 @@ OCI_IMAGE_PULL_SECRET=ghcr-pull
 
 `TAG` applies to both images, and yours needs a `linux/arm64` entry too. The
 pull Secret is only for a private image: run `docker login ghcr.io` on this
-machine, then create the Secret with a token that has only `read:packages`.
+machine, then create the Secret with a token that has only `read:packages`. Use
+a classic token for both, the only personal token GitHub documents for `ghcr.io`.
 Paste the token at the silent prompt; it stays out of the shell history and the
 process list:
 

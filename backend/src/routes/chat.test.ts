@@ -49,6 +49,8 @@ vi.mock("../lib/knowledge", () => ({
 
 vi.mock("../lib/prompts/system", () => ({
   buildSystemPrompt: mocks.buildSystemPrompt,
+  TURN_NOTE: " (note)",
+  FACT_CHECK_NOTE: " (check)",
   buildScoreRepairPrompt: () => "repair prompt",
 }));
 
@@ -97,6 +99,7 @@ vi.mock("../lib/storage", () => ({
 
 import {
   AiQuotaExhaustedError,
+  AiStreamCutOffEvent,
   AiReasoningRetryEvent,
   AiThrottledError,
   AiToolCallEvent,
@@ -830,6 +833,29 @@ describe("chatRouter", () => {
       expect(raw).not.toContain("rotated");
     });
 
+    it("lets the coach confirm the cause in a dozen words of it, once a change worked", async () => {
+      const words = SECRET.split(" ");
+      const part = `Confirmed: ${words.slice(0, 12).join(" ")}.`;
+      const change = { command: "oc delete pod web-1", output: 'pod "web-1" deleted', type: "oc", exitCode: 0 };
+      for (const [entry, passes] of [
+        [change, true],
+        [{ ...change, command: "oc debug node/w-1 -- chroot /host systemctl restart kubelet" }, true],
+        [{ ...change, exitCode: 1 }, false],
+        [{ ...change, command: "oc get pods" }, false],
+      ] as const) {
+        const { text } = await post([part], undefined, { commandHistory: [entry] });
+        expect(text.includes(LINE)).toBe(!passes);
+      }
+      const { text } = await post([part], undefined, {
+        messages: [
+          { role: "user", content: "Any news from the storage team?" },
+          { role: "assistant", content: "They put the old key back.\n[CHANGED:backup key restored]" },
+          { role: "user", content: "So the key was the cause." },
+        ],
+      });
+      expect(text).toContain(part);
+    });
+
     it("lets the coach quote what the player's terminal already shows", async () => {
       const entry = { command: "oc get events", type: "oc", exitCode: 0 };
       for (const shown of [{ output: SECRET }, { output: "NAME", watchRows: [SECRET] }]) {
@@ -853,13 +879,13 @@ describe("chatRouter", () => {
   });
 
   describe("message limits", () => {
-    async function post(messages: unknown[]): Promise<Response> {
+    async function post(messages: unknown[], extra: object = {}): Promise<Response> {
       let response!: Response;
       await withChatServer(async (url) => {
         response = await fetch(url, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...defaultChatBody(), messages }),
+          body: JSON.stringify({ ...defaultChatBody(), messages, ...extra }),
         });
         await response.clone().text();
       });
@@ -870,6 +896,33 @@ describe("chatRouter", () => {
       mocks.streamAiText.mockImplementation(async function* () {
         yield "ok";
       });
+    });
+
+    it("adds the note about people outside the chat to the last message only", async () => {
+      const messages = [
+        { role: "user", content: "I asked the owner" },
+        { role: "assistant", content: "Wait for them." },
+        { role: "user", content: "Any news?" },
+      ];
+      mocks.compactHistory.mockReturnValue({ compacted: false, messages });
+      await post(messages);
+      const sent = mocks.streamAiText.mock.calls[0][0].messages as { content: string }[];
+      expect(sent.map(({ content }) => content)).toEqual(["I asked the owner", "Wait for them.", "Any news? (note) (check)"]);
+    });
+
+    it.each([
+      ["the player ran", { commandHistory: [{ command: "oc delete pod web-0", output: "deleted", type: "oc", exitCode: 0 }] }, "Done."],
+      ["somebody else made", {}, "Done. [CHANGED:the proxy allows the registry]"],
+    ])("stops checking facts after a change that %s, so the coach can close", async (_who, extra, reply) => {
+      const messages = [
+        { role: "user", content: "fix it" },
+        { role: "assistant", content: reply },
+        { role: "user", content: "It works" },
+      ];
+      mocks.compactHistory.mockReturnValue({ compacted: false, messages });
+      await post(messages, extra);
+      const sent = mocks.streamAiText.mock.calls[0][0].messages as { content: string }[];
+      expect(sent[sent.length - 1].content).toBe("It works (note)");
     });
 
     it.each([
@@ -1062,6 +1115,95 @@ describe("chatRouter", () => {
     });
   });
 
+  it.each([
+    ["error", new TypeError("said by the provider"), { reason: "error", errorName: "TypeError" }],
+    ["throttled", new AiThrottledError("slow down"), { reason: "throttled", errorName: "AiThrottledError" }],
+    ["budget_exhausted", new AiQuotaExhaustedError("daily", "spent"), { reason: "budget_exhausted", errorName: "AiQuotaExhaustedError" }],
+    ["empty_reply", null, { reason: "empty_reply" }],
+  ])("logs one [chat-failure] line without the error's message: %s", async (_reason, error, fields) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    // eslint-disable-next-line require-yield
+    mocks.streamAiText.mockImplementation(async function* () {
+      if (error) throw error;
+    });
+
+    await withChatServer(async (url) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(defaultChatBody()),
+      });
+      await response.text();
+    });
+
+    const lines = log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[chat-failure]"));
+    log.mockRestore();
+    expect(lines).toEqual([`[chat-failure] ${JSON.stringify(fields)}`]);
+  });
+
+  it.each([
+    ["minute-exhausted", "answered", "budget_refused"],
+    ["viewer-exhausted", "viewer", "budget_refused"],
+    ["daily-exhausted", "daily", "budget_exhausted"],
+    ["daily-exhausted", "answered", "budget_exhausted"],
+    ["store-unavailable", "unavailable", "budget_unavailable"],
+  ] as const)("logs a budget refusal by its cause: %s, %s", async (header, outcome, reason) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.chargeAiBudget.mockImplementation(async (res: express.Response) => {
+      res.setHeader("x-sresim-ai-budget", header);
+      if (outcome === "answered") res.status(429).json({});
+      return outcome;
+    });
+    await withChatServer(async (url) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(defaultChatBody()),
+      });
+      await response.text();
+    });
+    const lines = log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[chat-failure]"));
+    log.mockRestore();
+    expect(lines).toEqual([`[chat-failure] ${JSON.stringify({ reason })}`]);
+  });
+
+  it("logs a reply the provider cut off after some text", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.streamAiText.mockImplementation(async function* () {
+      yield "Half an ans";
+      yield new AiStreamCutOffEvent();
+    });
+    await withChatServer(async (url) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(defaultChatBody()),
+      });
+      expect(await response.text()).toContain("[DONE]");
+    });
+    const lines = log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[chat-failure]"));
+    log.mockRestore();
+    expect(lines).toEqual(['[chat-failure] {"reason":"cut_off"}']);
+  });
+
+  it("logs no [chat-failure] line for a complete reply", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.streamAiText.mockImplementation(async function* () {
+      yield "Hello";
+    });
+    await withChatServer(async (url) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(defaultChatBody()),
+      });
+      await response.text();
+    });
+    const lines = log.mock.calls.filter(([line]) => String(line).startsWith("[chat-failure]"));
+    log.mockRestore();
+    expect(lines).toEqual([]);
+  });
+
   it("streams responses chunk-by-chunk unchanged, leaving oc blocks intact", async () => {
     // Every platform streams verbatim now — there is no AKS-only buffering or
     // CLI rewrite. AKS kubectl-only correctness is enforced by the prompt,
@@ -1172,6 +1314,84 @@ describe("chatRouter", () => {
       expect(secondEvent).toBe(`data: ${JSON.stringify({ text: " second" })}\n\n`);
       expect(doneEvent).toBe("data: [DONE]\n\n");
     });
+  });
+
+  it.each([
+    ["before the first word", [], 1],
+    ["halfway through", ["Half an "], 0],
+  ])("cancels the model call when the player leaves %s, and reports no error", async (_when, chunks, refunds) => {
+    let signal: AbortSignal | undefined;
+    mocks.streamAiText.mockImplementation(async function* (request: { signal: AbortSignal }) {
+      signal = request.signal;
+      yield* chunks;
+      await new Promise((_, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+      });
+    });
+
+    await withChatServer(async (url) => {
+      const leave = new AbortController();
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(defaultChatBody()),
+        signal: leave.signal,
+      });
+      expect(response.status).toBe(200);
+      await vi.waitFor(() => expect(signal).toBeDefined());
+      expect(signal?.aborted).toBe(false);
+
+      leave.abort();
+
+      await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+    });
+    expect(mocks.captureBackendRouteError).not.toHaveBeenCalled();
+    expect(mocks.releaseAiTurn).toHaveBeenCalledTimes(refunds);
+  });
+
+  it("starts the model call already cancelled when the player left before it", async () => {
+    const leave = new AbortController();
+    mocks.reserveAiTurn.mockImplementation(async () => {
+      leave.abort();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return "reserved";
+    });
+    let abortedAtStart: boolean | undefined;
+    mocks.streamAiText.mockImplementation(async function* (request: { signal: AbortSignal }) {
+      abortedAtStart = request.signal.aborted;
+      yield* [];
+      request.signal.throwIfAborted();
+    });
+
+    await withChatServer(async (url) => {
+      await expect(
+        fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(defaultChatBody()),
+          signal: leave.signal,
+        }),
+      ).rejects.toThrow();
+      await vi.waitFor(() => expect(abortedAtStart).toBe(true));
+    });
+    expect(mocks.captureBackendRouteError).not.toHaveBeenCalled();
+  });
+
+  it("does not cancel a call that finished normally", async () => {
+    let signal: AbortSignal | undefined;
+    mocks.streamAiText.mockImplementation(async function* (request: { signal: AbortSignal }) {
+      signal = request.signal;
+      yield "Hello";
+    });
+    await withChatServer(async (url) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(defaultChatBody()),
+      });
+      await response.text();
+    });
+    expect(signal?.aborted).toBe(false);
   });
 
   describe("the player's terminal", () => {
@@ -1333,6 +1553,14 @@ describe("chatRouter", () => {
       expect(terminal).toEqual({ history: [], clusterState: null });
     });
 
+    it("withholds the state while every command was refused", async () => {
+      const scenario = await machineLossSession();
+      const refused = { type: "oc", command: "oc get nodes", output: "refused", exitCode: 1, mode: "refused" };
+      const { terminal } = await postChat({ commandHistory: [refused], clientTime: Date.now() }, scenario);
+      expect(terminal.history).toHaveLength(1);
+      expect(terminal.clusterState).toBeNull();
+    });
+
     it("answers without the state when the renderer fails", async () => {
       const scenario = await machineLossSession();
       vi.mocked(describeOpenShiftState).mockImplementationOnce(() => {
@@ -1360,7 +1588,7 @@ describe("chatRouter", () => {
     ["before the first command", [], false],
     ["after a command that was refused", [{ type: "oc", command: "oc get nodes", output: "refused", exitCode: 1, mode: "refused" }], false],
     ["after a command that ran", [{ type: "oc", command: "oc get nodes", output: "node-1 Ready", exitCode: 0 }], true],
-  ])("puts the stored description in the prompt only once a command ran: %s", async (_when, commandHistory, told) => {
+  ])("uses the stored description only once a command ran: %s", async (_when, commandHistory, told) => {
     const actual = await vi.importActual<typeof import("../lib/prompts/system")>(
       "../lib/prompts/system",
     );
@@ -1381,6 +1609,9 @@ describe("chatRouter", () => {
       const system = mocks.streamAiText.mock.calls[0]?.[0].system;
       expect(system.includes("Test scenario description")).toBe(told);
       expect(system.includes("the player has run no command. You do not know the cause")).toBe(!told);
+      const queryTerms = mocks.queryKnowledgeSections.mock.calls[0]?.[1];
+      expect(queryTerms.includes("Test scenario description")).toBe(told);
+      expect(queryTerms.includes(scenario.incidentTicket.description)).toBe(!told);
     });
   });
 

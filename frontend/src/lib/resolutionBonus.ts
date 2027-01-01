@@ -1,7 +1,10 @@
-import type { InvestigationPhase } from "@shared/types/chat";
+import type { ChatMessage, InvestigationPhase } from "@shared/types/chat";
 import type { ScoringEvent } from "@shared/types/scoring";
 import type { TerminalEntry } from "@shared/types/terminal";
-import { actsOnCluster, chargedCommands } from "@/lib/commandCount";
+import { actsOnCluster } from "@shared/clusterActions";
+import { chargedCommands } from "@/lib/commandCount";
+import { visibleReply } from "@/lib/chat-markers";
+import { outsideChanges } from "@/lib/terminalContext";
 
 /**
  * The mentor reports one phase per reply and a short game has few replies, so
@@ -13,9 +16,32 @@ const MIN_PHASES = 3;
 export const NO_DASHBOARD_PENALTY = "Ran commands without checking dashboard first";
 
 interface ResolvedGame {
+  messages: readonly ChatMessage[];
   terminalEntries: readonly TerminalEntry[];
   scoringEvents: readonly ScoringEvent[];
   phaseHistory: readonly InvestigationPhase[];
+}
+
+/** Whether the fix can have run: a command that changed the cluster, or other people who did. */
+function somethingChanged({ messages, terminalEntries }: Pick<ResolvedGame, "messages" | "terminalEntries">): boolean {
+  return (
+    outsideChanges(messages).length > 0 ||
+    terminalEntries.some(
+      (entry) => entry.mode !== "refused" && entry.exitCode === 0 && actsOnCluster(entry.command),
+    )
+  );
+}
+
+/**
+ * A model now and then adds `[RESOLVED]` to a reply that asks for the next
+ * check. With nothing changed yet, a reply that gives a command or asks a
+ * question goes on with the game: a real closing does neither.
+ */
+export function closesTooEarly(
+  reply: string,
+  game: Pick<ResolvedGame, "messages" | "terminalEntries">,
+): boolean {
+  return /```|\?(?=[\s*_"')]|$)/.test(visibleReply(reply)) && !somethingChanged(game);
 }
 
 /**
@@ -23,15 +49,13 @@ interface ResolvedGame {
  * few points each, so without them a short correct game would score less than
  * a long one. A clean game of at most 5 commands gets 70 points here: with the
  * mentor's points for a few turns that is a B, and an A takes better turns. The terminal must back the resolution with a command that ran,
- * succeeded and acts on the cluster. Commands are counted the way the
- * efficiency penalty does.
+ * succeeded and acts on the cluster, unless other people made the fix. The
+ * efficiency bonus is for a short path, so unlike the penalties it counts every
+ * command, also the mentor's.
  */
 export function resolutionBonuses(game: ResolvedGame): ScoringEvent[] {
   const { terminalEntries, scoringEvents, phaseHistory } = game;
-  const fixed = terminalEntries.some(
-    (entry) => entry.mode !== "refused" && entry.exitCode === 0 && actsOnCluster(entry.command),
-  );
-  if (!fixed) return [];
+  if (!somethingChanged(game)) return [];
 
   const bonus = (
     dimension: ScoringEvent["dimension"],
@@ -56,7 +80,7 @@ export function resolutionBonuses(game: ResolvedGame): ScoringEvent[] {
       bonus(
         "efficiency",
         count <= 5 ? 15 : 5,
-        `Resolved with ${count} command${count === 1 ? "" : "s"}, not counting repeated checks`,
+        `Resolved with ${count} command${count === 1 ? "" : "s"}, not counting repeated checks${count > 5 ? " (+15 for 5 or fewer)" : ""}`,
       ),
     );
   }

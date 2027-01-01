@@ -3,7 +3,8 @@
 // The fixtures follow the providers' documented schemas; they are not
 // captures of a real account. Run: node --test scripts/usage-exporter.test.mjs
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -246,6 +247,28 @@ describe('usage exporter', () => {
     const warnings = [...first.logs, ...second.logs].filter((l) => l.includes('USAGE_GITHUB_USER is empty'));
     assert.equal(warnings.length, 1, 'warned once, not on every refresh');
     assert.equal(second.metrics['usage_exporter_source_up{source="openrouter"}'], 1);
+  });
+
+  test('starts when run through the symlinks of a ConfigMap mount', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'usage-exporter-mount-'));
+    await mkdir(path.join(dir, '..rev'));
+    await copyFile(path.join(here, '../helm/usage-exporter/files/exporter.mjs'), path.join(dir, '..rev/exporter.mjs'));
+    await symlink('..rev', path.join(dir, '..data'));
+    await symlink('..data/exporter.mjs', path.join(dir, 'exporter.mjs'));
+    const child = spawn(process.execPath, [path.join(dir, 'exporter.mjs')], {
+      env: { USAGE_LISTEN_PORT: '0', USAGE_SECRETS_DIR: dir },
+      timeout: 10_000,
+    });
+    try {
+      const output = await new Promise((resolve) => {
+        child.stdout.once('data', (chunk) => resolve(String(chunk)));
+        child.once('exit', () => resolve('exited'));
+      });
+      assert.match(output, /^listening port=/);
+    } finally {
+      child.kill('SIGKILL');
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test('refresh interval below a minute is refused', () => {

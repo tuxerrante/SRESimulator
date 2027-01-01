@@ -1,9 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { loadKnowledgeSections, queryKnowledgeSections } from "../lib/knowledge";
 import { getRuntimePlatformProfile } from "../lib/platform-profiles";
-import { buildSystemPrompt } from "../lib/prompts/system";
+import { buildSystemPrompt, FACT_CHECK_NOTE, TURN_NOTE } from "../lib/prompts/system";
 import { getAiReadiness, shouldDegradeOnQuotaExhausted } from "../lib/ai-config";
 import {
+  AI_BUDGET_HEADER,
   buildAiBudgetEndMessage,
   chargeAiBudget,
   rejectWithAiBudgetRefusal,
@@ -15,14 +16,16 @@ import {
   AiQuotaExhaustedError,
   AiThrottledError,
   AiReasoningRetryEvent,
+  AiStreamCutOffEvent,
   AiToolCallEvent,
 } from "../lib/ai-runtime";
 import { compactHistory, estimateTokens } from "../lib/context-compactor";
 import { createPhaseMarkerFallback } from "../lib/phase-marker-fallback";
-import { createSolutionGuard, scenarioForCoach } from "../lib/solution-guard";
+import { createSolutionGuard, hasRunCommand, LONG_LEAK_WORDS, knowledgeQueryTerms, scenarioForCoach } from "../lib/solution-guard";
 import { needsScoreRepair, repairTurnScores } from "../lib/turn-feedback-repair";
 import { TURN_FEEDBACK_TOOL, toModelHistoryMessage } from "../lib/turn-feedback-tool";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
+import { budgetFailureReason, chatFailureReason, logChatFailure } from "../lib/telemetry/game-log";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
 import { validateSessionScenario } from "../lib/session-scenario";
@@ -50,8 +53,10 @@ import {
   MAX_CHAT_MESSAGE_CHARS,
   type InvestigationPhase,
 } from "../../../shared/types/chat";
+import { actsOnCluster } from "../../../shared/clusterActions";
 import {
   TURN_FEEDBACK_TOOL_NAME,
+  extractOutsideChanges,
   parseTurnFeedbackArguments,
   type TurnFeedback,
 } from "../../../shared/types/turn-feedback";
@@ -259,6 +264,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       return;
     }
     if (!readiness.ready) {
+      logChatFailure("not_configured");
       res.status(503).json({
         error: "AI runtime configuration is invalid",
         details: readiness.reasons,
@@ -292,6 +298,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     aiTurn = turn;
     const viewerKey = getAiViewerKey(req, session);
     const budget = await chargeAiBudget(res, { viewerKey });
+    if (budget !== "ok") logChatFailure(budgetFailureReason(res.getHeader(AI_BUDGET_HEADER)));
     if (budget === "answered") {
       // Already refused with the structured budget body -- code, scope,
       // resetAt -- which is strictly more than this route could say alone.
@@ -308,17 +315,6 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     }
 
     const sections = await loadKnowledgeSections(session.platform);
-    const queryTerms = [
-      scenario?.title,
-      scenario?.description,
-      ...(scenario?.clusterContext.alerts.map((a) => a.name) ?? []),
-    ].filter(Boolean) as string[];
-    const knowledgeBase = queryKnowledgeSections(
-      sections,
-      queryTerms,
-      8000,
-      history[history.length - 1]?.content,
-    );
     const feedbackMode = getTurnFeedbackMode(readiness.provider);
     const withTool = feedbackMode === "tool";
     // The coach sees what the player ran and, for a modelled OpenShift
@@ -326,7 +322,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     // the first command that state would hand over findings.
     const terminalHistory = parseTerminalHistory(body.commandHistory, scenario);
     let clusterState: string | null = null;
-    if (session.platform === "openshift" && terminalHistory.length > 0) {
+    if (session.platform === "openshift" && hasRunCommand(terminalHistory)) {
       // A renderer failure costs the coach the state, never the player's message.
       try {
         clusterState = describeOpenShiftState(
@@ -338,6 +334,12 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       }
     }
     const coachScenario = scenarioForCoach(scenario, terminalHistory);
+    const knowledgeBase = queryKnowledgeSections(
+      sections,
+      knowledgeQueryTerms(scenario, terminalHistory),
+      8000,
+      history[history.length - 1]?.content,
+    );
     const systemPrompt = buildSystemPrompt(
       knowledgeBase,
       coachScenario,
@@ -366,15 +368,29 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       timedOut = true;
       streamController.abort(new ChatStreamTimeoutError(streamTimeoutMs));
     }, streamTimeoutMs);
+    // `res`, not `req`: a request closes as soon as its body is read, so its
+    // "close" has already fired here and says nothing about the player.
+    let clientGone = false;
     const onClientClose = () => {
+      clientGone = true;
       streamController.abort(new Error("Chat client disconnected"));
     };
-    req.on("close", onClientClose);
+    res.on("close", onClientClose);
+    if (res.destroyed) onClientClose();
+
+    // After a change that worked, in the Terminal or outside it, the coach may have a fix to confirm.
+    const changed =
+      terminalHistory.some(({ command, exitCode }) => !exitCode && actsOnCluster(command)) ||
+      history.some(({ role, content }) => role === "assistant" && extractOutsideChanges(content).length > 0);
 
     const stream = streamAiText({
       maxTokens: MAX_CHAT_TOKENS,
       system: systemPrompt,
-      messages: compaction.messages,
+      messages: compaction.messages.map((message, at, all) =>
+        at === all.length - 1 && message.role === "user"
+          ? { ...message, content: message.content + TURN_NOTE + (changed ? "" : FACT_CHECK_NOTE) }
+          : message,
+      ),
       route: "chat",
       budgetViewerKey: viewerKey,
       cacheKey: scenario?.title ?? "no-scenario",
@@ -397,6 +413,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     // "not valid for AKS" and made non-runnable by the frontend, and the
     // `/command` route rejects a mismatched CLI with HTTP 409.
     let replyText = "";
+    let cutOff = false;
     // The first valid `turn_feedback` call of the reply (streamed in tool
     // mode, a repair in hybrid mode), sent to the client as one `feedback`
     // frame. A second call, or one with arguments that fail validation, is
@@ -415,7 +432,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       ...history.filter((message) => message.role === "user").map((message) => message.content),
       ...terminalHistory.flatMap(({ output, watchRows = [] }) => [output, ...watchRows]),
     ];
-    const guard = createSolutionGuard(scenario, playerTexts);
+    const guard = createSolutionGuard(scenario, playerTexts, changed ? LONG_LEAK_WORDS : undefined);
     // Markers and score repair work on the sent text, not the model's.
     const writeGuarded = ({ text, leaked }: { text: string; leaked: boolean }): void => {
       if (leaked) console.warn("[chat] reply repeated the hidden scenario description; stopped it");
@@ -428,6 +445,10 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       for await (const chunk of stream) {
         if (chunk instanceof AiReasoningRetryEvent) {
           res.write(`data: ${JSON.stringify({ reasoning: true })}\n\n`);
+          continue;
+        }
+        if (chunk instanceof AiStreamCutOffEvent) {
+          cutOff = true;
           continue;
         }
         if (chunk instanceof AiToolCallEvent) {
@@ -447,6 +468,8 @@ chatRouter.post("/", async (req: Request, res: Response) => {
         if (guarded.leaked) break;
       }
       writeGuarded(guard.end());
+      if (!replyText.trim()) logChatFailure("empty_reply");
+      else if (cutOff) logChatFailure("cut_off");
       // Hybrid: a reply that came back without a valid score gets one forced
       // turn_feedback call, inside the same timeout and client-close signal.
       if (feedbackMode === "hybrid" && needsScoreRepair(replyText)) {
@@ -463,10 +486,14 @@ chatRouter.post("/", async (req: Request, res: Response) => {
       res.write("data: [DONE]\n\n");
       res.end();
     } catch (error) {
+      // Nobody is left to answer, and a player who leaves is not an error.
+      if (clientGone) return;
       captureBackendRouteError(req, error, "Chat stream failed");
       if (res.writableEnded || res.destroyed) {
         return;
       }
+      const streamTimedOut = isTimedOutChatError(error, streamController.signal, timedOut);
+      logChatFailure(chatFailureReason(error, streamTimedOut), error);
       writeGuarded(guard.end());
       // The player keeps whatever the model already said, and reads below it
       // why the game stops here.
@@ -483,17 +510,20 @@ chatRouter.post("/", async (req: Request, res: Response) => {
         });
         return;
       }
-      const errorMessage = isTimedOutChatError(error, streamController.signal, timedOut)
+      const errorMessage = streamTimedOut
         ? "Chat stream timed out. Please retry."
         : "Chat stream failed";
       res.write(`data: ${JSON.stringify({ error: errorMessage })}\n\n`);
       res.end();
     } finally {
       clearTimeout(streamTimeout);
-      req.off("close", onClientClose);
+      res.off("close", onClientClose);
     }
   } catch (error) {
-    if (error instanceof ChatStreamTimeoutError || (error instanceof Error && error.name === "AbortError")) {
+    const timedOut =
+      error instanceof ChatStreamTimeoutError || (error instanceof Error && error.name === "AbortError");
+    logChatFailure(chatFailureReason(error, timedOut), error);
+    if (timedOut) {
       res.status(504).json({ error: "Chat stream timed out. Please retry." });
       return;
     }

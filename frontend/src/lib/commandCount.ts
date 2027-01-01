@@ -1,4 +1,4 @@
-import { commandMutatesState } from "@shared/clusterStateMutation";
+import { appliesChange } from "@shared/clusterActions";
 import type { CompatibleCommandType } from "@shared/types/platform";
 import type { TerminalEntry } from "@shared/types/terminal";
 
@@ -52,8 +52,8 @@ export function isKnownRead(command: string, type: CompatibleCommandType): boole
 }
 
 /**
- * The commands a game is charged for, the one count behind the efficiency
- * penalty and the resolution bonus. A refused command never ran and costs
+ * The commands a game is charged for. The efficiency penalty passes only the
+ * player's own, the resolution bonus passes them all. A refused command never ran and costs
  * nothing; repeating a command the player already ran is free, since polling
  * Machines and Nodes until a replacement is Running means running the same
  * read again; a state-changing command counts every time it runs.
@@ -64,22 +64,8 @@ export function chargedCommands(entries: readonly TerminalEntry[]): number {
   for (const entry of entries) {
     if (entry.mode === "refused") continue;
     const key = `${entry.type} ${entry.command.trim()}`;
-    if (commandMutatesState(entry.command) || !reads.has(key)) charged++;
+    if (appliesChange(entry.command) || !reads.has(key)) charged++;
     reads.add(key);
   }
   return charged;
-}
-
-// Fixes often run through a node shell or an admin verb, which the mutation
-// report does not track; `oc adm top` only reads.
-const ACTION_VERB = /^\s*(?:oc|kubectl)\s(?:.*\s)?(?:debug|exec|rsh|adm)\s/;
-const ADM_TOP = /^\s*(?:oc|kubectl)\s(?:.*\s)?adm\s+top\b/;
-
-/**
- * Whether a command acts on the cluster: one that changes state, or one run
- * through a node shell or an admin verb. Narrower than "not a known read",
- * which also takes in watches, redirects and unknown verbs.
- */
-export function actsOnCluster(command: string): boolean {
-  return commandMutatesState(command) || (ACTION_VERB.test(command) && !ADM_TOP.test(command));
 }

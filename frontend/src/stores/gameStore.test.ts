@@ -163,6 +163,12 @@ describe("gameStore", () => {
       expect(messages[1].content).toBe("Streamed content");
     });
 
+    it("dates a reply when it arrives, so a retry is newer than what ran in between", () => {
+      useGameStore.getState().addMessage({ id: "1", role: "assistant", content: "", timestamp: 1 });
+      useGameStore.getState().updateLastAssistantMessage("Done.");
+      expect(useGameStore.getState().messages[0].timestamp).toBeGreaterThan(1);
+    });
+
     it("does not update if last message is from user", () => {
       const userMsg: ChatMessage = {
         id: "1",

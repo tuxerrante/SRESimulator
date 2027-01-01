@@ -4,12 +4,16 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ChatMessage as ChatMessageType } from "@shared/types/chat";
 import {
+  isCommandTypeCompatibleWithPlatform,
   isDocumentationUrlAllowedForPlatform,
   type CompatibleCommandType,
   type PlatformId,
 } from "@shared/types/platform";
 import { CodeBlock } from "@/components/shared/CodeBlock";
 import { isCommandType } from "@shared/commandBlocks";
+import { visibleReply } from "@/lib/chat-markers";
+import { inlineCommandType } from "@/lib/inlineCommands";
+import { InlineCommand } from "./InlineCommand";
 import { cn } from "@/lib/utils";
 import { User, Bot, ExternalLink } from "lucide-react";
 
@@ -26,12 +30,7 @@ export function ChatMessage({
 }: ChatMessageProps) {
   const isUser = message.role === "user";
 
-  // Strip control markers from display
-  const displayContent = message.content
-    .replace(/\[PHASE:\w+\]/g, "")
-    .replace(/\[SCORE:\w+:[+-]\d+:[^\]]+\]/g, "")
-    .replace(/\[RESOLVED\]/g, "")
-    .trim();
+  const displayContent = visibleReply(message.content);
 
   return (
     <div
@@ -113,14 +112,24 @@ export function ChatMessage({
                   );
                 }
 
-                // Inline code
+                // Inline code, or a block in another language: only a block ends with a newline.
+                const inlineType =
+                  isUser || String(children).includes("\n") ? null : inlineCommandType(codeStr);
                 return (
-                  <code
-                    className="bg-zinc-800 px-1 py-0.5 rounded text-emerald-400 text-xs"
-                    {...props}
-                  >
-                    {children}
-                  </code>
+                  <>
+                    <code
+                      className="bg-zinc-800 px-1 py-0.5 rounded text-emerald-400 text-xs"
+                      {...props}
+                    >
+                      {children}
+                    </code>
+                    {inlineType &&
+                      onRunCommand &&
+                      platform &&
+                      isCommandTypeCompatibleWithPlatform(platform, inlineType) && (
+                        <InlineCommand command={codeStr} type={inlineType} onRun={onRunCommand} />
+                      )}
+                  </>
                 );
               },
               pre({ children }) {

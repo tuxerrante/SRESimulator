@@ -13,9 +13,11 @@ import {
 import type { CompatibleCommandType } from "@shared/types/platform";
 import type { TerminalEntry, TerminalWatch } from "@shared/types/terminal";
 import { chargedCommands, isKnownRead } from "@/lib/commandCount";
+import { isMentorsIdea } from "@/lib/commandOrigin";
 import { NO_DASHBOARD_PENALTY } from "@/lib/resolutionBonus";
-import { buildTerminalContext, changedState } from "@/lib/terminalContext";
+import { buildTerminalContext, lastChangeAt, outsideChanges } from "@/lib/terminalContext";
 import { MAX_COMMAND_ENTRY_OUTPUT_CHARS } from "@shared/terminalHistory";
+import { MAX_OUTSIDE_CHANGES } from "@shared/types/turn-feedback";
 
 const READING_PHASE_PENALTY = "Ran commands during Reading phase";
 const COMMAND_TIMEOUT_ERROR_MESSAGE =
@@ -46,25 +48,24 @@ const STATE_SETTLE_MS = 5 * 60_000;
 
 /**
  * The model's earlier answer to the same read, when only known reads (or
- * refused requests) ran since and no state change is recent enough for the
- * cluster to still be moving: the model writes new text on every call, so a
- * repeated read would otherwise contradict the first one.
+ * refused requests) ran since. An answer given before the last change, or
+ * while the cluster was still moving after it, is not repeated, or a pod that was starting would never become Ready. The model
+ * writes new text on every call, so a repeated read would otherwise
+ * contradict the first one.
  */
 function previousModelAnswer(
   entries: readonly TerminalEntry[],
   command: string,
   type: CompatibleCommandType,
-  now: number,
+  changedAt: number,
 ): TerminalEntry | null {
   if (!isKnownRead(command, type)) return null;
-  if (entries.some((entry) => changedState(entry) && now - entry.timestamp < STATE_SETTLE_MS)) {
-    return null;
-  }
   for (let at = entries.length - 1; at >= 0; at--) {
     const entry = entries[at];
     if (entry.command.trim() === command && entry.type === type) {
       const modelAnswer = entry.mode === undefined || entry.mode === "replay";
-      return modelAnswer && entry.exitCode === 0 ? entry : null;
+      const current = !changedAt || entry.timestamp >= changedAt + STATE_SETTLE_MS;
+      return modelAnswer && current && entry.exitCode === 0 ? entry : null;
     }
     if (entry.mode !== "refused" && !isKnownRead(entry.command, entry.type)) return null;
   }
@@ -110,10 +111,20 @@ export function useCommand() {
         gameSessionRef: telemetryHeaders[GAME_SESSION_REF_HEADER],
       });
 
+      /** The charged commands that were the player's own idea: the mentor's cost no points. */
+      const ownCommands = () => {
+        const { terminalEntries, messages } = useGameStore.getState();
+        return chargedCommands(
+          terminalEntries.filter((entry) => !isMentorsIdea(messages, entry.command, entry.type)),
+        );
+      };
+
+      const ownBefore = ownCommands();
+
       /** The mistakes of running a command too early, judged on the game as it was before the request. */
       const penalizeOrder = () => {
-        // Penalize running commands without checking dashboard first
-        if (!state.checkedDashboard && state.commandCount === 0) {
+        // Penalize the player's first command when the Dashboard was not checked
+        if (!state.checkedDashboard && ownBefore === 0) {
           addScoringEvent({
             type: "penalty",
             dimension: "safety",
@@ -146,20 +157,22 @@ export function useCommand() {
 
       const recordEntry = (entry: TerminalEntry) => {
         if (gameChanged()) return;
-        const before = chargedCommands(useGameStore.getState().terminalEntries);
+        const before = ownCommands();
         addTerminalEntry(entry);
         // A refused command never ran, so it costs nothing.
-        if (entry.mode !== "refused") penalizeOrder();
+        if (entry.mode !== "refused" && !isMentorsIdea(state.messages, entry.command, entry.type)) {
+          penalizeOrder();
+        }
 
         // Progressive efficiency penalty for excessive commands, once per
         // charged command, so the same count is never penalized twice.
-        const charged = chargedCommands(useGameStore.getState().terminalEntries);
+        const charged = ownCommands();
         if (charged > before && charged > 5 && charged % 3 === 0) {
           addScoringEvent({
             type: "penalty",
             dimension: "efficiency",
             points: 2,
-            reason: `High command count (${charged} commands)`,
+            reason: `More than 5 commands of your own (${charged} so far)`,
             timestamp: Date.now(),
           });
         }
@@ -169,7 +182,7 @@ export function useCommand() {
 
       try {
         const entries = useGameStore.getState().terminalEntries;
-        const previous = previousModelAnswer(entries, command.trim(), type, Date.now());
+        const previous = previousModelAnswer(entries, command.trim(), type, lastChangeAt(entries, state.messages));
         if (previous) {
           recordEntry({
             id: crypto.randomUUID(),
@@ -195,7 +208,8 @@ export function useCommand() {
             command,
             type,
             scenario,
-            ...buildTerminalContext(entries, MAX_COMMAND_ENTRY_OUTPUT_CHARS),
+            ...buildTerminalContext(entries, state.messages, MAX_COMMAND_ENTRY_OUTPUT_CHARS),
+            outsideChanges: outsideChanges(state.messages).slice(-MAX_OUTSIDE_CHANGES).map(({ text }) => text),
           }),
         });
 

@@ -20,6 +20,101 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   scenarios; `docs/CONTENT_BOUNDARY.md` says what is public and how to use an
   external catalog.
 
+### Fixed (Unreleased)
+
+- The Dungeon Master is told to correct a fact the player misread, knows
+  everything the Dashboard shows, and gives a command for the rest.
+- The Terminal no longer writes last year in the `describe` dates of the last
+  day for a Pod, a Node or another built-in object, and is told to keep an
+  OpenShift operator's configuration in line with its ClusterOperator.
+- A game no longer ends on a reply that still gives a command or asks a question
+  when nothing was changed on the cluster yet.
+
+## [0.11.5] - 2026-12-31
+
+### Added (0.11.5)
+
+- A release can be tagged from GitHub Actions, also from a phone.
+- `make oci-refresh` shows the pods while it waits for them, and the registry's
+  answer when it cannot read an image.
+
+### Changed (0.11.5)
+
+- `make` runs its recipes with the first `bash` in `PATH`, not `/bin/bash`.
+
+### Fixed (0.11.5)
+
+- A score that is not on the leaderboard says why: below the player's own best,
+  or outside the top 10.
+- The Dungeon Master leaves the cause to the player until they have the right
+  theory, and points a stuck player to an output they overlooked.
+- The Dungeon Master and the Terminal name the real monitoring configuration
+  objects and the right storage provisioner.
+- A fix made with `az` or `helm` earns the resolution bonuses, and a command
+  that only reads, such as `oc adm node-logs`, no longer counts as the fix.
+- The penalties for too many or too early commands are only for commands the
+  player asked for, not for the ones the Dungeon Master proposed.
+- The Dungeon Master suggests `az` and `helm` commands for the Terminal instead
+  of sending the player to the Azure portal, and scores only the player's part.
+- Other teams and the customer answer through the Dungeon Master in the same
+  reply, and the Terminal shows the changes they make outside the cluster.
+- The incident closes as soon as the cause is named and the fix has run, also
+  when the player goes on checking.
+- `rollout status` and `auth can-i` inside a sentence have a Run button.
+- The Terminal keeps showing the new state after a fix made with `oc adm`, such
+  as an approved certificate request.
+- The Dungeon Master praises the player less often for its own ideas, or for
+  checks that never ran.
+- The spoiler filter no longer cuts the Dungeon Master's confirmation after a
+  fix.
+
+### Security (0.11.5)
+
+- Crafted commands, scenarios and chat histories can no longer keep the game
+  server busy for seconds. Terminal commands are limited to 4,000 characters.
+- `ws`, used only by the tests, is updated to 8.23.4 for GHSA-8862-65x6-997w and
+  GHSA-25qv-j4h4-x525.
+
+## [0.11.4] - 2026-12-31
+
+### Added (0.11.4)
+
+- Read commands that the Dungeon Master writes inside a sentence have a Run
+  button and appear among the suggested commands.
+- A red notice tells players when the game server does not respond, and goes
+  away when it is back.
+
+### Fixed (0.11.4)
+
+- The Dungeon Master gives the command together with a question that needs one,
+  and does not bring up suspects that only the knowledge base mentions.
+- `-o yaml` output lists the top-level fields in the order the real tools use,
+  and prints `spec` and `status` once.
+- The usage exporter starts on the cluster instead of exiting at once.
+
+### Security (0.11.4)
+
+- `glob` is updated to 15.0.20 for GHSA-ph72-6qx5-m2gq.
+
+## [0.11.3] - 2026-12-30
+
+### Added (0.11.3)
+
+- The backend logs a `[chat-failure]` line, with the reason, for a chat message
+  that gets no complete reply, and a `[gameplay]` line for every game event.
+  Neither contains player text.
+- Saved games record how many replies failed, why the last one did, and whether
+  the player left with a message unanswered.
+
+### Fixed (0.11.3)
+
+- The model call stops when the player leaves the chat during a reply, instead
+  of spending AI budget on text nobody reads.
+- The hidden cause no longer influences which knowledge base sections the
+  Dungeon Master receives before the first command.
+- The Dungeon Master does not receive the simulated cluster state while every
+  command so far was refused.
+
 ## [0.11.2] - 2026-12-30
 
 ### Added (0.11.2)

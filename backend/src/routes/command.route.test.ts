@@ -26,6 +26,7 @@ vi.mock("../lib/storage", () => ({
 }));
 
 import { toPlayerScenario } from "../lib/player-scenario";
+import { MAX_COMMAND_CHARS, MAX_HISTORY_ENTRIES } from "../../../shared/terminalHistory";
 import { commandRouter, resolveCommandHistoryPlaceholders } from "./command";
 
 function createApp() {
@@ -125,6 +126,13 @@ describe("resolveCommandHistoryPlaceholders", () => {
     );
     expect(resolved?.[0]?.command).toBe("oc debug node/worker-eastus2-2");
   });
+
+  it("keeps the newest entries, and only the start of a huge command", () => {
+    const entries = Array.from({ length: 30 }, (_, i) => ({ command: `oc get pod p-${i} ${"a".repeat(9000)}` }));
+    const resolved = resolveCommandHistoryPlaceholders(entries, makeScenario());
+    expect(resolved).toHaveLength(MAX_HISTORY_ENTRIES);
+    expect(resolved?.[MAX_HISTORY_ENTRIES - 1]?.command).toBe(entries[29].command.slice(0, MAX_COMMAND_CHARS));
+  });
 });
 
 describe("POST /api/command", () => {
@@ -200,6 +208,21 @@ describe("POST /api/command", () => {
     expect(res.body.output).toContain("mock command received: oc get nodes");
   });
 
+  it("refuses a command over the length limit, and takes one at the limit", async () => {
+    const post = (length: number) =>
+      postJson(createApp(), "/api/command", {
+        sessionToken: "session-123",
+        command: "oc get nodes".padEnd(length, "x"),
+        type: "oc",
+        scenario: null,
+      });
+
+    const res = await post(MAX_COMMAND_CHARS + 1);
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("Commands are limited to 4,000 characters.");
+    expect((await post(MAX_COMMAND_CHARS)).status).toBe(200);
+  });
+
   it("returns mock kql output in mock mode", async () => {
     const app = createApp();
     const res = await postJson(app, "/api/command", {
@@ -270,6 +293,20 @@ describe("POST /api/command", () => {
     expect(res.status).toBe(200);
     expect(res.body.output).toBe("model answer");
     expect(generateAiTextMock.mock.calls[0]?.[0].system).toContain(makeScenario().description);
+  });
+
+  it("prints YAML fields in the order of the real tool", async () => {
+    enableLiveAiRuntime();
+    generateAiTextMock.mockResolvedValue("status: {}\nkind: Route\napiVersion: v1");
+
+    const res = await postJson(createApp(), "/api/command", {
+      sessionToken: "session-123",
+      command: "oc get route shop -n web -o yaml",
+      type: "oc",
+      scenario: toPlayerScenario(makeScenario()),
+    });
+
+    expect(res.body.output).toBe("apiVersion: v1\nkind: Route\nstatus: {}");
   });
 
   it("rejects invalid command type", async () => {

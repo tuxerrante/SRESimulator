@@ -1,6 +1,6 @@
 {
   "name": "sre-simulator-backend",
-  "version": "0.11.2",
+  "version": "0.11.5",
   "private": true,
   "scripts": {
     "dev": "npx tsx watch src/index.ts",
@@ -41,5 +41,8 @@
   },
   "trustedDependencies": [
     "esbuild"
-  ]
+  ],
+  "overrides": {
+    "glob": "15.0.20"
+  }
 }

@@ -4,6 +4,8 @@ export interface PlatformPromptFragments {
   systemIdentity: string;
   docsReferences: string;
   commandGuidance: string;
+  /** Object names the mentor and the terminal must agree on; the scenario generator does not get them. */
+  clusterFacts?: string;
   scenarioGenerationGuidance: string;
 }
 
@@ -18,6 +20,8 @@ export const PLATFORM_PROMPT_FRAGMENTS: Record<
       "Use the Red Hat OpenShift life cycle, OpenShift docs, Red Hat KB, and runbooks.",
     commandGuidance:
       "Preferred cluster CLI: oc. The customer owns the control plane: Machine API, ControlPlaneMachineSet, MachineConfig, etcd, and cluster operator language is valid. Do not use AKS, kubectl, HostedCluster, or NodePool CRD guidance, and do not route fixes through Microsoft or Red Hat SRE: there is no managed service.",
+    clusterFacts:
+      "Platform monitoring is configured in ConfigMap cluster-monitoring-config in openshift-monitoring. The configuration generated for Prometheus is in Secret prometheus-k8s: there is no ConfigMap of that name.",
     scenarioGenerationGuidance:
       "Use self-managed OpenShift failure modes and version language. Never introduce AKS, ARO-managed service tooling, or hosted-control-plane ownership concepts.",
   },

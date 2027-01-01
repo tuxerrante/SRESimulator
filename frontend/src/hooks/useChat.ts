@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
-import { useGameStore } from "@/stores/gameStore";
+import { useGameStore, type ReplyFailureKind } from "@/stores/gameStore";
 import { scoreTurn } from "@/lib/chat-markers";
 import { buildTelemetryHeaders } from "@/lib/telemetry/request-context";
 import { captureFrontendError } from "@/lib/telemetry/capture";
@@ -12,7 +12,7 @@ import {
 } from "@shared/telemetry/constants";
 import { MAX_CHAT_REQUEST_BYTES, type ChatMessage } from "@shared/types/chat";
 import { sanitizeTurnFeedback, type TurnFeedback } from "@shared/types/turn-feedback";
-import { resolutionBonuses } from "@/lib/resolutionBonus";
+import { closesTooEarly, resolutionBonuses } from "@/lib/resolutionBonus";
 import { REPLY_CUT_OFF_MESSAGE } from "@/lib/savedGame";
 import { CONNECTION_LOST_MESSAGE } from "@/lib/api-client";
 import { buildTerminalContext } from "@/lib/terminalContext";
@@ -58,12 +58,13 @@ function fitToByteBudget(messages: ChatHistoryEntry[], baseBytes: number): ChatH
 }
 
 class ChatRequestError extends Error {
-  readonly retryable: boolean;
-
-  constructor(message: string, retryable = false) {
+  constructor(
+    message: string,
+    readonly retryable = false,
+    readonly kind: ReplyFailureKind = "server",
+  ) {
     super(message);
     this.name = "ChatRequestError";
-    this.retryable = retryable;
   }
 }
 
@@ -82,13 +83,13 @@ function rateLimitedError(serverMessage: string | null, retryAfter: string | nul
   const seconds = /^\d+$/.test(raw)
     ? Number(raw)
     : Math.ceil((Date.parse(raw) - Date.now()) / 1000);
-  if (!Number.isFinite(seconds) || seconds <= 0) return new ChatRequestError(base, true);
-  if (seconds >= MAX_RETRYABLE_WAIT_SECONDS) return new ChatRequestError(base);
+  if (!Number.isFinite(seconds) || seconds <= 0) return new ChatRequestError(base, true, "rate_limited");
+  if (seconds >= MAX_RETRYABLE_WAIT_SECONDS) return new ChatRequestError(base, false, "rate_limited");
   const minutes = Math.ceil(seconds / 60);
   const wait = seconds < 60
     ? `${seconds} second${seconds === 1 ? "" : "s"}`
     : `about ${minutes} minute${minutes === 1 ? "" : "s"}`;
-  return new ChatRequestError(`${base} You can retry in ${wait}.`, true);
+  return new ChatRequestError(`${base} You can retry in ${wait}.`, true, "rate_limited");
 }
 
 function formatGenericChatError(message: string): string {
@@ -100,11 +101,11 @@ function toUserFacingChatError(error: unknown): ChatRequestError {
   if (error instanceof ChatRequestError) return error;
 
   // fetch and the stream reader report a lost connection as a TypeError.
-  if (error instanceof TypeError) return new ChatRequestError(CONNECTION_LOST_MESSAGE, true);
+  if (error instanceof TypeError) return new ChatRequestError(CONNECTION_LOST_MESSAGE, true, "connection");
 
   const message = error instanceof Error ? error.message : "Unknown error";
   if (isGatewayTimeout(null, message)) {
-    return new ChatRequestError(TIMEOUT_ERROR_MESSAGE, true);
+    return new ChatRequestError(TIMEOUT_ERROR_MESSAGE, true, "timeout");
   }
 
   return new ChatRequestError(formatGenericChatError(message), true);
@@ -142,6 +143,7 @@ export function useChat() {
     updateLastAssistantMessage,
     setLastAssistantFeedback,
     setLastTurnFailed,
+    recordReplyFailure,
     setRetryMessage,
     setStreaming,
     setPhase,
@@ -223,7 +225,7 @@ export function useChat() {
           currentPhase,
           dashboardOpened: useGameStore.getState().checkedDashboard,
           // The coach sees what the terminal shows and the state it changed.
-          ...buildTerminalContext(useGameStore.getState().terminalEntries),
+          ...buildTerminalContext(useGameStore.getState().terminalEntries, useGameStore.getState().messages),
         };
         const response = await fetch("/api/chat", {
           method: "POST",
@@ -249,10 +251,10 @@ export function useChat() {
             errorMessage = `Server error (${response.status})`;
           }
           if (isGatewayTimeout(response.status, errorMessage)) {
-            throw new ChatRequestError(TIMEOUT_ERROR_MESSAGE, true);
+            throw new ChatRequestError(TIMEOUT_ERROR_MESSAGE, true, "timeout");
           }
           if (response.status === 413) {
-            throw new ChatRequestError(CONVERSATION_TOO_LARGE_MESSAGE);
+            throw new ChatRequestError(CONVERSATION_TOO_LARGE_MESSAGE, false, "too_large");
           }
           // A 503 with a wait is an outage the server expects to be short.
           if (response.status === 429 || response.headers.has("Retry-After")) {
@@ -335,21 +337,26 @@ export function useChat() {
         // A stream that closed before [DONE] is an unfinished turn: nothing
         // it carried, feedback included, is scored or ends the game.
         if (!streamDone) {
-          throw new ChatRequestError(REPLY_CUT_OFF_MESSAGE, true);
+          throw new ChatRequestError(REPLY_CUT_OFF_MESSAGE, true, "cut_off");
         }
 
         // Post-stream processing: one verdict per reply, from its
         // turn_feedback call or else from inline markers, never both.
         const turn = scoreTurn(accumulated, toolFeedback);
-        if (toolFeedback) setLastAssistantFeedback(toolFeedback);
+        const resolved = turn.resolved && !closesTooEarly(accumulated, useGameStore.getState());
+        // Taken out of the history too, or the mentor would read that the game is over.
+        if (turn.resolved && !resolved) updateLastAssistantMessage(accumulated.replaceAll("[RESOLVED]", "").trimEnd());
+        // The callback above assigns it, which the compiler does not see.
+        const feedback = toolFeedback as TurnFeedback | null;
+        if (feedback) setLastAssistantFeedback({ ...feedback, resolved: feedback.resolved && resolved });
         if (turn.phase) setPhase(turn.phase);
 
         for (const event of turn.events) addScoringEvent(event);
         // Paid once: the game ends below, and a game that has ended pays nothing.
-        if (turn.resolved) resolutionBonuses(useGameStore.getState()).forEach(addScoringEvent);
+        if (resolved) resolutionBonuses(useGameStore.getState()).forEach(addScoringEvent);
         recalculateScore();
 
-        if (sessionLimitReached || turn.resolved) endGame(!turn.resolved);
+        if (sessionLimitReached || resolved) endGame(!resolved);
         setRetryMessage(null);
       } catch (error) {
         captureFrontendError(error, {
@@ -365,6 +372,7 @@ export function useChat() {
         const chatError = toUserFacingChatError(error);
         updateLastAssistantMessage(chatError.message);
         setLastTurnFailed(true);
+        recordReplyFailure(chatError.kind);
         if (!chatError.retryable) setRetryMessage(null);
       } finally {
         if (!gameChanged()) setStreaming(false);
@@ -380,6 +388,7 @@ export function useChat() {
       updateLastAssistantMessage,
       setLastAssistantFeedback,
       setLastTurnFailed,
+      recordReplyFailure,
       setRetryMessage,
       setStreaming,
       setPhase,

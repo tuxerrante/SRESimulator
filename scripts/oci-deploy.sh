@@ -131,8 +131,10 @@ inspect_release_image() {
 
   if ! manifest=$(docker buildx imagetools inspect "${repo}:${tag}" --format '{{json .Manifest}}' 2>/dev/null) \
       || [ -z "$manifest" ]; then
-    echo "Cannot read the image manifest for ${repo}:${tag}." >&2
-    echo "Check the tag exists and that you are logged in to ${repo%%/*}." >&2
+    echo "Cannot read the image manifest for ${repo}:${tag}. The error was:" >&2
+    docker buildx imagetools inspect "${repo}:${tag}" 2>&1 >/dev/null | sed 's/^/  /' >&2 || true
+    echo "Not found: check the tag. Denied or 401/403: run docker login ${repo%%/*}" >&2
+    echo "with a classic GitHub token that has read:packages." >&2
     return 1
   fi
 
@@ -414,6 +416,16 @@ helm_deploy_sre() {
   # After every preflight above, so a refused deploy never shows the banner.
   oci_maintenance_begin "$ns"
 
+  # helm --wait prints nothing until it is done, so show the pods meanwhile.
+  # A background job ignores Ctrl-C: the trap stops it with the deploy, and
+  # waits, so that it prints nothing after the prompt is back.
+  local watcher
+  echo "Upgrading to ${tag}: a few minutes, 15 at most. The running pods serve until the new ones are Ready."
+  kubectl --context "$OCI_KUBE_CONTEXT" -n "$ns" get pods --watch \
+    -l "app.kubernetes.io/instance=$E2E_RELEASE" 2>/dev/null &
+  watcher=$!
+  trap 'kill "$watcher" 2>/dev/null || true; wait "$watcher" 2>/dev/null || true; rm -f "$values_file"; exit 130' INT TERM
+
   # Status captured in an `if` so a failed upgrade under the caller's `set -e`
   # still reaches the cleanup below.
   if helm upgrade --install "$E2E_RELEASE" ./helm/sre-simulator -n "$ns" \
@@ -432,6 +444,15 @@ helm_deploy_sre() {
   else
     rc=$?
   fi
+  kill "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  trap - INT TERM
+  if [ "$rc" -eq 0 ]; then
+    echo "The pods are Ready."
+  else
+    echo "The upgrade to ${tag} failed. If a pod above shows ImagePullBackOff, the cluster" >&2
+    echo "cannot pull the image: renew its token (docs/operations/oci/README.md)." >&2
+  fi
 
   rm -f "$values_file"
   return "$rc"
@@ -449,6 +470,7 @@ oci_public_probe() {
     echo "Once https://$2 is reachable from here, rerun make oci-refresh to probe it."
     return 0
   fi
+  echo "Checking https://$2 and a live model reply..."
   probe_readiness "$@" || return 1
   echo "Probe status: 200"
 }

@@ -231,12 +231,14 @@ OpenShift issue catalogs, while AKS and ARO HCP exclude those OpenShift-only
 files. Every session then adds the matching
 `knowledge_base/platforms/<platform>/platform-operations.md` bundle before
 retrieval ranking runs. Relevant sections are selected by keyword scoring
-against the scenario title, description, platform context, alerts, and the
-user's latest message, capped at 8000 characters (~2K tokens). Words match
+against the scenario title, description, alert names, and the user's latest
+message, capped at 8000 characters (~2K tokens). Until a command has run, the
+ticket and the Dashboard's recent events stand in for the hidden scenario
+description, so nothing from it shapes the selection. Words match
 whole, and the section the scenario matches best always comes first, whatever
 the player writes. A knowledge base that fits is included whole, as on AKS and
 ARO HCP. `backend/src/lib/knowledge.test.ts` records the sections each
-catalog scenario selects.
+catalog scenario selects before and after the first command.
 
 ### Documentation links
 
@@ -377,9 +379,11 @@ give it to the player. Three layers protect it:
    or wrote, and may suggest any `oc`, `kubectl` or `az` command. Runs made
    mostly of names, hosts, paths or numbers do not count, because a real
    manifest prints them. Terminal output needs 20 words, because it must print
-   the error texts that the description names.
+   the error texts that the description names. So does the coach once a change
+   has worked, in the Terminal or by other people, because it must confirm the
+   cause and the fix.
 
-In chat the guard always holds back the last 10 words of the stream and sends
+In chat the guard always holds back the last 10 (or 20) words of the stream and sends
 them at the end. On a hit it stops the provider request, drops the held words
 and sends a fixed line; the reply then ends like any other and the turn stays
 spent. When the score reasons together repeat the description, all of them are
@@ -396,15 +400,22 @@ knowledge base.
 
 Two prompt rules let a game end; no code checks them:
 
-- **Coach** (`CLOSING_RULE` in `system.ts`): it answers for people outside the
-  chat, only when the player asks and only for what the description supports. It
-  reports the scenario as resolved when the player has named the cause and the
-  fix has run in the Terminal without an error. A stated plan is not enough,
-  unless another team has to make the fix.
-- **Terminal** (`formatAppliedChanges` in `command.ts`): the player's `oc` and
-  `kubectl` changes that worked are repeated at the end of the prompt, so the
-  next outputs show the new state. Dry runs and failed commands are left out.
-  Changes made with `az` are only in the history.
+- **Coach** (`CLOSING_RULE` in `system.ts`): it plays the people outside the
+  chat, who answer only when the player asks. They do what the description
+  supports, and agree to anything else that is safe and not a trap it names. It
+  reports the scenario as resolved as soon as the player has named the cause and
+  the fix has run in the Terminal without an error, or another person made it,
+  also when the player wants one more check. A stated plan is not enough.
+  `TURN_NOTE`, added to the player's last message for the model only, repeats
+  both rules, and the rule to score only the player's part: models follow them
+  there more often than in the system prompt. `FACT_CHECK_NOTE`
+  follows it until something was changed on the cluster: it asks the coach to
+  correct a fact that the Dashboard or the Terminal contradicts.
+- **Terminal** (`formatAppliedChanges` in `command.ts`): the player's `oc`,
+  `kubectl`, `az` and `helm` changes that worked are repeated at the end of the
+  prompt, so the next outputs show the new state. Dry runs and failed commands
+  are left out. Changes made through a node shell are only in the history.
+  The changes other people made are listed too.
 
 ### Turn feedback: phase and score
 
@@ -439,6 +450,14 @@ reports them depends on the provider (`getTurnFeedbackMode` in
 `buildSystemPrompt` puts the closing rule for each mode in the last section
 of the system prompt, after the knowledge base, for recency. Neither mode asks
 for a different phase than the current one unless the model advances it.
+
+**Changes made outside the Terminal.** The Dungeon Master plays the owners, the
+other teams and the customer. When one of them changes something, or the player
+merges a fix in Git, the reply carries a hidden `[CHANGED:<what is now different>]`
+line in either mode. The frontend hides it and sends every such line with each
+command as `outsideChanges` (at most 10 of 300 characters), which the Terminal's
+prompt lists as in effect, and as an entry with an empty `command` in
+`mutations`, which hands the session from the OpenShift renderer to the model.
 
 **One verdict per reply.** `resolveTurnFeedback`
 (`shared/types/turn-feedback.ts`) takes the scores from the call when it
@@ -515,6 +534,9 @@ structured summary while keeping the most recent messages verbatim.
 
 ### Message limits
 
+A Terminal command is at most `MAX_COMMAND_CHARS` (4 000) characters: the
+backend answers a longer one with a 400 and cuts it in the history.
+
 A chat message from the player is at most `MAX_CHAT_MESSAGE_CHARS` (4 000)
 characters, and a chat request at most `MAX_CHAT_REQUEST_BYTES` (256 KB),
 both from `shared/types/chat.ts`. The chat input shows a counter near the
@@ -585,9 +607,10 @@ split text into sentences and classify them:
 | `hypotheses` | 5 | User theories about root cause |
 | `mentionedCommands` | 20 | Commands suggested by DM or referenced by user |
 | `unresolvedQuestions` | 10 | Questions the user asked that remain unanswered |
+| `outsideChanges` | — | Changes other people made (`[CHANGED:...]` lines) |
 | `summaryOfDiscussion` | — | Scoring events and key discussion milestones |
 
-All list fields are capped with a "keep newest" strategy. Questions are
+All list fields except `outsideChanges`, which are facts the Terminal must keep, are capped with a "keep newest" strategy. Questions are
 auto-resolved (removed) when a subsequent fact shares ≥ 2 significant
 keywords with the question.
 
@@ -701,7 +724,8 @@ A model answer does not run ahead of the server clock: the prompt asks for
 the present to the second, and the route moves any ISO 8601 UTC timestamp up
 to an hour later than now back to now before returning the answer. A date
 further ahead, such as a certificate's notAfter, is meant to be in the future
-and stays.
+and stays. A model also tends to write last year in the dates of a `describe`,
+so the route puts the year right in those of the last day.
 
 The simulator reads its own earlier outputs back, up to 4,000 characters each
 and 32,000 in total, so a name or an address from the middle of a long list
@@ -740,15 +764,15 @@ only when all of these hold:
 - Every entry since the earlier answer is a known read or a request the backend
   refused. Anything else, including `oc debug`, `oc exec`, `oc rsh`, `oc adm`
   and unknown verbs, may have changed state.
-- No state-changing entry (the ones reported as `mutations` above) is less than
-  five minutes old, because the renderer's Machine lifecycle keeps changing
-  phases for under 20 seconds after a deletion.
+- The earlier answer is at least five minutes newer than the last change, in the
+  Terminal (`az`, `helm` and node shells included) or outside it: an answer given
+  while the cluster was still moving would freeze it there.
 
 Rendered, mock and failed answers are always requested again.
-Repeating a read is also free for scoring: the efficiency penalty and the
-resolution bonus share one count, in `frontend/src/lib/commandCount.ts`, where a
-repeated read and a refused command cost nothing and a repeated state-changing
-command counts again. Polling Machines and Nodes until a replacement is Running
+Repeating a read is also free for scoring: the efficiency penalty, which counts
+only the player's own commands, and the resolution bonus, which counts all, use
+`frontend/src/lib/commandCount.ts`, where a repeated read and a refused command
+cost nothing and a repeated state-changing command counts again. Polling Machines and Nodes until a replacement is Running
 costs nothing.
 
 ### Fallback behavior

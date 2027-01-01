@@ -4,7 +4,8 @@ import { useMemo, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Copy, Play } from "lucide-react";
 import { useGameStore } from "@/stores/gameStore";
 import { cn } from "@/lib/utils";
-import { actsOnCluster } from "@/lib/commandCount";
+import { extractInlineCommands } from "@/lib/inlineCommands";
+import { actsOnCluster } from "@shared/clusterActions";
 import { extractCommandBlocks } from "@shared/commandBlocks";
 import {
   isCommandTypeCompatibleWithPlatform,
@@ -36,7 +37,10 @@ export function SuggestedCommands({ onRunCommand }: SuggestedCommandsProps) {
     const suggested = new Map<string, Suggestion>();
     for (const message of messages) {
       if (message.role !== "assistant") continue;
-      for (const block of extractCommandBlocks(message.content)) {
+      for (const block of [
+        ...extractCommandBlocks(message.content),
+        ...extractInlineCommands(message.content),
+      ]) {
         if (!platform || !isCommandTypeCompatibleWithPlatform(platform, block.type)) continue;
         const key = `${block.type} ${block.command}`;
         if (!suggested.has(key)) suggested.set(key, block);

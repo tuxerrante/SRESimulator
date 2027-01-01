@@ -58,10 +58,16 @@ describe("SuggestedCommands", () => {
     expect(onRun).toHaveBeenCalledWith("oc get nodes", "oc");
   });
 
+  it("lists a command written inside a sentence", () => {
+    reply("1", "What does `oc get route -n web` show?");
+    render(<SuggestedCommands onRunCommand={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Run oc get route -n web" })).toBeTruthy();
+  });
+
   it("groups reads before actions, each in the order first suggested", () => {
     const delete2 = "oc delete machine m-2 -n openshift-machine-api";
-    const etcd = "oc debug node/m-0 -- chroot /host etcdctl endpoint health --cluster";
-    reply("1", `\`\`\`oc\n${etcd}\n\`\`\``);
+    const kubelet = "oc debug node/m-0 -- chroot /host systemctl restart kubelet";
+    reply("1", `\`\`\`oc\n${kubelet}\n\`\`\``);
     reply("2", "```oc\noc get machines -n openshift-machine-api\n```");
     reply("3", `\`\`\`oc\n${delete2}\n\`\`\``);
     reply("4", "```oc\noc describe machine m-3 -n openshift-machine-api\n```");
@@ -77,7 +83,7 @@ describe("SuggestedCommands", () => {
       "oc get machines -n openshift-machine-api",
       "oc describe machine m-3 -n openshift-machine-api",
     ]);
-    expect(commandsIn("Act")).toEqual([etcd, delete2]);
+    expect(commandsIn("Act")).toEqual([kubelet, delete2]);
   });
 
   it("collapses", () => {

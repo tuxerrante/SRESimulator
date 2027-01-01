@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useCommand } from "./useCommand";
 import { useGameStore } from "@/stores/gameStore";
 import type { Scenario } from "@shared/types/game";
@@ -353,6 +353,17 @@ describe("useCommand repeated reads", () => {
     expect(useGameStore.getState().terminalEntries.at(-1)?.output).toBe("worker-1 Ready");
   });
 
+  it("asks a repeated read again after a change that is not made with oc", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => answer({ output: "ContainerCreating", exitCode: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const commands = ["helm rollback web 3 -n shop", "oc get pods -n shop"];
+    render(<CommandHarness commands={commands} />);
+    await run(commands[0], 1);
+    await run(commands[1], 2);
+    await run(commands[1], 3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("replays across other known reads but never a streaming or chained read", async () => {
     const fetchMock = vi.fn().mockResolvedValue(answer({ output: "ok", exitCode: 0 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -398,15 +409,46 @@ describe("useCommand repeated reads", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(useGameStore.getState().terminalEntries.at(-1)?.output).toBe("Phase: Running");
 
-    // Once the deletion is older than the settle window, the read replays.
+    // Once the deletion is older than the settle window, the read is asked once
+    // more, so that it cannot stay on a phase in between, and then replays.
     const later = vi.spyOn(Date, "now").mockReturnValue(deletedAt + 5 * 60_000);
     try {
       await run(read, 4);
+      await run(read, 5);
     } finally {
       later.mockRestore();
     }
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(useGameStore.getState().terminalEntries.at(-1)?.mode).toBe("replay");
+  });
+
+  it("reports what others changed, and asks a repeated read again after it", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => answer({ output: "ok", exitCode: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const read = "oc get pods -n shop";
+    const reply = (content: string, extra = {}) =>
+      act(() =>
+        useGameStore.getState().addMessage({ id: content, role: "assistant", content, timestamp: Date.now(), ...extra }),
+      );
+    const sent = (call: number) => JSON.parse(fetchMock.mock.calls[call][1].body as string);
+
+    render(<CommandHarness commands={[read]} />);
+    await run(read, 1);
+    reply("Cut off [CHANGED:not real]", { failed: true });
+    await run(read, 2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sent(0)).toMatchObject({ outsideChanges: [], mutations: [], stateMutated: false });
+
+    reply("Merged. [CHANGED:deploy/web has 3 replicas]");
+    // Asked again as long as the change can still move the cluster.
+    await run(read, 3);
+    await run(read, 4);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(sent(1)).toMatchObject({
+      outsideChanges: ["deploy/web has 3 replicas"],
+      mutations: [{ command: "", rendered: false }],
+      stateMutated: true,
+    });
   });
 
   it("charges the efficiency penalty for distinct commands only, once per count", async () => {
@@ -422,8 +464,8 @@ describe("useCommand repeated reads", () => {
 
     const penalties = useGameStore
       .getState()
-      .scoringEvents.filter((event) => event.reason.startsWith("High command count"));
-    expect(penalties.map((event) => event.reason)).toEqual(["High command count (6 commands)"]);
+      .scoringEvents.filter((event) => event.reason.startsWith("More than 5 commands"));
+    expect(penalties.map((event) => event.reason)).toEqual(["More than 5 commands of your own (6 so far)"]);
     expect(useGameStore.getState().commandCount).toBe(10);
   });
 
@@ -449,8 +491,8 @@ describe("useCommand repeated reads", () => {
     expect(useGameStore.getState().terminalEntries.at(-1)?.exitCode).toBe(1);
     const penalties = useGameStore
       .getState()
-      .scoringEvents.filter((event) => event.reason.startsWith("High command count"));
-    expect(penalties.map((event) => event.reason)).toEqual(["High command count (6 commands)"]);
+      .scoringEvents.filter((event) => event.reason.startsWith("More than 5 commands"));
+    expect(penalties.map((event) => event.reason)).toEqual(["More than 5 commands of your own (6 so far)"]);
   });
 
   it("penalizes commands run during the Reading phase once", async () => {
@@ -465,6 +507,31 @@ describe("useCommand repeated reads", () => {
       .getState()
       .scoringEvents.filter((event) => event.reason === "Ran commands during Reading phase");
     expect(reading).toHaveLength(1);
+  });
+
+  it("takes no points for the mentor's own ideas, only for what the player asked for", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer({ output: "ok", exitCode: 0, mode: "scenario-state" })));
+    const ideas = ["oc get machines -A", "oc get nodes", "oc get co", "oc get pods -A", "oc get events -A", "oc get mcp"];
+    const { addMessage } = useGameStore.getState();
+    addMessage({
+      id: "a", role: "assistant", timestamp: 0,
+      content: ideas.map((command) => `\`\`\`oc\n${command}\n\`\`\``).join("\n"),
+    });
+    render(<CommandHarness commands={ideas} />);
+    let entries = 0;
+    for (const idea of ideas) await run(idea, ++entries);
+    expect(useGameStore.getState().scoringEvents).toEqual([]);
+
+    // The same first command, asked for by the player, costs what it always did.
+    act(() => {
+      useGameStore.getState().startGame(createScenario(), "session-token");
+      useGameStore.getState().addMessage({ id: "u", role: "user", timestamp: 0, content: "run oc get machine please" });
+      useGameStore.getState().addMessage({
+        id: "a", role: "assistant", timestamp: 0, content: "```oc\noc get machines -A\n```",
+      });
+    });
+    await run(ideas[0], 1);
+    expect(useGameStore.getState().scoringEvents.map(({ points }) => points)).toEqual([5, 3]);
   });
 
   it("charges a command that never ran nothing, and the next one that does run in full", async () => {

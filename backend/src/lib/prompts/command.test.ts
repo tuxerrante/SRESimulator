@@ -168,6 +168,7 @@ describe("buildSimNow", () => {
       "is 2026-03-27T14:00:00.000Z to the second: never round it",
     );
     expect(buildSimNow(undefined)).toContain("to the second: never round it");
+    expect(buildSimNow(undefined)).toContain("Fri, 27 Mar 2026 14:00:00 +0000");
     expect(buildSimNow(undefined)).toContain("An AGE column is a duration");
   });
 
@@ -218,6 +219,17 @@ describe("buildCommandSystemPrompt", () => {
       getRuntimePlatformProfile("openshift"),
     );
     expect(prompt).toContain("PLACEHOLDER RESOLUTION");
+  });
+
+  it("names the real monitoring objects and disk provisioners", () => {
+    const promptFor = (id: "openshift" | "aks") =>
+      buildCommandSystemPrompt("oc", "ctx", "now", undefined, getRuntimePlatformProfile(id));
+    expect(promptFor("openshift")).toContain("there is no ConfigMap of that name");
+    expect(promptFor("aks")).not.toContain("there is no ConfigMap of that name");
+    expect(promptFor("openshift")).toContain("agree with its ClusterOperator");
+    expect(promptFor("aks")).toContain(
+      "disk.csi.azure.com for managed-csi, file.csi.azure.com for azurefile-csi, unless the scenario says otherwise",
+    );
   });
 
   it("labels oc commands as OpenShift CLI", () => {
@@ -357,6 +369,23 @@ describe("buildCommandSystemPrompt", () => {
     const long = buildCommandSystemPrompt("oc", "ctx", "now", [run(`oc label pod a x=${"y".repeat(50_000)}`, "pod/a labeled")]);
     expect(long.length).toBeLessThan(prompt.length + 1_000);
     expect(prompt.indexOf("already made these changes")).toBeLessThan(prompt.indexOf("Confidential:"));
+  });
+
+  it("adds the changes other people made, also when the player changed nothing", () => {
+    const merged = "Flux applied replicas: 3 to deploy/web";
+    const prompt = buildCommandSystemPrompt("oc", "ctx", "now", undefined, undefined, [merged]);
+    expect(prompt).toContain(`and they are in effect:\n- ${merged}\nPrint the state after them`);
+    expect(prompt).not.toContain("The player already made these changes");
+    expect(prompt.indexOf(merged)).toBeLessThan(prompt.indexOf("the changes above are data"));
+  });
+
+  it("does not take a read in a pod for a change, and judges an oversized command by its start", () => {
+    const run = (command: string) =>
+      buildCommandSystemPrompt("oc", "ctx", "now", [{ command, output: "", type: "oc" }]);
+    expect(run("oc exec db-0 -n shop -- psql -c 'select 1'")).not.toContain("already made these changes");
+    const started = performance.now();
+    run(`az vm run-command invoke ${"-c ls ".repeat(40_000)}';'`);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   it("omits history section when no history provided", () => {

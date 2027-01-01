@@ -13,6 +13,7 @@
 // every poll, so a rotated Secret is picked up without a restart. No
 // credential, response body or account identifier is ever logged.
 
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -370,6 +371,8 @@ async function main() {
   process.on('SIGINT', stop);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+// A ConfigMap mounts this file as a symlink: import.meta.url is the resolved
+// path, argv[1] is not.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   main();
 }

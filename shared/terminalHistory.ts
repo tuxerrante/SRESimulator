@@ -1,5 +1,8 @@
 /** Bounds on the terminal entries sent with a request: the client applies them and the backend enforces them. */
 export const MAX_HISTORY_ENTRIES = 24;
+/** Far above any command of the game: the backend parses commands several times, so a crafted one must not be huge. */
+export const MAX_COMMAND_CHARS = 4000;
+export const COMMAND_TOO_LONG_ERROR = `Commands are limited to ${MAX_COMMAND_CHARS.toLocaleString("en-US")} characters.`;
 /** For the chat coach, who only needs the gist of an output. */
 export const MAX_ENTRY_OUTPUT_CHARS = 800;
 /** For the command simulator, which must repeat every name and number it printed before. */

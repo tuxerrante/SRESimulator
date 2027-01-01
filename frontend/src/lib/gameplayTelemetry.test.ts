@@ -25,7 +25,10 @@ interface GameplayTelemetryStateFixture {
   checkedDashboard: boolean;
   terminalEntries: TerminalEntry[];
   commandCount: number;
-  messages: Array<{ role: "user" | "assistant"; content: string }>;
+  messages: Array<{ role: "user" | "assistant"; content: string; failed?: boolean }>;
+  isStreaming: boolean;
+  failedReplies: number;
+  lastReplyFailure: string | null;
   score: Score;
   scoringEvents: ScoringEvent[];
 }
@@ -84,6 +87,9 @@ function makeState(overrides: Partial<GameplayTelemetryStateFixture> = {}): Game
       { role: "assistant", content: "Use `oc get nodes`." },
       { role: "user", content: "done" },
     ],
+    isStreaming: false,
+    failedReplies: 0,
+    lastReplyFailure: null,
     score: {
       efficiency: 20,
       safety: 18,
@@ -142,6 +148,25 @@ describe("buildGameplayTelemetryPayload", () => {
       checkedDashboard: true,
       scenarioId: "scenario_test",
       scenarioTitle: "The Sleeping Cluster",
+    });
+  });
+
+  const failedTurn = [{ role: "user", content: "hello?", failed: true }, { role: "assistant", content: "Error", failed: true }] as const;
+  it.each([
+    ["a reply still awaited", "abandoned", { isStreaming: true }, true],
+    ["a failed last reply", "abandoned", { messages: [...failedTurn], lastReplyFailure: "timeout" }, true],
+    ["a failure the player got past", "abandoned", { lastReplyFailure: "timeout" }, false],
+    ["a rate limit", "abandoned", { messages: [...failedTurn], lastReplyFailure: "rate_limited" }, false],
+    ["a message too long to send", "abandoned", { messages: [...failedTurn], lastReplyFailure: "too_large" }, false],
+    // The game ends before the last reply's stream is marked closed.
+    ["a completed game", "completed", { isStreaming: true }, false],
+  ] as const)("says whether the player left unanswered: %s", (_case, lifecycleState, overrides, leftUnanswered) => {
+    const state = makeState({ failedReplies: 2, ...overrides } as Partial<GameplayTelemetryStateFixture>);
+
+    expect(buildGameplayTelemetryPayload(state, lifecycleState).metadata).toMatchObject({
+      failedReplies: 2,
+      lastReplyFailure: state.lastReplyFailure,
+      leftUnanswered,
     });
   });
 

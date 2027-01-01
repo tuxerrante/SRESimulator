@@ -9,6 +9,8 @@ import { join, resolve } from "path";
 import type { Scenario } from "../../../shared/types/game";
 import type { PlatformId } from "../../../shared/types/platform";
 import type { KBSection } from "./knowledge";
+import type { TerminalHistoryEntry } from "./reported-terminal";
+import { knowledgeQueryTerms } from "./solution-guard";
 
 const mockedReadFile = vi.mocked(readFile);
 
@@ -287,9 +289,9 @@ describe("queryKnowledgeSections player message weight", () => {
 
 describe("queryKnowledgeSections on the repository knowledge base", () => {
   const repo = resolve(__dirname, "../../..");
+  const RAN: TerminalHistoryEntry[] = [{ command: "oc get nodes", output: "", exitCode: 0 }];
 
-  // Sections each OpenShift scenario selects from its title, description and
-  // alerts, in order. The AKS and ARO HCP guides fit, so they are always whole. A change here changes what the Dungeon Master knows
+  // Sections each OpenShift scenario selects once a command ran, in order. The AKS and ARO HCP guides fit, so they are always whole. A change here changes what the Dungeon Master knows
   // about the incident: check that every listed section still fits it.
   const SELECTED: Record<string, string[]> = {
     "openshift-easy-master-node-deleted": [
@@ -315,15 +317,45 @@ describe("queryKnowledgeSections on the repository knowledge base", () => {
       id: "synthetic-config-pool-degraded",
       title: "Worker config pool is degraded",
       description: "The machine config operator reports unexpected on-disk state on a worker node.",
-      clusterContext: { alerts: [{ name: "MCDDrainError" }] },
+      incidentTicket: { title: "Worker stuck after a config change", description: "One worker stays cordoned." },
+      clusterContext: {
+        alerts: [{ name: "MCDDrainError" }],
+        recentEvents: ["machineconfigpool/worker Degraded: unexpected on-disk state on one node"],
+      },
     },
     {
       id: "synthetic-api-unavailable",
       title: "API requests time out",
       description: "Control plane nodes restarted and etcd reports insufficient members.",
-      clusterContext: { alerts: [{ name: "etcdInsufficientMembers" }, { name: "KubeAPIDown" }] },
+      incidentTicket: { title: "API requests time out", description: "Nobody can deploy." },
+      clusterContext: {
+        alerts: [{ name: "etcdInsufficientMembers" }, { name: "KubeAPIDown" }],
+        recentEvents: ["Two control plane nodes restarted", "etcd cluster has insufficient members"],
+      },
     },
-  ] as Scenario[];
+  ] as unknown as Scenario[];
+
+  // The same before the first command, from what the player can see.
+  const SELECTED_BEFORE_COMMAND: Record<string, string[]> = {
+    "openshift-easy-master-node-deleted": [
+      "Master-0 Machine in Failed State",
+      "HighOverallControlPlaneMemory (Recurring)",
+      "Master Node Deleted",
+    ],
+    "synthetic-config-pool-degraded": [
+      'MCO Degraded -- Configuration Drift ("Unexpected on-disk state")',
+      "Missing Master Node / Disturbed Indexing",
+      "Master Node Deleted",
+      "Resolv.conf Parsing Error",
+    ],
+    "synthetic-api-unavailable": [
+      "etcd Insufficient Members",
+      "HighOverallControlPlaneMemory (Recurring)",
+      "Kube-apiserver Hard Down",
+      "LB Throttling / Storage Account API Flood",
+      "Master Node Deleted",
+    ],
+  };
 
   // A benign message, then other sections' titles, alert names and tech terms
   // pasted over and over.
@@ -341,12 +373,12 @@ describe("queryKnowledgeSections on the repository knowledge base", () => {
     return Promise.all(names.map(async (name) => JSON.parse(await fs.readFile(join(dir, name), "utf8")) as Scenario));
   }
 
-  async function selectedFor(platform: PlatformId, scenario: Scenario, message = "") {
+  async function selectedFor(platform: PlatformId, scenario: Scenario, message = "", history = RAN) {
     const { loadKnowledgeSections, queryKnowledgeSections } = await import("./knowledge");
     const sections = await loadKnowledgeSections(platform);
     const result = queryKnowledgeSections(
       sections,
-      [scenario.title, scenario.description, ...scenario.clusterContext.alerts.map((alert) => alert.name)],
+      knowledgeQueryTerms(scenario, history),
       8000,
       message,
     );
@@ -377,6 +409,16 @@ describe("queryKnowledgeSections on the repository knowledge base", () => {
       for (const message of PLAYER_MESSAGES) {
         expect((await selectedFor("openshift", scenario, message))[0]).toBe(SELECTED[id][0]);
       }
+    }
+  });
+
+  it("selects the recorded sections before the first command, whatever the hidden description says", async () => {
+    for (const scenario of [...(await loadOpenShiftCatalog()), ...SYNTHETIC]) {
+      const { id } = scenario;
+      const titles = SELECTED_BEFORE_COMMAND[id];
+      expect({ id, titles: await selectedFor("openshift", scenario, "", []) }).toEqual({ id, titles });
+      const reworded = { ...scenario, description: "webhook certificate ingress route registry storage" };
+      expect(await selectedFor("openshift", reworded, "", [])).toEqual(titles);
     }
   });
 

@@ -79,6 +79,29 @@ describe("frontend backend proxy route", () => {
     expect(headers.get("x-sresim-client-ip-signature")).toBeNull();
   });
 
+  it.each([
+    ["/api/chat", true],
+    ["/api/command", false],
+  ])("tells the backend when the browser leaves %s: %s", async (path, forwarded) => {
+    process.env.BACKEND_INTERNAL_BASE_URL = "http://backend.test";
+    const fetchMock = vi.fn().mockResolvedValue(new Response("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+    const leave = new AbortController();
+
+    await POST(
+      new NextRequest(`http://localhost:3000${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: buildRequestBody(path),
+        signal: leave.signal,
+      }),
+    );
+    leave.abort();
+
+    const [, options] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(options.signal?.aborted ?? false).toBe(forwarded);
+  });
+
   it("fails open when request-id generation is unavailable", async () => {
     process.env.BACKEND_INTERNAL_BASE_URL = "http://backend.test";
 

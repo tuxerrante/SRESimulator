@@ -28,7 +28,7 @@ import {
   type RenderOptions,
 } from "../lib/openshift-state-render";
 import { isPlayerScenario } from "../lib/scenario-validation";
-import { leaksSolution, TERMINAL_LEAK_WORDS } from "../lib/solution-guard";
+import { leaksSolution, LONG_LEAK_WORDS } from "../lib/solution-guard";
 import { captureBackendRouteError } from "../lib/telemetry/capture";
 import { parsePositiveIntEnv } from "../lib/env";
 import { getAiViewerKey, getRequestSession } from "../lib/rate-limit";
@@ -46,9 +46,11 @@ import type {
   CompatibleCommandType,
   PlatformId,
 } from "../../../shared/types/platform";
+import { COMMAND_TOO_LONG_ERROR, MAX_COMMAND_CHARS, MAX_HISTORY_ENTRIES } from "../../../shared/terminalHistory";
 import { stripTerminalCommandEcho } from "../../../shared/stripTerminalCommandEcho";
-import { clampFutureTimestamps } from "../lib/sim-clock";
-import { reportedRenderOptions, type ReportedTerminal } from "../lib/reported-terminal";
+import { clampFutureTimestamps, correctRecentYears } from "../lib/sim-clock";
+import { orderYamlFields } from "../lib/yaml-key-order";
+import { parseOutsideChanges, reportedRenderOptions, type ReportedTerminal } from "../lib/reported-terminal";
 
 export const commandRouter = Router();
 const VALID_COMMAND_TYPES = ["oc", "kubectl", "kql", "geneva"] as const;
@@ -59,6 +61,8 @@ interface CommandRequestBody extends ReportedTerminal {
   type: CompatibleCommandType;
   scenario: PlayerScenario | null;
   commandHistory?: unknown;
+  /** Changes the mentor said others made outside the Terminal; see parseOutsideChanges. */
+  outsideChanges?: unknown;
 }
 
 type LooseHistoryEntry = {
@@ -159,7 +163,7 @@ export function resolveCommandHistoryPlaceholders(
 ): CommandHistoryEntry[] | undefined {
   if (!Array.isArray(commandHistory)) return undefined;
 
-  return commandHistory.map((entry) => {
+  return commandHistory.slice(-MAX_HISTORY_ENTRIES).map((entry) => {
     if (entry == null || typeof entry !== "object") {
       return entry as CommandHistoryEntry;
     }
@@ -171,7 +175,7 @@ export function resolveCommandHistoryPlaceholders(
 
     return {
       ...candidate,
-      command: resolveAngleBracketPlaceholders(candidate.command, scenario),
+      command: resolveAngleBracketPlaceholders(candidate.command.slice(0, MAX_COMMAND_CHARS), scenario),
     } as CommandHistoryEntry;
   });
 }
@@ -207,6 +211,10 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     }
     if (typeof command !== "string" || command.trim() === "") {
       res.status(400).json({ error: "Command is required" });
+      return;
+    }
+    if (command.length > MAX_COMMAND_CHARS) {
+      res.status(400).json({ error: COMMAND_TOO_LONG_ERROR });
       return;
     }
     if (!VALID_COMMAND_TYPES.includes(type)) {
@@ -329,7 +337,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     const scenarioContext =
       buildScenarioContext(scenario) +
       (replayedState
-        ? `\n\nCluster state as the deterministic tables show it, with the player's machine deletions applied. Keep names, phases, counts and deletion timestamps consistent with it. A change the player made through another command, listed in the command history, overrides it:\n${replayedState}`
+        ? `\n\nCluster state as the deterministic tables show it, with the player's machine deletions applied. Keep names, phases, counts and deletion timestamps consistent with it. A change made through another command, listed in the command history, or by other people, listed below, overrides it:\n${replayedState}`
         : "");
     const simNow = buildSimNow(scenario?.incidentTicket?.reportedTime);
     const systemPrompt = buildCommandSystemPrompt(
@@ -338,6 +346,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       simNow,
       commandHistoryResolved,
       profile,
+      parseOutsideChanges(body.outsideChanges),
     );
 
     const responseText = await withAbortTimeout(
@@ -363,7 +372,8 @@ commandRouter.post("/", async (req: Request, res: Response) => {
     let output = responseText;
     output = output.replace(/^```(?:\w*)\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
     output = stripTerminalCommandEcho(output, commandResolved);
-    output = clampFutureTimestamps(output, Date.now());
+    output = correctRecentYears(clampFutureTimestamps(output, Date.now()), Date.now());
+    output = orderYamlFields(output, commandResolved);
     if (NO_OUTPUT.test(output)) output = "(no output)";
 
     // Checked here rather than per provider: some adapters (Vertex) return an
@@ -374,7 +384,7 @@ commandRouter.post("/", async (req: Request, res: Response) => {
       throw new CommandMissingOutputError();
     }
     aiTurn.markAnswered();
-    if (leaksSolution(output, scenario, [], TERMINAL_LEAK_WORDS)) {
+    if (leaksSolution(output, scenario, [], LONG_LEAK_WORDS)) {
       console.warn("[command] output repeated the hidden scenario description; withheld it");
       res.json(
         buildRefusedResponse(

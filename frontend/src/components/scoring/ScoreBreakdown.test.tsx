@@ -73,7 +73,11 @@ describe("ScoreBreakdown", () => {
     [{ mode: "ephemeral", notSavedReason: "leaderboard_off" }, true, true, "Score not saved: the leaderboard is off"],
     [
       { mode: "ephemeral", notSavedReason: "not_ranked" }, true, true,
-      "Not on the leaderboard: it keeps your best score, among the top 10",
+      "Score not saved: it is not in the top 10",
+    ],
+    [
+      { mode: "ephemeral", notSavedReason: "not_ranked", bestScore: 85 }, true, true,
+      "Score not saved: your best on this leaderboard is still 85",
     ],
     [
       { mode: "ephemeral", notSavedReason: "anonymous" }, true, true,

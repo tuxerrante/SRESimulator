@@ -69,6 +69,22 @@ function makeMessages(count: number, contentLength: number = 200): AiTextMessage
 }
 
 describe("compactHistory", () => {
+  it("summarises a crafted history of a thousand questions and facts quickly", () => {
+    const lines = (text: string, from: number) =>
+      Array.from({ length: 300 }, (_, i) => text.replace("N", String(from + i))).join("\n");
+    const messages = Array.from({ length: 100 }, (_, i) =>
+      i % 2
+        ? { role: "assistant" as const, content: lines("xN found.", i * 300) }
+        : { role: "user" as const, content: lines("abcd N?", i * 300) },
+    );
+    const started = performance.now();
+    const { retainedState } = compactHistory(messages, 0, 2_000);
+    // Comparing all of them took 10 seconds, and more in CI.
+    expect(performance.now() - started).toBeLessThan(4_000);
+    expect(retainedState?.knownFacts).toHaveLength(15);
+    expect(retainedState?.unresolvedQuestions).toHaveLength(10);
+  });
+
   it("returns messages unchanged when under budget", () => {
     const messages = makeMessages(4, 50);
     const result = compactHistory(messages, 0, 50000);
@@ -211,6 +227,19 @@ describe("compactHistory", () => {
 
     expect(result.retainedState?.hypotheses.length).toBeGreaterThan(0);
     expect(result.retainedState!.hypotheses[0]).toContain("root cause");
+  });
+
+  it("keeps what other people changed", () => {
+    const result = compactHistory(
+      [
+        { role: "user", content: "I asked the storage team to grow the share" },
+        { role: "assistant", content: "They did.\n[CHANGED:the share is 200 GiB]" },
+        ...makeMessages(16, 2000),
+      ],
+      0,
+      3000,
+    );
+    expect(result.messages[0].content).toContain("already in effect:**\n- the share is 200 GiB");
   });
 
   it("keeps newest items when caps are exceeded", () => {

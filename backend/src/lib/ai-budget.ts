@@ -38,7 +38,7 @@ const DEFAULT_GLOBAL_DAILY_MAX = 1000;
 const UNOBSERVED_OPENROUTER_DAILY_MAX = 50;
 const MINUTE_KEY = "global:ai:minute";
 const DAY_KEY_PREFIX = "global:ai:day";
-const AI_BUDGET_HEADER = "x-sresim-ai-budget";
+export const AI_BUDGET_HEADER = "x-sresim-ai-budget";
 
 type BudgetScope = "minute" | "daily";
 /**
