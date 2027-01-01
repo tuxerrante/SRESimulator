@@ -13,6 +13,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   longer starts with every release. Production on OCI is updated with
   `make oci-refresh`.
 
+### Fixed (Unreleased)
+
+- After a fix, the Terminal less often still shows the problem.
+
 ## [0.11.7] - 2027-01-01
 
 ### Changed (0.11.7)

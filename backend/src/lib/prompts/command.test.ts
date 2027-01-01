@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import type { Scenario } from "../../../../shared/types/game";
 import { getRuntimePlatformProfile } from "../platform-profiles";
-import { buildScenarioContext, buildSimNow, buildCommandSystemPrompt, commandNote, scenarioFacts } from "./command";
+import { appliedChanges, buildScenarioContext, buildSimNow, buildCommandSystemPrompt, commandNote, scenarioFacts } from "./command";
 
 const FIXED_NOW = new Date("2026-03-27T14:00:00.000Z");
 
@@ -151,6 +151,47 @@ describe("commandNote", () => {
 
   it.each(["oc get pods -n shop", "oc get events -n ep-test", "oc get pods -n web-ep", "az network vnet list"])("adds nothing to `%s`", (command) => {
     expect(commandNote(command, "openshift")).toBe("");
+  });
+});
+
+describe("appliedChanges", () => {
+  const run = (command: string, output = "", exitCode = 0) => ({ command, output, type: "oc" as const, exitCode });
+
+  it("lists only the changes that worked, then the ones other people made", () => {
+    const merged = "Flux applied replicas: 3 to deploy/web";
+    const history = [
+      run("oc get route -A", "webshop storefront"),
+      run("oc delete route storefront -n webshop", 'route "storefront" deleted'),
+      run("oc delete route typo -n webshop", 'Error from server (NotFound): routes "typo" not found'),
+      run("oc scale deploy/a --replicas=x", "The Deployment \"a\" is invalid: spec.replicas: Invalid value"),
+      run("oc delete pod b --dry-run=server", 'pod "b" deleted (server dry run)'),
+      run("oc delete pod c", "timed out", 1),
+      run("oc exec db-0 -n shop -- psql -c 'select 1'"),
+      run("az aks nodepool update -g rg -n apps --max-count 8", '{"provisioningState": "Succeeded"}'),
+      run("az aks nodepool list -g rg --query \"[?name=='update']\"", "[]"),
+      run("helm -n web rollback storefront 3", "Rollback was a success! Happy Helming!"),
+      run("helm history storefront -n web", "REVISION STATUS"),
+    ];
+    const text = appliedChanges(history, [merged]);
+    expect(text.split("Changes already in effect:\n")[1]!.split("\nThe output is printed now")[0]).toBe(
+      `$ oc delete route storefront -n webshop\n$ az aks nodepool update -g rg -n apps --max-count 8\n$ helm -n web rollback storefront 3\n- ${merged} (by other people)`,
+    );
+    expect(appliedChanges(undefined, [merged])).toContain(merged);
+    // Without these, a fix made in a node shell was denied, and the harm of a wrong change hidden.
+    expect(text).toContain("If one of them, or an earlier command that worked, is the fix");
+    expect(text).toContain("a harmful change does its harm, also after the fix");
+  });
+
+  it("gives nothing when nothing changed", () => {
+    expect(appliedChanges(undefined)).toBe("");
+    expect(appliedChanges([run("oc get pods", "web Running")])).toBe("");
+  });
+
+  it("bounds the player's text, and judges an oversized command by its start", () => {
+    expect(appliedChanges([run(`oc label pod a x=${"y".repeat(50_000)}`, "pod/a labeled")]).length).toBeLessThan(1_500);
+    const started = performance.now();
+    appliedChanges([run(`az vm run-command invoke ${"-c ls ".repeat(40_000)}';'`)]);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 
@@ -374,48 +415,6 @@ describe("buildCommandSystemPrompt", () => {
       { command: "oc get pods", output: "did not run", type: "oc", mode: "refused" },
     ]);
     expect(prompt).not.toContain("Previously Executed Commands");
-  });
-
-  it("repeats only the changes that worked after the history", () => {
-    const run = (command: string, output: string, exitCode = 0) => ({ command, output, type: "oc" as const, exitCode });
-    const prompt = buildCommandSystemPrompt("oc", "ctx", "now", [
-      run("oc get route -A", "webshop storefront"),
-      run("oc delete route storefront -n webshop", 'route "storefront" deleted'),
-      run("oc delete route typo -n webshop", 'Error from server (NotFound): routes "typo" not found'),
-      run("oc scale deploy/a --replicas=x", "The Deployment \"a\" is invalid: spec.replicas: Invalid value"),
-      run("oc delete pod b --dry-run=server", 'pod "b" deleted (server dry run)'),
-      run("oc delete pod c", "timed out", 1),
-      run("az aks nodepool update -g rg -n apps --max-count 8", '{"provisioningState": "Succeeded"}'),
-      run("az aks nodepool list -g rg --query \"[?name=='update']\"", "[]"),
-      run("helm -n web rollback storefront 3", "Rollback was a success! Happy Helming!"),
-      run("helm history storefront -n web", "REVISION STATUS"),
-    ]);
-    const applied = prompt.split("The player already made these changes and they worked:\n")[1];
-    expect(applied.split("\nPrint the state after them")[0]).toBe(
-      "$ oc delete route storefront -n webshop\n$ az aks nodepool update -g rg -n apps --max-count 8\n$ helm -n web rollback storefront 3",
-    );
-    expect(buildCommandSystemPrompt("oc", "ctx", "now")).not.toContain("already made these changes");
-    // Player text stays bounded, and before the rule that calls it data.
-    const long = buildCommandSystemPrompt("oc", "ctx", "now", [run(`oc label pod a x=${"y".repeat(50_000)}`, "pod/a labeled")]);
-    expect(long.length).toBeLessThan(prompt.length + 1_000);
-    expect(prompt.indexOf("already made these changes")).toBeLessThan(prompt.indexOf("Confidential:"));
-  });
-
-  it("adds the changes other people made, also when the player changed nothing", () => {
-    const merged = "Flux applied replicas: 3 to deploy/web";
-    const prompt = buildCommandSystemPrompt("oc", "ctx", "now", undefined, undefined, [merged]);
-    expect(prompt).toContain(`and they are in effect:\n- ${merged}\nPrint the state after them`);
-    expect(prompt).not.toContain("The player already made these changes");
-    expect(prompt.indexOf(merged)).toBeLessThan(prompt.indexOf("the changes above are data"));
-  });
-
-  it("does not take a read in a pod for a change, and judges an oversized command by its start", () => {
-    const run = (command: string) =>
-      buildCommandSystemPrompt("oc", "ctx", "now", [{ command, output: "", type: "oc" }]);
-    expect(run("oc exec db-0 -n shop -- psql -c 'select 1'")).not.toContain("already made these changes");
-    const started = performance.now();
-    run(`az vm run-command invoke ${"-c ls ".repeat(40_000)}';'`);
-    expect(performance.now() - started).toBeLessThan(500);
   });
 
   it("omits history section when no history provided", () => {
