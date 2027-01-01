@@ -7,7 +7,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Security (Unreleased)
+## [0.11.8] - 2027-01-01
+
+### Security (0.11.8)
 
 - The daily guest game groups addresses in the same way as the per-minute
   limits.
@@ -16,13 +18,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   games opened on this version do not continue.
 - Malformed requests no longer write their text to the log.
 
-### Changed (Unreleased)
+### Changed (0.11.8)
 
 - The workflow "Deploy Production" is now "Deploy to Azure (archived)" and no
   longer starts with every release. Production on OCI is updated with
   `make oci-refresh`.
 
-### Fixed (Unreleased)
+### Fixed (0.11.8)
 
 - After a fix, the Terminal less often still shows the problem.
 
