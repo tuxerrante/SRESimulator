@@ -163,13 +163,15 @@ describe("scenarioFacts", () => {
     expect(
       scenarioFacts(scenario, [
         entry("oc get nodes"),
-        entry("oc delete node worker-1", "Error from server (NotFound)", 1),
+        { ...entry("oc delete node worker-1", "did not run"), mode: "refused" },
         null as never,
       ]),
     ).toContain(scenario.description);
   });
 
   it("gives nothing after a change, the player's or other people's", () => {
+    expect(scenarioFacts(scenario, [entry("oc rollout undo deploy/web", "rolled back\nerror: timed out waiting")])).toBe("");
+    expect(scenarioFacts(scenario, [entry(`echo ${"x".repeat(1_000)}; oc delete node worker-1`)])).toBe("");
     expect(scenarioFacts(scenario, [entry("oc delete node worker-1"), entry("oc get nodes")])).toBe("");
     expect(scenarioFacts(scenario, [entry("oc get nodes")], ["worker-1 was replaced"])).toBe("");
   });

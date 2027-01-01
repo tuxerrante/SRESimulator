@@ -499,7 +499,7 @@ describe("commandRouter", () => {
     await expectTurnReleased();
   });
 
-  it("puts the scenario's facts and the note on the command next to it, not in the system prompt", async () => {
+  it("puts the scenario's facts right before the command and the note on it right after", async () => {
     mocks.generateAiText.mockResolvedValueOnce("web   10.0.0.1:8080   3d");
     await postCommand({
       body: {
@@ -509,7 +509,7 @@ describe("commandRouter", () => {
       },
     });
     expect(mocks.generateAiText.mock.calls[0]![0].messages[0].content).toMatch(
-      /\n\noc get ep web\n\n\[facts of .+, 1 commands, changes: the share is 200 GiB\]\[note on oc get ep web for \w+\]/,
+      /^\[facts of .+, 1 commands, changes: the share is 200 GiB\]Print .+:\n\noc get ep web\n\n\[note on oc get ep web for \w+\]/,
     );
   });
 
