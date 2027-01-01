@@ -373,12 +373,12 @@ describe("queryKnowledgeSections on the repository knowledge base", () => {
     return Promise.all(names.map(async (name) => JSON.parse(await fs.readFile(join(dir, name), "utf8")) as Scenario));
   }
 
-  async function selectedFor(platform: PlatformId, scenario: Scenario, message = "", history = RAN) {
+  async function selectedFor(platform: PlatformId, scenario: Scenario, message = "", history = RAN, dashboardOpened = true) {
     const { loadKnowledgeSections, queryKnowledgeSections } = await import("./knowledge");
     const sections = await loadKnowledgeSections(platform);
     const result = queryKnowledgeSections(
       sections,
-      knowledgeQueryTerms(scenario, history),
+      knowledgeQueryTerms(scenario, history, dashboardOpened),
       8000,
       message,
     );
@@ -420,6 +420,14 @@ describe("queryKnowledgeSections on the repository knowledge base", () => {
       const reworded = { ...scenario, description: "webhook certificate ingress route registry storage" };
       expect(await selectedFor("openshift", reworded, "", [])).toEqual(titles);
     }
+  });
+
+  it("does not select by the alerts and events of a Dashboard that the player has not opened", async () => {
+    const [scenario] = await loadOpenShiftCatalog();
+    const { clusterContext } = scenario;
+    const quiet = { ...scenario, clusterContext: { ...clusterContext, alerts: [], recentEvents: [] } };
+    expect(await selectedFor("openshift", scenario, "", [], false)).toEqual(await selectedFor("openshift", quiet, "", []));
+    expect(await selectedFor("openshift", scenario, "", [], false)).not.toEqual(await selectedFor("openshift", scenario, "", []));
   });
 
   it.each(["aro-hcp", "aks"] as const)("includes the whole %s guide", async (platform) => {

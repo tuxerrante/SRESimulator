@@ -15,6 +15,9 @@ const MIN_PHASES = 3;
 /** Costs its own points only: the step was early, not unsafe, so the safety bonus stays. */
 export const NO_DASHBOARD_PENALTY = "Ran commands without checking dashboard first";
 
+/** A single point is for a step that came early. It must not cost the 20 points of the safety bonus too. */
+const MAX_UNSAFE_POINTS = 1;
+
 interface ResolvedGame {
   messages: readonly ChatMessage[];
   terminalEntries: readonly TerminalEntry[];
@@ -23,7 +26,7 @@ interface ResolvedGame {
 }
 
 /** Whether the fix can have run: a command that changed the cluster, or other people who did. */
-function somethingChanged({ messages, terminalEntries }: Pick<ResolvedGame, "messages" | "terminalEntries">): boolean {
+export function somethingChanged({ messages, terminalEntries }: Pick<ResolvedGame, "messages" | "terminalEntries">): boolean {
   return (
     outsideChanges(messages).length > 0 ||
     terminalEntries.some(
@@ -41,7 +44,7 @@ export function closesTooEarly(
   reply: string,
   game: Pick<ResolvedGame, "messages" | "terminalEntries">,
 ): boolean {
-  return /```|\?(?=[\s*_"')]|$)/.test(visibleReply(reply)) && !somethingChanged(game);
+  return /```|~~~|[?？](?=[\s*_"'”’»)\]!]|$)/.test(visibleReply(reply)) && !somethingChanged(game);
 }
 
 /**
@@ -67,11 +70,10 @@ export function resolutionBonuses(game: ResolvedGame): ScoringEvent[] {
   if (phaseHistory.length >= MIN_PHASES) {
     bonuses.push(bonus("documentation", 15, "Investigated step by step"));
   }
-  const unsafe = scoringEvents.some(
-    ({ type, dimension, reason }) =>
-      type === "penalty" && dimension === "safety" && reason !== NO_DASHBOARD_PENALTY,
-  );
-  if (!unsafe) {
+  const unsafePoints = scoringEvents
+    .filter(({ type, dimension, reason }) => type === "penalty" && dimension === "safety" && reason !== NO_DASHBOARD_PENALTY)
+    .reduce((sum, { points }) => sum + points, 0);
+  if (unsafePoints <= MAX_UNSAFE_POINTS) {
     bonuses.push(bonus("safety", 20, "No unsafe step"));
   }
   const count = chargedCommands(terminalEntries);

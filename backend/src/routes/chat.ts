@@ -94,6 +94,8 @@ interface ChatRequestBody extends ReportedTerminal {
   commandHistory?: unknown;
   /** Whether the player has opened the Dashboard tab in this game. */
   dashboardOpened?: unknown;
+  /** Whether a change worked at any time of the game: `commandHistory` holds the last entries only. */
+  changed?: unknown;
 }
 
 type ChatHistoryMessage = ChatRequestBody["messages"][number];
@@ -336,7 +338,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
     const coachScenario = scenarioForCoach(scenario, terminalHistory);
     const knowledgeBase = queryKnowledgeSections(
       sections,
-      knowledgeQueryTerms(scenario, terminalHistory),
+      knowledgeQueryTerms(scenario, terminalHistory, body.dashboardOpened === true),
       8000,
       history[history.length - 1]?.content,
     );
@@ -380,6 +382,7 @@ chatRouter.post("/", async (req: Request, res: Response) => {
 
     // After a change that worked, in the Terminal or outside it, the coach may have a fix to confirm.
     const changed =
+      body.changed === true ||
       terminalHistory.some(({ command, exitCode }) => !exitCode && actsOnCluster(command)) ||
       history.some(({ role, content }) => role === "assistant" && extractOutsideChanges(content).length > 0);
 

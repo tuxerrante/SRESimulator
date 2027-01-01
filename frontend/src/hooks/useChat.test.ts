@@ -427,6 +427,7 @@ describe("useChat", () => {
       },
     ]);
     expect(body.stateMutated).toBe(true);
+    expect(body.changed).toBe(true);
     expect(body.mutations).toEqual([
       { command: "oc delete machine m-2 -n openshift-machine-api", at: now - 30_000, rendered: true },
     ]);

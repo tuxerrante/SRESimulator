@@ -69,21 +69,22 @@ export function hasRunCommand(history: readonly TerminalHistoryEntry[]): boolean
 
 /**
  * What ranks the knowledge base sections for the scenario. Before the first
- * command only text the player can see does: sections picked with the hidden
- * description would point the coach at the cause.
+ * command only text the player has seen does: sections picked with the hidden
+ * description, or with a Dashboard nobody opened, would point the coach at the
+ * cause.
  */
 export function knowledgeQueryTerms(
   scenario: Scenario | null,
   history: readonly TerminalHistoryEntry[],
+  dashboardOpened: boolean,
 ): string[] {
   if (!scenario) return [];
   const { title, description, incidentTicket, clusterContext } = scenario;
+  const alerts = clusterContext.alerts.map((alert) => alert.name);
+  if (hasRunCommand(history)) return [title, description, ...alerts];
   return [
-    title,
-    ...(hasRunCommand(history)
-      ? [description]
-      : [incidentTicket.title, incidentTicket.description, ...clusterContext.recentEvents]),
-    ...clusterContext.alerts.map((alert) => alert.name),
+    title, incidentTicket.title, incidentTicket.description,
+    ...(dashboardOpened ? [...clusterContext.recentEvents, ...alerts] : []),
   ];
 }
 

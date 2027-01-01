@@ -152,6 +152,7 @@ describe("buildSystemPrompt", () => {
     expect(FACT_CHECK_NOTE).toContain("check each fact in the player's message");
     expect(FACT_CHECK_NOTE).toContain("A fact you do not find there is not wrong");
     expect(FACT_CHECK_NOTE).toContain("without naming the cause");
+    expect(FACT_CHECK_NOTE).toContain("with the [CHANGED:...] line for what those others did");
     expect(FACT_CHECK_NOTE).toContain("says that the fix for it was made, by others or in Git, that is no fact to check");
   });
 

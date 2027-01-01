@@ -93,13 +93,26 @@ const ADM_READ = new RegExp(
     ")",
 );
 
-/** A change through an admin verb or a certificate request, which `commandMutatesState` does not list. */
-function changesThroughAdmin(segment: string): boolean {
+/** Verbs that change the cluster, apart from the ones that `commandMutatesState` lists for the replay. */
+const OTHER_CHANGES = new Set([
+  "expose", "autoscale", "tag", "import-image", "start-build", "cancel-build", "new-app", "new-build", "new-project",
+  "rollback", "idle",
+]);
+const GROUP_CHANGES = new Map([
+  ["certificate", /^(?:approve|deny)$/],
+  ["policy", /^(?:add|remove)-/],
+  ["secrets", /^(?:link|unlink)$/],
+]);
+
+/** A change through an admin verb or another one that `commandMutatesState` does not list. */
+function changesOtherwise(segment: string): boolean {
   const tokens = tokenize(segment);
   if (tokens[0] !== "oc" && tokens[0] !== "kubectl") return false;
   if (tokens.includes("--help") || tokens.includes("-h")) return false;
   const words = tokens.slice(verbIndex(tokens));
-  if (words[0] === "certificate") return words[1] === "approve" || words[1] === "deny";
+  if (OTHER_CHANGES.has(words[0])) return true;
+  const group = GROUP_CHANGES.get(words[0]);
+  if (group) return group.test(words[1] ?? "");
   // Flags may also stand between `adm` and its subcommand.
   return words[0] === "adm" && !ADM_READ.test(words.slice(verbIndex(words)).join(" "));
 }
@@ -113,7 +126,7 @@ export function appliesChange(command: string): boolean {
   return shellSegments(command).some(
     (segment) =>
       !DRY_RUN.test(segment) &&
-      (commandMutatesState(segment) || changesThroughAdmin(segment) || changesAzureOrHelm(segment)),
+      (commandMutatesState(segment) || changesOtherwise(segment) || changesAzureOrHelm(segment)),
   );
 }
 

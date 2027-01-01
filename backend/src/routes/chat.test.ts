@@ -913,6 +913,7 @@ describe("chatRouter", () => {
     it.each([
       ["the player ran", { commandHistory: [{ command: "oc delete pod web-0", output: "deleted", type: "oc", exitCode: 0 }] }, "Done."],
       ["somebody else made", {}, "Done. [CHANGED:the proxy allows the registry]"],
+      ["is no longer among the last commands", { changed: true }, "Done."],
     ])("stops checking facts after a change that %s, so the coach can close", async (_who, extra, reply) => {
       const messages = [
         { role: "user", content: "fix it" },

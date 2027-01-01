@@ -12,7 +12,7 @@ import {
 } from "@shared/telemetry/constants";
 import { MAX_CHAT_REQUEST_BYTES, type ChatMessage } from "@shared/types/chat";
 import { sanitizeTurnFeedback, type TurnFeedback } from "@shared/types/turn-feedback";
-import { closesTooEarly, resolutionBonuses } from "@/lib/resolutionBonus";
+import { closesTooEarly, resolutionBonuses, somethingChanged } from "@/lib/resolutionBonus";
 import { REPLY_CUT_OFF_MESSAGE } from "@/lib/savedGame";
 import { CONNECTION_LOST_MESSAGE } from "@/lib/api-client";
 import { buildTerminalContext } from "@/lib/terminalContext";
@@ -224,6 +224,7 @@ export function useChat() {
           scenario,
           currentPhase,
           dashboardOpened: useGameStore.getState().checkedDashboard,
+          changed: somethingChanged(useGameStore.getState()),
           // The coach sees what the terminal shows and the state it changed.
           ...buildTerminalContext(useGameStore.getState().terminalEntries, useGameStore.getState().messages),
         };
