@@ -113,7 +113,8 @@ Production is unaffected — the OCI path is HTTPS, hence a secure context.
 
 The job builds both images (with a GHA layer cache) and then runs
 `make test-e2e-local`, which is `scripts/e2e-local.sh`: k3d cluster, image
-import, chart deploy, PVC and ingress checks, the browser suite, `helm test`,
+import, chart deploy, PVC and ingress checks, the browser suite, a list of
+attacks that must fail (`scripts/pentest-e2e.mjs`), `helm test`,
 the Postgres redeploy and its assertions, diagnostics on failure, and the
 cluster's deletion. The same target runs it on a laptop:
 

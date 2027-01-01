@@ -68,6 +68,9 @@ frontend:
   trustedClientIpHeader: ""
   auth:
     existingSecretName: free-e2e-runtime
+    # With made-up client values: no one can sign in, but the callback runs its
+    # checks, which scripts/pentest-e2e.mjs attacks.
+    githubOAuthEnabled: true
     turnstileSiteKeyKey: ""
 
 backend:
