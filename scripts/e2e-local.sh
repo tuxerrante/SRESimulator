@@ -211,6 +211,8 @@ kubectl -n "${E2E_NAMESPACE}" create secret generic \
   --from-literal=auth-session-secret="${session_secret}" \
   --from-literal=anti-abuse-hmac-secret="${anti_abuse_secret}" \
   --from-literal=turnstile-secret-key=free-e2e-test-secret \
+  --from-literal=github-client-id=free-e2e-not-a-client \
+  --from-literal=github-client-secret=free-e2e-not-a-secret \
   --dry-run=client -o yaml |
   kubectl apply -f -
 
