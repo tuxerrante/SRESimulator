@@ -7,6 +7,7 @@ import {
   MessageSquare,
   LayoutDashboard,
   BookOpen,
+  Terminal,
   ArrowRight,
   ArrowLeft,
   X,
@@ -17,6 +18,11 @@ import {
   PLATFORM_PROFILES,
   type PlatformId,
 } from "@shared/types/platform";
+import type {
+  TerminalAccuracy,
+  TerminalAccuracyResponse,
+} from "@shared/types/terminal-accuracy";
+import { fetchJsonObject } from "@/lib/api-client";
 
 export const ONBOARDING_STORAGE_KEY = "sre-sim-onboarding-seen";
 
@@ -35,8 +41,14 @@ interface TourStep {
   iconColor: string;
 }
 
-export function getOnboardingSteps(platform: PlatformId): TourStep[] {
+export function getOnboardingSteps(
+  platform: PlatformId,
+  accuracy: TerminalAccuracy | null = null,
+): TourStep[] {
   const profile = PLATFORM_PROFILES[platform];
+  const measured = accuracy
+    ? ` In our test, about ${accuracy.wrongPercent}% of its outputs had a mistake, and about ${accuracy.misleadingPercent}% could mislead you.`
+    : "";
   return [{
     target: null,
     panel: "chat",
@@ -60,6 +72,14 @@ export function getOnboardingSteps(platform: PlatformId): TourStep[] {
     title: "Investigation Chat",
     message: `Chat with the AI mentor here. Describe what you want to investigate and it will translate your intent into ${profile.primaryCli}/KQL commands.`,
     icon: MessageSquare,
+    iconColor: "text-emerald-400",
+  },
+  {
+    target: '[data-tour="terminal-tab"]',
+    panel: "tools",
+    title: "Simulated Terminal",
+    message: `There is no real cluster: an AI model writes the output of your commands, and it can be wrong.${measured} If something does not add up, check it with another command.`,
+    icon: Terminal,
     iconColor: "text-emerald-400",
   },
   {
@@ -98,11 +118,19 @@ export function OnboardingTour({ onComplete, onPhonePanelChange }: OnboardingTou
   const platform = useGameStore(
     (state) => state.scenario?.platform ?? state.selectedPlatform,
   );
-  const steps = useMemo(() => getOnboardingSteps(platform), [platform]);
+  const [accuracy, setAccuracy] = useState<TerminalAccuracy | null>(null);
+  const steps = useMemo(() => getOnboardingSteps(platform, accuracy), [platform, accuracy]);
   const [step, setStep] = useState(0);
   const [spotlight, setSpotlight] = useState<SpotlightRect | null>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number>(0);
+
+  useEffect(() => {
+    fetchJsonObject("/api/ai/terminal-accuracy", {}, "Failed to load the Terminal accuracy")
+      .then((data) => setAccuracy((data as unknown as TerminalAccuracyResponse).accuracy))
+      // The note reads well without the numbers.
+      .catch(() => undefined);
+  }, []);
 
   const computeSpotlight = useCallback(() => {
     const { target } = steps[step];
