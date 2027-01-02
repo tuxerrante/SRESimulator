@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added (Unreleased)
+
+- The backup restore drill can read its keys from Bitwarden (`bw://item/field`), not
+  only from 1Password. `scripts/read-secret.sh` reads one for the other commands.
+
 ### Removed (Unreleased)
 
 - The SQL Server (Azure SQL) storage backend. `STORAGE_BACKEND=mssql` now stops

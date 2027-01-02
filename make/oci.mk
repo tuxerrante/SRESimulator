@@ -123,7 +123,7 @@ OCI_GRAFANA_LOKI_USER ?=
 # Nightly Neon dump to Cloudflare R2 (oci-backup-*). Not secret, but specific
 # to the owner's accounts, so they live in .env.oci; scripts/oci-backup.sh
 # checks each one. The R2 key pair is not among them: oci-backup-secret reads
-# it from stdin, and the drill reads its own from 1Password.
+# it from stdin, and the drill reads its own from the password manager.
 OCI_BACKUP_R2_ACCOUNT_ID ?=
 OCI_BACKUP_R2_BUCKET ?=
 OCI_BACKUP_R2_ENDPOINT ?=

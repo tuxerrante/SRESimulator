@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regression tests for scripts/oci-backup.sh (make oci-backup-*) against fake
-# kubectl, docker, op and rclone binaries that record their arguments. Nothing
+# kubectl, docker, op, bw and rclone binaries that record their arguments. Nothing
 # here reaches a cluster, a registry, 1Password or R2.
 set -euo pipefail
 
@@ -81,6 +81,13 @@ printf '$tool %s\n' "\$*" >>"\${FAKE_LOG:?}"
 exit 3
 TOOL
 done
+# bw: answers `list items` with FAKE_BW_ITEMS; unset means a locked vault.
+cat >"$BIN/bw" <<'EOF'
+#!/usr/bin/env bash
+printf 'bw %s\n' "$*" >>"${FAKE_LOG:?}"
+[ -n "${FAKE_BW_ITEMS:-}" ] || { echo "Vault is locked." >&2; exit 1; }
+printf '%s' "$FAKE_BW_ITEMS"
+EOF
 chmod +x "$BIN"/*
 
 export PATH="$BIN:$PATH"
@@ -340,7 +347,7 @@ for target in "FAKE_DOCKER_ENDPOINT=unix:///var/run/docker.sock" "DOCKER_HOST=tc
   env "$target" TMPDIR="$WORK_TMP" bash "$ROOT_DIR/scripts/oci-backup.sh" restore-drill \
     >"$TMP_DIR/out" 2>&1 && fail "the fake op must stop the drill"
   assert_not_contains "restores only into a local" "$TMP_DIR/out"
-  assert_contains "op read failed for the R2 read key ID" "$TMP_DIR/out"
+  assert_contains "cannot read the R2 read key ID" "$TMP_DIR/out"
   assert_not_contains "--context" "$FAKE_LOG"
   assert_not_contains "config current-context" "$FAKE_LOG"
   assert_work_dir_removed
@@ -368,8 +375,35 @@ assert_not_contains "op " "$FAKE_LOG"
 reset_fakes
 OCI_BACKUP_OP_R2_READ_ITEM="op://vault/item with space" run_backup "$TMP_DIR/out" restore-drill
 [ "$CASE_RC" -ne 0 ] || fail "a reference with spaces must be refused"
-assert_contains "must be an op://vault/item/field reference" "$TMP_DIR/out"
+assert_contains "must be an op://vault/item/field or bw://item/field reference" "$TMP_DIR/out"
 assert_not_contains "op read" "$FAKE_LOG"
+
+# --- secrets from Bitwarden -------------------------------------------------------
+
+export FAKE_BW_ITEMS='[
+  {"name": "neon-backup-r2-read", "fields": [{"name": "access-key-id", "value": "wrong"}]},
+  {"name": "neon-backup-r2", "fields": [{"name": "access-key-id", "value": "right \"one\""}]},
+  {"name": "age", "login": {"password": "from-login"}},
+  {"name": "twice", "fields": [{"name": "f", "value": "a"}]},
+  {"name": "twice", "fields": [{"name": "f", "value": "b"}]}]'
+read_secret() { bash "$ROOT_DIR/scripts/read-secret.sh" "$1" 2>"$TMP_DIR/err"; }
+[ "$(read_secret bw://neon-backup-r2/access-key-id)" = 'right "one"' ] || fail "the exact item name must win"
+[ "$(read_secret bw://age/password)" = from-login ] || fail "password must read a login's password"
+for ref in bw://twice/f bw://none/f bw://age/missing bw://age plain; do
+  if read_secret "$ref" >"$TMP_DIR/out"; then fail "$ref must be refused"; fi
+  [ ! -s "$TMP_DIR/out" ] || fail "$ref must print nothing"
+done
+if FAKE_BW_ITEMS='' read_secret bw://age/password; then fail "a locked vault must be refused"; fi
+assert_contains "bw unlock --raw" "$TMP_DIR/err"
+
+# The drill reads Bitwarden without the 1Password CLI, then stops at the fake rclone.
+reset_fakes
+OCI_BACKUP_OP_AGE_KEY=bw://age/password OCI_BACKUP_OP_R2_READ_ITEM=bw://r2 \
+  FAKE_BW_ITEMS='[{"name": "r2", "fields": [{"name": "access-key-id", "value": "a"}, {"name": "secret-access-key", "value": "b"}]}]' \
+  run_backup "$TMP_DIR/out" restore-drill
+assert_contains "rclone lsf" "$FAKE_LOG"
+assert_not_contains "op " "$FAKE_LOG"
+unset FAKE_BW_ITEMS
 
 # --- the job's dump script: no password in pg_dump's argv -----------------------
 

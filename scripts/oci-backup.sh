@@ -14,7 +14,7 @@
 # The account ID, bucket, endpoint and age recipient are not secret; they come
 # from .env.oci and are substituted into infra/oci/neon-backup.yaml after a
 # strict pattern check. The age private key never reaches the cluster: only
-# the drill reads it, from 1Password, into its own memory.
+# the drill reads it, from the password manager, into its own memory.
 set -euo pipefail
 
 BK_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -403,14 +403,11 @@ require_local_docker() {
   done
 }
 
-# Usage: op_read <reference> <what>
-op_read() {
-  local value
-  [[ "$1" =~ ^op://[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+$ ]] \
-    || die "$2 must be an op://vault/item/field reference without spaces, got '$1'"
-  value="$(op read --no-newline "$1")" || die "op read failed for $2; is 1Password CLI signed in?"
-  [ -n "$value" ] || die "$2 is empty in 1Password"
-  printf '%s' "$value"
+# Usage: read_secret <reference> <what>
+read_secret() {
+  [[ "$1" =~ ^(op://[A-Za-z0-9._-]+|bw:/)/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+$ ]] \
+    || die "$2 must be an op://vault/item/field or bw://item/field reference without spaces, got '$1'"
+  bash "$BK_SCRIPT_DIR/read-secret.sh" "$1" || die "cannot read $2"
 }
 
 # Usage: decrypt | <command>
@@ -439,9 +436,14 @@ cmd_restore_drill() {
   require_cli docker || exit 1
   require_local_docker
   require_cli age || exit 1
-  require_cli op || exit 1
   require_cli rclone || exit 1
   require_inputs OCI_BACKUP_R2_BUCKET OCI_BACKUP_OP_AGE_KEY OCI_BACKUP_OP_R2_READ_ITEM
+  case "$OCI_BACKUP_OP_AGE_KEY $OCI_BACKUP_OP_R2_READ_ITEM" in
+    *bw://*) require_cli bw || exit 1; require_cli jq || exit 1 ;;
+  esac
+  case "$OCI_BACKUP_OP_AGE_KEY $OCI_BACKUP_OP_R2_READ_ITEM" in
+    *op://*) require_cli op || exit 1 ;;
+  esac
   validate_bucket "$OCI_BACKUP_R2_BUCKET"
   endpoint="$(r2_endpoint https-or-loopback)"
   make_work_dir
@@ -451,9 +453,9 @@ cmd_restore_drill() {
   export RCLONE_CONFIG=/dev/null RCLONE_CONFIG_DRILL_TYPE=s3 RCLONE_CONFIG_DRILL_PROVIDER=Cloudflare
   export RCLONE_CONFIG_DRILL_ENDPOINT="$endpoint"
   # Exported for rclone alone, which reads them from its environment; read
-  # from 1Password, never typed or passed as arguments.
-  RCLONE_CONFIG_DRILL_ACCESS_KEY_ID="$(op_read "$OCI_BACKUP_OP_R2_READ_ITEM/$BK_KEY_ID" "the R2 read key ID")"
-  RCLONE_CONFIG_DRILL_SECRET_ACCESS_KEY="$(op_read "$OCI_BACKUP_OP_R2_READ_ITEM/$BK_KEY_SECRET" "the R2 read secret")"
+  # from the password manager, never typed or passed as arguments.
+  RCLONE_CONFIG_DRILL_ACCESS_KEY_ID="$(read_secret "$OCI_BACKUP_OP_R2_READ_ITEM/$BK_KEY_ID" "the R2 read key ID")"
+  RCLONE_CONFIG_DRILL_SECRET_ACCESS_KEY="$(read_secret "$OCI_BACKUP_OP_R2_READ_ITEM/$BK_KEY_SECRET" "the R2 read secret")"
   export RCLONE_CONFIG_DRILL_ACCESS_KEY_ID RCLONE_CONFIG_DRILL_SECRET_ACCESS_KEY
   object="${OCI_BACKUP_DRILL_OBJECT:-}"
   if [ -z "$object" ]; then
@@ -469,7 +471,7 @@ cmd_restore_drill() {
   t_download=$SECONDS
 
   echo "== 2/4 decrypt and read the archive header"
-  BK_IDENTITY="$(op_read "$OCI_BACKUP_OP_AGE_KEY" "the age identity")"
+  BK_IDENTITY="$(read_secret "$OCI_BACKUP_OP_AGE_KEY" "the age identity")"
   [[ "$BK_IDENTITY" == AGE-SECRET-KEY-* ]] || die "the age identity does not start with AGE-SECRET-KEY-"
   toc="$BK_WORK_DIR/toc.txt"
   # The container takes the whole archive before pg_restore reads its header:
