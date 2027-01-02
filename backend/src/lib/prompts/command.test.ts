@@ -258,6 +258,10 @@ describe("buildSimNow", () => {
 });
 
 describe("buildCommandSystemPrompt", () => {
+  it("gives the shell no assistant that could explain the incident", () => {
+    expect(buildCommandSystemPrompt("oc", "", "")).toContain("It has no AI assistant");
+  });
+
   it("embeds simNow in the TEMPORAL CONSISTENCY rule", () => {
     const simNow = "The current UTC time is 2026-03-27T14:00:00.000Z.";
     const prompt = buildCommandSystemPrompt(
