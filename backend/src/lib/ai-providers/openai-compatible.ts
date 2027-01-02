@@ -205,6 +205,8 @@ function hasRejectionPhrase(normalized: string): boolean {
 // when the upstream error is nested in `metadata.raw`.
 const REASONING_NAMED_AFTER_PHRASE =
   /(?:unrecognized request argument(?: supplied)?|unknown parameter|unsupported parameter)s?[\s:'"`\\]*reasoning(?:\.effort)?(?![\w-])/;
+// OpenRouter's answer to "none" for a model that always reasons.
+const REASONING_MANDATORY = /reasoning is mandatory/;
 const REASONING_AS_PARAM = /[\\]*"param[\\]*"\s*:\s*[\\]*"reasoning(?:\.effort)?[\\]*"/;
 
 function isReasoningEffortRejection(target: OpenAiCompatibleTarget, errorText: string): boolean {
@@ -217,8 +219,14 @@ function isReasoningEffortRejection(target: OpenAiCompatibleTarget, errorText: s
   // the parameter the error names.
   return (
     REASONING_NAMED_AFTER_PHRASE.test(normalized) ||
+    REASONING_MANDATORY.test(normalized) ||
     (REASONING_AS_PARAM.test(normalized) && hasRejectionPhrase(normalized))
   );
+}
+
+/** A model that only refuses "none" still takes the other efforts: nothing to remember for its next requests. */
+function rememberReasoningEffortRejection(target: OpenAiCompatibleTarget, errorText: string): void {
+  if (!REASONING_MANDATORY.test(errorText.toLowerCase())) target.onReasoningEffortRejected?.();
 }
 
 function extractOpenAiCompatibleTextContent(
@@ -348,7 +356,7 @@ async function executeOpenAiCompatibleRequest(
     const details = await response.text();
 
     if (includeReasoningEffort && isReasoningEffortRejection(target, details)) {
-      target.onReasoningEffortRejected?.();
+      rememberReasoningEffortRejection(target, details);
       includeReasoningEffort = false;
       continue;
     }
@@ -745,7 +753,7 @@ export async function* streamOpenAiCompatible(
       // executeOpenAiCompatibleRequest; the retry target sends no effort, so
       // it cannot loop.
       if (!classified && sentReasoningEffort && isReasoningEffortRejection(target, envelope)) {
-        target.onReasoningEffortRejected?.();
+        rememberReasoningEffortRejection(target, envelope);
         console.warn(
           `[ai-runtime] ${target.providerLabel} rejected the reasoning effort mid-stream on route=${request.route ?? "none"}; retrying once without it`,
         );
