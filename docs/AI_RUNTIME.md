@@ -146,7 +146,8 @@ so it is sent for every slug and the temperature stays in the body. If an
 upstream rejects `reasoning` anyway, as an HTTP error or in-band in a stream
 before any text, the request is retried once without it
 and the slug is remembered for the life of the process, as Azure does for a
-deployment that rejects `reasoning_effort`.
+deployment that rejects `reasoning_effort`. Only a refused `none` ("Reasoning is
+mandatory") is not remembered: the model still takes the other efforts.
 
 ### max_tokens vs max_completion_tokens
 
@@ -208,9 +209,20 @@ goes on without a fallback until it restarts.
 The fallback cannot stand in for a route model whose own name OpenRouter does not
 know: that request is refused too, and the turn fails.
 Do not pair a `:free` model with its own paid variant: OpenRouter then answers
-with the paid one even while the free one works. Pick a fallback that accepts
-every configured reasoning effort: some models
-refuse `none`, which the OCI profile sets for command and scenario.
+with the paid one even while the free one works.
+
+The request carries one reasoning effort for both models, so pick a fallback whose
+`supported_efforts` in the [model list](https://openrouter.ai/api/v1/models) include
+every effort the backend sends: on OCI `medium` for chat, `low` for command, `none`
+for scenario, and `low` for the score repair and for the retry after a reply that
+was all reasoning. The route's own model has to support the effort of its route:
+for one that always reasons, such as Mistral 5 Flash, OpenRouter answers 400 to
+`none` without trying the fallback. The backend then sends every such
+request a second time, without an effort: the model reasons as much as it does by
+default, slower and dearer, and the second one counts against the budgets too.
+
+In `make test-dm-eval`, Mistral Small 4, which has only `high` and `none`, missed the
+phases in 3 runs of 3 as a chat model on `medium`.
 
 Unlike Azure deployments there are no independent rate-limit pools to win
 here: the free tier is capped per account, not per model, which is what
@@ -1404,7 +1416,7 @@ budget, and the target is not part of CI or `make check`.
 | Global AI budget | `AI_GLOBAL_BUDGET_ENABLED` (default on for OpenRouter), `AI_GLOBAL_DAILY_MAX` (default `1000`; `50` on OpenRouter until observed), `AI_GLOBAL_MINUTE_MAX` (default `20`), `AI_GLOBAL_DAILY_EXHAUSTED_MODE` (default `degrade`), `AI_GLOBAL_BUDGET_FAIL_MODE` (default `closed`), `AI_OPENROUTER_QUOTA_TTL_MS` (default `60000`) |
 | Per-viewer share | `AI_VIEWER_DAILY_SHARE_PERCENT` (default `10`), `AI_VIEWER_DAILY_MIN` (default `10`) |
 | Session limits | `SESSION_IDLE_TIMEOUT_MS` (default `7200000`), `SESSION_AI_TURN_CAP_EASY` / `_MEDIUM` / `_HARD` (defaults `40` / `60` / `80`) |
-| Reasoning | `AI_REASONING_EFFORT` (`none` / `low` / `medium` / `high`) global default; per-route `AI_REASONING_EFFORT_<ROUTE>` (e.g. `_CHAT`, `_COMMAND`, `_SCENARIO`) overrides it, set from the chart's `ai.reasoningEffort.<route>`. The `command` and `scenario` routes default to `low`; `values-oci.yaml` sets `none` for `command` and `scenario`, because a hybrid model such as Mistral Small 4 reasons on any other value. Applies to Azure (`reasoning_effort`) and OpenRouter (`reasoning.effort`). |
+| Reasoning | `AI_REASONING_EFFORT` (`none` / `low` / `medium` / `high`) global default; per-route `AI_REASONING_EFFORT_<ROUTE>` (e.g. `_CHAT`, `_COMMAND`, `_SCENARIO`) overrides it, set from the chart's `ai.reasoningEffort.<route>`. The `command` and `scenario` routes default to `low`; `values-oci.yaml` sets `low` for `command`, because Mistral 5 Flash always reasons, and `none` for `scenario`, because a hybrid model such as Mistral Small 4 reasons on any other value. Applies to Azure (`reasoning_effort`) and OpenRouter (`reasoning.effort`). |
 | Turn feedback | `AI_TURN_FEEDBACK`: `hybrid` (default where the provider has tools: inline markers plus a score repair call), `tool` or `markers`. A provider without tools always uses `markers`. See Turn feedback above. |
 | Token budgets | `AI_MAX_CHAT_TOKENS` (default `16384`), `AI_MAX_COMMAND_TOKENS` (default `8192`) |
 | Compaction tuning | `COMPACTION_TOKEN_BUDGET`, `COMPACTION_TAIL_MESSAGES` |
