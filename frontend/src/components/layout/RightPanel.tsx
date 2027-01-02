@@ -22,6 +22,7 @@ export function RightPanel({ activeTab, onTabChange }: RightPanelProps) {
     <div className="flex flex-col h-full">
       <div className="flex border-b border-zinc-700 bg-zinc-900">
         <button
+          data-tour="terminal-tab"
           onClick={() => setActiveTab("terminal")}
           aria-pressed={activeTab === "terminal"}
           className={cn(

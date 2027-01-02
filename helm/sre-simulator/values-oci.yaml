@@ -136,11 +136,12 @@ database:
 ai:
   provider: openrouter
   mockMode: false
-  # Command and scenario output fits a short, fixed shape: reasoning only
-  # spends the token budget and the 12 s deadline (Mistral Small 4 on "low"
-  # used all 1024 tokens on reasoning and returned no text).
+  # Each effort goes with the model that .env.oci.example names for the route.
+  # Mistral 5 Flash always reasons: OpenRouter refuses "none", and the backend
+  # then lets it reason at length. Mistral Small 4 has only "none" and "high", and
+  # on "low" it once spent the whole token budget reasoning.
   reasoningEffort:
-    command: none
+    command: low
     scenario: none
   openrouter:
     # Required at deploy time; see the header.

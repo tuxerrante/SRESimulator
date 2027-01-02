@@ -268,8 +268,10 @@ probe that must print `Probe status: 200` and the URL. On a fresh box the
 probe can fail while Traefik is still obtaining the certificate; wait a minute
 or two and run `make oci-refresh`.
 
-For later releases, `make oci-refresh TAG=vX.Y.Z`; without `TAG` it redeploys
-the recorded tag and edge.
+For later releases, run `git pull` on `main`, because the chart comes from your
+checkout and `TAG` selects only the images. Read the release's section in
+`CHANGELOG.md` for changes to `.env.oci`, then run `make oci-refresh TAG=vX.Y.Z`.
+Without `TAG` it redeploys the recorded tag and edge.
 
 Both targets show a red maintenance banner on every page for the length of
 the rollout. Just before `helm upgrade` they run the backend image's own
@@ -932,7 +934,7 @@ answer 403 `github_required`.
 | `OCI_OPENROUTER_MODEL` | yes | Base model every route falls back to; backend readiness requires it |
 | `OCI_AUTH_SECRET_NAME` | no | Runtime-auth Secret, default `sre-simulator-auth` |
 | `OCI_OPENROUTER_MODEL_{CHAT,COMMAND,SCENARIO,PROBE}` | no | Per-route overrides |
-| `OCI_OPENROUTER_FALLBACK_MODEL` | no | Model OpenRouter tries when the chat, command or scenario model fails; a paid slug is billed for the requests it answers |
+| `OCI_OPENROUTER_FALLBACK_MODEL` | no | Model OpenRouter tries when the chat, command or scenario model fails; a paid slug is billed for the requests it answers. It must support every reasoning effort the backend sends ([details](../../AI_RUNTIME.md#openrouter-per-route-models)) |
 | `OCI_AI_MINUTE_MAX` | no | AI requests a minute for all players together, default 20 |
 | `OCI_AI_DAILY_MAX` | no | AI requests a UTC day for all players together; default is the account's free-model limit, and only a paid fallback model lets it go higher ([global AI budget](../../AI_RUNTIME.md#global-ai-budget)). The spending limit on the OpenRouter key is what stops the cost |
 | `OCI_NAMESPACE` | no | Default `sre-simulator` |

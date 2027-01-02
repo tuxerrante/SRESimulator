@@ -2,8 +2,8 @@
 
 Azure-specific operator runbook. Azure access is currently gone; these paths are
 kept for reference until the AKS/ARO deploy tooling is removed. The cloud-neutral
-runbook is [docs/OPERATIONS.md](../../OPERATIONS.md). Releases after v0.11.8 no
-longer support Azure SQL: to use this tooling, check out the v0.11.8 tag.
+runbook is [docs/OPERATIONS.md](../../OPERATIONS.md). Releases after v0.11.9 no
+longer support Azure SQL: to use this tooling, check out the v0.11.9 tag.
 
 ## Root Make Targets
 

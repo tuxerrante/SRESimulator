@@ -1,4 +1,4 @@
-export const APP_VERSION = "v0.11.8";
+export const APP_VERSION = "v0.11.9";
 
 export const REPO_URL = "https://github.com/tuxerrante/SRESimulator";
 
