@@ -70,10 +70,12 @@ Production runs on OCI, and no workflow deploys to it. The operator updates it
 from their computer, through the SSH tunnel:
 
 ```bash
+git pull
 make oci-refresh TAG=vX.Y.Z
 ```
 
-See the [OCI runbook](operations/oci/README.md).
+`TAG` selects only the images; the chart comes from the checkout. Read the release's
+section in `CHANGELOG.md` first. See the [OCI runbook](operations/oci/README.md).
 
 **Deploy to Azure (archived)** is the workflow of the old Azure deployment. It
 starts only by hand.

@@ -268,8 +268,10 @@ probe that must print `Probe status: 200` and the URL. On a fresh box the
 probe can fail while Traefik is still obtaining the certificate; wait a minute
 or two and run `make oci-refresh`.
 
-For later releases, `make oci-refresh TAG=vX.Y.Z`; without `TAG` it redeploys
-the recorded tag and edge.
+For later releases, run `git pull` on `main`, because the chart comes from your
+checkout and `TAG` selects only the images. Read the release's section in
+`CHANGELOG.md` for changes to `.env.oci`, then run `make oci-refresh TAG=vX.Y.Z`.
+Without `TAG` it redeploys the recorded tag and edge.
 
 Both targets show a red maintenance banner on every page for the length of
 the rollout. Just before `helm upgrade` they run the backend image's own
