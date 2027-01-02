@@ -932,7 +932,7 @@ answer 403 `github_required`.
 | `OCI_OPENROUTER_MODEL` | yes | Base model every route falls back to; backend readiness requires it |
 | `OCI_AUTH_SECRET_NAME` | no | Runtime-auth Secret, default `sre-simulator-auth` |
 | `OCI_OPENROUTER_MODEL_{CHAT,COMMAND,SCENARIO,PROBE}` | no | Per-route overrides |
-| `OCI_OPENROUTER_FALLBACK_MODEL` | no | Model OpenRouter tries when the chat, command or scenario model fails; a paid slug is billed for the requests it answers |
+| `OCI_OPENROUTER_FALLBACK_MODEL` | no | Model OpenRouter tries when the chat, command or scenario model fails; a paid slug is billed for the requests it answers. It must support the reasoning effort of all three routes ([details](../../AI_RUNTIME.md#openrouter-per-route-models)) |
 | `OCI_AI_MINUTE_MAX` | no | AI requests a minute for all players together, default 20 |
 | `OCI_AI_DAILY_MAX` | no | AI requests a UTC day for all players together; default is the account's free-model limit, and only a paid fallback model lets it go higher ([global AI budget](../../AI_RUNTIME.md#global-ai-budget)). The spending limit on the OpenRouter key is what stops the cost |
 | `OCI_NAMESPACE` | no | Default `sre-simulator` |
