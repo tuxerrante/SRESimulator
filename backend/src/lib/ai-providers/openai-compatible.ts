@@ -205,6 +205,8 @@ function hasRejectionPhrase(normalized: string): boolean {
 // when the upstream error is nested in `metadata.raw`.
 const REASONING_NAMED_AFTER_PHRASE =
   /(?:unrecognized request argument(?: supplied)?|unknown parameter|unsupported parameter)s?[\s:'"`\\]*reasoning(?:\.effort)?(?![\w-])/;
+// OpenRouter's answer to "none" for a model that always reasons.
+const REASONING_MANDATORY = /reasoning is mandatory/;
 const REASONING_AS_PARAM = /[\\]*"param[\\]*"\s*:\s*[\\]*"reasoning(?:\.effort)?[\\]*"/;
 
 function isReasoningEffortRejection(target: OpenAiCompatibleTarget, errorText: string): boolean {
@@ -217,6 +219,7 @@ function isReasoningEffortRejection(target: OpenAiCompatibleTarget, errorText: s
   // the parameter the error names.
   return (
     REASONING_NAMED_AFTER_PHRASE.test(normalized) ||
+    REASONING_MANDATORY.test(normalized) ||
     (REASONING_AS_PARAM.test(normalized) && hasRejectionPhrase(normalized))
   );
 }
