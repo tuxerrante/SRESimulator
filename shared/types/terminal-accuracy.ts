@@ -1,7 +1,7 @@
 /** What a model got wrong on the recorded Terminal commands, in percent. */
 export interface TerminalAccuracy {
   wrongPercent: number;
-  /** The part of the wrong answers that would send the player the wrong way. */
+  /** Of all outputs too: a mistake that would send the player the wrong way. */
   misleadingPercent: number;
 }
 
