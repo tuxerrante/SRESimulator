@@ -398,8 +398,9 @@ make oci-observability-deploy
 make oci-observability-status
 ```
 
-**Bitwarden** works too, here and below. Unlock it once per terminal, then put
-`bash scripts/read-secret.sh 'bw://<item>/<field>'` in place of `op read`:
+With **Bitwarden**, unlock it, then put
+`bash scripts/read-secret.sh 'bw://<item>/<field>'` in place of every `op read`, here
+and below:
 
 ```bash
 export BW_SESSION="$(bw unlock --raw)"

@@ -85,6 +85,7 @@ done
 cat >"$BIN/bw" <<'EOF'
 #!/usr/bin/env bash
 printf 'bw %s\n' "$*" >>"${FAKE_LOG:?}"
+case "$*" in *sync*) exit "${FAKE_BW_SYNC_RC:-0}" ;; esac
 [ -n "${FAKE_BW_ITEMS:-}" ] || { echo "Vault is locked." >&2; exit 1; }
 printf '%s' "$FAKE_BW_ITEMS"
 EOF
@@ -395,14 +396,25 @@ for ref in bw://twice/f bw://none/f bw://age/missing bw://age plain; do
 done
 if FAKE_BW_ITEMS='' read_secret bw://age/password; then fail "a locked vault must be refused"; fi
 assert_contains "bw unlock --raw" "$TMP_DIR/err"
+# Offline it still reads the last copy, for a restore.
+[ "$(FAKE_BW_SYNC_RC=1 read_secret bw://age/password)" = from-login ] || fail "a failed sync must not stop the read"
+assert_contains "no sync" "$TMP_DIR/err"
+
+# Two of them fill oci-backup-secret, which wants one value per line.
+reset_fakes
+FAKE_BW_ITEMS="[{\"name\": \"r2\", \"fields\": [{\"name\": \"id\", \"value\": \"$KEY_ID\"}, {\"name\": \"key\", \"value\": \"$KEY_SECRET\"}]}]"
+{ read_secret bw://r2/id; read_secret bw://r2/key; } >"$TMP_DIR/pair"
+run_backup "$TMP_DIR/out" secret "$TMP_DIR/pair"
+[ "$CASE_RC" -eq 0 ] || fail "the pair from Bitwarden must be stored: $(cat "$TMP_DIR/out")"
 
 # The drill reads Bitwarden without the 1Password CLI, then stops at the fake rclone.
 reset_fakes
+mv "$BIN/op" "$TMP_DIR/op"
 OCI_BACKUP_OP_AGE_KEY=bw://age/password OCI_BACKUP_OP_R2_READ_ITEM=bw://r2 \
   FAKE_BW_ITEMS='[{"name": "r2", "fields": [{"name": "access-key-id", "value": "a"}, {"name": "secret-access-key", "value": "b"}]}]' \
   run_backup "$TMP_DIR/out" restore-drill
 assert_contains "rclone lsf" "$FAKE_LOG"
-assert_not_contains "op " "$FAKE_LOG"
+mv "$TMP_DIR/op" "$BIN/op"
 unset FAKE_BW_ITEMS
 
 # --- the job's dump script: no password in pg_dump's argv -----------------------
