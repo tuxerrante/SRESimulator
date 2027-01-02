@@ -438,11 +438,11 @@ cmd_restore_drill() {
   require_cli age || exit 1
   require_cli rclone || exit 1
   require_inputs OCI_BACKUP_R2_BUCKET OCI_BACKUP_OP_AGE_KEY OCI_BACKUP_OP_R2_READ_ITEM
-  case "$OCI_BACKUP_OP_AGE_KEY $OCI_BACKUP_OP_R2_READ_ITEM" in
-    *bw://*) require_cli bw || exit 1; require_cli jq || exit 1 ;;
+  case " $OCI_BACKUP_OP_AGE_KEY $OCI_BACKUP_OP_R2_READ_ITEM" in
+    *" bw://"*) require_cli bw || exit 1; require_cli jq || exit 1 ;;
   esac
-  case "$OCI_BACKUP_OP_AGE_KEY $OCI_BACKUP_OP_R2_READ_ITEM" in
-    *op://*) require_cli op || exit 1 ;;
+  case " $OCI_BACKUP_OP_AGE_KEY $OCI_BACKUP_OP_R2_READ_ITEM" in
+    *" op://"*) require_cli op || exit 1 ;;
   esac
   validate_bucket "$OCI_BACKUP_R2_BUCKET"
   endpoint="$(r2_endpoint https-or-loopback)"

@@ -384,7 +384,7 @@ assert_not_contains "op read" "$FAKE_LOG"
 export FAKE_BW_ITEMS='[
   {"name": "neon-backup-r2-read", "fields": [{"name": "access-key-id", "value": "wrong"}]},
   {"name": "neon-backup-r2", "fields": [{"name": "access-key-id", "value": "right \"one\""}]},
-  {"name": "age", "login": {"password": "from-login"}, "fields": [{"name": "password", "value": "old"}]},
+  {"name": "age", "login": {"password": "from-login"}, "fields": [{"name": "password", "value": "old"}, {"name": "password", "value": "older"}]},
   {"name": "fields", "fields": [{"name": "f", "value": "a"}, {"name": "f", "value": "b"}]},
   {"name": "twice", "fields": [{"name": "f", "value": "a"}]},
   {"name": "twice", "fields": [{"name": "f", "value": "b"}]}]'
@@ -398,7 +398,7 @@ done
 if FAKE_BW_ITEMS='' read_secret bw://age/password; then fail "a locked vault must be refused"; fi
 assert_contains "bw unlock --raw" "$TMP_DIR/err"
 # A failed sync could return a secret rotated since; the last copy is opt-in.
-if FAKE_BW_SYNC_RC=1 read_secret bw://age/password >"$TMP_DIR/out"; then fail "a failed sync must stop the read"; fi
+if BW_OFFLINE=0 FAKE_BW_SYNC_RC=1 read_secret bw://age/password >"$TMP_DIR/out"; then fail "a failed sync must stop the read"; fi
 [ ! -s "$TMP_DIR/out" ] || fail "a failed sync must print nothing"
 assert_contains "BW_OFFLINE=1" "$TMP_DIR/err"
 [ "$(BW_OFFLINE=1 FAKE_BW_SYNC_RC=1 read_secret bw://age/password)" = from-login ] || fail "BW_OFFLINE must read the last copy"
@@ -418,8 +418,8 @@ for tool in bash env cat sed grep awk tr date mktemp mkdir rm chmod dirname head
 done
 for tool in "$BIN"/*; do [ "${tool##*/}" = op ] || ln -s "$tool" "$NO_OP/"; done
 reset_fakes
-PATH="$NO_OP" OCI_BACKUP_OP_AGE_KEY=bw://age/password OCI_BACKUP_OP_R2_READ_ITEM=bw://r2@oci \
-  FAKE_BW_ITEMS='[{"name": "r2@oci", "fields": [{"name": "access-key-id", "value": "a"}, {"name": "secret-access-key", "value": "b"}]}]' \
+PATH="$NO_OP" OCI_BACKUP_OP_AGE_KEY=bw://age/password OCI_BACKUP_OP_R2_READ_ITEM=bw://op://r2@oci \
+  FAKE_BW_ITEMS='[{"name": "op://r2@oci", "fields": [{"name": "access-key-id", "value": "a"}, {"name": "secret-access-key", "value": "b"}]}]' \
   run_backup "$TMP_DIR/out" restore-drill
 assert_contains "rclone lsf" "$FAKE_LOG"
 rm "$NO_OP/bw"
