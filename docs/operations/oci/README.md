@@ -398,6 +398,17 @@ make oci-observability-deploy
 make oci-observability-status
 ```
 
+With **Bitwarden**, unlock it, then put
+`bash scripts/read-secret.sh 'bw://<item>/<field>'` in place of every `op read`, here
+and below:
+
+```bash
+export BW_SESSION="$(bw unlock --raw)"
+bash scripts/read-secret.sh 'bw://<item>/credential' | make oci-observability-secret
+```
+
+`<field>` is the name of a custom field, or `password` for the password of a login.
+
 `oci-observability-secret` also prompts without echo when stdin is a
 terminal. It refuses an empty or multi-line value before touching the cluster,
 then creates Secret `grafana-cloud-write` (key `token`) in namespace
@@ -630,7 +641,8 @@ grants with `--no-owner --no-privileges` at restore time.
    `OCI_BACKUP_R2_ACCOUNT_ID` (dashboard, Account home, Account ID),
    `OCI_BACKUP_R2_BUCKET`, `OCI_BACKUP_AGE_RECIPIENT` (the line the last
    command printed), `OCI_BACKUP_OP_AGE_KEY=op://<vault>/neon-backup-age/password`
-   and `OCI_BACKUP_OP_R2_READ_ITEM=op://<vault>/neon-backup-r2-read`. A
+   and `OCI_BACKUP_OP_R2_READ_ITEM=op://<vault>/neon-backup-r2-read` (in Bitwarden
+   `bw://neon-backup-age/password` and `bw://neon-backup-r2-read`). A
    bucket in the EU jurisdiction also needs
    `OCI_BACKUP_R2_ENDPOINT=https://<account-id>.eu.r2.cloudflarestorage.com`.
 
@@ -670,10 +682,12 @@ it; rerun `oci-backup-secret` and `oci-backup-deploy` after the next deploy.
 make oci-backup-restore-drill
 ```
 
-It needs docker, rclone, age 1.3 or later and a signed-in 1Password CLI. It
+It needs docker, rclone, age 1.3 or later and a signed-in 1Password CLI, or
+Bitwarden's with `jq`. If `bw sync` fails, put `BW_OFFLINE=1` in front of that one
+command: it skips the sync and reads the last local copy, which may be old. The drill
 lists `neon/` with the read-only token from `OCI_BACKUP_OP_R2_READ_ITEM`,
 downloads the newest dump (`OCI_BACKUP_DRILL_OBJECT=<name>` picks another),
-reads the age key with `op read` into its own memory, and pipes the
+reads the age key into its own memory, and pipes the
 decrypted archive into a throwaway Postgres container of the major version
 the dump was taken from, with no network. It then prints the row count of
 every table and the applied migrations, names any migration in this checkout
@@ -956,8 +970,8 @@ answer 403 `github_required`.
 | `OCI_BACKUP_R2_BUCKET` | backups | R2 bucket for the nightly dumps, under prefix `neon/` |
 | `OCI_BACKUP_R2_ENDPOINT` | no | Overrides the endpoint, for an EU jurisdiction bucket |
 | `OCI_BACKUP_AGE_RECIPIENT` | backups | age public key every dump is encrypted to |
-| `OCI_BACKUP_OP_AGE_KEY` | drill | `op://` reference to the age private key |
-| `OCI_BACKUP_OP_R2_READ_ITEM` | drill | `op://vault/item` of the read-only R2 key pair (fields `access-key-id`, `secret-access-key`) |
+| `OCI_BACKUP_OP_AGE_KEY` | drill | `op://` or `bw://` reference to the age private key |
+| `OCI_BACKUP_OP_R2_READ_ITEM` | drill | `op://vault/item` or `bw://item` of the read-only R2 key pair (fields `access-key-id`, `secret-access-key`) |
 | `OCI_BACKUP_DRILL_OBJECT` | no | Dump the drill restores instead of the newest, e.g. `neon-20261213T031700Z.pgdump.age` |
 | `OCI_USAGE_GITHUB_USER` | for the usage exporter's GitHub source | Account whose Actions billing usage `oci-usage-exporter-deploy` reads; empty leaves that source off |
 
@@ -1100,7 +1114,7 @@ order.
 | `make oci-backup-template` | Prints that CronJob as `oci-backup-deploy` would apply it, without a cluster |
 | `make oci-backup-run` | Starts one Job from the CronJob now, waits for it and prints its log |
 | `make oci-backup-status` | Shows the schedule, last scheduled and last successful run, recent Jobs and the R2 Secret's key names |
-| `make oci-backup-restore-drill` | Downloads the newest dump, decrypts it with the age key from 1Password, restores it into a throwaway local container and prints row counts, migrations and the time taken. Local Docker only, never the cluster |
+| `make oci-backup-restore-drill` | Downloads the newest dump, decrypts it with the age key from the password manager, restores it into a throwaway local container and prints row counts, migrations and the time taken. Local Docker only, never the cluster |
 | `make oci-usage-exporter-secret` | Reads the GitHub token from stdin (or a no-echo prompt), refuses an empty or multi-line one before touching the cluster, then checks the context and creates or replaces Secret `usage-exporter-github` in `OCI_NAMESPACE`; prints the key names |
 | `make oci-usage-exporter-deploy` | Checks the inputs, the context and the namespace, reports which sources have their Secret key, then installs or upgrades `helm/usage-exporter` on the pinned `node` image |
 | `make oci-usage-exporter-template` | Renders that release locally; no cluster |
