@@ -35,12 +35,12 @@ it("asks for the panel each step points at, forwards and back", () => {
 
 it("says how often the model behind the Terminal is wrong, when it was measured", async () => {
   vi.stubGlobal("fetch", vi.fn(async () =>
-    Response.json({ accuracy: { wrongPercent: 30, misleadingPercent: 3 } })));
+    Response.json({ accuracy: { wrongPercent: 33, misleadingPercent: 5 } })));
   render(<OnboardingTour onComplete={vi.fn()} />);
   for (let i = 0; i < 3; i++) fireEvent.click(screen.getByRole("button", { name: "Next" }));
 
   expect(screen.getByText("Simulated Terminal")).toBeTruthy();
-  await screen.findByText(/about 30% of its outputs had a mistake, and about 3% could mislead you/);
+  await screen.findByText(/about 33% of its outputs had a mistake, .* about 5% could mislead you/);
 });
 
 it("keeps the note without numbers when they cannot be loaded", async () => {

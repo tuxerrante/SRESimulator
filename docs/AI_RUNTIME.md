@@ -825,7 +825,7 @@ in production.
 ### `GET /api/ai/terminal-accuracy`
 
 Public and secret-free: the tutorial reads it to tell new players how often the
-Terminal is wrong. `{"accuracy":{"wrongPercent":30,"misleadingPercent":3}}` for a
+Terminal is wrong. `{"accuracy":{"wrongPercent":33,"misleadingPercent":5}}` for a
 command model measured in `backend/src/lib/terminal-accuracy.ts`, otherwise
 `{"accuracy":null}`, and the tutorial gives no number.
 

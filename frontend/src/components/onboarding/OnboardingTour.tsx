@@ -47,7 +47,7 @@ export function getOnboardingSteps(
 ): TourStep[] {
   const profile = PLATFORM_PROFILES[platform];
   const measured = accuracy
-    ? ` In our test, about ${accuracy.wrongPercent}% of its outputs had a mistake, and about ${accuracy.misleadingPercent}% could mislead you.`
+    ? ` In our test, about ${accuracy.wrongPercent}% of its outputs had a mistake, mostly in a detail such as a column or an age, and about ${accuracy.misleadingPercent}% could mislead you.`
     : "";
   return [{
     target: null,

@@ -17,7 +17,7 @@ describe("getTerminalAccuracy", () => {
 
   it("describes the model of the Terminal, not the base model", () => {
     configure({ AI_OPENROUTER_MODEL: "mistralai/mistral-small-2603" });
-    expect(getTerminalAccuracy()).toEqual({ wrongPercent: 30, misleadingPercent: 3 });
+    expect(getTerminalAccuracy()).toEqual({ wrongPercent: 33, misleadingPercent: 5 });
   });
 
   it.each([
