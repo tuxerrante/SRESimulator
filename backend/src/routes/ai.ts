@@ -9,6 +9,8 @@ import {
   getAiBudgetSnapshot,
 } from "../lib/ai-budget";
 import { aiBudgetReadRateLimit, aiLiveProbeRateLimit } from "../lib/rate-limit";
+import { getTerminalAccuracy } from "../lib/terminal-accuracy";
+import type { TerminalAccuracyResponse } from "../../../shared/types/terminal-accuracy";
 
 export const aiRouter = Router();
 
@@ -234,4 +236,9 @@ aiRouter.get("/token-metrics", (_req: Request, res: Response) => {
  */
 aiRouter.get("/budget", aiBudgetReadRateLimit, async (_req: Request, res: Response) => {
   res.json(await getAiBudgetSnapshot());
+});
+
+/** Public: the tutorial tells new players how often the Terminal is wrong. */
+aiRouter.get("/terminal-accuracy", (_req: Request, res: Response) => {
+  res.json({ accuracy: getTerminalAccuracy() } satisfies TerminalAccuracyResponse);
 });

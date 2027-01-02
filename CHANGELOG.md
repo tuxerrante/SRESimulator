@@ -14,13 +14,23 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Another site can no longer sign a player out.
 - The Terminal no longer invents an AI assistant that explains the incident.
 
+### Added (0.11.9)
+
+- The tutorial says that an AI model writes the Terminal, and how often that model
+  was wrong in our test.
+
 ### Changed (0.11.9)
 
+- On OCI the Terminal runs on Mistral 5 Flash. On 120 recorded commands it made
+  36 mistakes, Mistral Small 4 made 98. **Before `make oci-refresh`, set
+  `OCI_OPENROUTER_MODEL_COMMAND=mistralai/mistral-5-flash` in your `.env.oci`:**
+  the chart now asks for a reasoning effort that Mistral Small 4 does not support.
+  Keep `OCI_OPENROUTER_MODEL_SCENARIO=mistralai/mistral-small-2603`: without it the
+  scenarios use the Terminal's model.
 - `.env.oci.example` names another fallback model, `nvidia/nemotron-3-super-120b-a12b`.
-  The previous one, Mistral Small 4, does not support the chat's reasoning effort,
-  and it left the Terminal and the scenarios without a fallback, because they
-  already use it. To change it, set `OCI_OPENROUTER_FALLBACK_MODEL` in your
-  `.env.oci` and run `make oci-refresh`.
+  The previous one, Mistral Small 4, did not support the chat's reasoning effort,
+  and it left the scenarios without a fallback. To change it, set
+  `OCI_OPENROUTER_FALLBACK_MODEL` in your `.env.oci`.
 
 ## [0.11.8] - 2027-01-01
 

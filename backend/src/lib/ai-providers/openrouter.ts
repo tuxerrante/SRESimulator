@@ -12,7 +12,7 @@ import { AiQuotaExhaustedError, type AiTextRequest, type OpenAiCompatibleTarget 
  * models out of a catalogue that churns, for no behavioural gain. An explicit
  * AI_OPENROUTER_MODEL_SCENARIO / _PROBE still wins.
  */
-function getOpenRouterModelForRoute(route?: AiRoute): string {
+export function getOpenRouterModelForRoute(route?: AiRoute): string {
   const candidateKeys: string[] = [];
   if (route) {
     candidateKeys.push(`AI_OPENROUTER_MODEL_${route.toUpperCase()}`);
