@@ -146,7 +146,8 @@ so it is sent for every slug and the temperature stays in the body. If an
 upstream rejects `reasoning` anyway, as an HTTP error or in-band in a stream
 before any text, the request is retried once without it
 and the slug is remembered for the life of the process, as Azure does for a
-deployment that rejects `reasoning_effort`.
+deployment that rejects `reasoning_effort`. Only a refused `none` ("Reasoning is
+mandatory") is not remembered: the model still takes the other efforts.
 
 ### max_tokens vs max_completion_tokens
 
@@ -216,10 +217,12 @@ every effort the backend sends: on OCI `medium` for chat, `low` for command, `no
 for scenario, and `low` for the score repair and for the retry after a reply that
 was all reasoning. The route's own model has to support the effort of its route:
 for one that always reasons, such as Mistral 5 Flash, OpenRouter answers 400 to
-`none` without trying the fallback. The backend then sends the request again without
-an effort, and the model reasons as much as it does by default: slower and dearer. In `make test-dm-eval`, Mistral Small 4, which
-has only `high` and `none`, missed the phases in 3 runs of 3 as a chat model on
-`medium`.
+`none` without trying the fallback. The backend then sends every such
+request a second time, without an effort: the model reasons as much as it does by
+default, slower and dearer, and the second one counts against the budgets too.
+
+In `make test-dm-eval`, Mistral Small 4, which has only `high` and `none`, missed the
+phases in 3 runs of 3 as a chat model on `medium`.
 
 Unlike Azure deployments there are no independent rate-limit pools to win
 here: the free tier is capped per account, not per model, which is what
