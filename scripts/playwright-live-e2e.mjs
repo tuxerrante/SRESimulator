@@ -347,6 +347,11 @@ async function runPlatform(browser, platform) {
       .waitFor();
     await page.getByRole("button", { name: "Close tour" }).press("Enter");
 
+    // The game opens on the Guide, which cancels its request when it closes:
+    // leaving it while it loads would count as a failed request below.
+    await page
+      .getByRole("heading", { name: "SRE Investigation Guide", exact: true })
+      .waitFor({ timeout: 30_000 });
     await page.getByRole("button", { name: "Dashboard" }).click();
     const dashboardText = (await page.locator("body").innerText())
       .replace(/\s+/g, "")
