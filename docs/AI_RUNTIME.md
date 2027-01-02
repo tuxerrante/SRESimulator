@@ -834,6 +834,13 @@ Returns per-route totals (requests, prompt/completion/reasoning tokens,
 errors) and recent request entries. Protected by `x-ai-probe-token` header
 in production.
 
+### `GET /api/ai/terminal-accuracy`
+
+Public and secret-free: the tutorial reads it to tell new players how often the
+Terminal is wrong. `{"accuracy":{"wrongPercent":33,"misleadingPercent":5}}` for a
+command model measured in `backend/src/lib/terminal-accuracy.ts`, otherwise
+`{"accuracy":null}`, and the tutorial gives no number.
+
 ### `GET /api/ai/budget`
 
 Public, unauthenticated and secret-free: the home-page banner polls it to
