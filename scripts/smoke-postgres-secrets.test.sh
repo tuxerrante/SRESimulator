@@ -23,7 +23,7 @@ assert_not_contains() {
 }
 
 run_missing_secret_guard() {
-  if POSTGRES_DATABASE_URL="" make -C "$ROOT_DIR" test-smoke-postgres >"$TMP_DIR/smoke-missing.txt" 2>&1; then
+  if POSTGRES_DATABASE_URL="" make -C "$ROOT_DIR" E2E_ENV_FILE=/dev/null test-smoke-postgres >"$TMP_DIR/smoke-missing.txt" 2>&1; then
     fail "test-smoke-postgres should fail without POSTGRES_DATABASE_URL"
   fi
   assert_contains "Set POSTGRES_DATABASE_URL before running this target." "$TMP_DIR/smoke-missing.txt"
