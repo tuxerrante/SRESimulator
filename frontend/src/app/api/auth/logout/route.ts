@@ -10,6 +10,11 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  // A form on another site can post here without the player's cookies.
+  if (request.headers.get("sec-fetch-site") === "cross-site") {
+    return NextResponse.json({ error: "Invalid request" }, { status: 403 });
+  }
+
   const response = NextResponse.json({ ok: true });
   const secure = isSecureRequest(request);
 

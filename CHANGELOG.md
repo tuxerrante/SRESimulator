@@ -12,6 +12,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The SQL Server (Azure SQL) storage backend. `STORAGE_BACKEND=mssql` now stops
   the backend at startup; use `STORAGE_BACKEND=postgres`.
 
+### Security (Unreleased)
+
+- Another site can no longer sign a player out.
+- The Terminal no longer invents an AI assistant that explains the incident.
+
 ## [0.11.8] - 2027-01-01
 
 ### Security (0.11.8)
