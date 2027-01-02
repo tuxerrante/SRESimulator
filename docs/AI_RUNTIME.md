@@ -11,21 +11,20 @@ and stays resilient under concurrent load.
 ## Deployment Prerequisites
 
 AI readiness and storage readiness are separate checks, but deployed backends
-are expected to run with Azure SQL rather than the JSON fallback:
+are expected to run with Postgres rather than the JSON fallback:
 
 - `STORAGE_BACKEND=json` is for local development and tests only.
 - Kubernetes mock integration may opt in explicitly with both
   `ALLOW_DEPLOYED_JSON_STORAGE_FOR_TESTS=true` and `AI_MOCK_MODE=true`; this
   exception is disabled by default and must not be used for live deployments.
-- Deployed or production-like runtimes should use `STORAGE_BACKEND=mssql`
+- Deployed or production-like runtimes should use `STORAGE_BACKEND=postgres`
   together with `DATABASE_URL`; startup now fails fast instead of silently
   falling back to JSON when `NODE_ENV=production` or
   `KUBERNETES_SERVICE_HOST` is present.
-- Helm already wires `STORAGE_BACKEND=mssql` and `DATABASE_URL` when
+- Helm already wires `STORAGE_BACKEND=postgres` and `DATABASE_URL` when
   `database.enabled=true`.
-- The repository already includes deployment/runtime checks for this path:
-  `make azure-prod-check` (DB mode and DB port-forward among its checks) and
-  `make test-smoke-mssql`.
+- `make test-smoke-postgres` checks backend startup and a DB-backed route on
+  this path.
 
 ---
 
@@ -1230,10 +1229,9 @@ for 24 hours, so the player cannot start another Easy run that day. Releasing
 the claim on idle expiry would let an anonymous player reset the one-run-a-day
 limit by idling for two hours, which defeats the limit the claim exists for.
 
-Postgres migration `002_session_ai_turns_and_activity.sql` (MSSQL `008_…`)
-adds `ai_turns` and `last_activity_at`; rows that existed before it take the
-migration time as their last activity, so sessions in flight at deploy time are
-not expired by it.
+Postgres migration `002_session_ai_turns_and_activity.sql` adds `ai_turns` and
+`last_activity_at`; rows that existed before it take the migration time as
+their last activity, so sessions in flight at deploy time are not expired by it.
 
 ### AOAI capacity sizing
 
@@ -1326,7 +1324,7 @@ metrics independently — there is no aggregated view across replicas.
 The JSON player and leaderboard stores use in-process queues, filesystem locks,
 and atomic renames for local development and tests. Startup refuses
 `STORAGE_BACKEND=json` under Kubernetes or production mode, so deployed
-replicas use MSSQL instead of sharing JSON files on a PVC.
+replicas use Postgres instead of sharing JSON files on a PVC.
 
 **Guardrail:** If deployed JSON storage is ever reintroduced, it must use a
 distributed datastore or lock rather than these local filesystem primitives.

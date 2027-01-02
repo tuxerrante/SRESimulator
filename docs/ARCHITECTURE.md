@@ -25,7 +25,7 @@ The repository uses the Bun version pinned in `.bun-version` exclusively for dep
 `frontend/bun.lock` and `backend/bun.lock` are the source of truth for
 resolved packages, and `make install` runs `bun install --frozen-lockfile` in
 each app. Runtime and script execution stay on Node.js: development, tests,
-Docker build scripts, containers, Sentry, `mssql`, Redis, SSE streaming, and
+Docker build scripts, containers, Sentry, `pg`, Redis, SSE streaming, and
 signal handling continue to use the existing Node toolchain.
 
 ## Gameplay Platform Boundary
@@ -57,7 +57,7 @@ SRESimulator/
 ├── README.md
 ├── Makefile                              # Index of make/*.mk; `make help` lists targets
 ├── make/                                 # common, dev, quality, release, oci, azure
-├── docker-compose.yml                    # Azure SQL Edge for local MSSQL testing
+├── docker-compose.yml                    # Local Postgres and Redis
 ├── helm/sre-simulator/                   # AKS/ARO deployment manifests
 ├── knowledge_base/                       # Reference docs loaded into AI context
 │   ├── sre-investigation-techniques.md
@@ -107,16 +107,16 @@ SRESimulator/
             ├── prompts/system.ts         # System prompt builder
             └── storage/                  # Pluggable persistence layer
                 ├── types.ts              # ISessionStore, ILeaderboardStore, IMetricsStore
-                ├── index.ts              # Factory (selects JSON or Azure SQL)
-                ├── migrate.ts            # T-SQL migration runner
+                ├── index.ts              # Factory (selects JSON or Postgres)
+                ├── migrate-pg.ts         # Postgres migration runner
                 ├── json-*-store.ts       # JSON/in-memory implementations
-                ├── mssql-*-store.ts      # Azure SQL (T-SQL) implementations
-                └── migrations/           # Numbered .sql migration files
+                ├── pg-*-store.ts         # Postgres implementations
+                └── migrations-pg/        # Numbered .sql migration files
 ```
 
 ---
 
-## Final Infra Baseline (AKS default + Azure SQL)
+## Final Infra Baseline (AKS default)
 
 > [!WARNING]
 > The Azure deployment is no longer maintained. The maintained target is the
@@ -137,7 +137,6 @@ through `infra/` with:
   endpoint stays alongside the other customer-managed resources.
 - Acceptance of the AKS-managed node resource group as the one planned
   resource-group exception; Azure creates and owns that RG automatically.
-- `enable_database = true` for Azure SQL-backed persistence.
 
 Preflight gate:
 
@@ -147,8 +146,7 @@ make azure-infra-preflight \
   CLUSTER_FLAVOR=aks \
   TF_STATE_ACCOUNT=<state-account> \
   LOCATION=westeurope \
-  TF_STATE_KEY=aaffinit-test-sre-simulator.tfstate \
-  SQL_SERVER_NAME=aaffinit-test-sql-20260403
+  TF_STATE_KEY=aaffinit-test-sre-simulator.tfstate
 ```
 
 AKS preflight does not require Geneva confirmation. If you use the ARO
@@ -250,12 +248,12 @@ make azure-prod-check NS=sre-simulator
 
 ---
 
-## Manual E2E with Azure SQL (optional)
+## Manual E2E with a database (optional)
 
 The default manual E2E flow (`make azure-e2e-up`, which now targets AKS
 unless `CLUSTER_FLAVOR=aro` is set) deploys without cluster database
 credentials. To exercise **Helm database mode** in a throwaway E2E namespace,
-reuse an existing Kubernetes `Secret` that already holds the ADO.NET
+reuse an existing Kubernetes `Secret` that already holds the Postgres
 connection string (Helm default key: `connection-string` on
 `database.secretConnectionStringKey`).
 
@@ -524,13 +522,11 @@ see [OCI operations](operations/oci/README.md#5-deploy).
 
 ## Persistence & Storage Backends
 
-The backend supports three storage modes, selected via the `STORAGE_BACKEND`
-environment variable (`json`, `mssql` or `postgres`). `json` is the
-local/test fallback; Azure SQL (`mssql`) is the Azure deployed path, and
-Postgres (`postgres`) is the free-tier path against Neon. Only one is active
-per process — `initStorage()` loads the driver for the selected backend with a
-dynamic `import()`, so `pg` is never loaded in JSON or MSSQL mode and vice
-versa.
+The backend supports two storage modes, selected via the `STORAGE_BACKEND`
+environment variable (`json` or `postgres`). `json` is the local/test fallback;
+`postgres` is the deployed path, against Neon. Only one is active per process —
+`initStorage()` loads `pg` with a dynamic `import()`, so it is never loaded in
+JSON mode. `STORAGE_BACKEND=mssql` was removed in v0.12.0 and fails at startup.
 
 ### JSON mode (default for local/test)
 
@@ -557,10 +553,9 @@ Constraints:
 - `initStorage()` now refuses to start with `STORAGE_BACKEND=json` when either
   `NODE_ENV=production` or `KUBERNETES_SERVICE_HOST` is present.
 
-### Azure SQL mode
+### Postgres mode (Neon free tier)
 
-Required for multi-replica deployments and the intended production path. Uses Azure SQL
-Database free tier (100K vCore-seconds/month, 32 GB storage, $0/month).
+The production path, and required for multi-replica deployments.
 
 - **Sessions**: Stored in `sessions` table. Shared across replicas.
   Entries past the 24h hard TTL are cleaned up opportunistically; a session
@@ -613,9 +608,9 @@ Database free tier (100K vCore-seconds/month, 32 GB storage, $0/month).
   `getTrustedClientIp` returns null and, with
   `backend.auth.requireAnonymousClientIp` enabled, every anonymous
   `/api/chat`, `/api/command` and `/api/scenario` answers 400.
-- **Leaderboard**: Stored in `leaderboard_entries` table. Uses `MERGE`
-  to atomically keep the best score per (GitHub user id, platform, difficulty,
-  traffic source). The stored callsign/nickname corresponds to the best
+- **Leaderboard**: Stored in `leaderboard_entries` table. Uses a conditional
+  `ON CONFLICT DO UPDATE` to atomically keep the best score per (GitHub user id,
+  platform, difficulty, traffic source). The stored callsign/nickname corresponds to the best
   recorded run for that entry, not necessarily the player's latest callsign
   change.
   Per-difficulty trim to 10 entries happens after each insert.
@@ -624,71 +619,10 @@ Database free tier (100K vCore-seconds/month, 32 GB storage, $0/month).
   with platform-aware session slices and an open JSON `metadata` column for
   future extensibility.
 
-To enable:
-
-```bash
-STORAGE_BACKEND=mssql
-DATABASE_URL="Server=<fqdn>;Database=sresimulator;User Id=sresimadmin;Password=<pwd>;Encrypt=true"
-```
-
-Helm sets these automatically when `database.enabled=true`, and startup now
-fails fast instead of silently falling back to JSON in production-like runtimes.
-
-Migrations run automatically on startup using `sp_getapplock` for
-cross-replica serialization. Schema is managed via numbered `.sql` files
-in `backend/src/lib/storage/migrations/`.
-
-### Why Azure SQL free tier
-
-- **Zero cost**: 100K vCore-seconds/month + 32 GB included permanently.
-- **Zero maintenance**: HA, backups, patching handled by Azure.
-- **Auto-pause**: Database sleeps after 60 min idle; resumes on next request.
-- **Point-in-time restore**: Built-in backup retention (7 days default).
-
-When the monthly free allocation is exhausted the database auto-pauses
-until the next billing cycle (configurable to continue with pay-as-you-go
-instead).
-
-### Local MSSQL testing with Azure SQL Edge
-
-Azure SQL Edge is a free, ARM64/AMD64-compatible Docker image that is
-wire-compatible with Azure SQL Database. It lets developers validate
-T-SQL queries and migrations locally without an Azure subscription.
-
-```bash
-# Start SQL Edge and create the sresimulator database
-make dev-db-mssql
-
-# Run all integration tests against the real SQL engine
-make test-mssql
-
-# Stop the container
-docker compose down
-```
-
-`make dev-db-mssql` starts the container, polls for TCP readiness, waits for
-the SQL engine to accept queries, and creates the `sresimulator` database.
-`make test-mssql` depends on `dev-db-mssql` and runs the full integration test
-suite with `STORAGE_BACKEND=mssql`.
-
-CI runs the same tests automatically via an `integration-test-mssql` job
-that uses Azure SQL Edge as a GitHub Actions service container. The same job
-includes `make test-smoke-mssql` to verify backend startup and DB-backed
-route behavior (`GET /api/scores`) with `STORAGE_BACKEND=mssql`.
-
-**Note:** The Azure SQL Edge `latest` image does not ship `sqlcmd`. All
-readiness checks use Node.js (`net` module for TCP, `mssql` package for
-SQL queries). The container healthcheck uses Python 3 (bundled in the
-image).
-
-### Postgres mode (Neon free tier)
-
-The free-tier deployment path. Selected with `STORAGE_BACKEND=postgres` and a
-`postgres://` `DATABASE_URL`; Helm sets both when `database.enabled=true` and
-`database.driver=postgres`, which `values-oci.yaml` does (Secret `neon-db`).
-The tables, the store interfaces and the route behaviour are the same as Azure
-SQL mode — what differs is the dialect and the constraints the hosting
-imposes.
+Selected with `STORAGE_BACKEND=postgres` and a `postgres://` `DATABASE_URL`;
+Helm sets both when `database.enabled=true`, which `values-oci.yaml` does
+(Secret `neon-db`). Startup fails fast instead of silently falling back to JSON
+in production-like runtimes. Migrations run automatically on startup.
 
 ```bash
 STORAGE_BACKEND=postgres
@@ -713,11 +647,9 @@ accident:
   PgBouncer has already handed to another client. See the note at the top of
   `backend/src/lib/storage/migrate-pg.ts`.
 - **Nothing in the pg stores uses `SET`, `LISTEN/NOTIFY`, cross-transaction
-  temp tables or session-scoped advisory locks.** MSSQL's
-  `getGameplayAnalytics` builds a `#latest_sessions` temp table across five
-  resultsets; the Postgres port is one CTE chain returning a single
-  `json_build_object` row, which is both pooling-safe and one round trip
-  instead of five.
+  temp tables or session-scoped advisory locks.** `getGameplayAnalytics` is
+  one CTE chain returning a single `json_build_object` row, which is both
+  pooling-safe and one round trip.
 
 Neon's free plan autosuspends compute after five minutes of idleness and the
 setting cannot be disabled, so `pool.on("error")` is mandatory: an unhandled
@@ -747,16 +679,12 @@ verdict is replayed with no traffic, so the probe's own frequency stops
 deciding how often the database is touched.
 
 Migrations live in `backend/src/lib/storage/migrations-pg/` and start from a
-consolidated `001_init.sql` rather than a translation of the eight T-SQL files.
-Those encode the history of an existing Azure SQL database — indexes created
-three times, columns re-typed after being added — and a new Neon database has
-none of it. Equivalence is held by the shared contract suite rather than by
-line-by-line SQL, which is the stronger guarantee of the two. The lineage
-continues at `002_session_ai_turns_and_activity.sql`, which adds the session
-turn counter and idle clock additively and idempotently (`ADD COLUMN IF NOT
-EXISTS` with non-volatile defaults, so no table rewrite on Neon), then
-`003_maintenance_window.sql`, the maintenance banner's single-row table
-(MSSQL `009_…`).
+consolidated `001_init.sql`. The store behaviour is held by the contract suite
+in `backend/src/integration/store-contract.ts`. The lineage continues at
+`002_session_ai_turns_and_activity.sql`, which adds the session turn counter and
+idle clock additively and idempotently (`ADD COLUMN IF NOT EXISTS` with
+non-volatile defaults, so no table rewrite on Neon), then
+`003_maintenance_window.sql`, the maintenance banner's single-row table.
 
 ### Local Postgres testing
 
@@ -797,151 +725,6 @@ browser gate wholesale onto Postgres would put that blast radius on every PR's
 merge gate; the real Neon pooled endpoint is the place to close both gaps, and
 that is manual.
 
-### Tier 3: Real Azure SQL free tier (manual E2E)
-
-This is a manual smoke-test procedure that validates Terraform provisioning,
-Helm wiring, network connectivity, and actual Azure SQL free-tier behavior
-(auto-pause, resume latency). It requires an Azure subscription and a running
-cluster selected through `CLUSTER_FLAVOR` (AKS by default, ARO as fallback)
-and is **not** automated in CI.
-
-#### Prerequisites
-
-- AKS or ARO cluster provisioned via `terraform apply` (the base infra must
-  already exist).
-- CLI tools: `terraform`, `az`, `helm`, and the platform CLI (`kubectl` for
-  AKS, `oc` for ARO).
-- A strong password that meets
-  [Azure SQL complexity requirements](https://learn.microsoft.com/en-us/sql/relational-databases/security/password-policy).
-
-#### Step 1 — Provision the Azure SQL Database
-
-```bash
-cd infra
-terraform apply -var enable_database=true \
-                -var sql_admin_password='<strong-password>'
-```
-
-Terraform creates the SQL Server, the `sresimulator` database on the
-GP_S_Gen5_2 serverless SKU, enables the free-tier offer via `azapi`, and
-opens the "Allow Azure services" firewall rule.
-
-#### Step 2 — Capture the connection string
-
-```bash
-terraform -chdir=infra output -raw sql_connection_hint
-```
-
-The output is a template: replace `<PASSWORD>` with the password you used
-in step 1.
-
-#### Step 3 — Create the K8s Secret
-
-```bash
-NS=sre-simulator   # or your target namespace
-kubectl -n "$NS" create secret generic sre-sql-creds \
-  --from-literal=connection-string="Server=<fqdn>;Database=sresimulator;User Id=sresimadmin;Password=<pwd>;Encrypt=true;TrustServerCertificate=false"
-```
-
-Use `oc` instead of `kubectl` when running the ARO fallback path.
-
-The secret key must match `database.secretConnectionStringKey` in the Helm
-values (default: `connection-string`).
-
-#### Step 4 — Deploy with database enabled
-
-```bash
-DB_SECRET_NAME=sre-sql-creds CLUSTER_FLAVOR=aks make azure-prod-deploy
-# or for an ephemeral namespace:
-DB_SECRET_NAME=sre-sql-creds CLUSTER_FLAVOR=aks make azure-e2e-up
-```
-
-`helm_deploy_sre()` detects `DB_SECRET_NAME` and passes
-`--set database.enabled=true --set database.existingSecretName=sre-sql-creds`
-to Helm. The backend pod starts with `STORAGE_BACKEND=mssql` and runs
-migrations automatically on first connect.
-
-For the guarded final deployment flow (Geneva suppression + exposure/DB checks):
-
-```bash
-export DB_SECRET_NAME=sre-sql-creds GENEVA_SUPPRESSION_RULE_ACTIVE=true CLUSTER_FLAVOR=aks
-make azure-geneva-check && make azure-prod-deploy
-```
-
-Two commands joined by `&&`, not two goals of one `make`: under `make -j`
-(or a `-j` inherited through `MAKEFLAGS`) independent goals run at once, and
-the deploy would not wait for the Geneva check.
-
-`azure-prod-deploy` runs `make azure-prod-check` (exposure audit, DB mode, DB port-forward)
-after the rollout.
-
-#### Step 5 — Validate persistence across pod restarts
-
-1. Open the app in a browser and play a game to completion.
-1. Submit a score and verify it appears on the leaderboard.
-1. Kill the backend pod:
-
-```bash
-kubectl -n "$NS" delete pod -l app.kubernetes.io/component=backend
-```
-
-Use `oc` instead of `kubectl` when running the ARO fallback path.
-
-1. Wait for the replacement pod to become ready, then reload the
-   leaderboard page. The score must still be present.
-
-#### Step 6 — Validate auto-pause and resume
-
-The free-tier database auto-pauses after 60 minutes of inactivity.
-
-1. Leave the app idle for at least 60 minutes (no requests).
-1. Make a new request (e.g. load the leaderboard).
-1. The first request will take approximately 30 seconds while Azure
-   resumes the database. Subsequent requests should respond normally.
-
-If GitHub pipelines are unavailable, verify the deployed backend directly:
-
-```bash
-make azure-prod-check NS=sre-simulator
-```
-
-Its DB-mode step checks that the backend deployment is configured with
-`STORAGE_BACKEND=mssql` and a `DATABASE_URL` secret reference; its port-forward
-step then calls the backend through the selected cluster CLI's port-forward as
-a reachability smoke test. `make azure-prod-deploy` runs the same checks after
-every rollout, so the repo has both deployment-time and startup-time
-protection against accidentally serving production traffic on the JSON
-backend.
-
-For read-only inspection of live Azure SQL contents, run the inspector inside
-the deployed backend pod. It uses the pod's own connection, so neither the
-Azure SQL firewall nor the Secret's contents reach this machine:
-
-```bash
-make azure-db-inspect NS=sre-simulator
-# quick player-only completion stats by difficulty
-make azure-db-inspect NS=sre-simulator REPORT=player-completion
-# or with a custom read-only query:
-NS=sre-simulator SQL="SELECT TOP 5 * FROM leaderboard_entries ORDER BY created_at DESC" make azure-db-inspect
-```
-
-For custom queries, prefer single quotes around the outer `SQL=...` value when
-your statement contains shell-sensitive characters.
-
-The inspector retries transient SQL connection timeouts so Azure SQL serverless
-resume latency does not fail the first read-only inspection attempt immediately.
-
-#### Teardown
-
-The database is on the free tier ($0/month), so the recommended default
-is to leave it running. If you need to remove it, the SQL Server and
-database are protected by `prevent_destroy` lifecycle rules. You must
-remove those blocks before Terraform will allow deletion:
-
-1. Edit `infra/sql-database.tf` and delete the `lifecycle { prevent_destroy = true }`
-   blocks from both `azurerm_mssql_server.main` and `azurerm_mssql_database.app`.
-1. Run `terraform apply -var enable_database=false` from the `infra/` directory.
-
 ### Storage interface pattern
 
 All persistence is abstracted behind three interfaces (`ISessionStore`,
@@ -963,27 +746,19 @@ without session affinity.
 
 ### Scaling by storage mode
 
-| Concern | JSON mode | Azure SQL mode |
+| Concern | JSON mode | Postgres mode |
 | --- | --- | --- |
 | Backend replicas | **1 only** | **N (horizontal)** |
 | Session survival | Lost on restart | Survives restarts |
-| Leaderboard consistency | Single-writer mutex | Database MERGE |
+| Leaderboard consistency | Single-writer mutex | Conditional upsert |
 | Sticky sessions needed | No | No |
-| Connection pooling | N/A | `mssql.ConnectionPool` |
+| Connection pooling | N/A | `pg.Pool` |
 
-When using Azure SQL, enable backend HPA or increase the backend replica floor
+When using Postgres, enable backend HPA or increase the backend replica floor
 in Helm values as needed. JSON mode is local/test only and is not a supported
-deployed path; Azure SQL mode is the supported path for safe horizontal
+deployed path; Postgres mode is the supported path for safe horizontal
 scaling. No sticky sessions or session affinity are required since all state is
 in the database.
-
-### Infrastructure
-
-- **Azure SQL Database free tier** ($0/month):
-  Provisioned via `infra/sql-database.tf` when `enable_database = true`.
-  Protected by `prevent_destroy` lifecycle rule.
-  Serverless General Purpose (GP_S_Gen5_2) with auto-pause after 60 min idle.
-  Free offer includes 100K vCore-seconds/month and 32 GB storage.
 
 ### Rate limiting & throttle handling
 

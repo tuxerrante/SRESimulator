@@ -120,11 +120,11 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 
 /**
  * Last-line guard for text Postgres cannot store: text columns reject NUL
- * (22021) and jsonb rejects an escaped lone surrogate (22P02), where MSSQL
- * stores both. Input validation is where such values should be refused, with
- * an error the caller can see; this guard only stops one that slipped through
- * from turning into a 500, and it logs every time it has to act so the gap in
- * validation is visible. NUL is dropped and a lone surrogate becomes U+FFFD,
+ * (22021) and jsonb rejects an escaped lone surrogate (22P02). Input validation
+ * is where such values should be refused, with an error the caller can see; this
+ * guard only stops one that slipped through from turning into a 500, and it logs
+ * every time it has to act so the gap in validation is visible. NUL is dropped
+ * and a lone surrogate becomes U+FFFD,
  * the character Node writes for it anyway when encoding UTF-8.
  */
 export function toPgText(value: string): string {

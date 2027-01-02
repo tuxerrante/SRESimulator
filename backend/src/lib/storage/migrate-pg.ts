@@ -6,11 +6,10 @@ import { isClientUnusable } from "./pg-pool";
 const MIGRATIONS_DIR = path.join(__dirname, "migrations-pg");
 
 /**
- * Stable advisory-lock key for this project's migrations, the Postgres
- * counterpart of MSSQL's `sp_getapplock @Resource = 'SRESimMigrations'`.
- * Arbitrary but fixed: changing it would let two replicas migrate concurrently.
- * Deliberately below 2^53 so it survives a round trip through a JS number; the
- * cast to `bigint` happens in SQL.
+ * Stable advisory-lock key for this project's migrations. Arbitrary but fixed:
+ * changing it would let two replicas migrate concurrently. Deliberately below
+ * 2^53 so it survives a round trip through a JS number; the cast to `bigint`
+ * happens in SQL.
  */
 const MIGRATION_LOCK_KEY = 7_723_951_146_004_213;
 

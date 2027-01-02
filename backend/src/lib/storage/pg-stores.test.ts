@@ -125,8 +125,8 @@ describe("PgSessionStore", () => {
       persistentScoreEligible: true,
     });
 
-    // MSSQL's BIT column takes 1/0; Postgres `boolean` rejects an integer, and
-    // the failure only shows up at runtime against a real server.
+    // Postgres `boolean` rejects an integer, and the failure only shows up at
+    // runtime against a real server.
     expect(queries[0].values[queries[0].values.length - 1]).toBe(true);
     expectEveryQueryWellFormed(queries);
   });
@@ -144,6 +144,42 @@ describe("PgSessionStore", () => {
     expectEveryQueryWellFormed(queries);
   });
 
+  it("get() maps every column of an unconsumed anonymous session", async () => {
+    const { pool } = createFakePool([
+      [
+        {
+          ...SESSION_ROW,
+          difficulty: "medium",
+          scenario_id: "scenario_medium_001",
+          scenario_title: "Bad Egress",
+          scenario_payload: '{"id":"scenario_medium_001"}',
+          anonymous_claim_key: "claim-123",
+          ai_turns: 3,
+          last_activity_at: "1737000001000",
+        },
+      ],
+    ]);
+
+    await expect(new PgSessionStore(pool).get(SESSION_ROW.token)).resolves.toEqual({
+      token: SESSION_ROW.token,
+      platform: "openshift",
+      difficulty: "medium",
+      scenarioId: "scenario_medium_001",
+      scenarioTitle: "Bad Egress",
+      scenarioPayload: '{"id":"scenario_medium_001"}',
+      startTime: 1737000000000,
+      used: false,
+      trafficSource: "player",
+      identityKind: "anonymous",
+      githubUserId: null,
+      githubLogin: null,
+      anonymousClaimKey: "claim-123",
+      persistentScoreEligible: false,
+      aiTurns: 3,
+      lastActivityAt: 1737000001000,
+    });
+  });
+
   it("get() treats a session on the retired platform as absent", async () => {
     const { pool } = createFakePool([[{ ...SESSION_ROW, platform: LEGACY_PLATFORM_ID }]]);
     const store = new PgSessionStore(pool);
@@ -156,7 +192,7 @@ describe("PgSessionStore", () => {
     const store = new PgSessionStore(pool);
 
     // Postgres raises 22P02 for a malformed uuid rather than returning no rows,
-    // so an unguarded lookup would throw where MSSQL returned null.
+    // so an unguarded lookup would throw instead of answering null.
     await expect(store.get("not-a-uuid")).resolves.toBeNull();
     expect(query).not.toHaveBeenCalled();
   });
@@ -172,6 +208,49 @@ describe("PgSessionStore", () => {
     expect(queries[0].text).toContain("RETURNING");
     expect(session?.used).toBe(true);
     expectEveryQueryWellFormed(queries);
+  });
+
+  it("validateAndConsume() maps every column of a GitHub-backed session", async () => {
+    const { pool } = createFakePool([
+      [
+        {
+          ...SESSION_ROW,
+          platform: "aro-hcp",
+          difficulty: "hard",
+          scenario_id: "scenario_hard_001",
+          scenario_title: "Etcd Quorum Loss",
+          scenario_payload: '{"id":"scenario_hard_001"}',
+          used: true,
+          identity_kind: "github",
+          github_user_id: "12345",
+          github_login: "octocat",
+          persistent_score_eligible: true,
+          ai_turns: 3,
+          last_activity_at: "1737000001000",
+        },
+      ],
+    ]);
+
+    await expect(
+      new PgSessionStore(pool).validateAndConsume(SESSION_ROW.token),
+    ).resolves.toEqual({
+      token: SESSION_ROW.token,
+      platform: "aro-hcp",
+      difficulty: "hard",
+      scenarioId: "scenario_hard_001",
+      scenarioTitle: "Etcd Quorum Loss",
+      scenarioPayload: '{"id":"scenario_hard_001"}',
+      startTime: 1737000000000,
+      used: true,
+      trafficSource: "player",
+      identityKind: "github",
+      githubUserId: "12345",
+      githubLogin: "octocat",
+      anonymousClaimKey: null,
+      persistentScoreEligible: true,
+      aiTurns: 3,
+      lastActivityAt: 1737000001000,
+    });
   });
 
   it("validateAndConsume() returns null when the row was already used", async () => {
@@ -227,6 +306,17 @@ describe("PgLeaderboardStore", () => {
     expect(queries[1].values).toEqual(["aks", "medium", "player", 10]);
   });
 
+  it("addEntry() trims only the entry's own traffic source", async () => {
+    const { pool, queries } = createFakePool();
+
+    await new PgLeaderboardStore(pool).addEntry({ ...entry, trafficSource: "automated" });
+
+    expect(queries[0].values).toContain("automated");
+    const trims = queries.filter((q) => q.text.includes("DELETE FROM leaderboard_entries"));
+    expect(trims).toHaveLength(1);
+    expect(trims[0].values).toEqual(["aks", "medium", "automated", 10]);
+  });
+
   it("addEntry() refuses an entry with no GitHub identity", async () => {
     const { pool, query } = createFakePool();
     const store = new PgLeaderboardStore(pool);
@@ -246,6 +336,77 @@ describe("PgLeaderboardStore", () => {
     expect(queries[0].text).toContain("($1::text IS NULL OR difficulty = $1)");
     expect(queries[0].values).toEqual([null, "aks", 10]);
     expectEveryQueryWellFormed(queries);
+  });
+
+  it("getLeaderboard() filters by difficulty and keeps only GitHub-backed player rows", async () => {
+    const { pool, queries } = createFakePool([[]]);
+
+    await new PgLeaderboardStore(pool).getLeaderboard({ platform: "aks", difficulty: "medium" });
+
+    expect(queries[0].values).toEqual(["medium", "aks", 10]);
+    expect(queries[0].text).toContain("($2::text IS NULL OR platform = $2)");
+    expect(queries[0].text).toContain("traffic_source = 'player'");
+    expect(queries[0].text).toContain("identity_kind = 'github'");
+    expect(queries[0].text).toContain("github_user_id IS NOT NULL");
+  });
+
+  it("getLeaderboard() maps rows to LeaderboardEntry", async () => {
+    const { pool } = createFakePool([
+      [
+        {
+          id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+          nickname: "tester",
+          platform: "openshift",
+          difficulty: "easy",
+          score_efficiency: 20,
+          score_safety: 22,
+          score_documentation: 18,
+          score_accuracy: 25,
+          score_total: 85,
+          grade: "A",
+          command_count: 4,
+          duration_ms: "120000",
+          scenario_title: "The Sleeping Cluster",
+          traffic_source: "player",
+          identity_kind: "github",
+          github_user_id: "12345",
+          github_login: "octocat",
+          created_at: new Date("2025-01-15T10:00:00Z"),
+        },
+      ],
+    ]);
+
+    const entries = await new PgLeaderboardStore(pool).getLeaderboard({ platform: "openshift" });
+
+    expect(entries).toEqual([
+      {
+        id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        nickname: "tester",
+        platform: "openshift",
+        difficulty: "easy",
+        score: { efficiency: 20, safety: 22, documentation: 18, accuracy: 25, total: 85 },
+        grade: "A",
+        commandCount: 4,
+        durationMs: 120000,
+        scenarioTitle: "The Sleeping Cluster",
+        trafficSource: "player",
+        identityKind: "github",
+        githubUserId: "12345",
+        githubLogin: "octocat",
+        timestamp: new Date("2025-01-15T10:00:00Z").getTime(),
+      },
+    ]);
+  });
+
+  it("getHallOfFame() takes the nickname from the latest row, not MAX(nickname)", async () => {
+    const { pool, queries } = createFakePool([[]]);
+
+    await new PgLeaderboardStore(pool).getHallOfFame("aro-hcp");
+
+    expect(queries[0].values[0]).toBe("aro-hcp");
+    expect(queries[0].text).toContain("ROW_NUMBER()");
+    expect(queries[0].text).toContain("ORDER BY created_at DESC, id DESC");
+    expect(queries[0].text).not.toContain("MAX(nickname)");
   });
 
   it("getHallOfFame() sums the per-difficulty bests into a composite", async () => {
@@ -272,7 +433,7 @@ describe("PgPlayerStore", () => {
   };
   const viewer: GithubViewer = { kind: "github", ...record };
 
-  it("upsertGithubViewer() translates MERGE into ON CONFLICT", async () => {
+  it("upsertGithubViewer() updates an existing player through ON CONFLICT", async () => {
     const { pool, queries } = createFakePool();
     const store = new PgPlayerStore(pool);
 
@@ -381,6 +542,16 @@ describe("PgAnonymousTrialStore", () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
+  it("createOrRefreshClaim() refreshes an existing claim through ON CONFLICT", async () => {
+    const { pool, queries } = createFakePool();
+
+    await new PgAnonymousTrialStore(pool).createOrRefreshClaim(claim);
+
+    expect(queries[0].text).toContain("ON CONFLICT (claim_key) DO UPDATE");
+    expect(queries[0].text).toContain("expires_at_ts = EXCLUDED.expires_at_ts");
+    expect(queries[0].values).toEqual(["ip:1.2.3.4", 1000, 2000]);
+  });
+
   it("releaseClaimKeys() deletes with a single array parameter", async () => {
     const { pool, queries } = createFakePool();
     const store = new PgAnonymousTrialStore(pool);
@@ -430,8 +601,8 @@ describe("PgMetricsStore", () => {
   });
 
   it("recordGameplay() rethrows a unique violation on a different constraint", async () => {
-    // The MSSQL classifier matched a message substring; naming the constraint
-    // is what stops an unrelated 23505 from being silently discarded.
+    // Naming the constraint is what stops an unrelated 23505 from being
+    // silently discarded.
     const other = Object.assign(new Error("duplicate key"), {
       code: "23505",
       constraint: "ux_leaderboard_entries_github_platform_difficulty_traffic",
@@ -471,6 +642,15 @@ describe("PgMetricsStore", () => {
     expectEveryQueryWellFormed(queries);
   });
 
+  it("getLatestCompletedBySessionToken() only selects completed rows", async () => {
+    const { pool, queries } = createFakePool([[]]);
+
+    await new PgMetricsStore(pool).getLatestCompletedBySessionToken(SESSION_ROW.token);
+
+    expect(queries[0].text).toContain("WHERE session_token = $1");
+    expect(queries[0].text).toContain("AND lifecycle_state = 'completed'");
+  });
+
   it("getPlayerHistory() parses jsonb columns however the driver returns them", async () => {
     const { pool } = createFakePool([
       [
@@ -486,8 +666,8 @@ describe("PgMetricsStore", () => {
           command_count: 2,
           // jsonb comes back parsed from `pg` ...
           commands_executed: ["oc get nodes"],
-          // ... but the contract suite also runs against a driver that hands
-          // back the raw string, so both shapes must map identically.
+          // ... but the mapper also accepts the raw string, and both shapes
+          // must map identically.
           scoring_events: '[{"kind":"safety"}]',
           chat_message_count: 3,
           ai_prompt_tokens: 10,
@@ -558,15 +738,15 @@ describe("PgMetricsStore", () => {
 
     const analytics = await new PgMetricsStore(pool).getGameplayAnalytics({ platform: "aks" });
 
-    // Five MSSQL resultsets collapse into one round trip; asserting the count
-    // is what keeps a future edit from quietly reintroducing the fan-out.
+    // One round trip for all five result groups; asserting the count is what
+    // keeps a future edit from quietly fanning out into one query per group.
     expect(queries).toHaveLength(1);
     expect(queries[0].values).toEqual(["aks"]);
     expect(analytics.summary.completionRate).toBe(25);
     expect(analytics.summary.abandonmentRate).toBe(25);
     expect(analytics.byPlatform[0].completionRate).toBe(25);
-    // `to_char` renders the timestamp so it matches MSSQL's `toISOString()`
-    // byte for byte, rather than Postgres' own timestamptz JSON format.
+    // `to_char` renders the timestamp in the `toISOString()` format, rather
+    // than Postgres' own timestamptz JSON format.
     expect(analytics.recentSessions[0].createdAt).toBe("2026-09-18T00:00:00.000Z");
   });
 
@@ -580,6 +760,28 @@ describe("PgMetricsStore", () => {
     expect(analytics.summary.totalSessions).toBe(0);
     expect(analytics.summary.completionRate).toBe(0);
     expect(analytics.recentSessions).toEqual([]);
+  });
+
+  it("getGameplayAnalytics() counts zero, not null, when no session matches", async () => {
+    const { pool, queries } = createFakePool([[]]);
+
+    await new PgMetricsStore(pool).getGameplayAnalytics();
+
+    for (const state of ["completed", "abandoned", "started"]) {
+      expect(queries[0].text).toContain(
+        `COALESCE(SUM(CASE WHEN lifecycle_state = '${state}' THEN 1 ELSE 0 END), 0)`,
+      );
+    }
+  });
+
+  it("getGameplayAnalytics() ranks a terminal state ahead of a later started event", async () => {
+    const { pool, queries } = createFakePool([[]]);
+
+    await new PgMetricsStore(pool).getGameplayAnalytics();
+
+    expect(queries[0].text).toMatch(
+      /PARTITION BY session_token\s+ORDER BY\s+CASE WHEN lifecycle_state IN \('completed', 'abandoned'\) THEN 1 ELSE 0 END DESC/,
+    );
   });
 
   it("getGameplayAnalytics() passes a NULL platform filter when unfiltered", async () => {

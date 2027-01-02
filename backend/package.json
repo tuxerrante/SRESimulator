@@ -20,7 +20,6 @@
     "express-rate-limit": "^8.7.6",
     "gpt-tokenizer": "^4.1.2",
     "helmet": "^9.0.0",
-    "mssql": "^12.8.9",
     "pg": "^8.23.0",
     "redis": "^6.4.0"
   },
@@ -28,7 +27,6 @@
     "@eslint/js": "^10.0.1",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
-    "@types/mssql": "^12.3.2",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@vitest/coverage-v8": "^5.1.2",

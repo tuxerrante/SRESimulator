@@ -19,8 +19,8 @@ const DUPLICATE_LIFECYCLE_INDEX = "ux_gameplay_metrics_session_lifecycle";
 const UNIQUE_VIOLATION = "23505";
 
 /**
- * Postgres names the offending constraint in `error.constraint`, so unlike the
- * MSSQL classifier this needs no substring match against the message text.
+ * Postgres names the offending constraint in `error.constraint`, so this needs
+ * no substring match against the message text.
  */
 function isDuplicateLifecycleEventError(error: unknown): boolean {
   if (!error || typeof error !== "object") {
@@ -39,9 +39,8 @@ function toRate(part: number, total: number): number {
 }
 
 /**
- * `jsonb` columns come back from `pg` already parsed, where `mssql` hands back
- * the raw string. Both shapes funnel through here so the store's callers see
- * the same value either way.
+ * `jsonb` columns come back from `pg` already parsed. A raw JSON string is
+ * accepted too, so the store's callers see the same value either way.
  */
 function asJsonValue<T>(value: unknown, fallback: T): T {
   if (value == null) return fallback;
@@ -292,19 +291,14 @@ export class PgMetricsStore implements IMetricsStore {
   }
 
   /**
-   * The MSSQL original materialises a `#latest_sessions` temp table and then
-   * returns five resultsets from one batch. Neither half survives here:
-   * Postgres has no multi-resultset wire protocol, and a temp table does not
-   * outlive the transaction it was created in under PgBouncer's transaction
-   * pooling.
-   *
-   * So the temp table becomes a CTE and the five resultsets become one
-   * `json_build_object` row. That also collapses five round trips into one,
-   * which is worth having against Neon's latency.
+   * One CTE chain that returns one `json_build_object` row. A temp table would
+   * not outlive the transaction it was created in under PgBouncer's transaction
+   * pooling, and five separate queries would cost five round trips against
+   * Neon's latency.
    *
    * `created_at` is rendered with `to_char` rather than left to the JSON
-   * serializer: this must be byte-identical to the MSSQL path's
-   * `Date.toISOString()`, and Postgres' own timestamptz JSON rendering is not.
+   * serializer: callers expect the format of `Date.toISOString()`, and
+   * Postgres' own timestamptz JSON rendering is different.
    */
   async getGameplayAnalytics(
     filters?: GameplayAnalyticsFilters,

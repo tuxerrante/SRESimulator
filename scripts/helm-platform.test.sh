@@ -154,6 +154,9 @@ helm template sre-simulator "${CHART_DIR}" \
   --set database.enabled=true \
   --set database.existingSecretName=sre-sql-creds >"${lb_render}"
 
+grep -A1 -E '^[[:space:]]+- name: STORAGE_BACKEND$' "${lb_render}" | grep -Eq 'value: postgres$' || \
+  fail "database.enabled without a driver should render STORAGE_BACKEND=postgres."
+
 grep -Eq 'type: LoadBalancer' "${lb_render}" || \
   fail "AKS mode should render a public LoadBalancer service for the frontend."
 

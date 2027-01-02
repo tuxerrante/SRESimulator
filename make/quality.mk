@@ -18,7 +18,7 @@ LIVE_E2E_ARTIFACT_DIR ?= data/playwright-live-e2e
 LIVE_E2E_VIEWER_PREFIX ?= live-e2e
 
 .PHONY: fmt lint lint-unused-exports lint-hooks security test test-shell test-integration test-infra \
-        test-e2e-install test-e2e-live test-e2e-local test-postgres test-mssql test-smoke-mssql \
+        test-e2e-install test-e2e-live test-e2e-local test-postgres \
         test-smoke-postgres test-dm-eval test-oci-observability test-oci-usage-exporter check \
         check-kb-docs-links
 
@@ -121,7 +121,7 @@ test-shell: ## Run shell regression tests
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/helm-platform.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/image-build.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/install-worktree-cleanup-launchd.test.sh
-	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/local-mssql-secrets.test.sh
+	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/smoke-postgres-secrets.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/platform-versions.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/live-e2e-gate.test.sh
 	env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}" bash scripts/prod-db-guard.test.sh
@@ -196,16 +196,6 @@ test-postgres: dev-db ## Run the store contract suite against the local Postgres
 		DATABASE_URL="$${POSTGRES_DATABASE_URL:-$(POSTGRES_LOCAL_URL)}" \
 		npx vitest run -c vitest.integration.config.ts
 
-test-mssql: dev-db-mssql ## Run MSSQL integration tests against local SQL Edge container
-	@set -e; \
-	DATABASE_URL="$${MSSQL_DATABASE_URL:-}"; \
-	if [ -z "$$DATABASE_URL" ]; then \
-		DATABASE_URL="Server=localhost;Database=sresimulator;User Id=sa;Password=$${MSSQL_SA_PASSWORD};TrustServerCertificate=true"; \
-	fi; \
-	cd $(BACKEND_DIR) && STORAGE_BACKEND=mssql \
-		DATABASE_URL="$$DATABASE_URL" \
-		npx vitest run -c vitest.integration.config.ts
-
 # Shared tail of the smoke targets: start the backend on storage $(1) in mock
 # AI mode and wait for /api/scores to answer 200. $(2) labels the result.
 define smoke_backend_serve
@@ -239,34 +229,6 @@ kill $$PID >/dev/null 2>&1 || true; \
 pkill -P $$PID >/dev/null 2>&1 || true; \
 rm -f "$$RESPONSE_FILE"
 endef
-
-test-smoke-mssql: ## Start the backend on MSSQL and check a DB-backed route answers
-	@if [ -n "$${MSSQL_DATABASE_URL:-}" ] || [ -n "$${MSSQL_SA_PASSWORD:-}" ]; then \
-		exit 0; \
-	fi; \
-	echo "Set MSSQL_DATABASE_URL or MSSQL_SA_PASSWORD before running this target."; \
-	echo "Use an operator-provided value from your shell or an untracked env file such as $(BACKEND_DIR)/.env.local."; \
-	exit 1
-	@set -e; \
-	PORT="$${PORT:-18081}"; \
-	LOG_FILE="$${LOG_FILE:-/tmp/sre-backend-mssql-smoke.log}"; \
-	RESPONSE_FILE="$$(mktemp "$${TMPDIR:-/tmp}/sre-db-smoke-response.XXXXXX")"; \
-	DATABASE_URL="$${MSSQL_DATABASE_URL:-}"; \
-	if [ -z "$$DATABASE_URL" ]; then \
-		DATABASE_URL="Server=localhost;Database=sresimulator;User Id=sa;Password=$${MSSQL_SA_PASSWORD};TrustServerCertificate=true"; \
-	fi; \
-	trap 'rm -f "$$RESPONSE_FILE"' EXIT INT TERM; \
-	if ! NODE_PATH="$(CURDIR)/$(BACKEND_DIR)/node_modules" DATABASE_URL="$$DATABASE_URL" node -e " \
-		const sql = require('mssql'); \
-		sql.connect(process.env.DATABASE_URL) \
-		  .then(pool => pool.request().query('SELECT 1').then(() => pool.close())) \
-		  .then(() => process.exit(0)) \
-		  .catch(() => process.exit(1));"; then \
-		echo "MSSQL endpoint is not reachable at DATABASE_URL."; \
-		echo "Run 'make dev-db-mssql' locally or provide a reachable MSSQL endpoint."; \
-		exit 1; \
-	fi; \
-	$(call smoke_backend_serve,mssql,MSSQL)
 
 test-smoke-postgres: ## Start the backend on Postgres and check a DB-backed route answers
 	@if [ -n "$${POSTGRES_DATABASE_URL:-}" ]; then \

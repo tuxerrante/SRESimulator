@@ -29,13 +29,6 @@ describe("initStorage production guard", () => {
           delete process.env[key];
         }
       }
-      vi.doUnmock("mssql");
-      vi.doUnmock("./migrate");
-      vi.doUnmock("./mssql-session-store");
-      vi.doUnmock("./mssql-leaderboard-store");
-      vi.doUnmock("./mssql-metrics-store");
-      vi.doUnmock("./mssql-player-store");
-      vi.doUnmock("./mssql-anonymous-trial-store");
       vi.doUnmock("pg");
       vi.doUnmock("./migrate-pg");
       vi.doUnmock("./pg-session-store");
@@ -54,7 +47,7 @@ describe("initStorage production guard", () => {
 
     await expect(storage.initStorage()).rejects.toThrow(
       'Refusing to start with STORAGE_BACKEND=json in production or deployed mode. '
-      + 'Set STORAGE_BACKEND=mssql or STORAGE_BACKEND=postgres, and DATABASE_URL.'
+      + 'Set STORAGE_BACKEND=postgres and DATABASE_URL.'
     );
   });
 
@@ -67,7 +60,7 @@ describe("initStorage production guard", () => {
 
     await expect(storage.initStorage()).rejects.toThrow(
       'Refusing to start with STORAGE_BACKEND=json in production or deployed mode. '
-      + 'Set STORAGE_BACKEND=mssql or STORAGE_BACKEND=postgres, and DATABASE_URL.'
+      + 'Set STORAGE_BACKEND=postgres and DATABASE_URL.'
     );
   });
 
@@ -116,73 +109,26 @@ describe("initStorage production guard", () => {
     );
   });
 
-  test("rejects whitespace-only DATABASE_URL for mssql", async () => {
-    process.env.NODE_ENV = "production";
-    process.env.STORAGE_BACKEND = "mssql";
-    process.env.DATABASE_URL = "   ";
-
-    const storage = await loadStorageModule();
-
-    await expect(storage.initStorage()).rejects.toThrow("DATABASE_URL is required when STORAGE_BACKEND=mssql");
-  });
-
-  test("allows production-like runtimes to proceed with mssql", async () => {
+  test("refuses the removed mssql backend and names its replacement", async () => {
     process.env.NODE_ENV = "production";
     process.env.STORAGE_BACKEND = "mssql";
     process.env.DATABASE_URL = "Server=fake;Database=sresimulator;User Id=test;Password=test";
 
-    const query = vi.fn().mockResolvedValue({ recordset: [] });
-    const runMigrations = vi.fn().mockResolvedValue(undefined);
-
-    class FakeConnectionPool {
-      async connect() {
-        return this;
-      }
-
-      request() {
-        return { query };
-      }
-
-      async close() {
-        return undefined;
-      }
-    }
-
-    class FakeSessionStore {}
-    class FakeLeaderboardStore {}
-    class FakeMetricsStore {}
-    class FakePlayerStore {}
-    class FakeAnonymousTrialStore {}
-
-    vi.doMock("mssql", () => ({
-      default: {
-        ConnectionPool: FakeConnectionPool,
-      },
-    }));
-    vi.doMock("./migrate", () => ({ runMigrations }));
-    vi.doMock("./mssql-session-store", () => ({ MssqlSessionStore: FakeSessionStore }));
-    vi.doMock("./mssql-leaderboard-store", () => ({ MssqlLeaderboardStore: FakeLeaderboardStore }));
-    vi.doMock("./mssql-metrics-store", () => ({ MssqlMetricsStore: FakeMetricsStore }));
-    vi.doMock("./mssql-player-store", () => ({ MssqlPlayerStore: FakePlayerStore }));
-    vi.doMock("./mssql-anonymous-trial-store", () => ({
-      MssqlAnonymousTrialStore: FakeAnonymousTrialStore,
-    }));
-
     const storage = await loadStorageModule();
 
-    await expect(storage.initStorage()).resolves.toBeUndefined();
-    expect(storage.getStorageBackend()).toBe("mssql");
-    expect(runMigrations).toHaveBeenCalledTimes(1);
-    expect(query).toHaveBeenCalledWith("SELECT 1");
-    expect(storage.getSessionStore()).toBeInstanceOf(FakeSessionStore);
+    await expect(storage.initStorage()).rejects.toThrow(
+      "STORAGE_BACKEND=mssql was removed in v0.12.0; "
+      + "use STORAGE_BACKEND=postgres with a Postgres DATABASE_URL instead.",
+    );
   });
+
   test("rejects an unknown STORAGE_BACKEND by name", async () => {
     process.env.STORAGE_BACKEND = "cockroach";
 
     const storage = await loadStorageModule();
 
     expect(() => storage.getStorageBackend()).toThrow(
-      'Invalid STORAGE_BACKEND: cockroach. Must be "json", "mssql" or "postgres".',
+      'Invalid STORAGE_BACKEND: cockroach. Must be "json" or "postgres".',
     );
   });
 

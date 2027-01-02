@@ -90,8 +90,7 @@ function mapSessionRow(row: SessionRow): GameSession | null {
     scenarioId: row.scenario_id,
     scenarioTitle: row.scenario_title,
     scenarioPayload: row.scenario_payload,
-    // BIGINT arrives as a string from `pg`; the MSSQL store needs the same
-    // coercion, so the mapped shape is identical across backends.
+    // BIGINT arrives as a string from `pg`.
     startTime: Number(row.start_time),
     used: row.used,
     trafficSource: row.traffic_source,
@@ -176,8 +175,7 @@ export class PgSessionStore implements ISessionStore {
 
   async get(token: string, options?: SessionReadOptions): Promise<GameSession | null> {
     // Postgres rejects a malformed UUID with 22P02 rather than returning no
-    // rows, so the shape check has to happen before the query, exactly as on
-    // MSSQL.
+    // rows, so the shape check has to happen before the query.
     if (!UUID_RE.test(token)) return null;
 
     const [ttlCutoff, idleCutoff] = liveCutoffs(Date.now(), options);

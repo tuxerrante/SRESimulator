@@ -71,6 +71,12 @@ describe("scripts/maintenance", () => {
     await expect(readFile(path.join(dataDir, "maintenance.json"))).rejects.toThrow();
   }, 30_000);
 
+  it("refuses the removed mssql backend", async () => {
+    const result = await runScript(["status"], { STORAGE_BACKEND: "mssql", DATABASE_URL: "Server=fake" });
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("STORAGE_BACKEND=mssql was removed in v0.12.0");
+  }, 30_000);
+
   it("needs DATABASE_URL for a database backend", async () => {
     const result = await runScript(["off"], { STORAGE_BACKEND: "postgres" });
     expect(result.code).toBe(1);

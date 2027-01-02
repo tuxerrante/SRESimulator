@@ -151,7 +151,7 @@ spec:
             {{- end }}
             {{- if .Values.database.enabled }}
             - name: STORAGE_BACKEND
-              value: {{ .Values.database.driver | default "mssql" }}
+              value: {{ .Values.database.driver | default "postgres" }}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

@@ -366,104 +366,6 @@ jobs:
       - name: Run integration tests (mock mode)
         run: make test-integration
 
-  integration-test-mssql:
-    needs:
-      - changes
-    if: needs.changes.outputs.run_integration == 'true'
-    runs-on: ubuntu-latest
-    env:
-      MSSQL_SA_PASSWORD: ${{ format('CiRun{0}!aA', github.run_id) }}
-    services:
-      sqlserver:
-        image: mcr.microsoft.com/azure-sql-edge:latest
-        env:
-          ACCEPT_EULA: "Y"
-          MSSQL_SA_PASSWORD: ${{ env.MSSQL_SA_PASSWORD }}
-        ports:
-          - 1433:1433
-        options: >-
-          --health-cmd
-          "python3 -c \"import socket; s=socket.socket();
-          s.settimeout(2); s.connect(('localhost',1433)); s.close()\""
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
-    steps:
-      - name: Harden runner
-        # v2.21.0
-        uses: >-
-          step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab
-        with:
-          egress-policy: audit
-
-      - name: Checkout
-        # v6.0.2
-        uses: >-
-          actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          # `make test-integration` depends on `make test-shell`, which runs
-          # every scripts/*.test.sh in the PR's own tree -- PR-authored shell,
-          # with network access, as the runner's own user. Left at the
-          # default, checkout leaves this job's GITHUB_TOKEN in .git/config,
-          # so one of those scripts could read and send it. The `env -i` on
-          # each invocation is no defence: it clears the environment, and the
-          # token is on disk.
-          #
-          # Nothing in this job talks to git after the checkout, so removing
-          # the credential costs it nothing.
-          persist-credentials: false
-
-      - name: Setup Bun toolchain
-        uses: ./.github/actions/setup-bun-toolchain
-
-      - name: Install backend dependencies
-        run: make install WORKSPACES=backend
-
-      - name: Setup Helm
-        # v5.0.0
-        uses: >-
-          azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e
-
-      - name: Create sresimulator database
-        working-directory: backend
-        env:
-          DB_CONN: >-
-            Server=localhost;User Id=sa;
-            Password=${{ env.MSSQL_SA_PASSWORD }};
-            TrustServerCertificate=true
-        run: |
-          node -e "
-            const sql = require('mssql');
-            const q = 'IF DB_ID('+
-              String.fromCharCode(39)+
-              'sresimulator'+
-              String.fromCharCode(39)+
-              ') IS NULL CREATE DATABASE sresimulator';
-            sql.connect(process.env.DB_CONN)
-              .then(p => p.request().query(q)
-                .then(() => p.close()))
-              .then(() => process.exit(0))
-              .catch(e => {
-                console.error(e.message);
-                process.exit(1);
-              });
-          "
-
-      - name: Run MSSQL integration tests
-        env:
-          STORAGE_BACKEND: mssql
-          DATABASE_URL: >-
-            Server=localhost;Database=sresimulator;User Id=sa;
-            Password=${{ env.MSSQL_SA_PASSWORD }};TrustServerCertificate=true
-        run: make test-integration
-
-      - name: Smoke startup with MSSQL backend
-        env:
-          MSSQL_DATABASE_URL: >-
-            Server=localhost;Database=sresimulator;User Id=sa;
-            Password=${{ env.MSSQL_SA_PASSWORD }};TrustServerCertificate=true
-        run: make test-smoke-mssql
-
   integration-test-postgres:
     needs:
       - changes
@@ -477,8 +379,7 @@ jobs:
       POSTGRES_USER: sresimulator
       POSTGRES_DB: sresimulator
     services:
-      # POSTGRES_DB creates the database on first start, so this job needs no
-      # equivalent of the MSSQL job's "Create sresimulator database" step.
+      # POSTGRES_DB creates the database on first start.
       postgres:
         image: postgres:17-alpine
         env:
@@ -1741,7 +1642,6 @@ jobs:
       - lint-typecheck
       - test
       - integration-test
-      - integration-test-mssql
       - integration-test-postgres
       - security
       - helm-validate
@@ -1760,7 +1660,6 @@ jobs:
         needs.changes.outputs.run_integration != 'true' ||
         (
           needs.integration-test.result == 'success' &&
-          needs.integration-test-mssql.result == 'success' &&
           needs.integration-test-postgres.result == 'success'
         )
       )
@@ -1899,7 +1798,6 @@ jobs:
       - lint-typecheck
       - test
       - integration-test
-      - integration-test-mssql
       - integration-test-postgres
       - security
       - helm-validate
@@ -1919,7 +1817,6 @@ jobs:
           LINT_RESULT: ${{ needs.lint-typecheck.result }}
           TEST_RESULT: ${{ needs.test.result }}
           INTEGRATION_RESULT: ${{ needs.integration-test.result }}
-          INTEGRATION_MSSQL_RESULT: ${{ needs.integration-test-mssql.result }}
           INTEGRATION_POSTGRES_RESULT: >-
             ${{ needs.integration-test-postgres.result }}
           SECURITY_RESULT: ${{ needs.security.result }}
@@ -1941,7 +1838,6 @@ jobs:
           echo "  lint-typecheck:             ${LINT_RESULT}"
           echo "  test:                       ${TEST_RESULT}"
           echo "  integration-test:           ${INTEGRATION_RESULT}"
-          echo "  integration-test-mssql:     ${INTEGRATION_MSSQL_RESULT}"
           echo "  integration-test-postgres:  ${INTEGRATION_POSTGRES_RESULT}"
           echo "  security:                   ${SECURITY_RESULT}"
           echo "  helm-validate:              ${HELM_RESULT}"
@@ -1986,7 +1882,6 @@ jobs:
           if [[ "${RUN_INTEGRATION}" == "true" ]]; then
             for name_result in \
               "integration-test:${INTEGRATION_RESULT}" \
-              "integration-test-mssql:${INTEGRATION_MSSQL_RESULT}" \
               "integration-test-postgres:${INTEGRATION_POSTGRES_RESULT}"; do
               name="${name_result%%:*}"
               result="${name_result#*:}"
@@ -2015,7 +1910,6 @@ jobs:
       - lint-typecheck
       - test
       - integration-test
-      - integration-test-mssql
       - integration-test-postgres
       - security
       - helm-validate

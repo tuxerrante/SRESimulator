@@ -2,10 +2,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type sql from "mssql";
 import { PgMaintenanceStore } from "./pg-maintenance-store";
 import type { PgQueryable } from "./pg-pool";
-import { MssqlMaintenanceStore } from "./mssql-maintenance-store";
 import { JsonMaintenanceStore } from "./json-maintenance-store";
 
 const UNTIL_MS = 1_800_000_000_000; // beyond int32: must survive as BIGINT
@@ -45,44 +43,6 @@ describe("PgMaintenanceStore", () => {
     const { pool, query } = fakePool();
     await new PgMaintenanceStore(pool).clear();
     expect(query.mock.calls[0]?.[0]).toBe("DELETE FROM maintenance_window WHERE id = 1");
-  });
-});
-
-describe("MssqlMaintenanceStore", () => {
-  function mockPool(recordset: unknown[] = []) {
-    const req = {
-      input: vi.fn().mockReturnThis(),
-      query: vi.fn().mockResolvedValue({ recordset }),
-    };
-    const pool = { request: vi.fn().mockReturnValue(req) } as unknown as sql.ConnectionPool;
-    return { pool, req };
-  }
-
-  it("merges the single row with named inputs", async () => {
-    const { pool, req } = mockPool();
-    await new MssqlMaintenanceStore(pool).set({ untilMs: UNTIL_MS, message: null });
-
-    expect(req.input).toHaveBeenCalledWith("untilMs", UNTIL_MS);
-    expect(req.input).toHaveBeenCalledWith("message", null);
-    const text = req.query.mock.calls[0][0] as string;
-    expect(text).toContain("MERGE maintenance_window");
-    expect(text).toContain("WHEN NOT MATCHED THEN");
-  });
-
-  it("reads the row back as a window", async () => {
-    const { pool } = mockPool([{ until_ms: String(UNTIL_MS), message: "Upgrading" }]);
-    await expect(new MssqlMaintenanceStore(pool).get()).resolves.toEqual({
-      untilMs: UNTIL_MS,
-      message: "Upgrading",
-    });
-  });
-
-  it("answers null when no window is stored, and clears by delete", async () => {
-    const { pool, req } = mockPool([]);
-    const store = new MssqlMaintenanceStore(pool);
-    await expect(store.get()).resolves.toBeNull();
-    await store.clear();
-    expect(req.query).toHaveBeenLastCalledWith("DELETE FROM maintenance_window WHERE id = 1");
   });
 });
 
