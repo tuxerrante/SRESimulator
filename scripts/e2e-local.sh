@@ -211,6 +211,8 @@ kubectl -n "${E2E_NAMESPACE}" create secret generic \
   --from-literal=auth-session-secret="${session_secret}" \
   --from-literal=anti-abuse-hmac-secret="${anti_abuse_secret}" \
   --from-literal=turnstile-secret-key=free-e2e-test-secret \
+  --from-literal=github-client-id=free-e2e-not-a-client \
+  --from-literal=github-client-secret=free-e2e-not-a-secret \
   --dry-run=client -o yaml |
   kubectl apply -f -
 
@@ -275,6 +277,10 @@ make --no-print-directory test-e2e-install
 make --no-print-directory test-e2e-live \
   LIVE_E2E_BASE_URL="http://${E2E_HOST}" \
   LIVE_E2E_AUTH_SESSION_SECRET="${session_secret}"
+
+step "Attacks that must fail"
+LIVE_E2E_BASE_URL="http://${E2E_HOST}" LIVE_E2E_AUTH_SESSION_SECRET="${session_secret}" \
+  node scripts/pentest-e2e.mjs
 
 step "Helm test"
 helm test "${E2E_RELEASE}" --namespace "${E2E_NAMESPACE}" --logs --timeout 4m

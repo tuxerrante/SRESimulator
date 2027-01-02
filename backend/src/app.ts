@@ -12,6 +12,7 @@ import { guideRouter } from "./routes/guide";
 import { statusRouter } from "./routes/status";
 import {
   applyHttpHardening,
+  finalErrorHandler,
   jsonBodyParserErrorHandler,
   jsonRouteParsers,
 } from "./lib/http-hardening";
@@ -67,6 +68,7 @@ export function createApp(): express.Express {
   if (isSentryEnabled()) {
     Sentry.setupExpressErrorHandler(app);
   }
+  app.use(finalErrorHandler);
 
   return app;
 }

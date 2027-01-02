@@ -60,6 +60,7 @@ vi.mock("../lib/prompts/command", () => ({
   buildCommandSystemPrompt: mocks.buildCommandSystemPrompt,
   commandNote: (command: string, platform: string) => `[note on ${command} for ${platform}]`,
   scenarioFacts: () => "[facts]",
+  appliedChanges: (history?: unknown[], outside?: string[]) => `[${history?.length ?? 0} commands, outside: ${outside?.join()}]`,
 }));
 
 vi.mock("../lib/prompts/scenario-resources", () => ({
@@ -500,13 +501,14 @@ describe("commandRouter", () => {
 
   it.each([
     [{ clusterChanged: false }, "[facts]"],
-    [{ clusterChanged: true }, ""],
-    [{}, ""],
-  ])("puts the scenario's facts right before the command, if nobody changed the cluster, and the note right after (%j)", async (body, facts) => {
+    [{ clusterChanged: true, outsideChanges: ["the share is 200 GiB", 7] }, "[1 commands, outside: the share is 200 GiB]"],
+    [{}, "[1 commands, outside: ]"],
+  ])("puts the facts, or the changes made since, right before the command and the note on it right after (%j)", async (body, state) => {
     mocks.generateAiText.mockResolvedValueOnce("web   10.0.0.1:8080   3d");
-    await postCommand({ body: { command: "oc get ep web", ...body } });
+    const commandHistory = [{ command: "oc get pods", output: "web", type: "oc" }];
+    await postCommand({ body: { command: "oc get ep web", commandHistory, ...body } });
     const { content } = mocks.generateAiText.mock.calls[0]![0].messages[0];
-    expect(content.startsWith(`${facts}Print the output of this shell command:\n\noc get ep web\n\n[note on oc get ep web for `)).toBe(true);
+    expect(content.startsWith(`${state}Print the output of this shell command:\n\noc get ep web\n\n[note on oc get ep web for `)).toBe(true);
   });
 
   describe("a Forbidden error for the player, who is administrator", () => {
@@ -632,21 +634,6 @@ describe("commandRouter", () => {
     mocks.generateAiText.mockResolvedValue(responseText);
 
     await expect((await postCommand()).json()).resolves.toEqual({ output, exitCode: 0 });
-  });
-
-  it("tells the model what others changed outside the terminal", async () => {
-    mocks.generateAiText.mockResolvedValue("ok");
-
-    await postCommand({ body: { outsideChanges: ["the share is 200 GiB", 7] } });
-
-    expect(mocks.buildCommandSystemPrompt).toHaveBeenLastCalledWith(
-      "oc",
-      expect.anything(),
-      expect.anything(),
-      [],
-      expect.anything(),
-      ["the share is 200 GiB"],
-    );
   });
 
   it("keeps the turn when the provider answered, and charges its retries to the same viewer", async () => {

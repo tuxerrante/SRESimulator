@@ -73,7 +73,7 @@ must be done:
 
 1. **Provision the deployment (Terraform).** `infra/ai.tf` declares
    `azurerm_cognitive_deployment.command` (default model `gpt-5-mini`, controlled
-   by the `aoai_command_*` variables). `deploy-prod.yml` does **not** run
+   by the `aoai_command_*` variables). `deploy-azure.yml` does **not** run
    Terraform — apply it manually:
 
    ```bash

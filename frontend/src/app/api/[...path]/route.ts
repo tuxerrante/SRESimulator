@@ -153,7 +153,10 @@ async function proxyRequest(request: NextRequest): Promise<NextResponse> {
       isScenarioProxyRequest(request) &&
       request.headers.get("content-type")?.includes("application/json")
     ) {
-      const parsed = (await request.json()) as Record<string, unknown>;
+      const parsed: Record<string, unknown> | null = await request.json().catch(() => null);
+      if (!parsed || typeof parsed !== "object") {
+        return NextResponse.json({ error: "Malformed JSON request body" }, { status: 400 });
+      }
       const fingerprintHash =
         typeof parsed.fingerprintHash === "string" ? parsed.fingerprintHash : null;
       const userAgent = request.headers.get("user-agent") ?? "";
@@ -181,13 +184,15 @@ async function proxyRequest(request: NextRequest): Promise<NextResponse> {
         );
       }
 
-      if (existingProofToken || anonymousProofToSet) {
+      // A proof the browser sent is already in the cookie header: writing its
+      // decoded value back would fail on a line break, and print it in the log.
+      if (anonymousProofToSet) {
         headers.set(
           "cookie",
           upsertCookieHeader(
             request.headers.get("cookie"),
             ANONYMOUS_PROOF_COOKIE,
-            anonymousProofToSet ?? existingProofToken!
+            anonymousProofToSet
           )
         );
       }

@@ -29,6 +29,9 @@ node --check "$ROOT_DIR/scripts/playwright-live-e2e.mjs"
 assert_contains "Promise.allSettled" "$ROOT_DIR/scripts/playwright-live-e2e.mjs"
 assert_contains "Parallel users did not receive distinct scenarios" "$ROOT_DIR/scripts/playwright-live-e2e.mjs"
 
+node --check "$ROOT_DIR/scripts/pentest-e2e.mjs"
+assert_contains "node scripts/pentest-e2e.mjs" "$GATE_SCRIPT"
+
 # free-e2e is the only browser gate. The Azure-backed live-e2e job and the
 # AKS-pooled dependabot-e2e workflows are gone; keep them from coming back
 # half-wired into ci-gate.

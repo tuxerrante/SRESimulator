@@ -221,6 +221,35 @@ describe("createApp", { timeout: 15000 }, () => {
       await close(server);
     }
   });
+
+  it.each([
+    ["an unknown encoding", { "content-encoding": '[chat-failure] {"reason":"error"}' }, 415],
+    ["an unknown charset", { "content-type": "application/json; charset=x[gameplay]" }, 415],
+    ["a broken gzip body", { "content-encoding": "gzip" }, 400],
+  ])("refuses %s without writing the request's text to the log", async (_name, headers, status) => {
+    // Express prints nothing by itself under NODE_ENV=test.
+    vi.stubEnv("NODE_ENV", "production");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { createApp } = await import("./app");
+    const server = await listen(createApp());
+
+    try {
+      const { port } = server.address() as AddressInfo;
+      const response = await fetch(`http://127.0.0.1:${port}/api/gameplay`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: "{}",
+      });
+
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual({ error: "Invalid request" });
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      await close(server);
+      log.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe("AI shared-budget charging", { timeout: 15000 }, () => {

@@ -467,7 +467,7 @@ window falls back to the catalog (see [platform-versions.md](platform-versions.m
 
 The full scenario stays in the session. The browser gets `PlayerScenario`
 (`backend/src/lib/player-scenario.ts`), which has no `description` (root cause
-and fix) and a hashed id. `/api/chat` and `/api/command` check the scenario the
+and fix), no hint at the suspect and a random id. `/api/chat` and `/api/command` check the scenario the
 client sends back, then use the stored one.
 
 ### `POST /api/chat`

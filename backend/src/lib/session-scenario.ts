@@ -1,4 +1,3 @@
-import { toPlayerScenarioId } from "./player-scenario";
 import { isScenario } from "./scenario-validation";
 import type { GameSession } from "./storage/types";
 import type { PlayerScenario, Scenario } from "../../../shared/types/game";
@@ -45,11 +44,10 @@ export function validateSessionScenario(
     ) {
       return { ok: false, error: "Scenario does not match the active session" };
     }
+    // The id is not checked: a refused id would tell a player which guess is right.
     if (
       rawScenario &&
       (rawScenario.platform !== storedScenario.platform ||
-        // Tabs opened before a deploy still send the real id.
-        ![storedScenario.id, toPlayerScenarioId(storedScenario.id)].includes(rawScenario.id) ||
         rawScenario.title !== storedScenario.title ||
         rawScenario.difficulty !== storedScenario.difficulty)
     ) {

@@ -76,4 +76,12 @@ describe("buildAnonymousClaimKeys", () => {
     expect(first[1]).not.toBe(second[1]);
     expect(first[2]).toBe(second[2]);
   });
+
+  it("counts one IPv6 network as one address, and every IPv4 address by itself", () => {
+    const ipClaim = (ip: string) => buildAnonymousClaimKeys({ fingerprintHash: "f", ip, userAgent: "u" }, secret)[2];
+
+    expect(ipClaim("2001:db8:0:1::1")).toBe(ipClaim("2001:db8:0:1:ffff::9"));
+    expect(ipClaim("2001:db8:0:1::1")).not.toBe(ipClaim("2001:db8:1:1::1"));
+    expect(ipClaim("203.0.113.25")).not.toBe(ipClaim("203.0.113.26"));
+  });
 });

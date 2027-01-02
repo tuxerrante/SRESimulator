@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -171,6 +172,40 @@ describe("frontend backend proxy route", () => {
     expect(headers.get("cookie")).toContain("sresim_anonymous_proof=");
     expect(options.body).toBe(JSON.stringify({ difficulty: "easy", turnstileToken: "token-123" }));
     expect(response.cookies.get("sresim_anonymous_proof")?.value).toBeTruthy();
+  });
+
+  it.each(['{"a": x', "null"])("refuses the scenario request body %s without calling the backend", async (body) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await POST(
+      new NextRequest("http://localhost:3000/api/scenario", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Malformed JSON request body" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("forwards a proof cookie with an encoded line break as it came", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const cookie = "sresim_anonymous_proof=forged%0Aline";
+
+    const response = await POST(
+      new NextRequest("http://localhost:3000/api/scenario", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify({ difficulty: "easy" }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect((fetchMock.mock.calls[0][1].headers as Headers).get("cookie")).toBe(cookie);
   });
 
   it("ignores caller-supplied forwarding headers even when proxy trust is enabled", async () => {
