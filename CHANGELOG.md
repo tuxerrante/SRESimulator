@@ -18,8 +18,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - `.env.oci.example` names another fallback model, `nvidia/nemotron-3-super-120b-a12b`.
   The previous one, Mistral Small 4, does not support the chat's reasoning effort,
-  and it gave the Terminal no fallback, because that route already uses it. To get
-  both, set `OCI_OPENROUTER_FALLBACK_MODEL` in your `.env.oci`.
+  and it left the Terminal and the scenarios without a fallback, because they
+  already use it. To change it, set `OCI_OPENROUTER_FALLBACK_MODEL` in your
+  `.env.oci` and run `make oci-refresh`.
 
 ## [0.11.8] - 2027-01-01
 

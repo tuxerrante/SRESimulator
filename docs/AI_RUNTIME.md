@@ -212,8 +212,9 @@ with the paid one even while the free one works.
 
 The request carries one reasoning effort for both models, so pick a fallback whose
 `supported_efforts` in the [model list](https://openrouter.ai/api/v1/models) include
-the effort of every route: on OCI `medium` for chat and `none` for command and
-scenario. Some models refuse `none`. Mistral Small 4 has only `high` and `none`:
+every effort the backend sends: on OCI `medium` for chat, `none` for command and
+scenario, and `low` for the score repair and for the retry after a reply that was
+all reasoning. Some models refuse `none`. Mistral Small 4 has only `high` and `none`:
 OpenRouter's documentation says that it maps an unsupported level to the nearest
 one, so behind a chat on `medium` it may reason at length before the first word.
 
