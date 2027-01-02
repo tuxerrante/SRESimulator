@@ -385,20 +385,23 @@ export FAKE_BW_ITEMS='[
   {"name": "neon-backup-r2-read", "fields": [{"name": "access-key-id", "value": "wrong"}]},
   {"name": "neon-backup-r2", "fields": [{"name": "access-key-id", "value": "right \"one\""}]},
   {"name": "age", "login": {"password": "from-login"}, "fields": [{"name": "password", "value": "old"}]},
+  {"name": "fields", "fields": [{"name": "f", "value": "a"}, {"name": "f", "value": "b"}]},
   {"name": "twice", "fields": [{"name": "f", "value": "a"}]},
   {"name": "twice", "fields": [{"name": "f", "value": "b"}]}]'
 read_secret() { bash "$ROOT_DIR/scripts/read-secret.sh" "$1" 2>"$TMP_DIR/err"; }
 [ "$(read_secret bw://neon-backup-r2/access-key-id)" = 'right "one"' ] || fail "the exact item name must win"
 [ "$(read_secret bw://age/password)" = from-login ] || fail "password must read a login's password"
-for ref in bw://twice/f bw://none/f bw://age/missing bw://age plain; do
+for ref in bw://twice/f bw://fields/f bw://none/f bw://age/missing bw://age plain; do
   if read_secret "$ref" >"$TMP_DIR/out"; then fail "$ref must be refused"; fi
   [ ! -s "$TMP_DIR/out" ] || fail "$ref must print nothing"
 done
 if FAKE_BW_ITEMS='' read_secret bw://age/password; then fail "a locked vault must be refused"; fi
 assert_contains "bw unlock --raw" "$TMP_DIR/err"
-# Offline it still reads the last copy, for a restore.
-[ "$(FAKE_BW_SYNC_RC=1 read_secret bw://age/password)" = from-login ] || fail "a failed sync must not stop the read"
-assert_contains "no sync" "$TMP_DIR/err"
+# A failed sync could return a secret rotated since; the last copy is opt-in.
+if FAKE_BW_SYNC_RC=1 read_secret bw://age/password >"$TMP_DIR/out"; then fail "a failed sync must stop the read"; fi
+[ ! -s "$TMP_DIR/out" ] || fail "a failed sync must print nothing"
+assert_contains "BW_OFFLINE=1" "$TMP_DIR/err"
+[ "$(BW_OFFLINE=1 FAKE_BW_SYNC_RC=1 read_secret bw://age/password)" = from-login ] || fail "BW_OFFLINE must read the last copy"
 
 # Two of them fill oci-backup-secret, which wants one value per line.
 reset_fakes
@@ -408,13 +411,21 @@ run_backup "$TMP_DIR/out" secret "$TMP_DIR/pair"
 [ "$CASE_RC" -eq 0 ] || fail "the pair from Bitwarden must be stored: $(cat "$TMP_DIR/out")"
 
 # The drill reads Bitwarden without the 1Password CLI, then stops at the fake rclone.
+# A PATH of links, so that a real `op` of the machine is not found either.
+NO_OP="$TMP_DIR/no-op"; mkdir "$NO_OP"
+for tool in bash env cat sed grep awk tr date mktemp mkdir rm chmod dirname head tail sort jq; do
+  ln -s "$(command -v "$tool")" "$NO_OP/$tool"
+done
+for tool in "$BIN"/*; do [ "${tool##*/}" = op ] || ln -s "$tool" "$NO_OP/"; done
 reset_fakes
-mv "$BIN/op" "$TMP_DIR/op"
-OCI_BACKUP_OP_AGE_KEY=bw://age/password OCI_BACKUP_OP_R2_READ_ITEM=bw://r2 \
-  FAKE_BW_ITEMS='[{"name": "r2", "fields": [{"name": "access-key-id", "value": "a"}, {"name": "secret-access-key", "value": "b"}]}]' \
+PATH="$NO_OP" OCI_BACKUP_OP_AGE_KEY=bw://age/password OCI_BACKUP_OP_R2_READ_ITEM=bw://r2@oci \
+  FAKE_BW_ITEMS='[{"name": "r2@oci", "fields": [{"name": "access-key-id", "value": "a"}, {"name": "secret-access-key", "value": "b"}]}]' \
   run_backup "$TMP_DIR/out" restore-drill
 assert_contains "rclone lsf" "$FAKE_LOG"
-mv "$TMP_DIR/op" "$BIN/op"
+rm "$NO_OP/bw"
+PATH="$NO_OP" OCI_BACKUP_OP_AGE_KEY=bw://age/password OCI_BACKUP_OP_R2_READ_ITEM=bw://r2 \
+  run_backup "$TMP_DIR/out" restore-drill
+assert_contains "required CLI 'bw'" "$TMP_DIR/out"
 unset FAKE_BW_ITEMS
 
 # --- the job's dump script: no password in pg_dump's argv -----------------------

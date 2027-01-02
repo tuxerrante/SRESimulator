@@ -405,7 +405,7 @@ require_local_docker() {
 
 # Usage: read_secret <reference> <what>
 read_secret() {
-  [[ "$1" =~ ^(op://[A-Za-z0-9._-]+|bw:/)/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+$ ]] \
+  [[ "$1" =~ ^(op://[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+|bw://[^[:space:]]+/[^[:space:]]+)$ ]] \
     || die "$2 must be an op://vault/item/field or bw://item/field reference without spaces, got '$1'"
   bash "$BK_SCRIPT_DIR/read-secret.sh" "$1" || die "cannot read $2"
 }

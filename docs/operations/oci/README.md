@@ -683,7 +683,7 @@ make oci-backup-restore-drill
 ```
 
 It needs docker, rclone, age 1.3 or later and a signed-in 1Password CLI, or
-Bitwarden's with `jq`. It
+Bitwarden's with `jq` (`BW_OFFLINE=1` reads its last local copy if `bw sync` fails). It
 lists `neon/` with the read-only token from `OCI_BACKUP_OP_R2_READ_ITEM`,
 downloads the newest dump (`OCI_BACKUP_DRILL_OBJECT=<name>` picks another),
 reads the age key into its own memory, and pipes the
