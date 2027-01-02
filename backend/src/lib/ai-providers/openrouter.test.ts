@@ -644,9 +644,10 @@ describe("openrouter provider", () => {
     expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "medium" }, undefined, undefined]);
   });
 
-  it("answers from a model that always reasons, when the route asks for none", async () => {
+  it("answers from a model that refuses only none, and still sends it the other efforts", async () => {
     process.env.AI_OPENROUTER_MODEL = "vendor/always-reasons";
-    process.env.AI_REASONING_EFFORT_COMMAND = "none";
+    process.env.AI_REASONING_EFFORT_SCENARIO = "none";
+    process.env.AI_REASONING_EFFORT_COMMAND = "low";
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(errorResponse(400, {
         error: { message: "Reasoning is mandatory for this endpoint and cannot be disabled.", code: 400 },
@@ -654,10 +655,11 @@ describe("openrouter provider", () => {
       .mockImplementation(async () => okResponse("NAME   READY"));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(generateAiText({ ...BASIC_REQUEST, route: "command" })).resolves.toBe("NAME   READY");
+    await expect(generateAiText({ ...BASIC_REQUEST, route: "scenario" })).resolves.toBe("NAME   READY");
+    await generateAiText({ ...BASIC_REQUEST, route: "command" });
 
     const bodies = fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body));
-    expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "none" }, undefined]);
+    expect(bodies.map((body) => body.reasoning)).toEqual([{ effort: "none" }, undefined, { effort: "low" }]);
   });
 
   it("drops `reasoning` once when a stream rejects it in-band before any text", async () => {

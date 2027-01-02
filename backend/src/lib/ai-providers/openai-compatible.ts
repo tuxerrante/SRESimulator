@@ -224,6 +224,11 @@ function isReasoningEffortRejection(target: OpenAiCompatibleTarget, errorText: s
   );
 }
 
+/** A model that only refuses "none" still takes the other efforts: nothing to remember for its next requests. */
+function rememberReasoningEffortRejection(target: OpenAiCompatibleTarget, errorText: string): void {
+  if (!REASONING_MANDATORY.test(errorText.toLowerCase())) target.onReasoningEffortRejected?.();
+}
+
 function extractOpenAiCompatibleTextContent(
   content: string | Array<{ text?: string }> | undefined,
 ): string {
@@ -351,7 +356,7 @@ async function executeOpenAiCompatibleRequest(
     const details = await response.text();
 
     if (includeReasoningEffort && isReasoningEffortRejection(target, details)) {
-      target.onReasoningEffortRejected?.();
+      rememberReasoningEffortRejection(target, details);
       includeReasoningEffort = false;
       continue;
     }
@@ -748,7 +753,7 @@ export async function* streamOpenAiCompatible(
       // executeOpenAiCompatibleRequest; the retry target sends no effort, so
       // it cannot loop.
       if (!classified && sentReasoningEffort && isReasoningEffortRejection(target, envelope)) {
-        target.onReasoningEffortRejected?.();
+        rememberReasoningEffortRejection(target, envelope);
         console.warn(
           `[ai-runtime] ${target.providerLabel} rejected the reasoning effort mid-stream on route=${request.route ?? "none"}; retrying once without it`,
         );
