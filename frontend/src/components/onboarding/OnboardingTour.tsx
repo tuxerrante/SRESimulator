@@ -47,7 +47,7 @@ export function getOnboardingSteps(
 ): TourStep[] {
   const profile = PLATFORM_PROFILES[platform];
   const measured = accuracy
-    ? ` In our test, about ${accuracy.wrongPercent}% of its outputs had a mistake, mostly in a detail such as a column or an age, and about ${accuracy.misleadingPercent}% could mislead you.`
+    ? ` In our test, about ${accuracy.wrongPercent}% of its outputs had a mistake, mostly in a detail, and about ${accuracy.misleadingPercent}% could mislead you.`
     : "";
   return [{
     target: null,
@@ -78,7 +78,7 @@ export function getOnboardingSteps(
     target: '[data-tour="terminal-tab"]',
     panel: "tools",
     title: "Simulated Terminal",
-    message: `There is no real cluster: an AI model writes the output of your commands, and it can be wrong.${measured} If something does not add up, check it with another command.`,
+    message: `An AI model writes the output of your commands, and it can be wrong.${measured} If something does not add up, check it with another command.`,
     icon: Terminal,
     iconColor: "text-emerald-400",
   },
@@ -230,10 +230,10 @@ export function OnboardingTour({ onComplete, onPhonePanelChange }: OnboardingTou
       {/* Tooltip card */}
       <div
         ref={tooltipRef}
-        className="absolute transition-all duration-300"
+        className="absolute flex transition-all duration-300"
         style={tooltipPosition}
       >
-        <div className="bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl w-[min(360px,calc(100vw-24px))] overflow-hidden">
+        <div className="bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl w-[min(360px,calc(100vw-24px))] overflow-hidden flex flex-col">
           {/* Header */}
           <div className="flex items-center gap-2.5 px-4 py-3 border-b border-zinc-800 bg-zinc-800/50">
             <Icon size={18} className={current.iconColor} />
@@ -250,7 +250,7 @@ export function OnboardingTour({ onComplete, onPhonePanelChange }: OnboardingTou
           </div>
 
           {/* Body */}
-          <div className="px-4 py-3">
+          <div className="min-h-0 overflow-y-auto px-4 py-3">
             <p className="text-sm text-zinc-300 leading-relaxed">
               {current.message}
             </p>
@@ -316,6 +316,7 @@ function getTooltipPosition(
       top: "50%",
       left: "50%",
       transform: "translate(-50%, -50%)",
+      maxHeight: "calc(100dvh - 24px)",
     };
   }
 
@@ -356,7 +357,8 @@ function getTooltipPosition(
   left = Math.max(12, Math.min(left, viewW - tooltipW - 12));
   top = Math.max(12, Math.min(top, viewH - tooltipH - 12));
 
-  return { top, left };
+  // A card taller than tooltipH scrolls, so its buttons stay on a low screen.
+  return { top, left, maxHeight: viewH - top - 12 };
 }
 
 export function resetOnboardingTour() {

@@ -48,6 +48,6 @@ it("keeps the note without numbers when they cannot be loaded", async () => {
   render(<OnboardingTour onComplete={vi.fn()} />);
   for (let i = 0; i < 3; i++) fireEvent.click(screen.getByRole("button", { name: "Next" }));
 
-  const note = await screen.findByText(/an AI model writes the output of your commands, and it can be wrong/);
+  const note = await screen.findByText(/An AI model writes the output of your commands, and it can be wrong/);
   expect(note.textContent).not.toContain("%");
 });
