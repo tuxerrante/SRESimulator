@@ -384,7 +384,7 @@ assert_not_contains "op read" "$FAKE_LOG"
 export FAKE_BW_ITEMS='[
   {"name": "neon-backup-r2-read", "fields": [{"name": "access-key-id", "value": "wrong"}]},
   {"name": "neon-backup-r2", "fields": [{"name": "access-key-id", "value": "right \"one\""}]},
-  {"name": "age", "login": {"password": "from-login"}},
+  {"name": "age", "login": {"password": "from-login"}, "fields": [{"name": "password", "value": "old"}]},
   {"name": "twice", "fields": [{"name": "f", "value": "a"}]},
   {"name": "twice", "fields": [{"name": "f", "value": "b"}]}]'
 read_secret() { bash "$ROOT_DIR/scripts/read-secret.sh" "$1" 2>"$TMP_DIR/err"; }

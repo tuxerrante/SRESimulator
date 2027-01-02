@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Prints one secret from the owner's password manager, like `op read`:
 #   read-secret.sh op://<vault>/<item>/<field>   1Password
-#   read-secret.sh bw://<item>/<field>           Bitwarden: a custom field, or the
-#                                                password of a login as `password`
+#   read-secret.sh bw://<item>/<field>           Bitwarden: a custom field;
+#                                                `password` is first that of a login
 set -euo pipefail
 
 fail() {
@@ -24,9 +24,9 @@ case "$ref" in
     value="$(printf '%s' "$items" | jq -rj --arg item "$item" --arg field "$field" '
       [.[] | select(.name == $item)]
       | if length == 1 then .[0] else error("\(length) items are named \($item)") end
-      | [.fields[]? | select(.name == $field).value]
-        + [select($field == "password") | .login.password]
-      | map(select(. != null)) | first // ""')" || fail "cannot read $ref" ;;
+      | [select($field == "password") | .login.password]
+        + [.fields[]? | select(.name == $field).value]
+      | map(select(. != null and . != "")) | first // ""')" || fail "cannot read $ref" ;;
   *) fail "expected op://vault/item/field or bw://item/field, got '$ref'" ;;
 esac
 [ -n "$value" ] || fail "$ref is empty"
